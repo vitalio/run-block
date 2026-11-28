@@ -1043,6 +1043,7 @@ def run_script(
             duration_s=duration_s,
             op_timings=op_timings,
             failed_step=failed_step,
+            title_kind="END STEP",
         )
         sys.stdout.write("\n" + format_info_box("END STEP", end_body) + "\n")
         sys.stdout.flush()
