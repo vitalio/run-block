@@ -133,7 +133,8 @@ lowercase `[y/n]` and require an explicit `y` or `n`.
 | `START STEP` (clean) | `[Y/n] · i(nfo) h(eaders) r(easoning) s(cript):` | `Enter`/`y` runs the block; `n`/`Esc` aborts (`NOT RUN`); `i`/`h`/`r`/`s` open the fullscreen view (`e(dit)` edits the script there) |
 | `START STEP` (warning) | `[y/n] · i(nfo) h(eaders) r(easoning) s(cript):` | `Enter` is ignored when safety warnings or approval prompts exist; requires explicit `y`, `n`/`Esc`, or a view key |
 | `START STEP` (conflict) | `[a(ppend)/o(verwrite)/n] · i(nfo) h(eaders) r(easoning) s(cript):` | Shown when the step already exists (`Conflict: <step> already exists; a(ppend) -> <next>`) or the previous step has not run (only `a(ppend)/n`); `a` runs the block as the next free step at the session end, `o` replaces the existing step in place, `Enter` is ignored, `n`/`Esc` cancels; without a TTY the block is `NOT RUN` |
-| `END STEP` / `SYNTAX ERROR` / `NOT RUN` | `[Y/n/p(rompt)/i(nfo)]:` | Copy formatted `[<session>/<step>]` result to clipboard, append a trailing `p(rompt)` note to `out`, or open `i(nfo)` |
+| `END STEP` | `[Y/n/p(rompt)/i(nfo)]:` | Copy `<step>/out` (plus `<step>/prompt.md` when present) to the clipboard, create or re-edit the step prompt in `$EDITOR` with `p(rompt)` (shown as a `Prompt (<stats>):` section), or open `i(nfo)` |
+| `SYNTAX ERROR` / `NOT RUN` | `[Y/n/p(rompt)/i(nfo)]:` | Copy formatted `[<session>/<step>]` result to clipboard, append a trailing `p(rompt)` note to `out`, or open `i(nfo)` |
 | `END SESSION` | *(summary card)* | Displays session completion note, step counts (ok/failed/`--fix`/renumbered), and total duration |
 | `SESSION COMPLETED` | `[y/N/i(nfo)]:` | Shown before running a block on a completed session (default `No`); `y` (or `-y`/`--yes`) clears completion and reopens |
 | `CLEAN SESSIONS` | `[y/N]:` | Confirm pruning target sessions during interactive `run --clean` |
@@ -144,7 +145,7 @@ lowercase `[y/n]` and require an explicit `y` or `n`.
 | :--- | :--- |
 | `Enter` / `y` | Accept the uppercase default action (run clean step or copy output/bundle to clipboard) |
 | `n` / `Esc` | Cancel or skip the current prompt without proceeding |
-| `p` (`p(rompt)`) | Open a temporary `.md` file in `$VISUAL`/`$EDITOR` and append saved text to `===== Prompt =====` in `<session>/0` or step `out` (preserving `0.orig` / `out.orig`) |
+| `p` (`p(rompt)`) | `END STEP`: open `<step>/prompt.md` in `$VISUAL`/`$EDITOR` (created on first use, re-edited on later presses, removed when saved empty); other cards: open a temporary `.md` file and append saved text to `===== Prompt =====` in `<session>/0` or step `out` (preserving `0.orig` / `out.orig`) |
 | `a` (`a(ppend)`) | `START STEP` conflict: run the block as the next free `<session>/<step>` at the session end and record a renumber notice in `out` |
 | `o` (`o(verwrite)`) | `START STEP` conflict: clear the existing step artifacts and run the block in its place |
 | `h` / `r` / `s` | `START STEP`: open the fullscreen view (`Headers`, `Reasoning`, `Script`) |
@@ -162,7 +163,7 @@ lowercase `[y/n]` and require an explicit `y` or `n`.
 | `n` / `N` | `PART` / `BUNDLE` viewer | Step forward or backward across sequential numbered rows `1..M` |
 | `e` (`e(dit)`) | `START SESSION` / `START STEP` | Edit `<session>/0.raw` (preserving boundary markup and `0.orig`) or `block.sh` (`block.orig.sh`) and re-parse in place |
 | `s` (`s(cript)`) / `o` (`o(utput)`) | Step `i(nfo)` views | Edit saved block script or captured step output in `$VISUAL`/`$EDITOR` (preserving `*.orig` backups and updating stats) |
-| `p` (`p(rompt)`) | Copyable `i(nfo)` views | Append a prompt or output note via `$VISUAL`/`$EDITOR` and recalculate token stats |
+| `p` (`p(rompt)`) | Copyable `i(nfo)` views | `END STEP`: create or re-edit `<step>/prompt.md`; other views: append a prompt or output note via `$VISUAL`/`$EDITOR` and recalculate token stats |
 | `v` (`v(iew)`) | All `i(nfo)` views | Open the plain-text `i(nfo)` report directly in `$VISUAL`/`$EDITOR` |
 | `m` (`m(eta)`) | All `i(nfo)` views | Open `<session>/meta.json` (`START SESSION`) or `<session>/<step>/meta.json` (step cards) in `$VISUAL`/`$EDITOR` |
 | `Enter` | Copyable `i(nfo)` views | Copy the active bundle or step output to the clipboard and exit `i(nfo)` |
