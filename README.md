@@ -148,7 +148,7 @@ lowercase `[y/n]` and require an explicit `y` or `n`.
 | `p` (`p(rompt)`) | `END STEP`: open `<step>/prompt.md` in `$VISUAL`/`$EDITOR` (created on first use, re-edited on later presses, removed when saved empty); other cards: open a temporary `.md` file and append saved text to `===== Prompt =====` in `<session>/0` or step `out` (preserving `0.orig` / `out.orig`) |
 | `a` (`a(ppend)`) | `START STEP` conflict: run the block as the next free `<session>/<step>` at the session end and record a renumber notice in `out` |
 | `o` (`o(verwrite)`) | `START STEP` conflict: clear the existing step artifacts and run the block in its place |
-| `h` / `r` / `s` | `START STEP`: open the fullscreen view (`Headers`, `Reasoning`, `Script`) |
+| `h` / `r` / `s` | `START STEP`: open `i(nfo)` with the `Headers`, `Reasoning`, or `Script` section expanded |
 | `i` (`i(nfo)`) | Open the borderless alternate-screen fullscreen metadata and artifact inspector |
 
 ### Fullscreen `i(nfo)` Inspector Shortcuts
@@ -157,16 +157,18 @@ lowercase `[y/n]` and require an explicit `y` or `n`.
 | :--- | :--- | :--- |
 | `Up`/`Down`, `j`/`k`, `PgUp`/`PgDn` | All `i(nfo)` views | Scroll the fullscreen report vertically (the footer shows `Lines a-b/N` and the scroll hint only when the body overflows) |
 | `Tab` (`Tab: parts`) | `START SESSION` `i(nfo)` | Toggle the row selection cursor across sequential numbered bundle rows `1..M` (`[bundle]` folders and leaf parts) |
-| `Tab` (`Tab: parts`) | Step `i(nfo)` (`START STEP`, `END STEP`, `SYNTAX ERROR`, `NOT RUN`) | Toggle the row selection cursor across the numbered operation rows `1..N` of the breakdown table (`START STEP`: pre-execution script table; `END STEP`: output table with `TIME`) |
+| `Tab` / `Shift-Tab` | Step `i(nfo)` overview (`START STEP`, `END STEP`, `SYNTAX ERROR`, `NOT RUN`) | Cycle the selected section (`Headers`, `Reasoning`, `Script`, `Output`, `Prompt`); the overview caps each section to ~1/3 of the terminal height with single-line rows and splits `Headers` into `Session Headers │ Step Headers` |
+| `Enter` / `h` `r` `s` `o` `p` | Step `i(nfo)` overview | Expand the selected (or named) section to fullscreen; `Esc` returns to the overview; on `END STEP` without a saved prompt, `p` creates `<step>/prompt.md` |
+| `Tab` (`Tab: parts`) | Expanded `Script` section | Toggle the row selection cursor across the numbered operation rows `1..N` of the breakdown table (`START STEP`: pre-execution script table; `END STEP`: output table with `TIME`) |
 | `Enter` (in `Tab` cursor) | `START SESSION` `i(nfo)` | Open `PART N/M` for a leaf part or `BUNDLE R/M` (with constituent part delimiters) for a `[bundle]` folder row |
-| `Enter` (in `Tab` cursor) | Step `i(nfo)` | Open `PART k/N` for the selected operation: `Command`, `Timing`, `Script-Range`, and `Range: lines a-b of <out>` with the operation's captured output slice from `<step>/out` (script lines in `START STEP` or without `out`); `n`/`N` step across operations, `e`/`o` edit `out`, `s` edits the script, `m` opens `meta.json` |
+| `Enter` (in `Tab` cursor) | Expanded `Script` section | Open `PART k/N` for the selected operation: `Command`, `Timing`, `Script-Range`, and `Range: lines a-b of <out>` with the operation's captured output slice from `<step>/out` (script lines in `START STEP` or without `out`); `n`/`N` step across operations, `e`/`o` edit `out`, `s` edits the script, `m` opens `meta.json` |
 | `n` / `N` | `PART` / `BUNDLE` viewer | Step forward or backward across sequential numbered rows `1..M` |
-| `e` (`e(dit)`) | `START SESSION` / `START STEP` | Edit `<session>/0.raw` (preserving boundary markup and `0.orig`) or `block.sh` (`block.orig.sh`) and re-parse in place |
-| `s` (`s(cript)`) / `o` (`o(utput)`) | Step `i(nfo)` views | Edit saved block script or captured step output in `$VISUAL`/`$EDITOR` (preserving `*.orig` backups and updating stats) |
-| `p` (`p(rompt)`) | Copyable `i(nfo)` views | `END STEP`: create or re-edit `<step>/prompt.md`; other views: append a prompt or output note via `$VISUAL`/`$EDITOR` and recalculate token stats |
+| `e` (`e(dit)`) | `START SESSION` / step `i(nfo)` | Overview: edit `<session>/0.raw` (preserving boundary markup and `0.orig`) or the card's primary artifact (`block.sh` with `block.orig.sh`, or `out` with `out.orig`) and re-parse in place; expanded `Script` / `Output` / `Prompt`: edit `block.sh`, `out`, or `prompt.md` |
+| `s` (`s(cript)`) / `o` (`o(utput)`) | Non-step `i(nfo)` views (`SESSION COMPLETED`) | Edit saved block script or captured step output in `$VISUAL`/`$EDITOR` (preserving `*.orig` backups and updating stats) |
+| `p` (`p(rompt)`) | `START SESSION` `i(nfo)` | Append a prompt note via `$VISUAL`/`$EDITOR` and recalculate token stats |
 | `v` (`v(iew)`) | All `i(nfo)` views | Open the plain-text `i(nfo)` report directly in `$VISUAL`/`$EDITOR` |
 | `m` (`m(eta)`) | All `i(nfo)` views | Open `<session>/meta.json` (`START SESSION`) or `<session>/<step>/meta.json` (step cards) in `$VISUAL`/`$EDITOR` |
-| `Enter` | Copyable `i(nfo)` views | Copy the active bundle or step output to the clipboard and exit `i(nfo)` |
+| `y` (step views) / `Enter` (`START SESSION`) | Copyable `i(nfo)` views | Copy the active bundle or step output to the clipboard and exit `i(nfo)` |
 | `Esc` / `q` / `i` | All `i(nfo)` views | Exit cursor/part subview or return from `i(nfo)` to the inline prompt without scrollback clutter |
 
 ## Context Bundles & Part Inspection
