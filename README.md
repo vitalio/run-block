@@ -123,19 +123,18 @@ All inline TUI cards clamp overflowing sections to the visible terminal height
 (`... +N more`), wrap long lines with `│ ` borders, and automatically redraw in
 place on terminal resize (`SIGWINCH`). Bracketed prompts highlight the `Enter`
 default in uppercase (`[Y/n]`, `[y/N]`), while `START STEP` safety warnings use
-lowercase `[y/n/i(nfo)]:` and require an explicit `y` or `n`.
+lowercase `[y/n]` and require an explicit `y` or `n`.
 
 ### TUI Cards & Confirmation Prompts
 
 | TUI Card / Prompt | Prompt Format | Behavior & Options |
 | :--- | :--- | :--- |
 | `START SESSION` | `[Y/n/p(rompt)/i(nfo)]:` | Copy initialized `<session>/0` bundle to clipboard, append a `p(rompt)` note, or inspect bundle parts in `i(nfo)` |
-| `START STEP` (clean) | `[Y/n/i(nfo)]:` | `Enter`/`y` runs the block; `n`/`Esc` aborts (`NOT RUN`); `i` opens pre-execution plan and script editor |
-| `START STEP` (warning) | `[y/n/i(nfo)]:` | `Enter` is ignored when safety warnings or approval prompts exist; requires explicit `y`, `n`/`Esc`, or `i` |
+| `START STEP` (clean) | `[Y/n] · i(nfo) h(eaders) r(easoning) s(cript):` | `Enter`/`y` runs the block; `n`/`Esc` aborts (`NOT RUN`); `i`/`h`/`r`/`s` open the fullscreen view (`e(dit)` edits the script there) |
+| `START STEP` (warning) | `[y/n] · i(nfo) h(eaders) r(easoning) s(cript):` | `Enter` is ignored when safety warnings or approval prompts exist; requires explicit `y`, `n`/`Esc`, or a view key |
+| `START STEP` (conflict) | `[a(ppend)/o(verwrite)/n] · i(nfo) h(eaders) r(easoning) s(cript):` | Shown when the step already exists (`Conflict: <step> already exists; a(ppend) -> <next>`) or the previous step has not run (only `a(ppend)/n`); `a` runs the block as the next free step at the session end, `o` replaces the existing step in place, `Enter` is ignored, `n`/`Esc` cancels; without a TTY the block is `NOT RUN` |
 | `END STEP` / `SYNTAX ERROR` / `NOT RUN` | `[Y/n/p(rompt)/i(nfo)]:` | Copy formatted `[<session>/<step>]` result to clipboard, append a trailing `p(rompt)` note to `out`, or open `i(nfo)` |
 | `END SESSION` | *(summary card)* | Displays session completion note, step counts (ok/failed/`--fix`/renumbered), and total duration |
-| `STEP ALREADY EXISTS` | `[Y/n/r(enumber)/i(nfo)]:` | Copy existing `out` (`[r(enumber)/n/i(nfo)]:` when `out` is absent), `r(enumber)` to the next free step, or overwrite via `i(nfo)` |
-| `MISSING PREVIOUS STEP` | `[r(enumber)/n/i(nfo)]:` | `r(enumber)` block to the first missing sequential step number, cancel with `n`/`Esc`, or inspect in `i(nfo)` |
 | `SESSION COMPLETED` | `[y/N/i(nfo)]:` | Shown before running a block on a completed session (default `No`); `y` (or `-y`/`--yes`) clears completion and reopens |
 | `CLEAN SESSIONS` | `[y/N]:` | Confirm pruning target sessions during interactive `run --clean` |
 
@@ -146,7 +145,9 @@ lowercase `[y/n/i(nfo)]:` and require an explicit `y` or `n`.
 | `Enter` / `y` | Accept the uppercase default action (run clean step or copy output/bundle to clipboard) |
 | `n` / `Esc` | Cancel or skip the current prompt without proceeding |
 | `p` (`p(rompt)`) | Open a temporary `.md` file in `$VISUAL`/`$EDITOR` and append saved text to `===== Prompt =====` in `<session>/0` or step `out` (preserving `0.orig` / `out.orig`) |
-| `r` (`r(enumber)`) | Renumber a colliding or out-of-order block to the expected sequential `<session>/<step>` and record a notice in `out` |
+| `a` (`a(ppend)`) | `START STEP` conflict: run the block as the next free `<session>/<step>` at the session end and record a renumber notice in `out` |
+| `o` (`o(verwrite)`) | `START STEP` conflict: clear the existing step artifacts and run the block in its place |
+| `h` / `r` / `s` | `START STEP`: open the fullscreen view (`Headers`, `Reasoning`, `Script`) |
 | `i` (`i(nfo)`) | Open the borderless alternate-screen fullscreen metadata and artifact inspector |
 
 ### Fullscreen `i(nfo)` Inspector Shortcuts
@@ -155,13 +156,12 @@ lowercase `[y/n/i(nfo)]:` and require an explicit `y` or `n`.
 | :--- | :--- | :--- |
 | `Up`/`Down`, `j`/`k`, `PgUp`/`PgDn` | All `i(nfo)` views | Scroll the fullscreen report vertically (the footer shows `Lines a-b/N` and the scroll hint only when the body overflows) |
 | `Tab` (`Tab: parts`) | `START SESSION` `i(nfo)` | Toggle the row selection cursor across sequential numbered bundle rows `1..M` (`[bundle]` folders and leaf parts) |
-| `Tab` (`Tab: parts`) | Step `i(nfo)` (`START STEP`, `END STEP`, `SYNTAX ERROR`, `NOT RUN`, `STEP ALREADY EXISTS`) | Toggle the row selection cursor across the numbered operation rows `1..N` of the breakdown table (`START STEP`: pre-execution script table; `END STEP`: output table with `TIME`) |
+| `Tab` (`Tab: parts`) | Step `i(nfo)` (`START STEP`, `END STEP`, `SYNTAX ERROR`, `NOT RUN`) | Toggle the row selection cursor across the numbered operation rows `1..N` of the breakdown table (`START STEP`: pre-execution script table; `END STEP`: output table with `TIME`) |
 | `Enter` (in `Tab` cursor) | `START SESSION` `i(nfo)` | Open `PART N/M` for a leaf part or `BUNDLE R/M` (with constituent part delimiters) for a `[bundle]` folder row |
 | `Enter` (in `Tab` cursor) | Step `i(nfo)` | Open `PART k/N` for the selected operation: `Command`, `Timing`, `Script-Range`, and `Range: lines a-b of <out>` with the operation's captured output slice from `<step>/out` (script lines in `START STEP` or without `out`); `n`/`N` step across operations, `e`/`o` edit `out`, `s` edits the script, `m` opens `meta.json` |
 | `n` / `N` | `PART` / `BUNDLE` viewer | Step forward or backward across sequential numbered rows `1..M` |
 | `e` (`e(dit)`) | `START SESSION` / `START STEP` | Edit `<session>/0.raw` (preserving boundary markup and `0.orig`) or `block.sh` (`block.orig.sh`) and re-parse in place |
 | `s` (`s(cript)`) / `o` (`o(utput)`) | Step `i(nfo)` views | Edit saved block script or captured step output in `$VISUAL`/`$EDITOR` (preserving `*.orig` backups and updating stats) |
-| `O` / `o` (`overwrite`) | `STEP ALREADY EXISTS` `i(nfo)` | Overwrite the existing step directory and proceed with the new block |
 | `p` (`p(rompt)`) | Copyable `i(nfo)` views | Append a prompt or output note via `$VISUAL`/`$EDITOR` and recalculate token stats |
 | `v` (`v(iew)`) | All `i(nfo)` views | Open the plain-text `i(nfo)` report directly in `$VISUAL`/`$EDITOR` |
 | `m` (`m(eta)`) | All `i(nfo)` views | Open `<session>/meta.json` (`START SESSION`) or `<session>/<step>/meta.json` (step cards) in `$VISUAL`/`$EDITOR` |

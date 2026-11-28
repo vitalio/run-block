@@ -122,71 +122,34 @@ class TestUi(RunBlockTestCase):
         self.assertEqual(info_lines[2], "│ Next-Block: s1/1")
         self.assertEqual(info_lines[-1], "╰" + "─" * 47)
 
-        renum_st = "✓ Renumbering s1/2 -> s1/1."
-        no_st = "✗ Canceled s1/2 (run s1/1 first)."
-        with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((76, 24))):
-            p_box, p_width, p_off = self.mod.format_prompt_box(
-                "MISSING PREVIOUS STEP",
-                ["Step: s1/2", "", "Missing: s1/1"],
-                "-> Renumber to s1/1? [r(enumber)/n]:",
-            )
-        self.assertEqual(p_width, 48)
-        self.assertEqual(p_off, len("│ -> Renumber to s1/1? [r(enumber)/n]:"))
-        p_lines = p_box.splitlines()
-        self.assertTrue(p_lines[0].startswith("╭─ MISSING PREVIOUS STEP ────"))
-        self.assertEqual(p_lines[1], "│ Step: s1/2")
-        self.assertEqual(p_lines[2], "│")
-        self.assertEqual(p_lines[3], "│ Missing: s1/1")
-        self.assertEqual(p_lines[4], "│")
-        self.assertEqual(p_lines[-2], "│ -> Renumber to s1/1? [r(enumber)/n]:")
-        self.assertEqual(p_lines[-1], "╰" + "─" * 47)
-
-        # MISSING PREVIOUS STEP has no Enter default; 'r' renumbers
-        tty_w = io.StringIO()
-        tty_r = io.StringIO("\nr\n")
-        res_miss = self.mod.prompt_yes_no_box(
-            "MISSING PREVIOUS STEP",
-            ["Step: s1/2", "", "Missing: s1/1"],
-            "Renumber to s1/1?",
-            default_yes=False,
-            no_status=no_st,
-            renumber_label="s1/1",
-            renumber_status=renum_st,
-            renumber_only=True,
-            tty_streams=(tty_w, tty_r),
-        )
-        self.assertEqual(res_miss, "renumber")
-        self.assertIn("╭─ MISSING PREVIOUS STEP ────", tty_w.getvalue())
-        self.assertIn(f"\r\033[K│ {renum_st}\n", tty_w.getvalue())
-
-        # Verify interactive declines do not emit duplicate NOT RUN / END boxes
+        # Interactive conflict declines do not emit duplicate NOT RUN / END boxes
         with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-             unittest.mock.patch.object(self.mod, "prompt_yes_no_box", return_value=False) as mock_prompt:
+             unittest.mock.patch.object(self.mod, "confirm_execution", return_value=(False, "")) as mock_confirm:
             buf_dec = io.StringIO()
             buf_dec.isatty = lambda: True  # type: ignore[method-assign]
             with contextlib.redirect_stdout(buf_dec):
                 rc_skip_dec = self.mod.cmd_normal("s9/2", "echo hi\n")
             self.assertEqual(rc_skip_dec, 2)
             self.assertEqual(buf_dec.getvalue(), "")
-            self.assertEqual(mock_prompt.call_args[0][0], "MISSING PREVIOUS STEP")
-            self.assertIn("Step:    s9/2", mock_prompt.call_args[0][1])
-            self.assertIn("Missing: s9/1", mock_prompt.call_args[0][1])
-            self.assertEqual(mock_prompt.call_args[1].get("renumber_label"), "s9/1")
-            self.assertTrue(mock_prompt.call_args[1].get("renumber_only"))
+            miss_conflict = mock_confirm.call_args[1]["conflict"]
+            self.assertEqual(miss_conflict["reason"], "previous step s9/1 has not run yet")
+            self.assertEqual(miss_conflict["append_label"], "s9/1")
+            self.assertFalse(miss_conflict["allow_overwrite"])
 
-            with contextlib.redirect_stdout(io.StringIO()):
-                self.mod.cmd_normal("s9/1", "echo step1\n", auto_yes=True)
+            with unittest.mock.patch.object(self.mod, "confirm_execution", return_value=(True, "")), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.mod.cmd_normal("s9/1", "echo step1\n", auto_yes=True), 0)
             buf_dup_dec = io.StringIO()
             buf_dup_dec.isatty = lambda: True  # type: ignore[method-assign]
             with contextlib.redirect_stdout(buf_dup_dec):
                 rc_dup_dec = self.mod.cmd_normal("s9/1", "echo step1_again\n")
             self.assertEqual(rc_dup_dec, 2)
             self.assertEqual(buf_dup_dec.getvalue(), "")
-            self.assertEqual(mock_prompt.call_args[0][0], "STEP ALREADY EXISTS")
-            self.assertIn("Step:    s9/1", mock_prompt.call_args[0][1])
-            self.assertIn("Next: s9/2", mock_prompt.call_args[0][1])
-            self.assertEqual(mock_prompt.call_args[1].get("renumber_label"), "s9/2")
-            self.assertTrue(mock_prompt.call_args[1].get("copy_on_yes"))
+            dup_conflict = mock_confirm.call_args[1]["conflict"]
+            self.assertEqual(dup_conflict["reason"], "s9/1 already exists")
+            self.assertEqual(dup_conflict["append_label"], "s9/2")
+            self.assertTrue(dup_conflict["allow_overwrite"])
+            self.assertIn("echo step1\n", (self.tmp / "s9/1/block.sh").read_text(encoding="utf-8"))
 
         with unittest.mock.patch.object(self.mod, "confirm_execution", return_value=(False, "USER_ABORTED")):
             buf_abort = io.StringIO()
@@ -196,7 +159,7 @@ class TestUi(RunBlockTestCase):
             self.assertEqual(buf_abort.getvalue(), "")
             self.assertTrue((self.tmp / "s9/2/aborted").is_file())
 
-        # Verify STEP ALREADY EXISTS interactive actions when out exists: i(nfo) -> s(cript)/o(utput), and Enter copies out
+        # prompt_yes_no_box: i(nfo) opens s(cript)/o(utput), Enter confirms, Esc declines
         s_script = self.tmp / "s9/1/block.sh"
         s_out = self.tmp / "s9/1/out"
         viewed_paths: list[Path] = []
@@ -204,73 +167,44 @@ class TestUi(RunBlockTestCase):
         def fake_editor(p: Path, _r, _w) -> None:
             viewed_paths.append(p)
 
-        with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=fake_editor), \
-             unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["true"], "xclip < out")), \
-             unittest.mock.patch.object(self.mod, "copy_file_to_clipboard", return_value=True) as mock_copy:
+        with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=fake_editor):
             tty_w_c = io.StringIO()
             tty_r_c = io.StringIO("i\ns\no\nq\n\n")
             res_c = self.mod.prompt_yes_no_box(
-                "STEP ALREADY EXISTS",
-                ["Step: s9/1", "", "Next: s9/2", f"Script: {s_script}", f"Output: {s_out}"],
-                "Copy out to clipboard?",
+                "SESSION COMPLETED",
+                ["Step: s9/1", "", f"Script: {s_script}", f"Output: {s_out}"],
+                "Reopen session s9?",
                 default_yes=True,
-                no_status="✗ Keeping existing s9/1.",
                 tty_streams=(tty_w_c, tty_r_c),
                 script_path=s_script,
                 out_path=s_out,
-                renumber_label="s9/2",
-                copy_on_yes=True,
             )
-            self.assertEqual(res_c, "copy")
+            self.assertIs(res_c, True)
             self.assertEqual(viewed_paths, [s_script, s_out])
-            mock_copy.assert_called_once_with(["true"], s_out)
             out_c_text = tty_w_c.getvalue()
-            self.assertIn("-> Copy out to clipboard? [Y/n/r(enumber)/i(nfo)]:", out_c_text)
-            self.assertIn("STEP ALREADY EXISTS · /", out_c_text)
-            self.assertIn(f"✓ Copied {s_out} to clipboard.", out_c_text)
+            self.assertIn("-> Reopen session s9? [Y/n/i(nfo)]:", out_c_text)
+            self.assertIn("✓ Confirmed by user.", out_c_text)
 
-            # Pressing Esc on STEP ALREADY EXISTS exits without copying or overwriting
             for esc_input in ("esc\n", "\x1b\n"):
                 with self.subTest(esc_input=repr(esc_input)):
                     tty_w_esc = io.StringIO()
-                    tty_r_esc = io.StringIO(esc_input)
                     res_esc = self.mod.prompt_yes_no_box(
-                        "STEP ALREADY EXISTS",
-                        ["Step: s9/1", "", f"Output: {s_out}"],
-                        "Copy out to clipboard?",
+                        "SESSION COMPLETED",
+                        ["Step: s9/1"],
+                        "Reopen session s9?",
                         default_yes=True,
-                        no_status="✗ Keeping existing s9/1.",
-                        tty_streams=(tty_w_esc, tty_r_esc),
+                        no_status="✗ Session stays completed.",
+                        tty_streams=(tty_w_esc, io.StringIO(esc_input)),
                         out_path=s_out,
-                        renumber_label="s9/2",
-                        copy_on_yes=True,
                     )
-                    self.assertFalse(res_esc)
-                    self.assertIn("✗ Keeping existing s9/1.", tty_w_esc.getvalue())
+                    self.assertIs(res_esc, False)
+                    self.assertIn("✗ Session stays completed.", tty_w_esc.getvalue())
 
             # Unified prompt suffixes without Enter/Esc labels
             self.assertEqual(self.mod._build_prompt_yes_no_suffix(True), "[Y/n]:")
             self.assertEqual(self.mod._build_prompt_yes_no_suffix(False), "[y/N]:")
-            self.assertEqual(
-                self.mod._build_prompt_yes_no_suffix(
-                    True, has_renumber=True, copy_on_yes=True, has_info=True
-                ),
-                "[Y/n/r(enumber)/i(nfo)]:",
-            )
-            self.assertEqual(
-                self.mod._build_prompt_yes_no_suffix(
-                    False, has_renumber=True, renumber_only=True, has_info=True
-                ),
-                "[r(enumber)/n/i(nfo)]:",
-            )
-            self.assertEqual(
-                self.mod._build_prompt_yes_no_suffix(False, has_renumber=True, renumber_only=True),
-                "[r(enumber)/n]:",
-            )
-            self.assertEqual(
-                self.mod._build_prompt_yes_no_suffix(False, has_info=True),
-                "[y/N/i(nfo)]:",
-            )
+            self.assertEqual(self.mod._build_prompt_yes_no_suffix(True, has_info=True), "[Y/n/i(nfo)]:")
+            self.assertEqual(self.mod._build_prompt_yes_no_suffix(False, has_info=True), "[y/N/i(nfo)]:")
 
         # start_session() on existing session without --force fails immediately even on a TTY
         fake_tty_in = io.StringIO()
@@ -382,7 +316,7 @@ class TestUi(RunBlockTestCase):
                 self.assertNotIn("\x1b[2m          ", box_wrap)
                 self.assertIn("\x1b[1;31mSafety warnings (1):\x1b[0m", box_warn)
                 self.assertIn("\x1b[1;31m[fs-destructive]\x1b[0m", box_warn)
-                self.assertIn("\x1b[1;93m-> Execute this block? [y/n/i(nfo)]:\x1b[0m", box_warn)
+                self.assertIn("\x1b[1;93m-> Execute this block? [y/n] · i(nfo) h(eaders) r(easoning) s(cript):\x1b[0m", box_warn)
                 self.assertNotIn("\x1b[1;31m-> Execute this block?", box_warn)
 
                 # 3. PLAN with differing Workdir (highlighted) and no safety warnings (prompt uncolored)
@@ -393,7 +327,7 @@ class TestUi(RunBlockTestCase):
                     "s1/3", [], default_yes=True, summary=sum_clean
                 )
                 self.assertIn(f"\x1b[2mWorkdir:\x1b[0m \x1b[1;33m{other_dir}\x1b[0m", box_clean)
-                self.assertIn("-> Execute this block? [Y/n/i(nfo)]:", box_clean)
+                self.assertIn("-> Execute this block? [Y/n] · i(nfo) h(eaders) r(easoning) s(cript):", box_clean)
                 self.assertNotIn("\x1b[1;31m-> Execute this block?", box_clean)
                 self.assertNotIn("\x1b[1;93m-> Execute this block?", box_clean)
         finally:
@@ -590,8 +524,6 @@ class TestUi(RunBlockTestCase):
             "END STEP": ("\x1b[1;92m", "\x1b[92m"),
             "SYNTAX ERROR": ("\x1b[1;91m", "\x1b[91m"),
             "NOT RUN": ("\x1b[1;91m", "\x1b[91m"),
-            "MISSING PREVIOUS STEP": ("\x1b[1;93m", "\x1b[93m"),
-            "STEP ALREADY EXISTS": ("\x1b[1;93m", "\x1b[93m"),
             "CUSTOM TITLE": ("\x1b[1;96m", "\x1b[96m"),
         }
         for title, (exp_t, exp_b) in expected_titles.items():
@@ -610,7 +542,7 @@ class TestUi(RunBlockTestCase):
         try:
             with unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream),                  unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((90, 24))):
                 pref_warn = self.mod._safety_prompt_prefix(False, True, "\x1b[93m")
-                self.assertIn(self.mod._PROMPT_WARN_COLOR + "-> Execute this block? [y/n/i(nfo)]:", pref_warn)
+                self.assertIn(self.mod._PROMPT_WARN_COLOR + "-> Execute this block? [y/n] · i(nfo) h(eaders) r(easoning) s(cript):", pref_warn)
                 self.assertNotIn(self.mod._WARN_COLOR + "-> Execute this block?", pref_warn)
 
                 pref_clean = self.mod._safety_prompt_prefix(True, False, "\x1b[93m")
@@ -1060,13 +992,13 @@ class TestUi(RunBlockTestCase):
             tty_r4 = os.fdopen(os.dup(s_fd4), "r", encoding="utf-8", errors="replace")
             with tty_r4:
                 def _confirm_resize():
-                    _wait_box(tty_w4, "╭─ STEP ALREADY EXISTS ", 1)
+                    _wait_box(tty_w4, "╭─ SESSION COMPLETED ", 1)
                     cur_cols[0] = 48
                     os.kill(os.getpid(), signal.SIGWINCH)
-                    _wait_box(tty_w4, "╭─ STEP ALREADY EXISTS ", 2)
+                    _wait_box(tty_w4, "╭─ SESSION COMPLETED ", 2)
                     cur_cols[0] = 96
                     os.kill(os.getpid(), signal.SIGWINCH)
-                    _wait_box(tty_w4, "╭─ STEP ALREADY EXISTS ", 3)
+                    _wait_box(tty_w4, "╭─ SESSION COMPLETED ", 3)
                     os.write(m_fd4, b"y")
 
                 driver4 = threading.Thread(target=_confirm_resize, daemon=True)
@@ -1074,9 +1006,9 @@ class TestUi(RunBlockTestCase):
                      unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
                     driver4.start()
                     res_yn = self.mod.prompt_yes_no_box(
-                        "STEP ALREADY EXISTS",
+                        "SESSION COMPLETED",
                         ["Block:   s59/1", "Title:   Very long title that clamps at 48 cols and restores at 96 cols"],
-                        "Overwrite s59/1?",
+                        "Reopen session s59?",
                         default_yes=False,
                         tty_streams=(tty_w4, tty_r4),
                     )
@@ -1084,7 +1016,7 @@ class TestUi(RunBlockTestCase):
 
             self.assertIs(res_yn, True)
             rendered_yn = tty_w4.getvalue()
-            self.assertEqual(rendered_yn.count("╭─ STEP ALREADY EXISTS "), 3)
+            self.assertEqual(rendered_yn.count("╭─ SESSION COMPLETED "), 3)
             self.assertIn("Title: Very long title that clamps at 48 cols…", rendered_yn)
             self.assertIn("Title: Very long title that clamps at 48 cols and restores at 96 cols", rendered_yn)
             self.assertIn("│ ✓ Confirmed by user.\n", rendered_yn)
@@ -1133,7 +1065,7 @@ class TestUi(RunBlockTestCase):
             self.assertLessEqual(self.mod.display_width(cont), 38)
 
         pr_wrapped = self.mod._wrap_box_line(
-            "-> Copy out to clipboard? [Y/n/r(enumber)/i(nfo)]:",
+            "-> Execute this block? [a(ppend)/o(verwrite)/n] · i(nfo) h(eaders) r(easoning) s(cript):",
             44,
         )
         self.assertGreater(len(pr_wrapped), 1)
@@ -1275,36 +1207,16 @@ class TestUi(RunBlockTestCase):
                     syn_box = self.mod.format_info_box("SYNTAX ERROR", syn_lines)
                     _assert_box_fits(syn_box, cols, f"SYNTAX_ERROR@{cols}")
 
-                    # MISSING PREVIOUS STEP & STEP ALREADY EXISTS via prompt_yes_no_box
-                    tty_w_miss = io.StringIO()
-                    tty_r_miss = io.StringIO("y\n")
-                    miss_ok = self.mod.prompt_yes_no_box(
-                        "MISSING PREVIOUS STEP",
-                        self.mod.format_session_header_lines(label="s58/3", sdir=sdir) + ["", "Missing: s58/2"],
-                        "Run s58/3 even though previous step s58/2 has not run yet?",
-                        default_yes=False,
-                        tty_streams=(tty_w_miss, tty_r_miss),
-                    )
-                    self.assertTrue(miss_ok)
-                    miss_box_part = tty_w_miss.getvalue().split("\r\033[1A")[0]
-                    _assert_box_fits(miss_box_part, cols, f"MISSING_PREV@{cols}")
-
-                    tty_w_exists = io.StringIO()
-                    tty_r_exists = io.StringIO("r\n")
-                    ex_res = self.mod.prompt_yes_no_box(
-                        "STEP ALREADY EXISTS",
-                        self.mod.format_session_header_lines(label="s58/1", sdir=sdir)
-                        + ["", "Next: s58/2", f"Script: {scr_p}", f"Output: {out_p}"],
-                        "Step s58/1 already exists. r(enumber) to s58/2 or R(estart)?",
-                        default_yes=False,
-                        tty_streams=(tty_w_exists, tty_r_exists),
-                        script_path=scr_p,
-                        out_path=out_p,
-                        renumber_label="s58/2",
-                    )
-                    self.assertEqual(ex_res, "renumber")
-                    ex_box_part = tty_w_exists.getvalue().split("\r\033[1A")[0]
-                    _assert_box_fits(ex_box_part, cols, f"STEP_EXISTS@{cols}")
+                    # START STEP conflict cards (existing step and missing previous step)
+                    for conflict in (
+                        {"reason": "s58/1 already exists", "append_label": "s58/2", "allow_overwrite": True},
+                        {"reason": "previous step s58/2 has not run yet", "append_label": "s58/2", "allow_overwrite": False},
+                    ):
+                        conf_box, _, _ = self.mod.format_safety_box(
+                            "s58/1", [], summary=summary, script_path=scr_p, conflict=conflict
+                        )
+                        _assert_box_fits(conf_box, cols, f"CONFLICT@{cols}")
+                        self.assertEqual(conf_box.count("Conflict: "), 1)
 
             # 4. TTY color mode keeps ANSI colors intact across wrapped KV and prompt lines
             tty_stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
@@ -1332,7 +1244,7 @@ class TestUi(RunBlockTestCase):
                     col_wrap_box, _, col_wrap_off = self.mod._render_block(
                         "START STEP",
                         ["Step: s58/1", "Workdir: /tmp/f58_proj"],
-                        prompt_line="\x1b[1;93m-> Execute this block? [y/n/i(nfo)]:\x1b[0m",
+                        prompt_line="\x1b[1;93m-> Execute this block? [y/n] · i(nfo) h(eaders) r(easoning) s(cript):\x1b[0m",
                         term_cols=36,
                     )
                     _assert_box_fits(col_wrap_box, 36, "COLOR_PROMPT@36")
@@ -1524,13 +1436,13 @@ class TestUi(RunBlockTestCase):
             self.assertTrue(any("... +" in r and " more" in r for r in end_rows))
 
             prompt_box, _, _ = self.mod.format_prompt_box(
-                "STEP ALREADY EXISTS",
+                "CLEAN SESSIONS",
                 [f"Detail line {i}" for i in range(20)],
-                "-> Overwrite s_b11/1? [y/N]:",
+                "-> Delete 3 session(s)? [y/N]:",
             )
             prompt_rows = prompt_box.splitlines()
             self.assertLessEqual(len(prompt_rows), 14)
-            self.assertTrue(prompt_rows[0].startswith("╭─ STEP ALREADY EXISTS "))
+            self.assertTrue(prompt_rows[0].startswith("╭─ CLEAN SESSIONS "))
             self.assertTrue(any("... +" in r and " more" in r for r in prompt_rows))
 
         # 3. Fullscreen alternate-screen BUNDLE DETAILS scrolls (j/k/Down/Up/PgDn/PgUp), copies on Enter,
@@ -1808,36 +1720,30 @@ class TestUi(RunBlockTestCase):
             self.assertIn("800ms", info_end)
             self.assertIn("Script-Orig:", info_end)
 
-            # 4. STEP ALREADY EXISTS i(nfo) -> O(verwrite) (with out) and o(verwrite) (without out)
-            tw_ov = _KeepOpenStringIO()
-            tr_ov = io.StringIO("i\nO\n")
-            with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-                 unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="never"), \
-                 unittest.mock.patch.object(self.mod, "open_tty", return_value=(tw_ov, tr_ov)), \
-                 unittest.mock.patch.object(self.mod, "confirm_execution", return_value=(True, None)), \
-                 unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
-                 unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-                rc_ov = self.mod.cmd_normal("s54/1", "echo overwritten_step\n", auto_yes=False)
+            # 4. Existing-step conflicts: o(verwrite) in START STEP replaces the step and its backups
+            def run_overwrite(ref: str, payload: str) -> tuple[int, str]:
+                tw = _KeepOpenStringIO()
+                with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+                     unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="never"), \
+                     unittest.mock.patch.object(self.mod, "open_tty", return_value=(tw, io.StringIO("o\n"))), \
+                     unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
+                     unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+                    rc = self.mod.cmd_normal(ref, payload, auto_yes=False)
+                return rc, tw.getvalue()
+
+            rc_ov, tty_ov = run_overwrite("s54/1", "echo overwritten_step\n")
             self.assertEqual(rc_ov, 0)
-            self.assertIn("O(verwrite)", tw_ov.getvalue())
-            self.assertIn("✓ Overwriting s54/1.", tw_ov.getvalue())
+            self.assertIn("Conflict: s54/1 already exists; a(ppend) -> s54/2", tty_ov)
+            self.assertIn("✓ Overwriting s54/1 ...", tty_ov)
             self.assertIn("overwritten_step", out1.read_text(encoding="utf-8"))
             self.assertFalse(orig_scr1.exists())
 
             step2 = sdir / "2"
             step2.mkdir()
             (step2 / "block.sh").write_text("echo partial_2\n", encoding="utf-8")
-            tw_ov2 = _KeepOpenStringIO()
-            tr_ov2 = io.StringIO("i\no\n")
-            with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-                 unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="never"), \
-                 unittest.mock.patch.object(self.mod, "open_tty", return_value=(tw_ov2, tr_ov2)), \
-                 unittest.mock.patch.object(self.mod, "confirm_execution", return_value=(True, None)), \
-                 unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
-                 unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-                rc_ov2 = self.mod.cmd_normal("s54/2", "echo overwritten_no_out\n", auto_yes=False)
+            rc_ov2, tty_ov2 = run_overwrite("s54/2", "echo overwritten_no_out\n")
             self.assertEqual(rc_ov2, 0)
-            self.assertIn("o(verwrite)", tw_ov2.getvalue())
+            self.assertIn("[a(ppend)/o(verwrite)/n]", tty_ov2)
             self.assertIn("overwritten_no_out", (step2 / "out").read_text(encoding="utf-8"))
 
             # 5. SESSION COMPLETED prompt shows [y/N/i(nfo)]: and i(nfo) displays Completed metadata

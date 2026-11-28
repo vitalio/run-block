@@ -52,18 +52,18 @@ class TestSafety(RunBlockTestCase):
         self.assertEqual(rule_w, 48)
         box_lines = box.splitlines()
         self.assertEqual(box_lines[0], "╭─ START STEP " + "─" * 34)
-        self.assertEqual(box_lines[-2], "│ -> Execute this block? [y/n/i(nfo)]:")
+        self.assertEqual(box_lines[-2], "│ -> Execute this block? [y/n] · i(nfo) h(eaders) r(easoning) s(cript):")
         self.assertEqual(box_lines[-1], "╰" + "─" * 47)
         self.assertNotIn("####", box)
         self.assertIn("│ Step: s1/2", box)
         self.assertNotIn("Sandbox:", box)
-        self.assertEqual(cursor_off, len("│ -> Execute this block? [y/n/i(nfo)]:"))
+        self.assertEqual(cursor_off, len("│ -> Execute this block? [y/n] · i(nfo) h(eaders) r(easoning) s(cript):"))
         self.assertNotIn("START STEP (", box)
         self.assertIn("│ Script:", box)
         self.assertEqual(box.count("Operations:"), 0)
         self.assertIn("Safety warnings (6):", box)
         self.assertNotIn("Line ", box)
-        self.assertIn("[y/n/i(nfo)]:", box)
+        self.assertIn("[y/n] · i(nfo) h(eaders) r(easoning) s(cript):", box)
 
     def test_custom_safety_rules_and_disable(self):
         os.environ["RUN_BLOCK_SAFETY_DISABLE"] = "external-write"
@@ -612,10 +612,10 @@ class TestSafety(RunBlockTestCase):
 
     def test_safety_warning_explicit_choice_no_default_n(self):
         # 1. Suffix/prefix/box formatting without default N when default_yes=False
-        self.assertEqual(self.mod._safety_prompt_suffix(True), "[Y/n/i(nfo)]:")
-        self.assertEqual(self.mod._safety_prompt_suffix(False), "[y/n/i(nfo)]:")
-        self.assertIn("-> Execute this block? [y/n/i(nfo)]:", self.mod._safety_prompt_prefix(False, False, ""))
-        self.assertIn("-> Execute this block? [Y/n/i(nfo)]:", self.mod._safety_prompt_prefix(True, False, ""))
+        self.assertEqual(self.mod._safety_prompt_suffix(True), "[Y/n] · i(nfo) h(eaders) r(easoning) s(cript):")
+        self.assertEqual(self.mod._safety_prompt_suffix(False), "[y/n] · i(nfo) h(eaders) r(easoning) s(cript):")
+        self.assertIn("-> Execute this block? [y/n] · i(nfo) h(eaders) r(easoning) s(cript):", self.mod._safety_prompt_prefix(False, False, ""))
+        self.assertIn("-> Execute this block? [Y/n] · i(nfo) h(eaders) r(easoning) s(cript):", self.mod._safety_prompt_prefix(True, False, ""))
 
         # 2. _parse_confirm_line distinguishes newline ('invalid') from EOF ('no') when both defaults are False
         self.assertEqual(self.mod._parse_confirm_line("\n", default_yes=False, default_no=False), "invalid")
@@ -649,7 +649,7 @@ class TestSafety(RunBlockTestCase):
                      unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
                     approved, reason = self.mod.confirm_execution("s75/1", warn_script, summary=warn_summary)
                 self.assertEqual((approved, reason), (exp_ok, exp_reason))
-                self.assertIn("-> Execute this block? [y/n/i(nfo)]:", tw.getvalue())
+                self.assertIn("-> Execute this block? [y/n] · i(nfo) h(eaders) r(easoning) s(cript):", tw.getvalue())
 
         # 4. Raw PTY mode also ignores Enter when safety warnings are active
         if self.mod.HAS_PTY:
@@ -683,12 +683,12 @@ class TestSafety(RunBlockTestCase):
                                 )
                                 t_pty.join(timeout=2.0)
                         self.assertEqual((approved, reason), (exp_ok, exp_reason))
-                        self.assertIn("-> Execute this block? [y/n/i(nfo)]:", tw_pty.getvalue())
+                        self.assertIn("-> Execute this block? [y/n] · i(nfo) h(eaders) r(easoning) s(cript):", tw_pty.getvalue())
                     finally:
                         os.close(master_fd)
                         os.close(slave_fd)
 
-        # 5. RUN_BLOCK_APPROVE_CMD returning 'prompt' on clean script renders [y/n/i(nfo)]: and ignores Enter
+        # 5. RUN_BLOCK_APPROVE_CMD returning 'prompt' on clean script renders [y/n] · i(nfo) h(eaders) r(easoning) s(cript): and ignores Enter
         clean_script = "echo hello\n"
         clean_summary = self.mod.summarize_script_actions(clean_script, work_dir=self.tmp)
         tw_app = _KeepOpenStringIO()
@@ -701,9 +701,9 @@ class TestSafety(RunBlockTestCase):
              unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
             app_ok, app_reason = self.mod.confirm_execution("s75/3", clean_script, summary=clean_summary)
         self.assertEqual((app_ok, app_reason), (True, ""))
-        self.assertIn("-> Execute this block? [y/n/i(nfo)]:", tw_app.getvalue())
+        self.assertIn("-> Execute this block? [y/n] · i(nfo) h(eaders) r(easoning) s(cript):", tw_app.getvalue())
 
-        # 6. Clean blocks keep [Y/n/i(nfo)]: and approve on Enter
+        # 6. Clean blocks keep [Y/n] · i(nfo) h(eaders) r(easoning) s(cript): and approve on Enter
         tw_clean = _KeepOpenStringIO()
         tr_clean = io.StringIO("\n")
         with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
@@ -712,7 +712,7 @@ class TestSafety(RunBlockTestCase):
              unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
             clean_ok, clean_reason = self.mod.confirm_execution("s75/4", clean_script, summary=clean_summary)
         self.assertEqual((clean_ok, clean_reason), (True, ""))
-        self.assertIn("-> Execute this block? [Y/n/i(nfo)]:", tw_clean.getvalue())
+        self.assertIn("-> Execute this block? [Y/n] · i(nfo) h(eaders) r(easoning) s(cript):", tw_clean.getvalue())
 
     def test_operation_steps_line_spans(self):
         script = (

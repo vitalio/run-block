@@ -259,63 +259,42 @@ class TestFix(RunBlockTestCase):
         self.assertEqual((sdir / "1_1" / "out").read_text(encoding="utf-8"), out_1_1)
         self.assertIn("NOT RUN: step already exists", (sdir / "1_1" / "error").read_text(encoding="utf-8"))
 
-        # 3. Interactive STEP ALREADY EXISTS on --fix sfix/1:
-        # 3a. Enter ('copy') copies existing 1_1/out to clipboard and returns 0
-        tty_w_cp = _NoCloseStringIO()
-        tty_r_cp = io.StringIO("\n")
-        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-             unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["pbcopy"], "pbcopy < out")), \
-             unittest.mock.patch.object(self.mod, "copy_file_to_clipboard", return_value=True) as mock_cp, \
-             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w_cp, tty_r_cp)), \
-             unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
-             unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-            rc_cp = self.mod.cmd_fix("sfix/1", fix_v2, auto_yes=False)
-        self.assertEqual(rc_cp, 0)
-        mock_cp.assert_called_once_with(["pbcopy"], sdir / "1_1" / "out")
-        self.assertFalse((sdir / "1_2").exists())
+        # 3. Interactive --fix conflicts fold into START STEP
+        def run_fix_conflict(fix_payload: str, keys: str) -> tuple[int, str]:
+            tty_w = _NoCloseStringIO()
+            with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+                 unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="never"), \
+                 unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO(keys))), \
+                 unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
+                 unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+                rc = self.mod.cmd_fix("sfix/1", fix_payload, auto_yes=False)
+            return rc, tty_w.getvalue()
 
-        # 3b. 'n' cancels with rc=2 without overwriting 1_1 or allocating 1_2
-        tty_w_no = _NoCloseStringIO()
-        tty_r_no = io.StringIO("n\n")
-        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w_no, tty_r_no)), \
-             unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
-             unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-            rc_no = self.mod.cmd_fix("sfix/1", fix_v2, auto_yes=False)
-        self.assertEqual(rc_no, 2)
+        # 3a. Enter is ignored and EOF cancels without overwriting 1_1 or allocating 1_2
+        rc_cancel, tty_cancel = run_fix_conflict(fix_v2, "\n")
+        self.assertEqual(rc_cancel, 2)
+        self.assertIn("Conflict: sfix/1_1 already exists; a(ppend) -> sfix/1_2", tty_cancel)
+        self.assertIn("[a(ppend)/o(verwrite)/n]", tty_cancel)
         self.assertFalse((sdir / "1_2").exists())
+        self.assertEqual((sdir / "1_1" / "out").read_text(encoding="utf-8"), out_1_1)
 
-        # 3c. 'i' -> 'O' (overwrite) replaces sfix/1_1 in place without allocating 1_2
-        tty_w_ov = _NoCloseStringIO()
-        tty_r_ov = io.StringIO("i\nO\n")
-        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-             unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="never"), \
-             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w_ov, tty_r_ov)), \
-             unittest.mock.patch.object(self.mod, "confirm_execution", return_value=(True, None)), \
-             unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
-             unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-            rc_ov = self.mod.cmd_fix("sfix/1", fix_v2, auto_yes=False)
+        # 3b. o(verwrite) replaces sfix/1_1 in place without allocating 1_2
+        rc_ov, tty_ov = run_fix_conflict(fix_v2, "o\n")
         self.assertEqual(rc_ov, 0)
         self.assertFalse((sdir / "1_2").exists())
-        self.assertIn("✓ Overwriting sfix/1_1.", tty_w_ov.getvalue())
+        self.assertIn("✓ Overwriting sfix/1_1 ...", tty_ov)
         self.assertIn("fixed_v2", (sdir / "1_1" / "out").read_text(encoding="utf-8"))
 
-        # 3d. 'r' (renumber) on --fix sfix/1 renumbers sfix/1_1 -> sfix/1_2 and writes renumber Note in 1_2/out
-        tty_w_rn = _NoCloseStringIO()
-        tty_r_rn = io.StringIO("r\n")
-        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-             unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="never"), \
-             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w_rn, tty_r_rn)), \
-             unittest.mock.patch.object(self.mod, "confirm_execution", return_value=(True, None)), \
-             unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
-             unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-            rc_rn = self.mod.cmd_fix("sfix/1", fix_v3, auto_yes=False)
+        # 3c. a(ppend) renumbers sfix/1_1 -> sfix/1_2 and writes renumber Note in 1_2/out
+        rc_rn, tty_rn = run_fix_conflict(fix_v3, "a\n")
         self.assertEqual(rc_rn, 0)
+        self.assertIn("✓ Appending as sfix/1_2 ...", tty_rn)
         self.assertTrue((sdir / "1_2" / "block.sh").is_file())
         out_1_2 = (sdir / "1_2" / "out").read_text(encoding="utf-8")
         self.assertIn("[sfix/1_2] Note: renumbered from sfix/1_1 to sfix/1_2; continue from sfix/1_2.", out_1_2)
         self.assertIn("fixed_v3", out_1_2)
         self.assertEqual(self.mod.read_step_meta(sdir / "1_2").get("renumbered_from"), "sfix/1_1")
+        self.assertEqual([p.name for p in sdir.iterdir() if p.name.startswith(".pending-")], [])
 
         # 4. Repeated run -rc (cmd_run_reply with from_clipboard=True) reuses aborted step and guards completed step/fix
         fence = chr(96) * 3
@@ -344,7 +323,7 @@ class TestFix(RunBlockTestCase):
             self.assertFalse((sdir / "3").exists())
             self.assertIn("step2_from_rc", (sdir / "2" / "out").read_text(encoding="utf-8"))
 
-            # Third attempt with same clipboard reply hits STEP ALREADY EXISTS on sfix/2 (does NOT allocate sfix/3)
+            # Third attempt with same clipboard reply hits the existing-step conflict on sfix/2 (does NOT allocate sfix/3)
             with contextlib.redirect_stdout(io.StringIO()):
                 rc_rc_dup = self.mod.cmd_run_reply(None, None, auto_yes=True, from_clipboard=True)
             self.assertEqual(rc_rc_dup, 2)

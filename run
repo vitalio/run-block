@@ -3188,8 +3188,6 @@ _TITLE_COLORS = {
     "END STEP": "\x1b[1;92m",
     "SYNTAX ERROR": "\x1b[1;91m",
     "NOT RUN": "\x1b[1;91m",
-    "MISSING PREVIOUS STEP": "\x1b[1;93m",
-    "STEP ALREADY EXISTS": "\x1b[1;93m",
     "SESSION COMPLETED": "\x1b[1;93m",
     "END SESSION": "\x1b[1;92m",
 }
@@ -3315,6 +3313,8 @@ def _colorize_kv_line(line: str, *, bright: bool = False) -> str:
             return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_WARN_COLOR}{val}{_ANSI_RESET}"
         if key == "Error:":
             return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_ERROR_COLOR}{val}{_ANSI_RESET}"
+        if key == "Conflict:":
+            return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_WARN_COLOR}{val}{_ANSI_RESET}"
         if key in ("Fix:", "Output:", "Stats:"):
             return f"{_KEY_COLOR}{key}{spaces}{val}{_ANSI_RESET}"
         return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{val}"
@@ -4664,8 +4664,14 @@ def format_session_header_lines(
     return wrapped
 
 
-def _safety_prompt_suffix(default_yes: bool) -> str:
-    return "[Y/n/i(nfo)]:" if default_yes else "[y/n/i(nfo)]:"
+START_STEP_VIEW_KEYS = "i(nfo) h(eaders) r(easoning) s(cript)"
+
+
+def _safety_prompt_suffix(default_yes: bool, conflict: dict[str, object] | None = None) -> str:
+    if conflict:
+        choices = ["a(ppend)", *(["o(verwrite)"] if conflict.get("allow_overwrite") else []), "n"]
+        return f"[{'/'.join(choices)}] · {START_STEP_VIEW_KEYS}:"
+    return f"[{'Y' if default_yes else 'y'}/n] · {START_STEP_VIEW_KEYS}:"
 
 
 def _format_reasoning_lines(
@@ -4734,9 +4740,10 @@ def format_safety_box(
     term_cols: int | None = None,
     term_rows: int | None = None,
     reasoning: str | None = None,
+    conflict: dict[str, object] | None = None,
 ) -> tuple[str, int, int]:
     title = " START STEP "
-    prompt_line = f"-> Execute this block? {_safety_prompt_suffix(default_yes)}"
+    prompt_line = f"-> Execute this block? {_safety_prompt_suffix(default_yes, conflict)}"
     if term_cols is None or term_rows is None:
         det_cols, det_rows = _term_size()
         if term_cols is None:
@@ -4760,6 +4767,9 @@ def format_safety_box(
         include_session_headers=False,
         align=False,
     )
+    if conflict:
+        conflict_line = f"Conflict: {conflict['reason']}; a(ppend) -> {conflict['append_label']}"
+        content_lines.insert(1 if content_lines else 0, conflict_line)
     resolved_reasoning = _resolve_step_reasoning(reasoning, summary=summary, script_path=script_path)
     reasoning_bytes = resolved_reasoning.encode("utf-8") if resolved_reasoning else b""
     script_bytes = _read_bytes(script_path)
@@ -4819,7 +4829,7 @@ def format_safety_box(
                 or [f"  {nline}"]
             )
 
-    if findings and _use_color():
+    if (findings or conflict) and _use_color():
         prompt_line = f"{_PROMPT_WARN_COLOR}{prompt_line}{_ANSI_RESET}"
     return _render_block(
         title,
@@ -4874,8 +4884,6 @@ def _parse_pager_line(line: str) -> str:
     if line.startswith("\t"):
         return "tab"
     raw = line.strip()
-    if raw == "O":
-        return "overwrite"
     ans = raw.lower()
     if ans in ("tab", "parts"):
         return "tab"
@@ -4899,8 +4907,6 @@ def _parse_pager_line(line: str) -> str:
         return "script"
     if ans in ("o", "output"):
         return "output"
-    if ans == "overwrite":
-        return "overwrite"
     if ans in ("v", "view"):
         return "view"
     if ans in ("m", "meta"):
@@ -4969,10 +4975,8 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                     return "prompt"
                 if ch in (b"s", b"S"):
                     return "script"
-                if ch == b"o":
+                if ch in (b"o", b"O"):
                     return "output"
-                if ch == b"O":
-                    return "overwrite"
                 if ch in (b"v", b"V"):
                     return "view"
                 if ch in (b"m", b"M"):
@@ -5105,7 +5109,7 @@ def _find_selectable_part_rows(items: list[str]) -> list[tuple[int, int]]:
     return found
 
 
-_STEP_INFO_KINDS = ("START STEP", "END STEP", "SYNTAX ERROR", "NOT RUN", "STEP ALREADY EXISTS")
+_STEP_INFO_KINDS = ("START STEP", "END STEP", "SYNTAX ERROR", "NOT RUN")
 
 
 def _info_operation_steps(
@@ -5727,7 +5731,7 @@ def _collect_info_report(
         smeta_file = step_dir / "meta.json"
         if smeta_file.is_file():
             meta_kv.append(f"Meta: {smeta_file}")
-    if resolved_sdir is not None and kind in ("MISSING PREVIOUS STEP", "SESSION COMPLETED"):
+    if resolved_sdir is not None and kind == "SESSION COMPLETED":
         b0 = resolved_sdir / "0"
         if b0.is_file():
             meta_kv.append(f"Bundle: {b0}")
@@ -5840,7 +5844,6 @@ def _build_info_screen(
     extra_lines: list[str] | None = None,
     edited: bool | None = None,
     allow_copy: bool = False,
-    allow_overwrite: bool = False,
     part_cursor: int | None = None,
 ) -> tuple[str, int, int]:
     kind = title_kind.strip()
@@ -5932,8 +5935,6 @@ def _build_info_screen(
             footer_tail.append("s(cript)")
         if has_output:
             footer_tail.append("o(utput)")
-        if allow_overwrite:
-            footer_tail.append("O(verwrite)" if has_output else "o(verwrite)")
         footer_tail.append("v(iew)")
         if meta_file is not None:
             footer_tail.append("m(eta)")
@@ -6000,7 +6001,6 @@ def _show_info_fullscreen(
     extra_lines: list[str] | None = None,
     edited: bool | None = None,
     allow_copy: bool = False,
-    allow_overwrite: bool = False,
     on_edit_callback=None,
 ) -> dict[str, object]:
     kind = title_kind.strip()
@@ -6333,7 +6333,6 @@ def _show_info_fullscreen(
                 extra_lines=extra_lines,
                 edited=cur_edited,
                 allow_copy=allow_copy,
-                allow_overwrite=allow_overwrite,
                 part_cursor=part_cursor,
             )
             tty_w.write(frame)
@@ -6382,13 +6381,8 @@ def _show_info_fullscreen(
                 cb = _edit_artifact(resolved_script)
                 if cb and cb.get("reject_msg"):
                     return {"action": "reject", "edited": any_edited, "reject_msg": cb["reject_msg"]}
-            elif key == "output":
-                if has_output and out_path is not None:
-                    _edit_artifact(out_path)
-                elif allow_overwrite and not has_output:
-                    return {"action": "overwrite", "edited": any_edited}
-            elif key == "overwrite" and allow_overwrite:
-                return {"action": "overwrite", "edited": any_edited}
+            elif key == "output" and has_output and out_path is not None:
+                _edit_artifact(out_path)
             elif key == "meta":
                 _open_meta(_info_meta_path(kind, resolved_sdir, resolved_script, out_path))
             elif key == "view":
@@ -6627,21 +6621,8 @@ def _fit_prompt_content_lines(lines: list[str], max_width: int) -> list[str]:
     return fitted
 
 
-def _build_prompt_yes_no_suffix(
-    default_yes: bool,
-    has_renumber: bool = False,
-    renumber_only: bool = False,
-    copy_on_yes: bool = False,
-    has_info: bool = False,
-) -> str:
-    if renumber_only:
-        parts = ["r(enumber)", "n"]
-    elif copy_on_yes and has_renumber:
-        parts = ["Y", "n", "r(enumber)"]
-    else:
-        parts = ["Y", "n"] if default_yes else ["y", "N"]
-        if has_renumber:
-            parts.append("r(enumber)")
+def _build_prompt_yes_no_suffix(default_yes: bool, has_info: bool = False) -> str:
+    parts = ["Y", "n"] if default_yes else ["y", "N"]
     if has_info:
         parts.append("i(nfo)")
     return f"[{'/'.join(parts)}]:"
@@ -6657,69 +6638,32 @@ def prompt_yes_no_box(
     tty_streams: tuple[object, object] | None = None,
     script_path: Path | None = None,
     out_path: Path | None = None,
-    renumber_label: str | None = None,
-    renumber_status: str | None = None,
     content_builder=None,
-    renumber_only: bool = False,
-    copy_on_yes: bool = False,
     label: str | None = None,
     sdir: Path | None = None,
     sandbox_mode: str | None = None,
     enable_info: bool | None = None,
-    allow_overwrite: bool = False,
-    overwrite_status: str | None = None,
-) -> bool | str:
+) -> bool:
     has_script = script_path is not None and script_path.is_file()
     has_output = out_path is not None and out_path.is_file()
-    can_copy = has_output
-    has_renumber = bool(renumber_label)
     has_info = (title.strip() != "CLEAN SESSIONS") if enable_info is None else bool(enable_info)
-    eff_default_yes = False if renumber_only else default_yes
-    eff_default_no = False if renumber_only else (not eff_default_yes)
-    allow_yes = not renumber_only
-    renum_msg = renumber_status or (f"✓ Renumbering to {renumber_label}." if has_renumber else "")
-    overw_msg = overwrite_status or (f"✓ Overwriting {label}." if label else "✓ Overwriting existing step.")
-    suffix = _build_prompt_yes_no_suffix(
-        eff_default_yes,
-        has_renumber=has_renumber,
-        renumber_only=renumber_only,
-        copy_on_yes=copy_on_yes,
-        has_info=has_info,
-    )
-    prompt_line = f"-> {question} {suffix}"
-    clip_target: Path | None = None
-    clip: tuple[list[str], str] | None = None
+    prompt_line = f"-> {question} {_build_prompt_yes_no_suffix(default_yes, has_info=has_info)}"
+    extra_keys = {"i": "info", "info": "info", "d": "info", "details": "info"} if has_info else {}
 
-    def _refresh_clip_target() -> None:
-        nonlocal clip_target, clip
-        if not (can_copy and out_path is not None):
-            return
-        try:
-            full_out = out_path.read_text(encoding="utf-8", errors="replace")
-        except Exception:
-            full_out = ""
-        clip_target = resolve_clipboard_target(out_path, full_out)
-        clip = clipboard_command(clip_target)
+    def _lines() -> list[str]:
+        return content_builder() if callable(content_builder) else content_lines
 
-    _refresh_clip_target()
-    extra_keys: dict[str, str] = {}
-    if has_renumber:
-        extra_keys["r"] = "renumber"
-        extra_keys["renumber"] = "renumber"
-    if has_info:
-        extra_keys["i"] = "info"
-        extra_keys["info"] = "info"
-        extra_keys["d"] = "info"
-        extra_keys["details"] = "info"
+    def _render(cols: int, rows: int) -> tuple[str, int, int]:
+        return format_prompt_box(
+            title,
+            _fit_prompt_content_lines(_lines(), max(24, card_cols(cols) - 2)),
+            prompt_line,
+            term_cols=cols,
+            term_rows=rows,
+        )
+
     prev_cols, prev_rows = _term_size()
-    init_lines = content_builder() if callable(content_builder) else content_lines
-    box, rule_width, cursor_offset = format_prompt_box(
-        title,
-        _fit_prompt_content_lines(init_lines, max(24, card_cols(prev_cols) - 2)),
-        prompt_line,
-        term_cols=prev_cols,
-        term_rows=prev_rows,
-    )
+    box, rule_width, cursor_offset = _render(prev_cols, prev_rows)
     _, border_col = _block_colors(title)
     bottom = _format_bottom_rule(rule_width, border_color=border_col)
     try:
@@ -6732,99 +6676,48 @@ def prompt_yes_no_box(
         try:
             tty_w.write(f"{box}\r\033[1A\033[{cursor_offset}C")
             tty_w.flush()
-            status_line: str | None = None
-            result: bool | str = False
+            result = False
             first_read = True
             while True:
                 action = read_confirm_key(
                     tty_r,
-                    default_yes=eff_default_yes,
-                    default_no=eff_default_no,
+                    default_yes=default_yes,
+                    default_no=not default_yes,
                     extra_keys=extra_keys,
-                    allow_yes=allow_yes,
                     flush=first_read,
                 )
                 first_read = False
-                if action == "resize":
+                if action in ("resize", "info"):
+                    edited = False
+                    if action == "info":
+                        info_state = _show_info_fullscreen(
+                            title_kind=title.strip(),
+                            label=label or title.strip(),
+                            sdir=sdir,
+                            out_path=out_path if has_output else None,
+                            script_path=script_path if has_script else None,
+                            edit_target=out_path if has_output else (script_path if has_script else None),
+                            sandbox_mode=sandbox_mode,
+                            extra_lines=_lines(),
+                            tty_r=tty_r,
+                            tty_w=tty_w,
+                            allow_copy=False,
+                        )
+                        edited = bool(info_state.get("edited"))
                     new_cols, new_rows = _term_size()
-                    if (new_cols, new_rows) != (prev_cols, prev_rows):
+                    if edited or (new_cols, new_rows) != (prev_cols, prev_rows):
                         up_rows = _box_rows_above_prompt(box, new_cols)
                         prev_cols, prev_rows = new_cols, new_rows
-                        cur_lines = content_builder() if callable(content_builder) else content_lines
-                        box, rule_width, cursor_offset = format_prompt_box(
-                            title,
-                            _fit_prompt_content_lines(cur_lines, max(24, card_cols(new_cols) - 2)),
-                            prompt_line,
-                            term_cols=new_cols,
-                            term_rows=new_rows,
-                        )
+                        box, rule_width, cursor_offset = _render(new_cols, new_rows)
                         bottom = _format_bottom_rule(rule_width, border_color=border_col)
                         move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
                         tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
                         tty_w.flush()
                     continue
-                if action == "info" and has_info:
-                    info_edit_target = out_path if (has_output and out_path is not None) else (script_path if has_script else None)
-                    info_state = _show_info_fullscreen(
-                        title_kind=title.strip(),
-                        label=label or title.strip(),
-                        sdir=sdir,
-                        out_path=out_path if has_output else None,
-                        script_path=script_path if has_script else None,
-                        edit_target=info_edit_target,
-                        sandbox_mode=sandbox_mode,
-                        extra_lines=content_builder() if callable(content_builder) else content_lines,
-                        tty_r=tty_r,
-                        tty_w=tty_w,
-                        allow_copy=False,
-                        allow_overwrite=allow_overwrite,
-                    )
-                    if info_state.get("edited"):
-                        _refresh_clip_target()
-                    if info_state.get("action") == "overwrite" and allow_overwrite:
-                        status_line = overw_msg
-                        result = "overwrite"
-                        break
-                    new_cols, new_rows = _term_size()
-                    if info_state.get("edited") or (new_cols, new_rows) != (prev_cols, prev_rows):
-                        up_rows = _box_rows_above_prompt(box, new_cols)
-                        prev_cols, prev_rows = new_cols, new_rows
-                        cur_lines = content_builder() if callable(content_builder) else content_lines
-                        box, rule_width, cursor_offset = format_prompt_box(
-                            title,
-                            _fit_prompt_content_lines(cur_lines, max(24, card_cols(new_cols) - 2)),
-                            prompt_line,
-                            term_cols=new_cols,
-                            term_rows=new_rows,
-                        )
-                        bottom = _format_bottom_rule(rule_width, border_color=border_col)
-                        move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
-                        tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
-                        tty_w.flush()
-                    continue
-                if (action == "copy" or (copy_on_yes and action == "yes")) and can_copy and clip_target is not None:
-                    if clip is not None and copy_file_to_clipboard(clip[0], clip_target):
-                        status_line = f"✓ Copied {clip_target} to clipboard."
-                        result = "copy" if copy_on_yes else False
-                    elif clip is not None:
-                        status_line = f"✗ Clipboard copy failed; run: {clip[1]}"
-                        result = False
-                    else:
-                        status_line = f"✗ No clipboard tool found for {clip_target}."
-                        result = False
+                if action in ("yes", "no"):
+                    result = action == "yes"
                     break
-                if action == "renumber" and has_renumber:
-                    status_line = renum_msg
-                    result = "renumber"
-                    break
-                if action == "yes" and allow_yes:
-                    result = True
-                    break
-                if action == "no":
-                    result = False
-                    break
-            if status_line is None:
-                status_line = yes_status if result else no_status
+            status_line = yes_status if result else no_status
             prefixed_status = _prefix_block_line(status_line, border_color=border_col)
             tty_w.write(f"\r\033[K{prefixed_status}\n\r\033[K{bottom}\n")
             tty_w.flush()
@@ -6834,7 +6727,7 @@ def prompt_yes_no_box(
                 tty_w.close()
                 tty_r.close()
     except OSError:
-        return eff_default_yes if (not copy_on_yes and not renumber_only) else False
+        return default_yes
 
 
 def resolve_editor_command() -> list[str]:
@@ -7008,6 +6901,7 @@ def confirm_execution(
     script_path: Path | None = None,
     auto_yes: bool = False,
     reasoning: str | None = None,
+    conflict: dict[str, object] | None = None,
 ) -> tuple[bool, str]:
     if in_run_block():
         return True, ""
@@ -7017,7 +6911,7 @@ def confirm_execution(
     approve_cmd, _ = get_setting("approve_cmd")
     wdir = Path(str(summary.get("work_dir"))) if summary and summary.get("work_dir") else get_work_dir()
     orig_sandbox = str(summary.get("sandbox") or "") if summary else ""
-    if approve_cmd:
+    if approve_cmd and conflict is None:
         plan_obj = analyze_script(script_text, work_dir=wdir, label=label, check_syntax=False)
         approve_decision, note = run_approve_cmd(approve_cmd, label, script_text, plan_obj, script_path=script_path)
         if approve_decision == "reject":
@@ -7029,6 +6923,8 @@ def confirm_execution(
                 sys.stdout.flush()
             return True, note
     if auto_yes or not sys.stdout.isatty() or no_clipboard():
+        if conflict is not None:
+            return False, ""
         if findings:
             for f in findings:
                 sys.stdout.write(f"[{label}] safety warning [{f['category']}]: {f['snippet']}\n")
@@ -7049,6 +6945,7 @@ def confirm_execution(
         term_cols=prev_cols,
         term_rows=prev_rows,
         reasoning=reasoning,
+        conflict=conflict,
     )
     _, border_col = _block_colors("START STEP")
     bottom = _format_bottom_rule(rule_width, border_color=border_col)
@@ -7058,13 +6955,21 @@ def confirm_execution(
             tty_w.write(f"{box}\r\033[1A\033[{cursor_offset}C")
             tty_w.flush()
             first_read = True
-            info_extra_keys = {"i": "info", "info": "info", "d": "info", "details": "info"}
+            choice = ""
+            info_extra_keys = {
+                "i": "info", "info": "info", "d": "info", "details": "info", "h": "info", "r": "info", "s": "info",
+            }
+            if conflict is not None:
+                info_extra_keys["a"] = "append"
+                if conflict.get("allow_overwrite"):
+                    info_extra_keys["o"] = "overwrite"
             while True:
                 action = read_confirm_key(
                     tty_r,
-                    default_yes=default_yes,
+                    default_yes=default_yes and conflict is None,
                     default_no=False,
                     extra_keys=info_extra_keys,
+                    allow_yes=conflict is None,
                     flush=first_read,
                 )
                 first_read = False
@@ -7084,6 +6989,7 @@ def confirm_execution(
                             term_cols=new_cols,
                             term_rows=new_rows,
                             reasoning=reasoning,
+                            conflict=conflict,
                         )
                         bottom = _format_bottom_rule(rule_width, border_color=border_col)
                         move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
@@ -7156,26 +7062,40 @@ def confirm_execution(
                             term_cols=new_cols,
                             term_rows=new_rows,
                             reasoning=reasoning,
+                            conflict=conflict,
                         )
                         bottom = _format_bottom_rule(rule_width, border_color=border_col)
                         move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
                         tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
                         tty_w.flush()
                     continue
+                if action in ("append", "overwrite"):
+                    approved = True
+                    choice = action
+                    break
                 if action == "yes":
                     approved = True
                     break
                 if action == "no":
                     approved = False
                     break
-            run_target = str(script_path) if script_path is not None else label
-            status_line = f"✓ Running {run_target} ..." if approved else f"✗ Aborted (--retry {label})"
+            if choice == "append" and conflict is not None:
+                status_line = f"✓ Appending as {conflict['append_label']} ..."
+            elif choice == "overwrite":
+                status_line = f"✓ Overwriting {label} ..."
+            elif conflict is not None:
+                status_line = f"✗ Canceled {label}; existing steps kept."
+            else:
+                run_target = str(script_path) if script_path is not None else label
+                status_line = f"✓ Running {run_target} ..." if approved else f"✗ Aborted (--retry {label})"
             prefixed_status = _prefix_block_line(status_line, border_color=border_col)
             tty_w.write(f"\r\033[K{prefixed_status}\n\r\033[K{bottom}\n")
             tty_w.flush()
+            if conflict is not None:
+                return approved, choice
             return approved, ("" if approved else "USER_ABORTED")
     except OSError:
-        return True, note
+        return (False, "") if conflict is not None else (True, note)
 
 
 def resolve_clipboard_target(out_path: Path, full_output: str) -> Path:
@@ -9373,18 +9293,6 @@ def next_free_step(sdir: Path, min_step: int = 1) -> int:
     return candidate
 
 
-def first_missing_step(sdir: Path) -> int:
-    n = 1
-    while True:
-        step_dir = _step_dir(sdir, str(n))
-        has_script = _find_step_script(sdir, str(n)).exists()
-        has_out = (step_dir / "out").exists()
-        is_aborted = (step_dir / "aborted").exists()
-        if (not has_script and not has_out) or is_aborted:
-            return n
-        n += 1
-
-
 def _rewrite_script_step_header(script_text: str, old_label: str, new_label: str) -> str:
     lines = script_text.splitlines(keepends=True)
     if not lines:
@@ -10470,6 +10378,78 @@ def _merge_protocol_violation_dicts(
     return merged
 
 
+_STEP_RESET_FILES = (
+    "out", "meta.json", "error", "aborted", "block.orig.sh", "fix.orig.py", "out.orig", STEP_PROMPT_FILE,
+)
+
+
+def _reset_step_artifacts(step_dir: Path) -> None:
+    for name in _STEP_RESET_FILES:
+        (step_dir / name).unlink(missing_ok=True)
+
+
+def _step_exists_conflict(label: str, out_path: Path, append_label: str) -> dict[str, object]:
+    return {
+        "reason": f"{label} already exists",
+        "not_run": f"step already exists — output: {out_path}",
+        "append_label": append_label,
+        "allow_overwrite": True,
+    }
+
+
+def _detect_step_conflict(
+    sdir: Path,
+    label: str,
+    step_num: int,
+    script_path: Path,
+    out_path: Path,
+    *,
+    check_previous: bool,
+) -> dict[str, object] | None:
+    session = label.split("/", 1)[0]
+    if script_path.exists() or out_path.exists():
+        return _step_exists_conflict(label, out_path, f"{session}/{next_free_step(sdir)}")
+    if check_previous and step_num > 1 and not _find_step_script(sdir, str(step_num - 1)).exists():
+        prev_label = f"{session}/{step_num - 1}"
+        return {
+            "reason": f"previous step {prev_label} has not run yet",
+            "not_run": f"previous step {prev_label} has not been run yet",
+            "append_label": f"{session}/{next_free_step(sdir)}",
+            "allow_overwrite": False,
+        }
+    return None
+
+
+def _resolve_step_conflict(
+    label: str,
+    sdir: Path,
+    payload: str,
+    conflict: dict[str, object],
+    reasoning: str | None,
+    sandbox_override: str | None,
+    *,
+    pending_name: str = "block.sh",
+) -> tuple[str, str]:
+    pending_dir = sdir / f".pending-{label.split('/', 1)[1]}"
+    pending_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    pending = pending_dir / pending_name
+    try:
+        write_private(pending, payload, overwrite=True)
+        summary: dict[str, object] | None = None
+        if pending_name == "block.sh":
+            summary = summarize_script_actions(payload, work_dir=get_work_dir(sdir))
+            summary["sandbox"] = get_sandbox_mode(sdir, override=sandbox_override)
+            if reasoning:
+                summary["reasoning"] = reasoning
+        approved, choice = confirm_execution(
+            label, payload, summary=summary, script_path=pending, reasoning=reasoning, conflict=conflict
+        )
+        new_payload = pending.read_text(encoding="utf-8") if pending.is_file() else payload
+    finally:
+        shutil.rmtree(pending_dir, ignore_errors=True)
+    return (choice if approved and choice else "cancel"), new_payload
+
+
 def cmd_normal(
     ref: str,
     payload: str,
@@ -10505,146 +10485,37 @@ def cmd_normal(
     if rc_done is not None:
         return rc_done
 
-    aborted_marker = step_dir / "aborted"
-
-    overwrite = aborted_marker.exists()
+    overwrite = (step_dir / "aborted").exists()
     if overwrite:
-        out_path.unlink(missing_ok=True)
-        (step_dir / "meta.json").unlink(missing_ok=True)
-        aborted_marker.unlink(missing_ok=True)
-        for orig_p in (step_dir / "block.orig.sh", step_dir / "out.orig"):
-            orig_p.unlink(missing_ok=True)
-    elif script_path.exists() or out_path.exists():
-        if sys.stdout.isatty() and not no_clipboard() and not headless:
-            next_num = next_free_step(sdir, min_step=step_num + 1)
-            next_label = f"{session}/{next_num}"
-            existing_lines = [f"Next: {next_label}"]
-            if script_path.exists():
-                existing_lines.append(f"Script: {script_path}")
-            if out_path.exists():
-                existing_lines.append(f"Output: {out_path}")
-            def _step_exists_lines() -> list[str]:
-                hdr = format_session_header_lines(
-                    label=label, sdir=sdir, sandbox_mode=sandbox_override
-                )
-                return [*hdr, "", *existing_lines]
-
-            if out_path.exists():
-                choice = prompt_yes_no_box(
-                    "STEP ALREADY EXISTS",
-                    _step_exists_lines(),
-                    "Copy out to clipboard?",
-                    default_yes=True,
-                    no_status=f"✗ Keeping existing {label}.",
-                    script_path=script_path if script_path.exists() else None,
-                    out_path=out_path,
-                    renumber_label=next_label,
-                    renumber_status=f"✓ Renumbering {label} -> {next_label}.",
-                    content_builder=_step_exists_lines,
-                    copy_on_yes=True,
-                    label=label,
-                    sdir=sdir,
-                    sandbox_mode=sandbox_override,
-                    allow_overwrite=True,
-                )
-            else:
-                choice = prompt_yes_no_box(
-                    "STEP ALREADY EXISTS",
-                    _step_exists_lines(),
-                    f"Renumber to {next_label}?",
-                    default_yes=False,
-                    no_status=f"✗ Keeping existing {label}.",
-                    script_path=script_path if script_path.exists() else None,
-                    renumber_label=next_label,
-                    renumber_status=f"✓ Renumbering {label} -> {next_label}.",
-                    content_builder=_step_exists_lines,
-                    renumber_only=True,
-                    label=label,
-                    sdir=sdir,
-                    sandbox_mode=sandbox_override,
-                    allow_overwrite=True,
-                )
-            if choice == "renumber":
-                renumbered_from = label
-                payload = _rewrite_script_step_header(payload, label, next_label)
-                step = str(next_num)
-                step_num = next_num
-                label = next_label
-                step_dir = _step_dir(sdir, step)
-                script_path = _find_step_script(sdir, step)
-                out_path = step_dir / "out"
-                aborted_marker = step_dir / "aborted"
-                overwrite = False
-            elif choice == "overwrite":
-                out_path.unlink(missing_ok=True)
-                (step_dir / "meta.json").unlink(missing_ok=True)
-                (step_dir / "error").unlink(missing_ok=True)
-                aborted_marker.unlink(missing_ok=True)
-                for orig_p in (step_dir / "block.orig.sh", step_dir / "out.orig"):
-                    orig_p.unlink(missing_ok=True)
-                overwrite = True
-            elif choice == "copy":
-                return 0
-            else:
-                return 2
-        if not overwrite and renumbered_from is None:
-            return not_run_exit(label, sdir, step, out_path, f"[{label}] NOT RUN: step already exists — output: {out_path}", headless=headless)
-    if step_num > 1 and renumbered_from is None and not _find_step_script(sdir, str(step_num - 1)).exists():
-        prev_label = f"{session}/{step_num - 1}"
-        if sys.stdout.isatty() and not no_clipboard() and not headless:
-            first_missing_num = first_missing_step(sdir)
-            first_missing_label = f"{session}/{first_missing_num}"
-            def _missing_prev_lines() -> list[str]:
-                hdr = format_session_header_lines(
-                    label=label, sdir=sdir, sandbox_mode=sandbox_override
-                )
-                lines = [*hdr, "", f"Missing: {prev_label}"]
-                if first_missing_label != prev_label:
-                    lines.append(f"Next: {first_missing_label}")
-                return lines
-
-            choice = prompt_yes_no_box(
-                "MISSING PREVIOUS STEP",
-                _missing_prev_lines(),
-                f"Renumber to {first_missing_label}?",
-                default_yes=False,
-                no_status=f"✗ Canceled {label} (run {prev_label} first).",
-                renumber_label=first_missing_label,
-                renumber_status=f"✓ Renumbering {label} -> {first_missing_label}.",
-                content_builder=_missing_prev_lines,
-                renumber_only=True,
-                label=label,
-                sdir=sdir,
-                sandbox_mode=sandbox_override,
-            )
-            if choice == "renumber":
-                renumbered_from = label
-                payload = _rewrite_script_step_header(payload, label, first_missing_label)
-                step = str(first_missing_num)
-                step_num = first_missing_num
-                label = first_missing_label
-                step_dir = _step_dir(sdir, step)
-                script_path = _find_step_script(sdir, step)
-                out_path = step_dir / "out"
-                aborted_marker = step_dir / "aborted"
-                overwrite = aborted_marker.exists()
-                if overwrite:
-                    out_path.unlink(missing_ok=True)
-                    (step_dir / "meta.json").unlink(missing_ok=True)
-                    aborted_marker.unlink(missing_ok=True)
-                    for orig_p in (step_dir / "block.orig.sh", step_dir / "out.orig"):
-                        orig_p.unlink(missing_ok=True)
-            else:
-                return 2
-        if renumbered_from is None:
+        _reset_step_artifacts(step_dir)
+    conflict = (
+        None
+        if overwrite
+        else _detect_step_conflict(
+            sdir, label, step_num, script_path, out_path, check_previous=renumbered_from is None
+        )
+    )
+    if conflict is not None:
+        if not (sys.stdout.isatty() and not no_clipboard() and not headless):
             return not_run_exit(
-                label,
-                sdir,
-                step,
-                out_path,
-                f"[{label}] NOT RUN: previous step {prev_label} has not been run yet",
-                headless=headless,
+                label, sdir, step, out_path, f"[{label}] NOT RUN: {conflict['not_run']}", headless=headless
             )
+        choice, payload = _resolve_step_conflict(label, sdir, payload, conflict, reasoning, sandbox_override)
+        if choice == "append":
+            next_label = str(conflict["append_label"])
+            renumbered_from = label
+            payload = _rewrite_script_step_header(payload, label, next_label)
+            label = next_label
+            step = label.split("/", 1)[1]
+            step_dir = _step_dir(sdir, step)
+            script_path = _find_step_script(sdir, step)
+            out_path = step_dir / "out"
+        elif choice == "overwrite":
+            _reset_step_artifacts(step_dir)
+            overwrite = True
+        else:
+            return 2
+        auto_yes = True
     if not payload.strip():
         return not_run_exit(label, sdir, step, out_path, f"[{label}] NOT RUN: empty script on stdin", headless=headless)
 
@@ -12364,6 +12235,12 @@ def _consecutive_failed_fixes(sdir: Path, base_step: str) -> int:
     return failures
 
 
+def _reset_fix_step(step_dir: Path, fix_path: Path, script_path: Path) -> None:
+    _reset_step_artifacts(step_dir)
+    fix_path.unlink(missing_ok=True)
+    script_path.unlink(missing_ok=True)
+
+
 def cmd_fix(
     ref: str,
     fix_code: str,
@@ -12415,108 +12292,36 @@ def cmd_fix(
     if rc_done is not None:
         return rc_done
 
-    aborted_marker = new_step_dir / "aborted"
-    overwrite = aborted_marker.exists()
+    overwrite = (new_step_dir / "aborted").exists()
     if overwrite:
-        out_path.unlink(missing_ok=True)
-        fix_path.unlink(missing_ok=True)
-        existing_script.unlink(missing_ok=True)
-        (new_step_dir / "meta.json").unlink(missing_ok=True)
-        (new_step_dir / "error").unlink(missing_ok=True)
-        aborted_marker.unlink(missing_ok=True)
-        for orig_p in (
-            new_step_dir / "block.orig.sh",
-            new_step_dir / "fix.orig.py",
-            new_step_dir / "out.orig",
-        ):
-            orig_p.unlink(missing_ok=True)
+        _reset_fix_step(new_step_dir, fix_path, existing_script)
     elif existing_script.exists() or fix_path.exists() or out_path.exists():
+        conflict = _step_exists_conflict(label, out_path, f"{session}/{next_fix_step(target, sdir=sdir)}")
         if sys.stdout.isatty() and not no_clipboard() and not headless:
-            next_fix = next_fix_step(target, sdir=sdir)
-            next_label = f"{session}/{next_fix}"
-            existing_lines = [f"Next: {next_label}"]
-            info_script = existing_script if existing_script.exists() else (fix_path if fix_path.exists() else None)
-            if info_script is not None:
-                existing_lines.append(f"Script: {info_script}")
-            if out_path.exists():
-                existing_lines.append(f"Output: {out_path}")
-
-            def _fix_exists_lines() -> list[str]:
-                hdr = format_session_header_lines(
-                    label=label, sdir=sdir, sandbox_mode=sandbox_override
-                )
-                return [*hdr, "", *existing_lines]
-
-            if out_path.exists():
-                choice = prompt_yes_no_box(
-                    "STEP ALREADY EXISTS",
-                    _fix_exists_lines(),
-                    "Copy out to clipboard?",
-                    default_yes=True,
-                    no_status=f"✗ Keeping existing {label}.",
-                    script_path=info_script,
-                    out_path=out_path,
-                    renumber_label=next_label,
-                    renumber_status=f"✓ Renumbering {label} -> {next_label}.",
-                    content_builder=_fix_exists_lines,
-                    copy_on_yes=True,
-                    label=label,
-                    sdir=sdir,
-                    sandbox_mode=sandbox_override,
-                    allow_overwrite=True,
-                )
-            else:
-                choice = prompt_yes_no_box(
-                    "STEP ALREADY EXISTS",
-                    _fix_exists_lines(),
-                    f"Renumber to {next_label}?",
-                    default_yes=False,
-                    no_status=f"✗ Keeping existing {label}.",
-                    script_path=info_script,
-                    renumber_label=next_label,
-                    renumber_status=f"✓ Renumbering {label} -> {next_label}.",
-                    content_builder=_fix_exists_lines,
-                    renumber_only=True,
-                    label=label,
-                    sdir=sdir,
-                    sandbox_mode=sandbox_override,
-                    allow_overwrite=True,
-                )
-            if choice == "renumber":
+            choice, fix_code = _resolve_step_conflict(
+                label, sdir, fix_code, conflict, reasoning, sandbox_override, pending_name="fix.py"
+            )
+            if choice == "append":
                 renumbered_from = label
-                new_step = next_fix
-                label = next_label
+                label = str(conflict["append_label"])
+                new_step = label.split("/", 1)[1]
                 new_step_dir = _step_dir(sdir, new_step)
                 fix_path = new_step_dir / "fix.py"
                 existing_script = _find_step_script(sdir, new_step)
                 out_path = new_step_dir / "out"
-                aborted_marker = new_step_dir / "aborted"
-                overwrite = False
             elif choice == "overwrite":
-                out_path.unlink(missing_ok=True)
-                fix_path.unlink(missing_ok=True)
-                existing_script.unlink(missing_ok=True)
-                (new_step_dir / "meta.json").unlink(missing_ok=True)
-                (new_step_dir / "error").unlink(missing_ok=True)
-                aborted_marker.unlink(missing_ok=True)
-                for orig_p in (
-                    new_step_dir / "block.orig.sh",
-                    new_step_dir / "fix.orig.py",
-                    new_step_dir / "out.orig",
-                ):
-                    orig_p.unlink(missing_ok=True)
+                _reset_fix_step(new_step_dir, fix_path, existing_script)
                 overwrite = True
-            elif choice == "copy":
-                return 0
             else:
                 return 2
-        if not overwrite and renumbered_from is None:
+            auto_yes = True
+        elif renumbered_from is None:
             return not_run_exit(
                 label,
                 sdir,
                 new_step,
                 out_path,
-                f"[{label}] NOT RUN: step already exists — output: {out_path}",
+                f"[{label}] NOT RUN: {conflict['not_run']}",
                 headless=headless,
                 fix_target=target_ref,
             )
