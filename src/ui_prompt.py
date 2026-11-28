@@ -199,21 +199,8 @@ def _fit_prompt_content_lines(lines: list[str], max_width: int) -> list[str]:
     return fitted
 
 
-def _build_prompt_yes_no_suffix(
-    default_yes: bool,
-    has_renumber: bool = False,
-    renumber_only: bool = False,
-    copy_on_yes: bool = False,
-    has_info: bool = False,
-) -> str:
-    if renumber_only:
-        parts = ["r(enumber)", "n"]
-    elif copy_on_yes and has_renumber:
-        parts = ["Y", "n", "r(enumber)"]
-    else:
-        parts = ["Y", "n"] if default_yes else ["y", "N"]
-        if has_renumber:
-            parts.append("r(enumber)")
+def _build_prompt_yes_no_suffix(default_yes: bool, has_info: bool = False) -> str:
+    parts = ["Y", "n"] if default_yes else ["y", "N"]
     if has_info:
         parts.append("i(nfo)")
     return f"[{'/'.join(parts)}]:"
@@ -229,69 +216,32 @@ def prompt_yes_no_box(
     tty_streams: tuple[object, object] | None = None,
     script_path: Path | None = None,
     out_path: Path | None = None,
-    renumber_label: str | None = None,
-    renumber_status: str | None = None,
     content_builder=None,
-    renumber_only: bool = False,
-    copy_on_yes: bool = False,
     label: str | None = None,
     sdir: Path | None = None,
     sandbox_mode: str | None = None,
     enable_info: bool | None = None,
-    allow_overwrite: bool = False,
-    overwrite_status: str | None = None,
-) -> bool | str:
+) -> bool:
     has_script = script_path is not None and script_path.is_file()
     has_output = out_path is not None and out_path.is_file()
-    can_copy = has_output
-    has_renumber = bool(renumber_label)
     has_info = (title.strip() != "CLEAN SESSIONS") if enable_info is None else bool(enable_info)
-    eff_default_yes = False if renumber_only else default_yes
-    eff_default_no = False if renumber_only else (not eff_default_yes)
-    allow_yes = not renumber_only
-    renum_msg = renumber_status or (f"✓ Renumbering to {renumber_label}." if has_renumber else "")
-    overw_msg = overwrite_status or (f"✓ Overwriting {label}." if label else "✓ Overwriting existing step.")
-    suffix = _build_prompt_yes_no_suffix(
-        eff_default_yes,
-        has_renumber=has_renumber,
-        renumber_only=renumber_only,
-        copy_on_yes=copy_on_yes,
-        has_info=has_info,
-    )
-    prompt_line = f"-> {question} {suffix}"
-    clip_target: Path | None = None
-    clip: tuple[list[str], str] | None = None
+    prompt_line = f"-> {question} {_build_prompt_yes_no_suffix(default_yes, has_info=has_info)}"
+    extra_keys = {"i": "info", "info": "info", "d": "info", "details": "info"} if has_info else {}
 
-    def _refresh_clip_target() -> None:
-        nonlocal clip_target, clip
-        if not (can_copy and out_path is not None):
-            return
-        try:
-            full_out = out_path.read_text(encoding="utf-8", errors="replace")
-        except Exception:
-            full_out = ""
-        clip_target = resolve_clipboard_target(out_path, full_out)
-        clip = clipboard_command(clip_target)
+    def _lines() -> list[str]:
+        return content_builder() if callable(content_builder) else content_lines
 
-    _refresh_clip_target()
-    extra_keys: dict[str, str] = {}
-    if has_renumber:
-        extra_keys["r"] = "renumber"
-        extra_keys["renumber"] = "renumber"
-    if has_info:
-        extra_keys["i"] = "info"
-        extra_keys["info"] = "info"
-        extra_keys["d"] = "info"
-        extra_keys["details"] = "info"
+    def _render(cols: int, rows: int) -> tuple[str, int, int]:
+        return format_prompt_box(
+            title,
+            _fit_prompt_content_lines(_lines(), max(24, card_cols(cols) - 2)),
+            prompt_line,
+            term_cols=cols,
+            term_rows=rows,
+        )
+
     prev_cols, prev_rows = _term_size()
-    init_lines = content_builder() if callable(content_builder) else content_lines
-    box, rule_width, cursor_offset = format_prompt_box(
-        title,
-        _fit_prompt_content_lines(init_lines, max(24, card_cols(prev_cols) - 2)),
-        prompt_line,
-        term_cols=prev_cols,
-        term_rows=prev_rows,
-    )
+    box, rule_width, cursor_offset = _render(prev_cols, prev_rows)
     _, border_col = _block_colors(title)
     bottom = _format_bottom_rule(rule_width, border_color=border_col)
     try:
@@ -304,99 +254,48 @@ def prompt_yes_no_box(
         try:
             tty_w.write(f"{box}\r\033[1A\033[{cursor_offset}C")
             tty_w.flush()
-            status_line: str | None = None
-            result: bool | str = False
+            result = False
             first_read = True
             while True:
                 action = read_confirm_key(
                     tty_r,
-                    default_yes=eff_default_yes,
-                    default_no=eff_default_no,
+                    default_yes=default_yes,
+                    default_no=not default_yes,
                     extra_keys=extra_keys,
-                    allow_yes=allow_yes,
                     flush=first_read,
                 )
                 first_read = False
-                if action == "resize":
+                if action in ("resize", "info"):
+                    edited = False
+                    if action == "info":
+                        info_state = _show_info_fullscreen(
+                            title_kind=title.strip(),
+                            label=label or title.strip(),
+                            sdir=sdir,
+                            out_path=out_path if has_output else None,
+                            script_path=script_path if has_script else None,
+                            edit_target=out_path if has_output else (script_path if has_script else None),
+                            sandbox_mode=sandbox_mode,
+                            extra_lines=_lines(),
+                            tty_r=tty_r,
+                            tty_w=tty_w,
+                            allow_copy=False,
+                        )
+                        edited = bool(info_state.get("edited"))
                     new_cols, new_rows = _term_size()
-                    if (new_cols, new_rows) != (prev_cols, prev_rows):
+                    if edited or (new_cols, new_rows) != (prev_cols, prev_rows):
                         up_rows = _box_rows_above_prompt(box, new_cols)
                         prev_cols, prev_rows = new_cols, new_rows
-                        cur_lines = content_builder() if callable(content_builder) else content_lines
-                        box, rule_width, cursor_offset = format_prompt_box(
-                            title,
-                            _fit_prompt_content_lines(cur_lines, max(24, card_cols(new_cols) - 2)),
-                            prompt_line,
-                            term_cols=new_cols,
-                            term_rows=new_rows,
-                        )
+                        box, rule_width, cursor_offset = _render(new_cols, new_rows)
                         bottom = _format_bottom_rule(rule_width, border_color=border_col)
                         move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
                         tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
                         tty_w.flush()
                     continue
-                if action == "info" and has_info:
-                    info_edit_target = out_path if (has_output and out_path is not None) else (script_path if has_script else None)
-                    info_state = _show_info_fullscreen(
-                        title_kind=title.strip(),
-                        label=label or title.strip(),
-                        sdir=sdir,
-                        out_path=out_path if has_output else None,
-                        script_path=script_path if has_script else None,
-                        edit_target=info_edit_target,
-                        sandbox_mode=sandbox_mode,
-                        extra_lines=content_builder() if callable(content_builder) else content_lines,
-                        tty_r=tty_r,
-                        tty_w=tty_w,
-                        allow_copy=False,
-                        allow_overwrite=allow_overwrite,
-                    )
-                    if info_state.get("edited"):
-                        _refresh_clip_target()
-                    if info_state.get("action") == "overwrite" and allow_overwrite:
-                        status_line = overw_msg
-                        result = "overwrite"
-                        break
-                    new_cols, new_rows = _term_size()
-                    if info_state.get("edited") or (new_cols, new_rows) != (prev_cols, prev_rows):
-                        up_rows = _box_rows_above_prompt(box, new_cols)
-                        prev_cols, prev_rows = new_cols, new_rows
-                        cur_lines = content_builder() if callable(content_builder) else content_lines
-                        box, rule_width, cursor_offset = format_prompt_box(
-                            title,
-                            _fit_prompt_content_lines(cur_lines, max(24, card_cols(new_cols) - 2)),
-                            prompt_line,
-                            term_cols=new_cols,
-                            term_rows=new_rows,
-                        )
-                        bottom = _format_bottom_rule(rule_width, border_color=border_col)
-                        move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
-                        tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
-                        tty_w.flush()
-                    continue
-                if (action == "copy" or (copy_on_yes and action == "yes")) and can_copy and clip_target is not None:
-                    if clip is not None and copy_file_to_clipboard(clip[0], clip_target):
-                        status_line = f"✓ Copied {clip_target} to clipboard."
-                        result = "copy" if copy_on_yes else False
-                    elif clip is not None:
-                        status_line = f"✗ Clipboard copy failed; run: {clip[1]}"
-                        result = False
-                    else:
-                        status_line = f"✗ No clipboard tool found for {clip_target}."
-                        result = False
+                if action in ("yes", "no"):
+                    result = action == "yes"
                     break
-                if action == "renumber" and has_renumber:
-                    status_line = renum_msg
-                    result = "renumber"
-                    break
-                if action == "yes" and allow_yes:
-                    result = True
-                    break
-                if action == "no":
-                    result = False
-                    break
-            if status_line is None:
-                status_line = yes_status if result else no_status
+            status_line = yes_status if result else no_status
             prefixed_status = _prefix_block_line(status_line, border_color=border_col)
             tty_w.write(f"\r\033[K{prefixed_status}\n\r\033[K{bottom}\n")
             tty_w.flush()
@@ -406,7 +305,7 @@ def prompt_yes_no_box(
                 tty_w.close()
                 tty_r.close()
     except OSError:
-        return eff_default_yes if (not copy_on_yes and not renumber_only) else False
+        return default_yes
 
 
 def resolve_editor_command() -> list[str]:
@@ -580,6 +479,7 @@ def confirm_execution(
     script_path: Path | None = None,
     auto_yes: bool = False,
     reasoning: str | None = None,
+    conflict: dict[str, object] | None = None,
 ) -> tuple[bool, str]:
     if in_run_block():
         return True, ""
@@ -589,7 +489,7 @@ def confirm_execution(
     approve_cmd, _ = get_setting("approve_cmd")
     wdir = Path(str(summary.get("work_dir"))) if summary and summary.get("work_dir") else get_work_dir()
     orig_sandbox = str(summary.get("sandbox") or "") if summary else ""
-    if approve_cmd:
+    if approve_cmd and conflict is None:
         plan_obj = analyze_script(script_text, work_dir=wdir, label=label, check_syntax=False)
         approve_decision, note = run_approve_cmd(approve_cmd, label, script_text, plan_obj, script_path=script_path)
         if approve_decision == "reject":
@@ -601,6 +501,8 @@ def confirm_execution(
                 sys.stdout.flush()
             return True, note
     if auto_yes or not sys.stdout.isatty() or no_clipboard():
+        if conflict is not None:
+            return False, ""
         if findings:
             for f in findings:
                 sys.stdout.write(f"[{label}] safety warning [{f['category']}]: {f['snippet']}\n")
@@ -621,6 +523,7 @@ def confirm_execution(
         term_cols=prev_cols,
         term_rows=prev_rows,
         reasoning=reasoning,
+        conflict=conflict,
     )
     _, border_col = _block_colors("START STEP")
     bottom = _format_bottom_rule(rule_width, border_color=border_col)
@@ -630,13 +533,21 @@ def confirm_execution(
             tty_w.write(f"{box}\r\033[1A\033[{cursor_offset}C")
             tty_w.flush()
             first_read = True
-            info_extra_keys = {"i": "info", "info": "info", "d": "info", "details": "info"}
+            choice = ""
+            info_extra_keys = {
+                "i": "info", "info": "info", "d": "info", "details": "info", "h": "info", "r": "info", "s": "info",
+            }
+            if conflict is not None:
+                info_extra_keys["a"] = "append"
+                if conflict.get("allow_overwrite"):
+                    info_extra_keys["o"] = "overwrite"
             while True:
                 action = read_confirm_key(
                     tty_r,
-                    default_yes=default_yes,
+                    default_yes=default_yes and conflict is None,
                     default_no=False,
                     extra_keys=info_extra_keys,
+                    allow_yes=conflict is None,
                     flush=first_read,
                 )
                 first_read = False
@@ -656,6 +567,7 @@ def confirm_execution(
                             term_cols=new_cols,
                             term_rows=new_rows,
                             reasoning=reasoning,
+                            conflict=conflict,
                         )
                         bottom = _format_bottom_rule(rule_width, border_color=border_col)
                         move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
@@ -728,26 +640,40 @@ def confirm_execution(
                             term_cols=new_cols,
                             term_rows=new_rows,
                             reasoning=reasoning,
+                            conflict=conflict,
                         )
                         bottom = _format_bottom_rule(rule_width, border_color=border_col)
                         move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
                         tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
                         tty_w.flush()
                     continue
+                if action in ("append", "overwrite"):
+                    approved = True
+                    choice = action
+                    break
                 if action == "yes":
                     approved = True
                     break
                 if action == "no":
                     approved = False
                     break
-            run_target = str(script_path) if script_path is not None else label
-            status_line = f"✓ Running {run_target} ..." if approved else f"✗ Aborted (--retry {label})"
+            if choice == "append" and conflict is not None:
+                status_line = f"✓ Appending as {conflict['append_label']} ..."
+            elif choice == "overwrite":
+                status_line = f"✓ Overwriting {label} ..."
+            elif conflict is not None:
+                status_line = f"✗ Canceled {label}; existing steps kept."
+            else:
+                run_target = str(script_path) if script_path is not None else label
+                status_line = f"✓ Running {run_target} ..." if approved else f"✗ Aborted (--retry {label})"
             prefixed_status = _prefix_block_line(status_line, border_color=border_col)
             tty_w.write(f"\r\033[K{prefixed_status}\n\r\033[K{bottom}\n")
             tty_w.flush()
+            if conflict is not None:
+                return approved, choice
             return approved, ("" if approved else "USER_ABORTED")
     except OSError:
-        return True, note
+        return (False, "") if conflict is not None else (True, note)
 
 
 def resolve_clipboard_target(out_path: Path, full_output: str) -> Path:

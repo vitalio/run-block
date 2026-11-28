@@ -104,6 +104,11 @@ class RunBlockTestCase(unittest.TestCase):
         os.environ.pop("RUN_BLOCK_CONFIG", None)
         os.environ["RUN_BLOCK_DIR"] = str(self.tmp)
         self.mod = load_module()
+        tty_guard = unittest.mock.patch.object(
+            self.mod, "open_tty", side_effect=OSError("tests must not open /dev/tty")
+        )
+        tty_guard.start()
+        self.addCleanup(tty_guard.stop)
         if hasattr(self.mod, "_STATE_WARNED_DIRS"):
             self.mod._STATE_WARNED_DIRS.clear()
         for cache_name in ("_CONFIG_JSON_CACHE", "_PROJECT_ROOT_CACHE"):
@@ -222,6 +227,7 @@ class RunBlockTestCase(unittest.TestCase):
             cwd=str(cwd) if cwd is not None else None,
             env=env,
             check=check,
+            start_new_session=True,
         )
 
     def _run(
