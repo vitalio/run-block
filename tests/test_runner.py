@@ -1047,7 +1047,6 @@ class TestRunner(RunBlockTestCase):
 
     def test_append_note_to_step_output_cards(self):
         cases = (
-            ("END STEP", 2, None),
             ("SYNTAX ERROR", 2, "extra"),
             ("NOT RUN", 3, "extra"),
         )
@@ -1083,8 +1082,63 @@ class TestRunner(RunBlockTestCase):
         tty_out, mock_copy, _ = self._offer_clipboard_prompt(f, "p\n\n", ["  \n"], "END STEP", rc=0)
         self.assertEqual(f.read_text(encoding="utf-8"), initial_out)
         self.assertFalse(f.with_name("out.orig").exists())
+        self.assertFalse(f.with_name(self.mod.STEP_PROMPT_FILE).exists())
         self.assertNotIn("(edited)", tty_out)
         mock_copy.assert_called_once_with(["pbcopy"], f)
+
+    def test_end_step_prompt_editor_creates_reedits_and_copies_with_output(self):
+        f = self.tmp / "s1" / "1" / "out"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        initial_out = "[s1/1] START\nsome failure\n\n[s1/1] END (exit 2)\n"
+        f.write_text(initial_out, encoding="utf-8")
+        prompt_path = f.with_name(self.mod.STEP_PROMPT_FILE)
+        notes = iter(["why did this fail?\n", "why did this fail?\nalso check docs\n"])
+        seen: list[tuple[Path, str]] = []
+
+        def stub_editor(p: Path, _r, _w) -> None:
+            seen.append((p, p.read_text(encoding="utf-8")))
+            p.write_text(next(notes), encoding="utf-8")
+
+        class _KeepOpenStringIO(io.StringIO):
+            def close(self) -> None:
+                pass
+
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        tty_w = _KeepOpenStringIO()
+        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+             unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
+             unittest.mock.patch.object(self.mod, "clipboard_command", side_effect=lambda p: (["pbcopy"], f"pbcopy < {p}")), \
+             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO("p\np\n\n"))), \
+             unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_editor), \
+             unittest.mock.patch.object(self.mod, "copy_file_to_clipboard", return_value=True) as mock_copy, \
+             unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 30))), \
+             unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+            self.mod.offer_clipboard_copy("s1/1", f, rc=2)
+
+        self.assertEqual(seen, [(prompt_path, ""), (prompt_path, "why did this fail?\n")])
+        self.assertEqual(prompt_path.read_text(encoding="utf-8"), "why did this fail?\nalso check docs\n")
+        self.assertEqual(f.read_text(encoding="utf-8"), initial_out)
+        self.assertFalse(f.with_name("out.orig").exists())
+        mock_copy.assert_called_once_with(["pbcopy"], f, prompt_path)
+        tty_out = tty_w.getvalue()
+        self.assertEqual(tty_out.count("╭─ END STEP "), 3)
+        self.assertEqual(tty_out.count("│ Prompt ("), 2)
+        self.assertIn("│   also check docs", tty_out)
+        self.assertIn(f"✓ Copied {f} + {self.mod.STEP_PROMPT_FILE} to clipboard.", tty_out)
+
+    def test_copy_file_to_clipboard_joins_output_and_prompt(self):
+        out_p = self.tmp / "out"
+        prompt_p = self.tmp / "prompt.md"
+        sink = self.tmp / "clipboard.bin"
+        out_p.write_text("line one\nline two\n\n", encoding="utf-8")
+        prompt_p.write_text("follow-up question\n", encoding="utf-8")
+        cmd = [sys.executable, "-c", f"import sys; open({str(sink)!r}, 'wb').write(sys.stdin.buffer.read())"]
+        self.assertTrue(self.mod.copy_file_to_clipboard(cmd, out_p, prompt_p))
+        self.assertEqual(sink.read_bytes(), b"line one\nline two\n\nfollow-up question\n")
+        self.assertTrue(self.mod.copy_file_to_clipboard(cmd, out_p))
+        self.assertEqual(sink.read_bytes(), out_p.read_bytes())
+        self.assertFalse(self.mod.copy_file_to_clipboard(cmd, self.tmp / "missing"))
 
     def test_deferred_end_session_ordering_and_in_step_start_session_rejection(self):
         # 1. Start session s1

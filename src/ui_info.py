@@ -1209,13 +1209,15 @@ def _show_info_fullscreen(
         tty_w.write("\033[?25h\033[?1049l")
         tty_w.flush()
         try:
-            note_txt = _prompt_append_text(tty_r, tty_w)
+            if kind == "END STEP":
+                changed = edit_step_prompt(target, tty_r, tty_w)
+            else:
+                note_txt = _prompt_append_text(tty_r, tty_w)
+                changed = append_note_to_file(target, note_txt, as_prompt=(kind == "START SESSION"))
         finally:
             tty_w.write("\033[?1049h\033[?25l")
             tty_w.flush()
-        if append_note_to_file(target, note_txt, as_prompt=(kind == "START SESSION")):
-            return _apply_edit_callbacks(target)
-        return None
+        return _apply_edit_callbacks(target) if changed else None
 
     def _open_part_viewer(initial_row_no: int) -> tuple[int, dict[str, object] | None]:
         fn_extract = globals().get("extract_bundle_part")
