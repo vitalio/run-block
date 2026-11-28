@@ -12,6 +12,22 @@
 
 - Update the `src/ui.py`, `src/ui_info.py`, and `src/ui_prompt.py` entries in `AGENTS.md` concisely (1-3 lines per module) to match the implemented TUI card, `i(nfo)`, and history navigation boundaries.
 
+# 🎯 [NEXT] F114: Support Bundle-Workdir and Bundle-Mount file/directory sandbox mounts in bwrap, Seatbelt, and safety checks
+
+- Bump: `MINOR`
+- Support `Bundle-Workdir` and `Bundle-Mount` protocol headers for tool-agnostic file and directory sandbox mounts in `src/session_meta.py`, `src/bundle.py`, `src/runner.py`, `src/safety.py`, and `AGENTS.md` per `todo-flow` ADR 0006:
+  - **`Bundle-Workdir` & `Bundle-Mount` resolution and safety validation (`src/session_meta.py`, `src/bundle.py`)**:
+    - In `_session_bundle_workdir()` and `format_start_bundle()`, resolve the session working directory from `Bundle-Workdir` (falling back to `Workdir` / `Work-Dir`), storing `Bundle-Workdir` and `Bundle-Mount` as transport headers in `<session>/meta.json` while rendering `Workdir: <wdir>` in `<session>/0`.
+    - Add `get_session_mounts(session_dir: Path | None = None, headers: list[tuple[str, str]] | None = None) -> list[Path]` in `src/session_meta.py` parsing comma-separated paths from `Bundle-Mount`, resolving them via `expanduser().resolve()`, and filtering them through strict safety guards: require `p.exists()`, and reject `/`, `$HOME`, `run-block`'s session `base_dir`, any ancestor of `wdir` or `$HOME`, secret subpaths (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.config/gh`, `~/.config/gcloud`), `.git/hooks`, `.context.bundle`, and `.run-block.json`.
+    - Update `format_sandbox_header()` in `src/bundle.py` to surface active mounts when present (e.g. `strict (rw: Workdir, +N mount(s), /tmp; secrets: hidden; net: on)`).
+  - **Linux `bwrap` and macOS Seatbelt file/directory mounts (`src/safety.py`, `src/runner.py`)**:
+    - Pass `mounts=get_session_mounts(sdir)` from `run_script()` in `src/runner.py` to `build_sandbox_exec()`.
+    - In `build_sandbox_exec()` for Linux `bwrap`: for each validated path `mpath` in `mounts`, add `["--bind", str(mpath), str(mpath)]` (supporting both individual files such as `~/tickets/TODO.md` and `~/tickets/TODO_ARCHIVE.md` and directories); when `mpath.is_dir()`, re-protect `mpath / ".git" / "hooks"` and `mpath / ".context.bundle"` with `--ro-bind` if present, keeping `bdir` (`--ro-bind`) and secret subpaths (`--tmpfs`) masked afterward.
+    - In `build_sandbox_exec()` for macOS Seatbelt (`sandbox-exec`): add `(allow file-write* (literal "<mpath>"))` when `mpath.is_file()` and `(allow file-write* (subpath "<mpath>"))` when `mpath.is_dir()` (followed by `(deny file-write* ...)` rules for `.git/hooks`, `.context.bundle`, `bdir`, and secret subpaths).
+  - **Path boundary awareness in `src/safety.py`**:
+    - Update `summarize_script_actions()` / `analyze_script()` to accept optional `mounts: list[Path] | None = None` so operations targeting explicitly mounted paths are recognized cleanly.
+  - Update `AGENTS.md`, `README.md`, and add unit tests in `tests/test_safety.py`, `tests/test_bundle.py`, and `tests/test_runner.py` covering file-level and directory-level `Bundle-Mount` handling in `bwrap` and Seatbelt, rejection of unsafe mount targets (`.context.bundle`, `~/.ssh`, `$HOME`, `/`, `base_dir`), and read-only parent directory preservation.
+
 # 🎯 [NEXT] B20: Fix buffered SSE streaming, OpenAI cached prompt token double-counting, and AI gateway/Vertex endpoint & header support
 
 - Depends on: F102
