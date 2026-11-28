@@ -1,3 +1,14 @@
+# 🎯 [NEXT] F112: Remove remaining legacy step artifact, bundle plan bytes, and runner step-header fallbacks
+
+- Depends on: F110
+- Bump: `PATCH`
+- Remove remaining pre-`meta.json` and post-rename legacy fallbacks across `src/inspect_cmd.py`, `src/runner.py`, `src/bundle_plan.py`, `docs/adr/0001-built-in-api-agent-mode.md`, `AGENTS.md`, and `tests/`:
+  - `src/inspect_cmd.py`: remove legacy pre-`meta.json` step artifact parsing (`_legacy_end_info()` and `_apply_legacy_step_artifacts()`), relying on `<step>/meta.json` outcomes written across all step exit paths; remove `test_step_outcome_legacy_artifact_fallback` in `tests/test_inspect_cmd.py` and the legacy step artifact fallback note in `AGENTS.md`.
+  - `src/runner.py`: drop `(?:_block)?` from `_rewrite_script_step_header()` (`rf"^(\s*#\s*(?:run|Block|Next-Block)\s*:\s*){re.escape(old_label)}(\s*)$"`).
+  - `src/bundle_plan.py`: drop the legacy `p.get("bytes", 0)` fallback in `_enrich_bundle_plan()` (`chars = int(p.get("chars", 0) or 0)`).
+  - `docs/adr/0001-built-in-api-agent-mode.md`: update `models.json` reference to `config.json`.
+- Rebuild `./run` via `python3 build.py` and verify the full test suite passes.
+
 # 🎯 [NEXT] B20: Fix buffered SSE streaming, OpenAI cached prompt token double-counting, and AI gateway/Vertex endpoint & header support
 
 - Depends on: F102
