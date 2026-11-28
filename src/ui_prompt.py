@@ -703,17 +703,18 @@ def clipboard_command(out_path: Path) -> tuple[list[str], str] | None:
     return None
 
 
-def copy_file_to_clipboard(cmd: list[str], out_path: Path) -> bool:
+def copy_file_to_clipboard(cmd: list[str], out_path: Path, *extra_paths: Path) -> bool:
     try:
-        with open(out_path, "rb") as f_in:
-            r = subprocess.run(
-                cmd,
-                stdin=f_in,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=5,
-                check=False,
-            )
+        chunks = [Path(p).read_bytes() for p in (out_path, *extra_paths)]
+        data = chunks[0] if not extra_paths else b"\n\n".join(c.rstrip(b"\n") for c in chunks) + b"\n"
+        r = subprocess.run(
+            cmd,
+            input=data,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
         return r.returncode == 0
     except Exception:
         return False
@@ -782,6 +783,31 @@ def prompt_reply_in_editor(tty_streams: tuple[object, object] | None = None) -> 
             tmp_path.unlink()
         except OSError:
             pass
+
+
+def edit_step_prompt(out_path: Path, tty_r, tty_w) -> bool:
+    prompt_path = step_prompt_path(out_path)
+    if prompt_path is None:
+        return False
+    before = prompt_path.read_bytes() if prompt_path.is_file() else None
+    if before is None:
+        write_private(prompt_path, "", overwrite=False)
+    open_script_in_editor(prompt_path, tty_r, tty_w)
+    after = _read_bytes(prompt_path)
+    if not after.strip():
+        prompt_path.unlink(missing_ok=True)
+        return before is not None
+    return after != before
+
+
+def _step_prompt_extra(out_path: Path) -> tuple[Path, ...]:
+    prompt_path = step_prompt_path(out_path)
+    return (prompt_path,) if prompt_path is not None and prompt_path.is_file() else ()
+
+
+def _copied_status(copy_target: Path, extra: tuple[Path, ...]) -> str:
+    suffix = "".join(f" + {p.name}" for p in extra)
+    return f"✓ Copied {copy_target}{suffix} to clipboard."
 
 
 def _prompt_append_text(tty_r, tty_w) -> str:
@@ -871,8 +897,9 @@ def offer_clipboard_copy(
         return
     cmd, cmd_str = clip
     if mode == "auto":
-        if copy_file_to_clipboard(cmd, copy_target):
-            sys.stdout.write(f"✓ Copied {copy_target} to clipboard.\n")
+        auto_extra = _step_prompt_extra(edit_target) if is_end_box else ()
+        if copy_file_to_clipboard(cmd, copy_target, *auto_extra):
+            sys.stdout.write(_copied_status(copy_target, auto_extra) + "\n")
         else:
             sys.stdout.write(f"[{label}] clipboard: {cmd_str}\n")
         sys.stdout.flush()
@@ -1040,16 +1067,20 @@ def offer_clipboard_copy(
                             tty_w.flush()
                         continue
                 if action == "prompt":
-                    note = _prompt_append_text(tty_r, tty_w)
-                    if append_note_to_file(edit_target, note, as_prompt=is_start_bundle):
-                        _on_clip_edit(edit_target)
+                    if is_end_box:
+                        edit_step_prompt(edit_target, tty_r, tty_w)
+                    else:
+                        note = _prompt_append_text(tty_r, tty_w)
+                        if append_note_to_file(edit_target, note, as_prompt=is_start_bundle):
+                            _on_clip_edit(edit_target)
                     _redraw_box()
                     continue
                 if action in ("view", "edit"):
                     continue
                 if action == "copy":
-                    if copy_file_to_clipboard(cmd, copy_target):
-                        status_line = f"✓ Copied {copy_target} to clipboard."
+                    copy_extra = _step_prompt_extra(edit_target) if is_end_box else ()
+                    if copy_file_to_clipboard(cmd, copy_target, *copy_extra):
+                        status_line = _copied_status(copy_target, copy_extra)
                     else:
                         status_line = f"✗ Clipboard copy failed; run: {cmd_str}"
                 else:
