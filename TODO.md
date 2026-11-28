@@ -1,16 +1,3 @@
-# 🎯 [NEXT] F112: Remove remaining legacy step artifact, bundle plan bytes, and runner step-header fallbacks
-
-- Depends on: F110
-- Bump: `PATCH`
-- Remove remaining pre-`meta.json` and post-rename legacy fallbacks across `src/inspect_cmd.py`, `src/runner.py`, `src/bundle_plan.py`, `src/config.py`, `docs/adr/0001-built-in-api-agent-mode.md`, `AGENTS.md`, and `tests/`:
-  - `src/inspect_cmd.py`: remove legacy pre-`meta.json` step artifact parsing (`_legacy_end_info()` and `_apply_legacy_step_artifacts()`), relying on `<step>/meta.json` outcomes written across all step exit paths; remove `test_step_outcome_legacy_artifact_fallback` in `tests/test_inspect_cmd.py` and the legacy step artifact fallback note in `AGENTS.md`.
-  - `src/runner.py`: drop `(?:_block)?` from `_rewrite_script_step_header()` (`rf"^(\s*#\s*(?:run|Block|Next-Block)\s*:\s*){re.escape(old_label)}(\s*)$"`).
-  - `src/bundle_plan.py`: drop the legacy `p.get("bytes", 0)` fallback in `_enrich_bundle_plan()` (`chars = int(p.get("chars", 0) or 0)`).
-  - `src/config.py`: drop the unused `migrate: bool = True` keyword parameter from `_os_default_base_dir()`, `get_setting()`, and `default_base_dir()` (and callers `effective_settings()` / `usage_text()`).
-  - `tests/test_config.py` & `tests/test_runner.py`: move `test_clean_out_text_linear_time_on_long_single_line_output` from `TestConfigSettings` (`tests/test_config.py`) back to `TestRunner` (`tests/test_runner.py`).
-  - `docs/adr/0001-built-in-api-agent-mode.md`: update `models.json` reference to `config.json`.
-- Rebuild `./run` via `python3 build.py` and verify the full test suite passes.
-
 # 🎯 [NEXT] B20: Fix buffered SSE streaming, OpenAI cached prompt token double-counting, and AI gateway/Vertex endpoint & header support
 
 - Depends on: F102
@@ -111,3 +98,16 @@
 - Design contract to let an external API/TUI/IDE client drive `run` cleanly without parsing TUI frames or overloading `-y`/`--yes`.
 - Align with `F83` step outcome metadata in `<session>/<step>/meta.json` (`outcome`: `ok`/`failed`/`syntax-error`/`not-run`/`aborted`/`saved`, `exit_code`, `duration_ms`, `reason`, `fix_target`) and `D10`/`F88` in-process step structures to evaluate structured `--json` execution output for `<session>/<step>` (including safety findings, auto-repair/renumber notes, and clean `[sN/k]` LLM payload) and a two-phase `plan -> approve -> execute` CLI handshake for external clients.
 - Coordinate with `F42` (`--done` completion state) and `F46` (`bundle_plan` metadata).
+
+# 🔎 [REVIEW] F112: Remove remaining legacy step artifact, bundle plan bytes, and runner step-header fallbacks — *Removed legacy step artifact parsing, bundle_plan bytes fallback, runner _block header fallback, and config migrate parameter*
+
+- Depends on: F110
+- Bump: `PATCH`
+- Remove remaining pre-`meta.json` and post-rename legacy fallbacks across `src/inspect_cmd.py`, `src/runner.py`, `src/bundle_plan.py`, `src/config.py`, `docs/adr/0001-built-in-api-agent-mode.md`, `AGENTS.md`, and `tests/`:
+  - `src/inspect_cmd.py`: remove legacy pre-`meta.json` step artifact parsing (`_legacy_end_info()` and `_apply_legacy_step_artifacts()`), relying on `<step>/meta.json` outcomes written across all step exit paths; remove `test_step_outcome_legacy_artifact_fallback` in `tests/test_inspect_cmd.py` and the legacy step artifact fallback note in `AGENTS.md`.
+  - `src/runner.py`: drop `(?:_block)?` from `_rewrite_script_step_header()` (`rf"^(\s*#\s*(?:run|Block|Next-Block)\s*:\s*){re.escape(old_label)}(\s*)$"`).
+  - `src/bundle_plan.py`: drop the legacy `p.get("bytes", 0)` fallback in `_enrich_bundle_plan()` (`chars = int(p.get("chars", 0) or 0)`).
+  - `src/config.py`: drop the unused `migrate: bool = True` keyword parameter from `_os_default_base_dir()`, `get_setting()`, and `default_base_dir()` (and callers `effective_settings()` / `usage_text()`).
+  - `tests/test_config.py` & `tests/test_runner.py`: move `test_clean_out_text_linear_time_on_long_single_line_output` from `TestConfigSettings` (`tests/test_config.py`) back to `TestRunner` (`tests/test_runner.py`).
+  - `docs/adr/0001-built-in-api-agent-mode.md`: update `models.json` reference to `config.json`.
+- Rebuild `./run` via `python3 build.py` and verify the full test suite passes.

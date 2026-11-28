@@ -66,8 +66,8 @@ Previously, transporting prompts and replies between `run` and an LLM required e
 
 ### 3. Model Profiles, Role Routing, and Unconditional API Key Isolation
 
-- **Profiles and role mapping (`$XDG_CONFIG_HOME/run-block/models.json` and `RUN_BLOCK_MODEL*`):**
-  - Support named model profiles in `~/.config/run-block/models.json` (`default_profile`, `profiles.<name>.{provider, model, base_url, api_key_env, api_key_cmd, max_tokens, thinking, cache}`) and zero-config environment variables (`RUN_BLOCK_MODEL`, `RUN_BLOCK_MODEL_<ROLE>`, `RUN_BLOCK_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`).
+- **Profiles and role mapping (`$XDG_CONFIG_HOME/run-block/config.json` and `RUN_BLOCK_MODEL*`):**
+  - Support named model profiles in `~/.config/run-block/config.json` (`default_profile`, `profiles.<name>.{provider, model, base_url, api_key_env, api_key_cmd, max_tokens, thinking, cache}`) and zero-config environment variables (`RUN_BLOCK_MODEL`, `RUN_BLOCK_MODEL_<ROLE>`, `RUN_BLOCK_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`).
   - Map bundle `Role:` headers (`plan`, `design`, `work`, `review`, `law`) to default model profiles and execution modes (`roles.<role>.{profile, mode, max_steps}`), allowing a `plan` session on a reasoning model to hand off to a `work` session on a fast coding model and then to a `review` session on an independent reviewer model.
   - **Explicit CLI profile override (`--profile <name>` / `-P`):** Override role-based (`roles.<role>.profile`) and default (`default_profile`) model resolution on session start or step execution (`context | run --profile opus-plan`, `run --step s1 --propose --profile local-qwen`), avoiding short-flag collision with `run --done -m "<note>"`. Persist the resolved profile name in `<session>/meta.json` (`"profile"`) so subsequent turns and `run --continue` use the same model unless explicitly overridden.
 - **Unconditional secret scrubbing (`scrub_child_env()` in `src/config.py` / `src/runner.py`):**

@@ -77,7 +77,7 @@ def _rewrite_script_step_header(script_text: str, old_label: str, new_label: str
     if not lines:
         return script_text
     pat = re.compile(
-        rf"^(\s*#\s*(?:run(?:_block)?|Block|Next-Block)\s*:\s*){re.escape(old_label)}(\s*)$"
+        rf"^(\s*#\s*(?:run|Block|Next-Block)\s*:\s*){re.escape(old_label)}(\s*)$"
     )
     for idx in range(min(3, len(lines))):
         line_body = lines[idx].rstrip("\r\n")

@@ -1360,23 +1360,26 @@ class TestBundle(RunBlockTestCase):
             self.assertNotIn("│ Stats:", no_tok_box)
             self.assertNotIn("│ Summary", no_tok_box)
 
-        # Legacy meta.json without chars falls back to bytes; empty group expands at root
-        legacy_plan = {
+        # Missing top-level chars sums part chars (without falling back to bytes); empty group expands at root
+        partial_plan = {
             "protocol": "boundary",
             "part_count": 2,
             "lines": 2,
-            "bytes": 40,
             "gpt": 10,
             "claude": 12,
             "parts": [
-                {"index": 1, "kind": "cmd", "name": "root_cmd", "group": "", "lines": 1, "bytes": 20, "gpt": 5, "claude": 6, "share_pct": 50.0},
-                {"index": 2, "kind": "rule", "id": "g:item", "group": "g", "lines": 1, "bytes": 20, "gpt": 5, "claude": 6, "share_pct": 50.0},
+                {"index": 1, "kind": "cmd", "name": "root_cmd", "group": "", "lines": 1, "chars": 20, "gpt": 5, "claude": 6, "share_pct": 50.0},
+                {"index": 2, "kind": "rule", "id": "g:item", "group": "g", "lines": 1, "chars": 20, "gpt": 5, "claude": 6, "share_pct": 50.0},
             ],
             "warnings": [],
         }
-        enriched = self.mod._enrich_bundle_plan(legacy_plan)
+        enriched = self.mod._enrich_bundle_plan(partial_plan)
         self.assertEqual(enriched["chars"], 40)
         self.assertEqual(enriched["parts"][0]["chars"], 20)
+        self.assertEqual(
+            self.mod._enrich_bundle_plan({"parts": [{"index": 1, "kind": "cmd", "bytes": 99}], "warnings": []})["parts"][0]["chars"],
+            0,
+        )
         leg_sum = "\n".join(self.mod.format_bundle_parts_lines(enriched, max_width=100))
         self.assertIn("[cmd]     root_cmd", leg_sum)
         self.assertIn("[bundle]  g:item", leg_sum)

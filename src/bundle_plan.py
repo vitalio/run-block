@@ -600,12 +600,12 @@ def refresh_bundle_plan_meta(sdir: Path, bundle_path: Path) -> None:
 def _enrich_bundle_plan(plan: dict[str, object], full_text: str | None = None) -> dict[str, object]:
     out = dict(plan)
     parts = [dict(p) for p in (out.get("parts") or []) if isinstance(p, dict)]
-    for part in parts:
-        if part.get("chars") is None:
-            part["chars"] = int(part.get("bytes") or 0)
+    for p in parts:
+        chars = int(p.get("chars", 0) or 0)
+        p["chars"] = chars
     out["parts"] = parts
     if out.get("chars") is None:
-        out["chars"] = int(out.get("bytes") or sum(_part_chars(p) for p in parts))
+        out["chars"] = sum(_part_chars(p) for p in parts)
     has_hdr_part = bool(parts and str(parts[0].get("kind") or "") == "header")
     if full_text is not None and not has_hdr_part:
         out = reconcile_bundle_plan(out, full_text)
