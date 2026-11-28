@@ -88,15 +88,16 @@ class TestUi(RunBlockTestCase):
         self.assertEqual(c_w, 48)
         self.assertEqual(c_off, len("│ -> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:"))
         self.assertIn("╭─ END STEP ────", box)
-        self.assertIn("│ Step:    s2/1", box)
+        self.assertIn("│ Step: s2/1", box)
         self.assertIn("│ Workdir: ", box)
         self.assertNotIn("Sandbox:", box)
         self.assertNotIn("END STEP (", box)
-        self.assertIn(f"│ Output: {f}", box)
-        self.assertIn("│ Stats:  1 line · 6 chars · ~2 tokens", box)
+        self.assertIn("│ Stats: 1 line · 6 chars · ~2 tokens", box)
+        self.assertIn("│ Output (1 line · 6 chars · ~2 tokens):", box)
+        self.assertIn("│   hello", box)
         self.assertIn("│ -> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:", box)
         lines = box.splitlines()
-        self.assertEqual(len(lines), 9)
+        self.assertEqual(len(lines), 10)
         self.assertEqual(len(lines[0]), 48)
         self.assertTrue(lines[0].startswith("╭─ END STEP ────"))
         self.assertEqual(lines[-2], "│ -> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:")
@@ -106,10 +107,10 @@ class TestUi(RunBlockTestCase):
         with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))):
             box_err, _, _ = self.mod.format_clipboard_box("s2/2", f, rc=2, stats=s)
         self.assertIn("╭─ END STEP ", box_err)
-        self.assertIn("Step:    s2/2", box_err)
-        self.assertIn("Exit:   2", box_err)
-        self.assertIn(f"Output: {f}", box_err)
-        self.assertIn("Stats:  1 line · 6 chars · ~2 tokens", box_err)
+        self.assertIn("│ Step: s2/2", box_err)
+        self.assertIn("│ Exit: 2", box_err)
+        self.assertIn("│ Output (1 line · 6 chars · ~2 tokens):", box_err)
+        self.assertIn("│ Stats: 1 line · 6 chars · ~2 tokens", box_err)
 
     def test_info_and_prompt_boxes_and_skipped_step_confirmation(self):
         with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((76, 24))):
@@ -305,7 +306,7 @@ class TestUi(RunBlockTestCase):
                 )
             self.assertIn("\x1b[93m╭─ ", colored_box)
             self.assertIn("\x1b[1;93mSTART STEP\x1b[0m", colored_box)
-            self.assertIn("\x1b[2mStep:\x1b[0m    s1/1", colored_box)
+            self.assertIn("\x1b[2mStep:\x1b[0m s1/1", colored_box)
             self.assertIn("\x1b[2mWorkdir:\x1b[0m \x1b[1;33m/tmp/proj\x1b[0m", colored_box)
             self.assertEqual(c_off, len("│ -> Execute? [Y/n]:"))
 
@@ -368,14 +369,15 @@ class TestUi(RunBlockTestCase):
                 self.assertIn("\x1b[2m└─ \x1b[0m\x1b[1;94m[read]\x1b[0m    \x1b[94ma.txt\x1b[0m", box_warn)
                 self.assertNotIn("\x1b[2m[read]", box_warn)
 
-                # Wrapped [read] continuation lines render in matching regular bright blue
+                # Long [read] rows render as a single bright-blue line truncated with an ellipsis
                 long_read = "cat " + "/".join(["segment"] * 12) + "/file.txt\n"
                 sum_wrap = self.mod.summarize_script_actions(long_read, work_dir=Path(cwd_now))
                 box_wrap, _, _ = self.mod.format_safety_box(
                     "s1/2b", [], default_yes=True, summary=sum_wrap
                 )
                 self.assertIn("  1. \x1b[1;94m[read]\x1b[0m  \x1b[94mcat ", box_wrap)
-                self.assertIn("\x1b[94m             /segment/", box_wrap)
+                self.assertEqual(box_wrap.count("segmen…\x1b[0m"), 1)
+                self.assertEqual(box_wrap.count("/file.txt"), 0)
                 self.assertNotIn("\x1b[2m[read]", box_wrap)
                 self.assertNotIn("\x1b[2m          ", box_wrap)
                 self.assertIn("\x1b[1;31mSafety warnings (1):\x1b[0m", box_warn)
@@ -423,11 +425,11 @@ class TestUi(RunBlockTestCase):
                         "Stats: 1 line · 5 B · ~2 tokens",
                     ],
                 )
-                self.assertIn("\x1b[2mExit:\x1b[0m   \x1b[1;31m2\x1b[0m", end_box)
-                self.assertIn("\x1b[2mError:\x1b[0m  \x1b[1;91mboom\x1b[0m", end_box)
-                self.assertIn("\x1b[2mFix:    run --fix s1/1 (0/2 failed attempts)\x1b[0m", end_box)
+                self.assertIn("\x1b[2mExit:\x1b[0m \x1b[1;31m2\x1b[0m", end_box)
+                self.assertIn("\x1b[2mError:\x1b[0m \x1b[1;91mboom\x1b[0m", end_box)
+                self.assertIn("\x1b[2mFix: run --fix s1/1 (0/2 failed attempts)\x1b[0m", end_box)
                 self.assertIn("\x1b[2mOutput: /tmp/s1/1/out\x1b[0m", end_box)
-                self.assertIn("\x1b[2mStats:  1 line · 5 B · ~2 tokens\x1b[0m", end_box)
+                self.assertIn("\x1b[2mStats: 1 line · 5 B · ~2 tokens\x1b[0m", end_box)
 
                 syn_box = self.mod.format_info_box(
                     "SYNTAX ERROR",
@@ -792,10 +794,12 @@ class TestUi(RunBlockTestCase):
                 "Task:      B10",
                 "Title:     Forward headers into END",
             ]
-            for hdr_ln in expected_headers:
-                with self.subTest(plan_hdr=hdr_ln):
-                    self.assertIn(hdr_ln, plan_box)
-            self.assertNotIn("Bundle-Command:", plan_box)
+            step_card_workdir = f"Workdir: {proj.resolve()}"
+            session_only_keys = ("Chat-Lang:", "Role:", "Task:", "Title:", "Bundle-Command:")
+            self.assertIn(step_card_workdir, plan_box)
+            for key in session_only_keys:
+                with self.subTest(plan_hidden=key):
+                    self.assertNotIn(key, plan_box)
 
             # Interactive run_script creates s1/1/meta.json and invokes offer_clipboard_copy(..., sdir=sdir)
             fake_stdout = io.StringIO()
@@ -808,17 +812,18 @@ class TestUi(RunBlockTestCase):
             self.assertTrue((sdir / "1" / "meta.json").is_file())
             end_rendered = tty_w_end.getvalue()
             self.assertIn("╭─ END STEP ", end_rendered)
-            for hdr_ln in expected_headers:
-                with self.subTest(end_hdr=hdr_ln):
-                    self.assertIn(hdr_ln, end_rendered)
-            self.assertNotIn("Bundle-Command:", end_rendered)
+            self.assertIn(step_card_workdir, end_rendered)
+            for key in session_only_keys:
+                with self.subTest(end_hidden=key):
+                    self.assertNotIn(key, end_rendered)
 
             # Direct format_clipboard_box WITHOUT explicit sdir also resolves s1 (not s1/1)
             with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))):
                 direct_end, _, _ = self.mod.format_clipboard_box("s1/1", sdir / "1" / "out", rc=0)
-            for hdr_ln in expected_headers:
-                with self.subTest(direct_end_hdr=hdr_ln):
-                    self.assertIn(hdr_ln, direct_end)
+            self.assertIn(step_card_workdir, direct_end)
+            for key in session_only_keys:
+                with self.subTest(direct_end_hidden=key):
+                    self.assertNotIn(key, direct_end)
 
             # SYNTAX ERROR with step meta.json present renders all exposed headers in interactive prompt
             (sdir / "2").mkdir(parents=True, exist_ok=True)
@@ -2208,9 +2213,10 @@ class TestUi(RunBlockTestCase):
                 summary=summary,
                 script_path=script_path,
             )
-        self.assertIn("Reasoning:", box)
+        self.assertEqual(box.count("Reasoning ("), 1)
         self.assertIn("I will check the repository status", box)
-        self.assertLess(box.index("Reasoning:"), box.index("Operations:"))
+        self.assertLess(box.index("Reasoning ("), box.index("Script ("))
+        self.assertEqual(box.count("Operations:"), 0)
 
         report = self.mod._build_plain_info_report(
             title_kind="START STEP",
@@ -2221,6 +2227,57 @@ class TestUi(RunBlockTestCase):
         )
         self.assertIn("Reasoning:", report)
         self.assertIn(reasoning_text, report)
+
+    def test_step_cards_cap_width_and_render_phase_sections(self):
+        sdir = self.mod.start_session("s1")
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True, exist_ok=True)
+        script_path = step_dir / "block.sh"
+        script_path.write_text("cat " + "/".join(["segment"] * 40) + "/file.txt\n", encoding="utf-8")
+        summary = self.mod.summarize_script_actions(script_path.read_text(encoding="utf-8"))
+        out_path = step_dir / "out"
+        body = "\n".join(f"line{i}" for i in range(1, 11))
+        out_path.write_text(f"[s1/1] START\n{body}\n[s1/1] END (1s)\n", encoding="utf-8")
+        (step_dir / self.mod.STEP_PROMPT_FILE).write_text("please also check docs\n", encoding="utf-8")
+        with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((160, 40))):
+            start_box, _, _ = self.mod.format_safety_box(
+                "s1/1", [], default_yes=True, summary=summary, script_path=script_path, reasoning="Check output."
+            )
+            end_box, _, _ = self.mod.format_clipboard_box("s1/1", out_path, rc=0, sdir=sdir)
+        for name, box in (("start", start_box), ("end", end_box)):
+            with self.subTest(card=name):
+                widths = [self.mod.display_width(ln) for ln in box.splitlines()]
+                self.assertLessEqual(max(widths), self.mod.MAX_CARD_COLS)
+                self.assertEqual(box.count("│ Stats: "), 1)
+                self.assertEqual(box.count("Session:"), 0)
+
+        start_rows = start_box.splitlines()
+        order = [
+            next(i for i, ln in enumerate(start_rows) if ln.startswith(prefix))
+            for prefix in ("│ Stats: ", "│ Reasoning (", "│ Script (")
+        ]
+        self.assertEqual(order, sorted(order))
+        op_rows = [ln for ln in start_rows if "segment/segment" in ln]
+        self.assertEqual(len(op_rows), 1)
+        self.assertTrue(op_rows[0].endswith("…"))
+
+        end_rows = end_box.splitlines()
+        self.assertLess(
+            next(i for i, ln in enumerate(end_rows) if ln.startswith("│ Output (")),
+            next(i for i, ln in enumerate(end_rows) if ln.startswith("│ Prompt (")),
+        )
+        self.assertIn("│   ... +5 more", end_rows)
+        self.assertIn("│   line10", end_rows)
+        self.assertNotIn("│   line1", end_rows)
+        self.assertIn("│   please also check docs", end_rows)
+        self.assertEqual(end_box.count("[s1/1] START"), 0)
+
+        empty_out = step_dir / "empty_out"
+        empty_out.write_text("", encoding="utf-8")
+        with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((60, 24))):
+            narrow_end, _, _ = self.mod.format_clipboard_box("s1/1", empty_out, rc=0, sdir=sdir)
+        self.assertIn("│ Output:", narrow_end.splitlines())
+        self.assertIn("│   (empty)", narrow_end.splitlines())
 
 
 if __name__ == "__main__":

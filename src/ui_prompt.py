@@ -287,7 +287,7 @@ def prompt_yes_no_box(
     init_lines = content_builder() if callable(content_builder) else content_lines
     box, rule_width, cursor_offset = format_prompt_box(
         title,
-        _fit_prompt_content_lines(init_lines, max(24, prev_cols - 2)),
+        _fit_prompt_content_lines(init_lines, max(24, card_cols(prev_cols) - 2)),
         prompt_line,
         term_cols=prev_cols,
         term_rows=prev_rows,
@@ -325,7 +325,7 @@ def prompt_yes_no_box(
                         cur_lines = content_builder() if callable(content_builder) else content_lines
                         box, rule_width, cursor_offset = format_prompt_box(
                             title,
-                            _fit_prompt_content_lines(cur_lines, max(24, new_cols - 2)),
+                            _fit_prompt_content_lines(cur_lines, max(24, card_cols(new_cols) - 2)),
                             prompt_line,
                             term_cols=new_cols,
                             term_rows=new_rows,
@@ -364,7 +364,7 @@ def prompt_yes_no_box(
                         cur_lines = content_builder() if callable(content_builder) else content_lines
                         box, rule_width, cursor_offset = format_prompt_box(
                             title,
-                            _fit_prompt_content_lines(cur_lines, max(24, new_cols - 2)),
+                            _fit_prompt_content_lines(cur_lines, max(24, card_cols(new_cols) - 2)),
                             prompt_line,
                             term_cols=new_cols,
                             term_rows=new_rows,

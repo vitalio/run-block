@@ -65,11 +65,17 @@ explicit block step numbers (or infers `next_free_step()` when omitted) so
 repeated runs hit duplicate guards, and persists the model's preceding prose in
 `<session>/<step>/meta.json` and `plan.md`.
 
-Before execution, `START STEP` displays the model's `Reasoning:` commentary (if
-present), the resolved working directory, numbered operations (with
-AST-expanded Python sub-items), and any safety warnings. During execution, live `[N/M]` progress markers and per-operation
-timings stream to the terminal, and `END STEP` offers one-keystroke clipboard
-copy of the combined step header, output, and token stats.
+Before execution, `START STEP` shows compact step headers (`Step`, `Workdir`,
+non-`off` `Sandbox`), a `Stats:` line for the whole model reply (`Reasoning` +
+`Script`), a `Reasoning (<stats>):` preview (if present), a `Script (<stats>):`
+section with one truncated row per numbered operation (with AST-expanded Python
+sub-items), and any safety warnings. During execution, live `[N/M]` progress
+markers and per-operation timings stream to the terminal. `END STEP` mirrors the
+layout with `Exit`/`Error`/`Fix` on failure, a `Stats:` line for `Output` +
+`Prompt` plus duration, a tail preview of `Output (<stats>):`, and an optional
+`Prompt (<stats>):` preview, and offers one-keystroke clipboard copy. Normal-mode
+cards are capped at 100 display columns; session headers (`Role`, `Task`, ...)
+are shown in `i(nfo)` rather than on step cards.
 
 ### 3. Patch a failed block (`--fix`)
 
