@@ -2,10 +2,12 @@
 
 - Depends on: F110
 - Bump: `PATCH`
-- Remove remaining pre-`meta.json` and post-rename legacy fallbacks across `src/inspect_cmd.py`, `src/runner.py`, `src/bundle_plan.py`, `docs/adr/0001-built-in-api-agent-mode.md`, `AGENTS.md`, and `tests/`:
+- Remove remaining pre-`meta.json` and post-rename legacy fallbacks across `src/inspect_cmd.py`, `src/runner.py`, `src/bundle_plan.py`, `src/config.py`, `docs/adr/0001-built-in-api-agent-mode.md`, `AGENTS.md`, and `tests/`:
   - `src/inspect_cmd.py`: remove legacy pre-`meta.json` step artifact parsing (`_legacy_end_info()` and `_apply_legacy_step_artifacts()`), relying on `<step>/meta.json` outcomes written across all step exit paths; remove `test_step_outcome_legacy_artifact_fallback` in `tests/test_inspect_cmd.py` and the legacy step artifact fallback note in `AGENTS.md`.
   - `src/runner.py`: drop `(?:_block)?` from `_rewrite_script_step_header()` (`rf"^(\s*#\s*(?:run|Block|Next-Block)\s*:\s*){re.escape(old_label)}(\s*)$"`).
   - `src/bundle_plan.py`: drop the legacy `p.get("bytes", 0)` fallback in `_enrich_bundle_plan()` (`chars = int(p.get("chars", 0) or 0)`).
+  - `src/config.py`: drop the unused `migrate: bool = True` keyword parameter from `_os_default_base_dir()`, `get_setting()`, and `default_base_dir()` (and callers `effective_settings()` / `usage_text()`).
+  - `tests/test_config.py` & `tests/test_runner.py`: move `test_clean_out_text_linear_time_on_long_single_line_output` from `TestConfigSettings` (`tests/test_config.py`) back to `TestRunner` (`tests/test_runner.py`).
   - `docs/adr/0001-built-in-api-agent-mode.md`: update `models.json` reference to `config.json`.
 - Rebuild `./run` via `python3 build.py` and verify the full test suite passes.
 
@@ -109,16 +111,3 @@
 - Design contract to let an external API/TUI/IDE client drive `run` cleanly without parsing TUI frames or overloading `-y`/`--yes`.
 - Align with `F83` step outcome metadata in `<session>/<step>/meta.json` (`outcome`: `ok`/`failed`/`syntax-error`/`not-run`/`aborted`/`saved`, `exit_code`, `duration_ms`, `reason`, `fix_target`) and `D10`/`F88` in-process step structures to evaluate structured `--json` execution output for `<session>/<step>` (including safety findings, auto-repair/renumber notes, and clean `[sN/k]` LLM payload) and a two-phase `plan -> approve -> execute` CLI handshake for external clients.
 - Coordinate with `F42` (`--done` completion state) and `F46` (`bundle_plan` metadata).
-
-# 🔎 [REVIEW] F110: Remove legacy run_block, .agents_bundle, and models.json migration shims — *Removed legacy run_block, .agents_bundle, and models.json migration shims, extracted tests/test_config.py, and compacted AGENTS.md*
-
-- Depends on: F108, F93
-- Bump: `PATCH`
-- Remove post-ADR-0004 legacy migration shims and fallbacks across `src/`, `install.sh`, `README.md`, and `tests/` (retaining canonical `RUN_BLOCK_*` / `IN_RUN_BLOCK` environment variables and `in_run_block()` / `parent_run_block_ref()` helpers):
-  - `src/header.py`, `src/cli.py`, & `install.sh`: remove `LEGACY_REPO_MARKER = "run_block-repo: vitalio/run_block"`, `REPO_MARKERS`, `_cleanup_legacy_binary_and_state()`, `dest.name == "run_block"` redirection in `cmd_update()`, and `run_block` binary / state directory cleanup in `cmd_uninstall()` and `install.sh` (change conflict fallback `ALT_NAME="run_block"` to `ALT_NAME="run_cli"` in `install.sh`).
-  - `src/config.py`: remove `_migrate_state_dir()` (`~/.local/state/run_block` -> `~/.local/state/run-block` rename/symlink migration), remove `LEGACY_CONFIG_FILE_NAME = "models.json"` fallback in `config_file_path()` (and `HELP_ENV`), and drop `".agents_bundle"` from `PROJECT_ROOT_MARKERS = (".context.bundle", "AGENTS.md")`.
-  - `src/bundle_parse.py`, `src/agent.py`, `src/reply.py`, & `src/inspect_cmd.py`: drop `.replace("{cmd:run_block}", prog)` in `src/bundle_parse.py` and `src/agent.py` (`get_embedded_api_rule()`), drop `".agents_bundle"` from `_ROOT_AGENTS_MD_CHAINS` in `src/agent.py`, and drop `blocks/bash` from `EMBEDDED_RULE_ID_RE` in `src/bundle_parse.py`; drop `(?:_block)?` from `SPLIT_HEADER_RE`, `REPLY_CMD_HEADER_RE`, and `PROSE_BULLET_HDR_RE` and remove the unreferenced `_find_outer_heredoc_end()` wrapper in `src/reply.py`; unify `_find_latest_session()` and `_find_latest_session_dir()` in `src/inspect_cmd.py` to delegate through one helper sorted by `(_session_mtime(p), p.name)`.
-  - `README.md` & `tests/`: remove references to `.agents_bundle`, `models.json`, `run_block` binary, and `~/.local/state/run_block` migration from `README.md`; remove legacy migration tests in `tests/test_cli.py`, extract `TestConfigSettings` from `tests/test_runner.py` into a dedicated `tests/test_config.py` (dropping the obsolete `models.json` fallback assertion from `test_config_path_override`), and update legacy `agents_bundle`, `todo_md`, `vitalio/run_block:blocks/bash`, and `run_block s1/1` test fixtures across `tests/test_*.py`.
-- Rebuild `./run` via `python3 build.py` and verify the full test suite passes.
-
-- Compact `AGENTS.md` to concise 1-3 line module boundary summaries and cross-file invariants (removing private helper inventories such as `_iter_session_steps`, `_step_sort_key`, `_step_outcome`, `prompt_yes_no_box`, CLI `--help` flag duplication, and unimplemented `F109` TUI specs until `F109` lands).
