@@ -38,6 +38,21 @@
 - Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py`.
 - Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in `src/ui.py` (`START STEP` / `END STEP`), and classified as mutating vs read-only in `src/safety.py` and `tests/test_runner.py` and `tests/test_safety.py`.
 
+# 🎯 [NEXT] F113: Render terminal Markdown in Reasoning section on START STEP cards and fullscreen info
+
+- Depends on: F109
+- Bump: `MINOR`
+- Render Markdown formatting in the `Reasoning` section across `START STEP` cards and fullscreen `i(nfo)` views (`src/ui.py`, `src/ui_sections.py`, `src/ui_info.py`) while keeping raw Markdown untouched on disk in `<step>/plan.md` and `<step>/meta.json`:
+  - **Block-level Markdown & hanging indents (`_format_reasoning_lines`, `build_step_sections`):** Preserve leading indentation for nested lists instead of stripping all leading spaces (`ln.strip()`), and wrap lines via ANSI-aware `_wrap_box_line()` with hanging indents so continuation lines align cleanly under list item text and blockquotes:
+    - Headings (`#`..`######`): render with bold/accent ANSI styling.
+    - Unordered (`- `, `* `, `+ `) and ordered (`1. `) lists: render bullet markers (`•` in UTF-8 mode, `-` in ASCII fallback) and highlighted ordered markers with nested indentation and hanging-indent wrapping.
+    - Blockquotes (`> `): render with a dimmed vertical bar prefix (`│ ` in UTF-8, `| ` in ASCII) preserved across wrapped continuation lines.
+    - Horizontal rules (`---`, `***`): render a dimmed horizontal divider line fitted to the available column width.
+    - Fenced code blocks: if present in model reasoning, strip fence delimiter lines and render code lines indented and styled without breaking card or section layout.
+  - **Inline Markdown spans:** Style inline code spans (backtick-delimited identifiers, paths, and commands), `**bold**` / `__bold__`, `*italic*` / `_italic_` (without matching intraword `snake_case` underscores), and `[label](url)` links when color is enabled (`_use_color()`), degrading cleanly to readable plain text when `NO_COLOR` / `dumb` terminal mode is active.
+  - **Consistent card preview & `i(nfo)` rendering:** Use the Markdown formatter for `Reasoning (<stats>):` previews on `START STEP` cards (`src/ui.py`), in the multi-section `i(nfo)` overview, and in the expanded fullscreen `Reasoning` section (`src/ui_sections.py` / `src/ui_info.py`).
+- Add unit tests in `tests/test_ui.py` and `tests/test_ui_sections.py` covering headings, nested unordered/ordered lists with hanging-indent wrapping, blockquotes, inline code/bold/italic spans, `snake_case` preservation, and `NO_COLOR` plain-text fallback.
+
 # 🎯 [NEXT] D6: Design session execution policies and post-step revert guards
 
 - Depends on: D4
@@ -84,7 +99,7 @@
 
 # 🎯 [NEXT] F88: Integrate interactive TUI agent loop, model reply prompts, and provider cache stats in cards
 
-- Depends on: F103, F109
+- Depends on: F103, F109 -> F113
 - Bump: `MINOR`
 - Integrate the built-in API agent loop and token/cache telemetry into the interactive TUI (`src/ui.py`, `src/ui_info.py`, `src/ui_prompt.py`, `src/cli.py`, `src/header.py`, `README.md`) per `docs/adr/0001-built-in-api-agent-mode.md` and `D11`:
   - When a model profile is active, set the default `Enter`/`y` action in `START SESSION` and `END STEP` to `Send to model (<profile>)? [Y/n/a(uto)/c(opy)] · i(nfo) ...` while preserving `c(opy)` for clipboard mode, `p(rompt)` for `$EDITOR` prompt editing, and `run -r` full-reply mode.
