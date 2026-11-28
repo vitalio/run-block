@@ -24,6 +24,7 @@ MODULE_ORDER = [
     "safety.py",
     "ui.py",
     "ui_info.py",
+    "ui_sections.py",
     "ui_prompt.py",
     "bundle_parse.py",
     "bundle_plan.py",

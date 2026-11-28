@@ -535,7 +535,8 @@ def confirm_execution(
             first_read = True
             choice = ""
             info_extra_keys = {
-                "i": "info", "info": "info", "d": "info", "details": "info", "h": "info", "r": "info", "s": "info",
+                "i": "info", "info": "info", "d": "info", "details": "info",
+                "h": "section:Headers", "r": "section:Reasoning", "s": "section:Script",
             }
             if conflict is not None:
                 info_extra_keys["a"] = "append"
@@ -574,7 +575,7 @@ def confirm_execution(
                         tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
                         tty_w.flush()
                     continue
-                if action == "info":
+                if action == "info" or action.startswith("section:"):
                     ce_sdir = _resolve_session_dir(label, script_path)
 
                     def _on_start_step_edit(_edited_path: Path) -> dict[str, object]:
@@ -605,6 +606,7 @@ def confirm_execution(
 
                     info_state = _show_info_fullscreen(
                         title_kind="START STEP",
+                        focus_section=action.split(":", 1)[1] if ":" in action else None,
                         label=label,
                         sdir=ce_sdir,
                         script_path=script_path,

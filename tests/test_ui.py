@@ -1955,17 +1955,10 @@ class TestUi(RunBlockTestCase):
         ]
         common = dict(sdir=sdir, out_path=out, script_path=script, rc=0, op_timings=timings, allow_copy=True)
 
-        frame, _, _ = self.mod._build_info_screen("END STEP", "s9/1", 100, 30, 0, **common)
-        self.assertIn("Tab: parts", self.mod.ANSI_RE.sub("", frame))
-        frame_cur, _, _ = self.mod._build_info_screen("END STEP", "s9/1", 100, 30, 0, part_cursor=2, **common)
-        plain_cur = self.mod.ANSI_RE.sub("", frame_cur)
-        self.assertIn("Enter: open part", plain_cur)
-        self.assertIn("Tab/Esc: exit parts", plain_cur)
-
         buf = io.StringIO()
-        # tab -> cursor on op 1, down -> op 2, Enter -> open PART 2/3, n -> PART 3/3, back -> cursor,
-        # esc -> exit cursor, back -> exit info
-        keys = iter(["tab", "down", "copy", "next_part", "back", "esc", "back"])
+        # s -> expand Script, tab -> cursor on op 1, down -> op 2, Enter -> open PART 2/3, n -> PART 3/3,
+        # back -> cursor, esc -> exit cursor, back -> overview, back -> exit info
+        keys = iter(["script", "tab", "down", "enter", "next_part", "back", "esc", "back", "back"])
         with unittest.mock.patch.object(
             self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys)
         ), unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
@@ -1978,6 +1971,9 @@ class TestUi(RunBlockTestCase):
             )
         self.assertEqual(res["action"], "back")
         shown = self.mod.ANSI_RE.sub("", buf.getvalue())
+        self.assertIn("Tab: parts", shown)
+        self.assertIn("Enter: open part", shown)
+        self.assertIn("Tab/Esc: exit parts", shown)
         self.assertIn("PART 2/3 · s9/1", shown)
         self.assertIn("Command: [python] 1 line", shown)
         self.assertIn("Script-Range: lines 2-4 of", shown)
@@ -2005,7 +2001,9 @@ class TestUi(RunBlockTestCase):
                 )
 
         buf_edit = io.StringIO()
-        keys_edit = iter(["output", "script", "tab", "down", "copy", "meta", "back", "esc", "back"])
+        keys_edit = iter(
+            ["output", "edit", "script", "edit", "tab", "down", "enter", "meta", "back", "esc", "back", "back"]
+        )
         with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_edit_step),              unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys_edit)),              unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
             res_edit = self.mod._show_info_fullscreen(
                 title_kind="END STEP",

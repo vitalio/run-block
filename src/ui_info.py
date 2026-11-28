@@ -1,4 +1,6 @@
 def _parse_pager_line(line: str) -> str:
+    if line == "":
+        return "back"
     if line.startswith("\t"):
         return "tab"
     raw = line.strip()
@@ -17,6 +19,12 @@ def _parse_pager_line(line: str) -> str:
         return "top"
     if ans in ("end", "bottom"):
         return "bottom"
+    if raw == "\x1b[Z" or ans in ("btab", "backtab"):
+        return "backtab"
+    if ans in ("h", "headers"):
+        return "headers"
+    if ans in ("r", "reasoning"):
+        return "reasoning"
     if ans in ("e", "edit"):
         return "edit"
     if ans in ("p", "prompt"):
@@ -33,7 +41,9 @@ def _parse_pager_line(line: str) -> str:
         return "next_part"
     if raw == "N":
         return "prev_part"
-    if ans in ("", "y", "yes", "enter", "copy"):
+    if ans in ("", "enter"):
+        return "enter"
+    if ans in ("y", "yes", "copy"):
         return "copy"
     if ans in ("esc", "\x1b"):
         return "esc"
@@ -85,8 +95,14 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                     return "top"
                 if ch == b"G":
                     return "bottom"
-                if ch in (b"\r", b"\n", b"y", b"Y"):
+                if ch in (b"\r", b"\n"):
+                    return "enter"
+                if ch in (b"y", b"Y"):
                     return "copy"
+                if ch in (b"h", b"H"):
+                    return "headers"
+                if ch in (b"r", b"R"):
+                    return "reasoning"
                 if ch in (b"e", b"E"):
                     return "edit"
                 if ch in (b"p", b"P"):
@@ -122,6 +138,8 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                         return "top"
                     if seq in (b"[F", b"[4~", b"OF"):
                         return "bottom"
+                    if seq == b"[Z":
+                        return "backtab"
     finally:
         try:
             termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
@@ -265,24 +283,6 @@ def _step_op_timings(
         return []
     ops_meta = read_step_meta(script.parent).get("operations")
     return [x for x in ops_meta if isinstance(x, dict)] if isinstance(ops_meta, list) else []
-
-
-def _step_part_total(
-    kind: str,
-    script: Path | None,
-    sdir: Path | None,
-    label: str,
-    op_timings: list[dict[str, object]] | None,
-    *,
-    has_output: bool,
-) -> int:
-    steps = _info_operation_steps(script, sdir, label)
-    script_edited = _is_file_edited(script, _orig_backup_path(script)) if script is not None else False
-    if kind != "START STEP" and has_output and not (script_edited and steps):
-        timed = _step_op_timings(op_timings, script)
-        if timed:
-            return len(timed)
-    return len(steps)
 
 
 def _build_operation_screen(
@@ -740,6 +740,7 @@ def _collect_info_report(
     sandbox_mode: str | None = None,
     extra_lines: list[str] | None = None,
     edited: bool | None = None,
+    for_sections: bool = False,
 ) -> tuple[list[str], list[str]]:
     kind = title_kind.strip()
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path)
@@ -861,7 +862,7 @@ def _collect_info_report(
 
     body_sections = []
     step_reasoning = _resolve_step_reasoning(summary=summary, script_path=resolved_script, step_dir=step_dir)
-    if step_reasoning:
+    if step_reasoning and not for_sections:
         body_sections.extend(_format_reasoning_lines(step_reasoning, max_content_w, max_lines=None))
     step_ops = _info_operation_steps(resolved_script, resolved_sdir, label)
     total_ms = int(round(duration_s * 1000.0)) if duration_s is not None else None
@@ -915,6 +916,8 @@ def _collect_info_report(
             except OSError:
                 pass
 
+    if for_sections:
+        return _align_kv_lines([*hdr_lines, *meta_kv]), body_sections
     if not body_sections and resolved_sdir is not None and (resolved_sdir / "0").is_file():
         fn_load = globals().get("load_session_bundle_plan")
         if callable(fn_load):
@@ -938,6 +941,37 @@ def _build_plain_info_report(**kwargs) -> str:
     hdr_lines, body_lines = _collect_info_report(max_content_w=max_w, **kwargs)
     plain_lines = [ANSI_RE.sub("", ln) for ln in [*hdr_lines, "", *body_lines]]
     return "\n".join(plain_lines) + "\n"
+
+
+def _info_title_line(
+    kind: str,
+    label: str,
+    *,
+    sdir: Path | None,
+    out_path: Path | None,
+    script_path: Path | None,
+    edit_target: Path | None,
+    rc: int | None,
+    edited: bool | None,
+) -> tuple[str, str, bool]:
+    title_col, border_col = _block_colors(kind, has_exit=(rc is not None and rc != 0))
+    if kind == "START SESSION":
+        primary_path = out_path if out_path is not None else (edit_target if edit_target is not None else (sdir / "0" if sdir is not None else None))
+        is_edited = _is_file_edited(primary_path, _orig_file_backup_path(primary_path)) if (edited is None and primary_path is not None) else bool(edited)
+    else:
+        primary_path = out_path if (out_path is not None and out_path.exists()) else (edit_target if (edit_target is not None and edit_target.exists()) else script_path)
+        if primary_path is None and sdir is not None and (sdir / "0").is_file():
+            primary_path = sdir / "0"
+        orig_sc = _orig_backup_path(script_path) if script_path is not None else None
+        orig_o = _orig_file_backup_path(out_path) if out_path is not None else None
+        is_edited = bool(edited if edited is not None else (_is_file_edited(out_path, orig_o) or _is_file_edited(script_path, orig_sc)))
+    base_title = f"{kind} · {label}" if (label and label != kind) else kind
+    short_path = _shorten_home_path(primary_path) if primary_path is not None else ""
+    panel_title = f"{base_title} · {short_path}" if short_path else base_title
+    if is_edited:
+        panel_title += " (edited)"
+    title_line = f"{title_col}{panel_title}{_ANSI_RESET}" if _use_color() else panel_title
+    return title_line, border_col, is_edited
 
 
 def _build_info_screen(
@@ -965,27 +999,19 @@ def _build_info_screen(
     part_cursor: int | None = None,
 ) -> tuple[str, int, int]:
     kind = title_kind.strip()
-    title_col, border_col = _block_colors(kind, has_exit=(rc is not None and rc != 0))
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path or edit_target)
     resolved_script = _resolve_info_step_script(label, resolved_sdir, script_path, out_path)
-    if kind == "START SESSION":
-        primary_path = out_path if out_path is not None else (edit_target if edit_target is not None else (resolved_sdir / "0" if resolved_sdir is not None else None))
-        is_edited = _is_file_edited(primary_path, _orig_file_backup_path(primary_path)) if (edited is None and primary_path is not None) else bool(edited)
-    else:
-        primary_path = out_path if (out_path is not None and out_path.exists()) else (edit_target if (edit_target is not None and edit_target.exists()) else resolved_script)
-        if primary_path is None and resolved_sdir is not None and (resolved_sdir / "0").is_file():
-            primary_path = resolved_sdir / "0"
-        orig_sc = _orig_backup_path(resolved_script) if resolved_script is not None else None
-        orig_o = _orig_file_backup_path(out_path) if out_path is not None else None
-        is_edited = bool(edited if edited is not None else (_is_file_edited(out_path, orig_o) or _is_file_edited(resolved_script, orig_sc)))
-
-    base_title = f"{kind} · {label}" if (label and label != kind) else kind
-    short_path = _shorten_home_path(primary_path) if primary_path is not None else ""
-    panel_title = f"{base_title} · {short_path}" if short_path else base_title
-    if is_edited:
-        panel_title += " (edited)"
+    title_line, border_col, is_edited = _info_title_line(
+        kind,
+        label,
+        sdir=resolved_sdir,
+        out_path=out_path,
+        script_path=resolved_script,
+        edit_target=edit_target,
+        rc=rc,
+        edited=edited,
+    )
     max_content_w = max(1, cols)
-    title_line = f"{title_col}{panel_title}{_ANSI_RESET}" if _use_color() else panel_title
 
     hdr_kv, raw_body = _collect_info_report(
         title_kind=kind,
@@ -1019,9 +1045,7 @@ def _build_info_screen(
         for wline in _wrap_box_line(_expand_tabs(bline), max_content_w):
             all_items.append(wline)
 
-    is_table_view = kind == "START SESSION" or (
-        kind in _STEP_INFO_KINDS and resolved_script is not None and resolved_script.is_file()
-    )
+    is_table_view = kind == "START SESSION"
     selectable = _find_selectable_part_rows(all_items) if is_table_view else []
     selected_row_idx: int | None = None
     if part_cursor is not None and selectable:
@@ -1049,7 +1073,7 @@ def _build_info_screen(
             footer_tail.append("e(dit)")
         if allow_copy and has_edit:
             footer_tail.append("p(rompt)")
-        if has_script and kind != "START STEP":
+        if has_script:
             footer_tail.append("s(cript)")
         if has_output:
             footer_tail.append("o(utput)")
@@ -1120,6 +1144,7 @@ def _show_info_fullscreen(
     edited: bool | None = None,
     allow_copy: bool = False,
     on_edit_callback=None,
+    focus_section: str | None = None,
 ) -> dict[str, object]:
     kind = title_kind.strip()
     scroll_top = 0
@@ -1410,23 +1435,217 @@ def _show_info_fullscreen(
             elif key in ("back", "esc", "tab"):
                 return op_no, None
 
+    def _open_plain_report(cols: int, script: Path | None) -> None:
+        report_txt = _build_plain_info_report(
+            title_kind=kind,
+            label=label,
+            max_content_w=max(80, cols),
+            sdir=resolved_sdir,
+            out_path=out_path,
+            script_path=script,
+            rc=rc,
+            duration_s=duration_s,
+            op_timings=op_timings,
+            failed_step=failed_step,
+            summary=cur_summary,
+            findings=cur_findings,
+            note=cur_note,
+            sandbox_mode=sandbox_mode,
+            extra_lines=extra_lines,
+            edited=cur_edited,
+        )
+        tty_w.write("\033[?25h\033[?1049l")
+        tty_w.flush()
+        try:
+            _open_plain_report_in_editor(report_txt, tty_r, tty_w)
+        finally:
+            tty_w.write("\033[?1049h\033[?25l")
+            tty_w.flush()
+
+    def _common_tail(meta_file: Path | None) -> list[str]:
+        tail = ["v(iew)"]
+        if meta_file is not None:
+            tail.append("m(eta)")
+        if allow_copy:
+            tail.append("y: copy")
+        return tail
+
+    def _reject(cb: dict[str, object] | None) -> dict[str, object] | None:
+        if cb and cb.get("reject_msg"):
+            return {"action": "reject", "edited": any_edited, "reject_msg": cb["reject_msg"]}
+        return None
+
+    def _run_sections(focus: str | None) -> dict[str, object]:
+        selected = 0
+        expanded: int | None = None
+        ov_scroll = 0
+        sec_scroll = 0
+        op_cursor: int | None = None
+        first = True
+        while True:
+            cols, rows = _term_size()
+            script_now = _resolve_info_step_script(label, resolved_sdir, script_path, out_path)
+            sections = build_step_sections(
+                kind=kind,
+                label=label,
+                cols=cols,
+                sdir=resolved_sdir,
+                out_path=out_path,
+                script_path=script_now,
+                rc=rc,
+                duration_s=duration_s,
+                op_timings=op_timings,
+                failed_step=failed_step,
+                summary=cur_summary,
+                findings=cur_findings,
+                note=cur_note,
+                sandbox_mode=sandbox_mode,
+                extra_lines=extra_lines,
+                edited=cur_edited,
+            )
+            names = [str(s["name"]) for s in sections]
+            if focus in names:
+                selected = expanded = names.index(focus)
+            focus = None
+            selected = min(selected, len(sections) - 1)
+            title_line, _, _ = _info_title_line(
+                kind,
+                label,
+                sdir=resolved_sdir,
+                out_path=out_path,
+                script_path=script_now,
+                edit_target=edit_target,
+                rc=rc,
+                edited=cur_edited,
+            )
+            meta_file = _info_meta_path(kind, resolved_sdir, script_now, out_path)
+            tail: list[str] = []
+            starts: list[int] = []
+            selectable: list[tuple[int, int]] = []
+            edit_path: Path | None = None
+            if expanded is None:
+                items, starts = render_sections_overview(sections, selected, cols, rows)
+                hot = "/".join(k[0] for k, v in SECTION_HOTKEYS.items() if v in names)
+                tail.extend(["Tab: section", f"Enter/{hot}: expand"])
+                if edit_target is not None and edit_target.is_file():
+                    edit_path = edit_target
+                    tail.append("e(dit)")
+                    if allow_copy and "Prompt" not in names:
+                        tail.append("p(rompt)")
+                tail.extend([*_common_tail(meta_file), "Esc: back"])
+                frame, ov_scroll, vp_rows = _compose_pager_frame([title_line], items, cols, rows, ov_scroll, tail)
+            else:
+                sec = sections[expanded]
+                items = expand_section_lines(sec, cols)
+                selectable = _find_selectable_part_rows(items) if sec["name"] == "Script" else []
+                sec_edit = sec["edit"]
+                edit_path = sec_edit if isinstance(sec_edit, Path) and sec_edit.is_file() else None
+                if op_cursor is not None and selectable:
+                    op_cursor = max(1, min(len(selectable), op_cursor))
+                    row_idx = selectable[op_cursor - 1][1]
+                    items[row_idx] = _highlight_selected_part_row(items[row_idx], cols)
+                    vp = max(1, rows - 3)
+                    if row_idx < sec_scroll:
+                        sec_scroll = row_idx
+                    elif row_idx >= sec_scroll + vp:
+                        sec_scroll = row_idx - vp + 1
+                    tail.extend(["Enter: open part", "Tab/Esc: exit parts"])
+                else:
+                    op_cursor = None
+                    if edit_path is not None:
+                        tail.append("e(dit)")
+                    if selectable:
+                        tail.append("Tab: parts")
+                    tail.extend([*_common_tail(meta_file), "Esc: overview"])
+                header = [title_line, section_rule(str(sec["title"]), cols, selected=True)]
+                frame, sec_scroll, vp_rows = _compose_pager_frame(
+                    header,
+                    items,
+                    cols,
+                    rows,
+                    sec_scroll,
+                    tail,
+                    scroll_hint="Up/Down j/k: select part" if op_cursor is not None else "Up/Down j/k PgUp/PgDn: scroll",
+                    position_label=f"Part {op_cursor}/{len(selectable)}" if op_cursor is not None else None,
+                    always_hint=op_cursor is not None,
+                )
+            tty_w.write(frame)
+            tty_w.flush()
+            key = _read_pager_key(tty_r, flush=first)
+            first = False
+            if key == "resize":
+                continue
+            if op_cursor is not None:
+                if key in ("tab", "esc", "back"):
+                    op_cursor = None
+                elif key == "down":
+                    op_cursor += 1
+                elif key == "up":
+                    op_cursor = max(1, op_cursor - 1)
+                elif key == "top":
+                    op_cursor = 1
+                elif key == "bottom":
+                    op_cursor = len(selectable)
+                elif key == "enter":
+                    op_cursor, cb = _open_operation_viewer(op_cursor)
+                    rej = _reject(cb)
+                    if rej:
+                        return rej
+                continue
+            if key in SECTION_HOTKEYS and SECTION_HOTKEYS[key] in names:
+                selected = expanded = names.index(SECTION_HOTKEYS[key])
+                sec_scroll = 0
+                continue
+            if key == "prompt" and allow_copy and edit_target is not None and edit_target.is_file():
+                rej = _reject(_prompt_artifact(edit_target))
+                if rej:
+                    return rej
+                continue
+            if expanded is None and key in ("tab", "backtab"):
+                selected = (selected + (1 if key == "tab" else -1)) % len(sections)
+                if not ov_scroll <= starts[selected] < ov_scroll + vp_rows:
+                    ov_scroll = starts[selected]
+                continue
+            if expanded is None and key == "enter":
+                expanded = selected
+                sec_scroll = 0
+                continue
+            if expanded is not None and key == "tab" and selectable:
+                op_cursor = 1
+                continue
+            new_scroll = _apply_pager_scroll(key, ov_scroll if expanded is None else sec_scroll, vp_rows)
+            if new_scroll is not None:
+                if expanded is None:
+                    ov_scroll = new_scroll
+                else:
+                    sec_scroll = new_scroll
+            elif key == "edit" and edit_path is not None:
+                rej = _reject(_edit_artifact(edit_path))
+                if rej:
+                    return rej
+            elif key == "meta":
+                _open_meta(meta_file)
+            elif key == "view":
+                _open_plain_report(cols, script_now)
+            elif key == "copy" and allow_copy:
+                return {"action": "copy", "edited": any_edited}
+            elif key in ("back", "esc"):
+                if expanded is None:
+                    return {"action": "back", "edited": any_edited}
+                expanded = None
+
     tty_w.write("\033[?1049h\033[?25l")
     tty_w.flush()
     try:
+        if kind in _STEP_INFO_KINDS:
+            return _run_sections(focus_section)
         first_read = True
         while True:
             cols, rows = _term_size()
             resolved_script = _resolve_info_step_script(label, resolved_sdir, script_path, out_path)
             has_script = resolved_script is not None and resolved_script.is_file()
             has_output = kind != "START SESSION" and out_path is not None and out_path.is_file()
-            if kind == "START SESSION":
-                part_total = _info_part_total(resolved_sdir, out_path)
-            elif kind in _STEP_INFO_KINDS and has_script:
-                part_total = _step_part_total(
-                    kind, resolved_script, resolved_sdir, label, op_timings, has_output=has_output
-                )
-            else:
-                part_total = 0
+            part_total = _info_part_total(resolved_sdir, out_path) if kind == "START SESSION" else 0
             if part_cursor is not None:
                 if part_total < 1:
                     part_cursor = None
@@ -1461,6 +1680,8 @@ def _show_info_fullscreen(
             first_read = False
             if key == "resize":
                 continue
+            if key == "enter":
+                key = "copy"
             if part_cursor is not None:
                 if key in ("tab", "esc"):
                     part_cursor = None
@@ -1478,8 +1699,7 @@ def _show_info_fullscreen(
                     part_cursor = part_total
                     continue
                 if key == "copy":
-                    opener = _open_part_viewer if kind == "START SESSION" else _open_operation_viewer
-                    part_cursor, cb = opener(part_cursor)
+                    part_cursor, cb = _open_part_viewer(part_cursor)
                     if cb and cb.get("reject_msg"):
                         return {"action": "reject", "edited": any_edited, "reject_msg": cb["reject_msg"]}
                     continue
@@ -1506,31 +1726,7 @@ def _show_info_fullscreen(
             elif key == "meta":
                 _open_meta(_info_meta_path(kind, resolved_sdir, resolved_script, out_path))
             elif key == "view":
-                report_txt = _build_plain_info_report(
-                    title_kind=kind,
-                    label=label,
-                    max_content_w=max(80, cols),
-                    sdir=resolved_sdir,
-                    out_path=out_path,
-                    script_path=resolved_script,
-                    rc=rc,
-                    duration_s=duration_s,
-                    op_timings=op_timings,
-                    failed_step=failed_step,
-                    summary=cur_summary,
-                    findings=cur_findings,
-                    note=cur_note,
-                    sandbox_mode=sandbox_mode,
-                    extra_lines=extra_lines,
-                    edited=cur_edited,
-                )
-                tty_w.write("\033[?25h\033[?1049l")
-                tty_w.flush()
-                try:
-                    _open_plain_report_in_editor(report_txt, tty_r, tty_w)
-                finally:
-                    tty_w.write("\033[?1049h\033[?25l")
-                    tty_w.flush()
+                _open_plain_report(cols, resolved_script)
             elif key == "copy" and allow_copy:
                 return {"action": "copy", "edited": any_edited}
             elif key in ("back", "esc"):
