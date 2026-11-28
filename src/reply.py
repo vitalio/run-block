@@ -1,6 +1,6 @@
 TRAILING_FENCE_RE = re.compile(r"(?:\r?\n)+(?:RUN_(?:BLOCK|FIX)\s*)?`{3,}\s*$")
 SPLIT_HEADER_RE = re.compile(
-    r"^\s*(?:`{3,}[A-Za-z0-9_-]*\s*)?(?:[A-Za-z0-9_./-]+\s+)?run(?:_block)?\b[^\n]*<<-?\s*['\"]?(RUN_(?:BLOCK|FIX))['\"]?\s*$"
+    r"^\s*(?:`{3,}[A-Za-z0-9_-]*\s*)?(?:[A-Za-z0-9_./-]+\s+)?run\b[^\n]*<<-?\s*['\"]?(RUN_(?:BLOCK|FIX))['\"]?\s*$"
 )
 FENCE_LINE_RE = re.compile(r"^`{3,}[A-Za-z0-9_-]*\s*$")
 
@@ -9,7 +9,7 @@ ANY_HEREDOC_OPEN_RE = re.compile(
     r"(?<!<)<<(?!<)-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?(?:$|\s|[>|&;)])"
 )
 REPLY_CMD_HEADER_RE = re.compile(
-    r"^\s*(?:`{3,}[A-Za-z0-9_-]*\s*)?(?:[A-Za-z0-9_./-]+\s+)?run(?:_block)?\b([^\n]*?)<<-?\s*['\"]?(RUN_(?:BLOCK|FIX))['\"]?\s*$"
+    r"^\s*(?:`{3,}[A-Za-z0-9_-]*\s*)?(?:[A-Za-z0-9_./-]+\s+)?run\b([^\n]*?)<<-?\s*['\"]?(RUN_(?:BLOCK|FIX))['\"]?\s*$"
 )
 FENCE_OPEN_RE = re.compile(r"^\s*`{3,}([A-Za-z0-9_-]*)\s*$")
 FENCE_CLOSE_RE = re.compile(r"^\s*`{3,}\s*$")
@@ -22,7 +22,7 @@ _KNOWN_FENCE_LANGS = frozenset({
 })
 HRULE_LINE_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
 PROSE_BULLET_HDR_RE = re.compile(
-    r"^\s*(?:[-*+]|\d+\.)\s+`?(?:run(?:_block)?\b|`{3})"
+    r"^\s*(?:[-*+]|\d+\.)\s+`?(?:run\b|`{3})"
 )
 
 TEXT_MODE_RULE_REMINDER = (
@@ -191,11 +191,6 @@ def _find_outer_heredoc_end_detailed(
                 if any(lines[k].strip() == hd_tok for k in range(j + 1, len(lines))):
                     inner_heredoc_eof = hd_tok
     return -1, False, False, ""
-
-
-def _find_outer_heredoc_end(lines: list[str], body_start: int, delim: str) -> tuple[int, bool]:
-    end_idx, repaired, _, _ = _find_outer_heredoc_end_detailed(lines, body_start, delim)
-    return end_idx, repaired
 
 
 def _clean_trailing_prose(lines: list[str]) -> str:

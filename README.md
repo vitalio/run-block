@@ -174,7 +174,7 @@ lowercase `[y/n/i(nfo)]:` and require an explicit `y` or `n`.
   `Workdir` directory is preferred over the current directory or Git root.
 - **Rule injection & deduplication**: `run` injects embedded `bash`
   execution rules into `===== Rules =====`, deduplicating against existing
-  `run` / `blocks/bash` parts or `## Terminal blocks (` headings, and wraps
+  `vitalio/run-block:run` parts or `## Terminal blocks (` headings, and wraps
   unlabeled plain text under `===== Prompt =====`.
   `Sandbox: off` is omitted from `<session>/0` and clipboard output while
   remaining visible inside `i(nfo)`.
@@ -298,7 +298,7 @@ run --show s1/0 --part 2
 | `run --start [-p TEXT] [--session NAME]` | Start session from `stdin` context bundle or rule-only on TTY into `<session>/0` |
 | `run --config [KEY[=VALUE] \| --edit \| --path]` | Show effective settings with their sources, profiles, roles, and the active profile (secrets redacted); print one key, set it in `config.json` (`0600`; `KEY=` unsets; rejected inside a running block), open `config.json` in the configured editor (`--edit`), or print its path (`--path`) |
 | `run --update [--check \| --force]` | Self-update `run` from GitHub (`vitalio/run-block`) or check for a newer version (`--check`) |
-| `run --uninstall [--purge]` | Remove installed `run` / `run_block` binary (`--purge` also removes the state directory) |
+| `run --uninstall [--purge]` | Remove installed `run` binary (`--purge` also removes the state directory) |
 | `run -V`, `--version` | Print version and exit `0` |
 | `run -h`, `--help` | Print usage help and exit `0` |
 
@@ -324,9 +324,8 @@ Every setting resolves from the environment first, then the project
 `config`, `default`).
 
 - **User config**: `XDG_CONFIG_HOME/run-block/config.json` (default
-  `~/.config/run-block/config.json`). An existing `models.json` in the same
-  directory is used when `config.json` is absent, and `RUN_BLOCK_CONFIG=PATH`
-  overrides both. Keys are the lowercase setting names (`pager`,
+  `~/.config/run-block/config.json`), or `RUN_BLOCK_CONFIG=PATH` when set.
+  Keys are the lowercase setting names (`pager`,
   `max_fix_attempts`, `approve_cmd`, ...) plus `default_profile`, `profiles`,
   and `roles`. `run --config KEY=VALUE` writes the file with `0600`
   permissions; an empty value unsets the key.
@@ -379,8 +378,8 @@ variables override `.run-block.json` and `config.json` values:
 
 | Environment Variable | Default | Description |
 | :--- | :--- | :--- |
-| `RUN_BLOCK_DIR` | `~/.local/state/run-block` | Session storage directory (`$XDG_STATE_HOME/run-block` on POSIX; automatically migrates legacy `~/.local/state/run_block`) |
-| `RUN_BLOCK_CWD` | `auto` | `auto` (existing `Workdir` preamble header or session `Workdir` from `<session>/0`, nearest `.context.bundle`/`.agents_bundle`/`AGENTS.md` dir up to Git root, Git root, or `$PWD`), `cwd` (always `$PWD`), or explicit path |
+| `RUN_BLOCK_DIR` | `~/.local/state/run-block` | Session storage directory (`$XDG_STATE_HOME/run-block` on POSIX) |
+| `RUN_BLOCK_CWD` | `auto` | `auto` (existing `Workdir` preamble header or session `Workdir` from `<session>/0`, nearest `.context.bundle`/`AGENTS.md` dir up to Git root, Git root, or `$PWD`), `cwd` (always `$PWD`), or explicit path |
 | `RUN_BLOCK_CLIPBOARD` | `prompt` | `prompt` (interactive `[Y/n]` prompt), `auto` (copy automatically), `never` |
 | `RUN_BLOCK_NO_CLIPBOARD` | `0` | Set to `1` to disable clipboard prompts and automatic copying (same as `RUN_BLOCK_CLIPBOARD=never`) |
 | `RUN_BLOCK_HEADLESS` | `0` | Set to `1` (or pass `--headless`) for raw stdout protocol without TUI boxes or prompts |
@@ -399,7 +398,7 @@ variables override `.run-block.json` and `config.json` values:
 | `RUN_BLOCK_SAFETY_DISABLE` | *(none)* | Comma-separated built-in risk categories to disable |
 | `RUN_BLOCK_SAFETY_RULES` | *(none)* | Semicolon-separated `<cat>=<regex>` rules |
 | `RUN_BLOCK_UPDATE_URL` | GitHub `main/run` | Override remote script URL used by `--update [--check]` |
-| `RUN_BLOCK_CONFIG` | `XDG_CONFIG_HOME/run-block/config.json` | User config file path (falls back to an existing `models.json`) |
+| `RUN_BLOCK_CONFIG` | `XDG_CONFIG_HOME/run-block/config.json` | User config file path |
 | `RUN_BLOCK_MODEL` | *(none)* | Model profile name (or `<provider>:<model>`) for all sessions |
 | `RUN_BLOCK_MODEL_<ROLE>` | *(none)* | Model profile for one role (`PLAN`, `DESIGN`, `WORK`, `REVIEW`, `LAW`) |
 | `RUN_BLOCK_CACHE` | `auto` | Prompt cache breakpoint mode for API sessions (`auto`, `system`, `off`) |

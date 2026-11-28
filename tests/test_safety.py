@@ -229,7 +229,7 @@ class TestSafety(RunBlockTestCase):
         F3 = chr(96) * 3
         self.assertEqual(self.mod._reassemble_split_payload(f"echo ok\nRUN_BLOCK{F3}\n"), ("echo ok\n", None))
         split_paste = (
-            f"run_block s4/1 <<'RUN_BLOCK'\n"
+            f"run s4/1 <<'RUN_BLOCK'\n"
             f"echo before_fence\n"
             f"{F3}\n"
             f"{F3}text\n"
@@ -259,7 +259,7 @@ class TestSafety(RunBlockTestCase):
         self.assertIn("before_fence\nafter_fence", out_split)
 
         unclosed_paste = (
-            f"run_block s4/2 <<'RUN_BLOCK'\n"
+            f"run s4/2 <<'RUN_BLOCK'\n"
             f"echo missing_end\n"
             f"{F3}\n"
         )
@@ -269,7 +269,7 @@ class TestSafety(RunBlockTestCase):
         out_recovered = (self.tmp / "s4/2/out").read_text(encoding="utf-8")
         self.assertIn("missing_end", out_recovered)
 
-        truly_unclosed = "run_block s4/3 <<'RUN_BLOCK'\necho never_closed\n"
+        truly_unclosed = "run s4/3 <<'RUN_BLOCK'\necho never_closed\n"
         buf_unclosed = io.StringIO()
         with contextlib.redirect_stdout(buf_unclosed):
             rc_unclosed = self.mod.cmd_normal("s4/3", truly_unclosed, auto_yes=True)
@@ -277,7 +277,7 @@ class TestSafety(RunBlockTestCase):
         self.assertIn("unclosed RUN_BLOCK heredoc", buf_unclosed.getvalue())
 
         split_fix_paste = (
-            f"run_block --fix s4/1 <<'RUN_FIX'\n"
+            f"run --fix s4/1 <<'RUN_FIX'\n"
             f"text = text.replace('before_fence', 'fixed_before')\n"
             f"{F3}\n"
             f"{F3}python\n"
@@ -384,10 +384,10 @@ class TestSafety(RunBlockTestCase):
         # 1. Multiline ANSI-C single-quoted ($'...') and double-quoted ("...") arguments
         #    with escaped quotes/backslashes stay collapsed as single operations.
         script = (
-            "todo_md edit F1 -b " + chr(36) + "'First line\n"
+            "todo --edit F1 -b " + chr(36) + "'First line\n"
             "Second line with \\'quote\\'\n"
             "Third line'\n"
-            'todo_md add "Title" -b "Line A \\"inner\\"\n'
+            'todo --add "Title" -b "Line A \\"inner\\"\n'
             "Line B \\\\\n"
             'Line C"\n'
             "git status -sb\n"
@@ -403,8 +403,8 @@ class TestSafety(RunBlockTestCase):
         ok_syn, syn_err, _ = self.mod.check_script_syntax(inst, self.tmp)
         self.assertTrue(ok_syn, syn_err)
         self.assertEqual(inst.count("__RB_STEP__:"), 3)
-        self.assertIn("printf '%s\\n' '__RB_STEP__:1'\ntodo_md edit F1", inst)
-        self.assertIn("printf '%s\\n' '__RB_STEP__:2'\ntodo_md add", inst)
+        self.assertIn("printf '%s\\n' '__RB_STEP__:1'\ntodo --edit F1", inst)
+        self.assertIn("printf '%s\\n' '__RB_STEP__:2'\ntodo --add", inst)
         self.assertIn("printf '%s\\n' '__RB_STEP__:3'\ngit status -sb", inst)
         self.assertNotIn("Second line with 'quote'\nprintf", inst)
         self.assertNotIn("Line B \\\nprintf", inst)
@@ -414,7 +414,7 @@ class TestSafety(RunBlockTestCase):
             [
                 "bash",
                 "-c",
-                'todo_md() { printf "ARG:%s\n" "' + chr(36) + '@"; }; git() { echo GIT_OK; }; ' + inst,
+                'todo() { printf "ARG:%s\n" "' + chr(36) + '@"; }; git() { echo GIT_OK; }; ' + inst,
             ],
             cwd=str(self.tmp),
             capture_output=True,
@@ -519,7 +519,7 @@ class TestSafety(RunBlockTestCase):
             "from pathlib import Path\n"
             "Path('VERSION').read_text()\n"
             "Path('build.py').write_text('x')\n"
-            "Path('run_block').write_text('y')\n"
+            "Path('run').write_text('y')\n"
             "PY\n"
             "rm -f temp.txt\n"
         )
@@ -527,7 +527,7 @@ class TestSafety(RunBlockTestCase):
         with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((96, 24))):
             box_root, _, _ = self.mod.format_safety_box("s1/1", [], default_yes=True, summary=sum_root)
         self.assertIn("  1. [python]  4 lines", box_root)
-        self.assertIn("     ├─ [write]   build.py, run_block", box_root)
+        self.assertIn("     ├─ [write]   build.py, run", box_root)
         self.assertIn("     └─ [read]    VERSION", box_root)
         self.assertIn("  2. [write]   rm -f temp.txt", box_root)
 
@@ -607,7 +607,7 @@ class TestSafety(RunBlockTestCase):
             with unittest.mock.patch.object(self.mod.sys, "stdout", ascii_stream), \
                  unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((96, 24))):
                 ascii_box, _, _ = self.mod.format_safety_box("s1/6", [], default_yes=True, summary=sum_root)
-        self.assertIn("     |- [write]   build.py, run_block", ascii_box)
+        self.assertIn("     |- [write]   build.py, run", ascii_box)
         self.assertIn("     `- [read]    VERSION", ascii_box)
 
     def test_safety_warning_explicit_choice_no_default_n(self):
@@ -731,7 +731,7 @@ class TestSafety(RunBlockTestCase):
         spans = [(s["line"], s["end_line"]) for s in summary["operation_steps"]]
         self.assertEqual(spans, [(1, 1), (2, 5), (6, 7), (8, 10)])
 
-        quoted = 'todo_md add "Title" -b "Line A\n' 'Line B"\n' "git status -sb\n"
+        quoted = 'todo --add "Title" -b "Line A\n' 'Line B"\n' "git status -sb\n"
         q_sum = self.mod.summarize_script_actions(quoted, Path("/tmp/work"))
         q_spans = [(s["line"], s["end_line"]) for s in q_sum["operation_steps"]]
         self.assertEqual(q_spans, [(1, 2), (3, 3)])

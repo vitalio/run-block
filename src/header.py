@@ -38,8 +38,6 @@ except ImportError:
 
 VERSION = "__VERSION__"
 REPO_MARKER = "run-block-repo: vitalio/run-block"
-LEGACY_REPO_MARKER = "run_block-repo: vitalio/run_block"
-REPO_MARKERS = (REPO_MARKER, LEGACY_REPO_MARKER)
 DEFAULT_UPDATE_URL = "https://raw.githubusercontent.com/vitalio/run-block/main/run"
 EMBEDDED_RULE_BASH = "__EMBEDDED_RULE_BASH__"
 EMBEDDED_RULE_API = "__EMBEDDED_RULE_API__"
@@ -100,7 +98,7 @@ HELP_OPTIONS = (
 )
 
 HELP_ENV = (
-    ("RUN_BLOCK_CONFIG=PATH", "User config file (default: XDG_CONFIG_HOME/run-block/config.json, fallback models.json)"),
+    ("RUN_BLOCK_CONFIG=PATH", "User config file (default: XDG_CONFIG_HOME/run-block/config.json)"),
     ("RUN_BLOCK_MODEL[_<ROLE>]=NAME", "Model profile (or <provider>:<model>) for all sessions or one role"),
     ("RUN_BLOCK_CACHE=auto|system|off", "Prompt cache breakpoint mode for API sessions"),
     ("RUN_BLOCK_CWD=auto|cwd|PATH", "Working directory (auto prefers piped/session Workdir, project root, or $PWD)"),

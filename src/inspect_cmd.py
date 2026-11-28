@@ -344,15 +344,10 @@ def cmd_info(session: str | None = None) -> int:
 
 
 def _find_latest_session() -> str:
-    base = ensure_base()
-    sdirs = sorted(
-        [p for p in base.iterdir() if p.is_dir()],
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )
-    if not sdirs:
-        raise SystemExit(f"{prog_name()}: no sessions found in {base}")
-    return sdirs[0].name
+    sdir = _find_latest_session_dir()
+    if sdir is None:
+        raise SystemExit(f"{prog_name()}: no sessions found in {ensure_base()}")
+    return sdir.name
 
 
 def _show_bundle_part(ref: str | None, part: int) -> int:
@@ -443,10 +438,9 @@ def _find_latest_session_dir() -> Path | None:
     base = ensure_base()
     sdirs = sorted(
         [p for p in base.iterdir() if p.is_dir()],
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
+        key=lambda p: (_session_mtime(p), p.name),
     )
-    return sdirs[0] if sdirs else None
+    return sdirs[-1] if sdirs else None
 
 
 def cmd_sandbox(argv: list[str]) -> int:

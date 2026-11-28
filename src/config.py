@@ -28,37 +28,13 @@ def _state_parent_dir() -> Path:
     return Path.home() / ".local" / "state"
 
 
-def _migrate_state_dir(parent: Path) -> Path:
-    target = parent / "run-block"
-    legacy = parent / "run_block"
-    if os.environ.get("RUN_BLOCK_DIR"):
-        return target
-    try:
-        if legacy.is_symlink():
-            if not in_run_block():
-                legacy.unlink(missing_ok=True)
-            return target
-        if legacy.is_dir() and not target.exists():
-            os.replace(legacy, target)
-            if in_run_block():
-                try:
-                    os.symlink("run-block", legacy)
-                except OSError:
-                    pass
-    except OSError:
-        pass
-    return target
-
-
 def _os_default_base_dir(prog: str | None = None, *, migrate: bool = True) -> Path:
-    _ = prog
-    parent = _state_parent_dir()
-    return _migrate_state_dir(parent) if migrate else (parent / "run-block")
+    _ = (prog, migrate)
+    return _state_parent_dir() / "run-block"
 
 
 CONFIG_DIR_NAME = "run-block"
 CONFIG_FILE_NAME = "config.json"
-LEGACY_CONFIG_FILE_NAME = "models.json"
 PROJECT_CONFIG_FILE_NAME = ".run-block.json"
 
 PROVIDER_API_KEY_ENV = {
@@ -185,16 +161,11 @@ def _config_home() -> Path:
 
 
 def config_file_path() -> Path:
-    """Returns RUN_BLOCK_CONFIG, else run-block/config.json (falling back to an existing models.json)."""
+    """Returns RUN_BLOCK_CONFIG, else run-block/config.json."""
     override = os.environ.get("RUN_BLOCK_CONFIG", "").strip()
     if override:
         return Path(override).expanduser()
-    cfg_dir = _config_home() / CONFIG_DIR_NAME
-    primary = cfg_dir / CONFIG_FILE_NAME
-    legacy = cfg_dir / LEGACY_CONFIG_FILE_NAME
-    if not primary.exists() and legacy.is_file():
-        return legacy
-    return primary
+    return _config_home() / CONFIG_DIR_NAME / CONFIG_FILE_NAME
 
 
 def project_config_path() -> Path | None:
@@ -594,7 +565,7 @@ def _git_toplevel() -> Path | None:
     return None
 
 
-PROJECT_ROOT_MARKERS = (".context.bundle", ".agents_bundle", "AGENTS.md")
+PROJECT_ROOT_MARKERS = (".context.bundle", "AGENTS.md")
 
 
 def _git_toplevel_or_cwd() -> Path:

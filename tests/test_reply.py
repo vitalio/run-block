@@ -20,7 +20,7 @@ class TestReply(RunBlockTestCase):
     def test_reassemble_split_payload_first_terminator_and_recovery(self):
         fn = self.mod._reassemble_split_payload
         fence = chr(96) * 3
-        hdr = "run_block s1/1 <<'RUN_BLOCK'\n"
+        hdr = "run s1/1 <<'RUN_BLOCK'\n"
         body = "echo one\n"
         cases = {
             "single": hdr + body + "RUN_BLOCK\n",
@@ -28,7 +28,7 @@ class TestReply(RunBlockTestCase):
             "prose_between": hdr + body + "RUN_BLOCK\nSome prose\n" + hdr + "echo two\nRUN_BLOCK\n",
             "indented_terminator": hdr + body + "  RUN_BLOCK\n",
             "terminator_with_fence": hdr + body + "RUN_BLOCK" + fence + "\n",
-            "nested_wrapper": hdr + "run_block s1/2 <<'RUN_BLOCK'\n" + body + "RUN_BLOCK\nRUN_BLOCK\n",
+            "nested_wrapper": hdr + "run s1/2 <<'RUN_BLOCK'\n" + body + "RUN_BLOCK\nRUN_BLOCK\n",
             "missing_terminator_before_fence": hdr + body + fence + "\n",
         }
         for name, payload in cases.items():
@@ -52,7 +52,7 @@ class TestReply(RunBlockTestCase):
             out, err = fn(hdr + body)
             self.assertIsNotNone(err)
             self.assertIn("unclosed RUN_BLOCK heredoc", err)
-        with self.subTest(case="dual_run_and_run_block_headers"):
+        with self.subTest(case="run_and_fix_headers"):
             out_run, err_run = fn("run s1/1 <<'RUN_BLOCK'\n" + body + "RUN_BLOCK\n")
             self.assertIsNone(err_run)
             self.assertEqual(out_run, body)
