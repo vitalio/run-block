@@ -29,7 +29,7 @@ class TestBundle(RunBlockTestCase):
         env = {**os.environ, "RUN_BLOCK_DIR": str(self.tmp / "sessions"), "RUN_BLOCK_CWD": str(proj)}
 
         bundle_input = (
-            "Bundle-Command: agents_bundle role=execute task=F14\n"
+            "Bundle-Command: context role=execute task=F14\n"
             "Chat-Lang: Russian\n"
             "Role: execute\n"
             "Task: F14\n\n"
@@ -65,7 +65,7 @@ class TestBundle(RunBlockTestCase):
         self.assertEqual(
             meta1.get("headers"),
             [
-                ["Bundle-Command", "agents_bundle role=execute task=F14"],
+                ["Bundle-Command", "context role=execute task=F14"],
                 ["Chat-Lang", "Russian"],
                 ["Role", "execute"],
                 ["Task", "F14"],
@@ -212,7 +212,7 @@ class TestBundle(RunBlockTestCase):
         self.assertEqual(bad_preamble, [])
         self.assertEqual(bad_body, "Summary: first\nnot a header line\n\nBody")
 
-        # Stdin Workdir/Sandbox headers in preamble must not override run_block's own 0 headers
+        # Stdin Workdir/Sandbox headers in preamble must not override run's own 0 headers
         proj = self.tmp / "f28_proj"
         proj.mkdir()
         env = {**os.environ, "RUN_BLOCK_DIR": str(self.tmp / "f28_sessions"), "RUN_BLOCK_CWD": str(proj)}
@@ -510,7 +510,7 @@ class TestBundle(RunBlockTestCase):
         cmd_prefix = chr(36)
 
         bundle_payload = (
-            "Bundle-Command: agents_bundle role=execute task=F46\n"
+            "Bundle-Command: context role=execute task=F46\n"
             f"Bundle-Boundary: {nonce}\n"
             "Bundle-Protocol: 1\n"
             "Session: fake_session\n"
@@ -521,15 +521,15 @@ class TestBundle(RunBlockTestCase):
             "Chat-Lang: Russian\n"
             "Role: execute\n"
             "Task: F46\n\n"
-            f"<!-- bundle:{nonce}:part {{\"kind\": \"rule\", \"id\": \"vitalio/run_block:blocks/bash\", \"group\": \"vitalio/run_block\", \"via\": \"vitalio/run_block\"}} -->\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"rule\", \"id\": \"vitalio/run-block:run\", \"group\": \"vitalio/run-block\", \"via\": \"vitalio/run-block\"}} -->\n"
             "## Terminal blocks\n"
             "Rule body line 2\n"
             f"<!-- bundle:{nonce}:end -->\n"
-            f"<!-- bundle:{nonce}:part {{\"kind\": \"cmd\", \"name\": \"git status -sb\", \"group\": \".agents_bundle\", \"via\": \".agents_bundle\", \"rc\": 0, \"ms\": 7}} -->\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"cmd\", \"name\": \"git status -sb\", \"group\": \".context.bundle\", \"via\": \".context.bundle\", \"rc\": 0, \"ms\": 7}} -->\n"
             f"===== {cmd_prefix} git status -sb =====\n"
             "## main...origin/main\n"
             f"<!-- bundle:{nonce}:end -->\n\n"
-            f"<!-- bundle:{nonce}:part {{\"kind\": \"file\", \"name\": \"AGENTS.md\", \"group\": \"local\", \"via\": \".agents_bundle\"}} -->\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"file\", \"name\": \"AGENTS.md\", \"group\": \"local\", \"via\": \".context.bundle\"}} -->\n"
             f"===== {cmd_prefix} cat AGENTS.md =====\n"
             "# Rules\n"
             "<!-- bundle:other_nonce:part {\"kind\": \"literal\"} -->\n"
@@ -589,8 +589,8 @@ class TestBundle(RunBlockTestCase):
         self.assertEqual([p["kind"] for p in parts], ["header", "rule", "cmd", "file", "prompt"])
         self.assertEqual(parts[0]["name"], "Headers & spacing")
         self.assertEqual(parts[0]["index"], 1)
-        self.assertEqual(parts[1]["id"], "vitalio/run_block:blocks/bash")
-        self.assertEqual(parts[1]["name"], "vitalio/run_block:blocks/bash")
+        self.assertEqual(parts[1]["id"], "vitalio/run-block:run")
+        self.assertEqual(parts[1]["name"], "vitalio/run-block:run")
         self.assertEqual(parts[2]["rc"], 0)
         self.assertEqual(parts[2]["ms"], 7)
         self.assertEqual(parts[3]["name"], "AGENTS.md")
@@ -611,8 +611,8 @@ class TestBundle(RunBlockTestCase):
 
         # 2. Export-driven default forwards non-Bundle non-reserved headers
         exp_default = self.mod.filter_exposed_headers([
-            ("Bundle-Name", "todo_md"),
-            ("Bundle-Command", "todo_md F95 | agents_bundle"),
+            ("Bundle-Name", "todo"),
+            ("Bundle-Command", "todo F95 | context"),
             ("Bundle-Protocol", "1"),
             ("Workdir", "/tmp"),
             ("Role", "work"),
@@ -629,8 +629,8 @@ class TestBundle(RunBlockTestCase):
             ],
         )
         self.assertEqual(
-            self.mod.extract_bundle_transport_headers([("Bundle-Name", "todo_md"), ("Task", "F95")]),
-            {"bundle-name": "todo_md"},
+            self.mod.extract_bundle_transport_headers([("Bundle-Name", "todo"), ("Task", "F95")]),
+            {"bundle-name": "todo"},
         )
         self.assertTrue(self.mod.is_bundle_transport_header("Bundle-Name"))
 
@@ -695,8 +695,8 @@ class TestBundle(RunBlockTestCase):
 
     def test_bundle_protocol_header_and_canonical_prompt_fragments(self) -> None:
         nonce = "tcnonce77"
-        hdrs = [("Bundle-Name", "agents_bundle"), ("Bundle-Protocol", "1"), ("Bundle-Boundary", nonce), ("Role", "work")]
-        self.assertEqual(self.mod.extract_bundle_transport_headers(hdrs).get("bundle-name"), "agents_bundle")
+        hdrs = [("Bundle-Name", "context"), ("Bundle-Protocol", "1"), ("Bundle-Boundary", nonce), ("Role", "work")]
+        self.assertEqual(self.mod.extract_bundle_transport_headers(hdrs).get("bundle-name"), "context")
         self.assertEqual(self.mod.get_bundle_protocol(hdrs), "1")
         self.assertIsNone(self.mod.get_bundle_protocol([("Role", "work")]))
         self.assertEqual(self.mod.get_bundle_boundary(hdrs), nonce)
@@ -720,16 +720,16 @@ class TestBundle(RunBlockTestCase):
         # 2. Canonical file/prompt kinds: upstream prompt fragments (with non-empty chain)
         #    stay distinct from the trailing root user Prompt part
         body = (
-            f"<!-- bundle:{nonce}:part {{\"kind\": \"file\", \"name\": \"extra.md\", \"chain\": [\".agents_bundle\"]}} -->\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"file\", \"name\": \"extra.md\", \"chain\": [\".context.bundle\"]}} -->\n"
             "included file line\n"
             f"<!-- bundle:{nonce}:end -->\n"
-            f"<!-- bundle:{nonce}:part {{\"kind\": \"prompt\", \"name\": \"repo state\", \"chain\": [\".agents_bundle\"]}} -->\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"prompt\", \"name\": \"repo state\", \"chain\": [\".context.bundle\"]}} -->\n"
             "context line\n"
             f"<!-- bundle:{nonce}:end -->\n"
-            f"<!-- bundle:{nonce}:part {{\"kind\": \"prompt\", \"name\": \"F1\", \"chain\": [\"todo_md\"]}} -->\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"prompt\", \"name\": \"F1\", \"chain\": [\"todo\"]}} -->\n"
             "task line\n"
             f"<!-- bundle:{nonce}:end -->\n"
-            f"<!-- bundle:{nonce}:part {{\"kind\": \"prompt\", \"name\": \"F2\", \"chain\": [\"todo_md\"]}} -->\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"prompt\", \"name\": \"F2\", \"chain\": [\"todo\"]}} -->\n"
             "upstream prompt line\n"
             f"<!-- bundle:{nonce}:end -->\n"
         )
@@ -739,10 +739,10 @@ class TestBundle(RunBlockTestCase):
         self.assertEqual(
             [(p["name"], p.get("chain", [])) for p in plan["parts"]],
             [
-                ("extra.md", [".agents_bundle"]),
-                ("repo state", [".agents_bundle"]),
-                ("F1", ["todo_md"]),
-                ("F2", ["todo_md"]),
+                ("extra.md", [".context.bundle"]),
+                ("repo state", [".context.bundle"]),
+                ("F1", ["todo"]),
+                ("F2", ["todo"]),
                 ("Prompt", []),
             ],
         )
@@ -764,9 +764,9 @@ class TestBundle(RunBlockTestCase):
 
         # Appending a prompt note when the last part is an upstream prompt (non-empty chain) creates a new root Prompt part
         upstream_only = (
-            f"<!-- bundle:{nonce}:part {{\"kind\": \"prompt\", \"name\": \"F96\", \"chain\": [\"todo_md\"]}} -->\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"prompt\", \"name\": \"F96\", \"chain\": [\"todo\"]}} -->\n"
             "===== Prompt =====\n"
-            "Task prompt from todo_md\n"
+            "Task prompt from todo\n"
             f"<!-- bundle:{nonce}:end -->\n"
         )
         with_note = self.mod.append_note_to_raw_bundle(upstream_only, note="user addition", boundary=nonce)
@@ -774,7 +774,7 @@ class TestBundle(RunBlockTestCase):
         self.assertEqual(
             [(p["kind"], p["name"], p.get("chain", [])) for p in note_plan["parts"]],
             [
-                ("prompt", "F96", ["todo_md"]),
+                ("prompt", "F96", ["todo"]),
                 ("prompt", "Prompt", []),
             ],
         )
@@ -782,17 +782,17 @@ class TestBundle(RunBlockTestCase):
         # refresh_bundle_plan_after_edit preserves upstream prompt parts and appends/updates only trailing root Prompt
         prev_with_hdr = self.mod.reconcile_bundle_plan(
             self.mod.parse_bundle_fragments(upstream_only, boundary=nonce)[1],
-            "Session: s1\n\n===== Prompt =====\nTask prompt from todo_md\n",
+            "Session: s1\n\n===== Prompt =====\nTask prompt from todo\n",
         )
         edited_text = (
             "Session: s1\n\n"
             "===== Prompt =====\n"
-            "Task prompt from todo_md\n\n"
+            "Task prompt from todo\n\n"
             "===== Prompt =====\n"
             "user addition\n"
         )
         _, fallback_parsed = self.mod.parse_bundle_fragments(
-            "===== Prompt =====\nTask prompt from todo_md\n\n===== Prompt =====\nuser addition\n"
+            "===== Prompt =====\nTask prompt from todo\n\n===== Prompt =====\nuser addition\n"
         )
         reconciled = self.mod.refresh_bundle_plan_after_edit(prev_with_hdr, fallback_parsed, edited_text)
         self.assertIsNotNone(reconciled)
@@ -801,7 +801,7 @@ class TestBundle(RunBlockTestCase):
             [(p["kind"], p["name"], p.get("chain", [])) for p in reconciled["parts"]],
             [
                 ("header", "Headers & spacing", []),
-                ("prompt", "F96", ["todo_md"]),
+                ("prompt", "F96", ["todo"]),
                 ("prompt", "Prompt", []),
             ],
         )
@@ -845,7 +845,7 @@ class TestBundle(RunBlockTestCase):
         self.assertIn("[total]   3 parts", lines[1])
         self.assertIn("[total]   3 parts", lines[-1])
         self.assertEqual(self.mod.bundle_row_heavy_level(lines[1]), "")
-        self.assertNotIn(".agents_bundle", text)
+        self.assertNotIn(".context.bundle", text)
         self.assertNotIn("external", text)
         self.assertNotRegex(text, r"\d+L\b|\d+ ch\b| tok\b|[├└]─ \d+\.")
         self.assertIn("[bundle]  g:solo", text)
@@ -894,20 +894,20 @@ class TestBundle(RunBlockTestCase):
         env_secret = "SECRET_" + "TOKEN_VALUE_12345"
         big_text = "word " * 400
         bundle_warn = (
-            "Bundle-Command: agents_bundle role=execute task=F47\n"
+            "Bundle-Command: context role=execute task=F47\n"
             f"Bundle-Boundary: {nonce}\n"
             "Role: execute\n"
             "Task: F47\n\n"
-            f"<!-- bundle:{nonce}:part {{\"kind\": \"rule\", \"id\": \"r:bash\", \"group\": \"vitalio/run_block\"}} -->\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"rule\", \"id\": \"r:bash\", \"group\": \"vitalio/run-block\"}} -->\n"
             f"Rule mentions {secret_tok} and OPENAI_API_KEY={env_secret} and ~/.ssh/id_rsa\n"
             f"<!-- bundle:{nonce}:end -->\n"
-            f"<!-- bundle:{nonce}:part {{\"kind\": \"rule\", \"id\": \"r:pwsh\", \"group\": \"vitalio/run_block\"}} -->\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"rule\", \"id\": \"r:pwsh\", \"group\": \"vitalio/run-block\"}} -->\n"
             "PowerShell rule body\n"
             f"<!-- bundle:{nonce}:end -->\n"
-            f"<!-- bundle:{nonce}:part {{\"kind\": \"cmd\", \"name\": \"git diff\", \"group\": \".agents_bundle\", \"rc\": 0, \"ms\": 5}} -->\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"cmd\", \"name\": \"git diff\", \"group\": \".context.bundle\", \"rc\": 0, \"ms\": 5}} -->\n"
             f"===== {cmd_prefix} git diff =====\n"
             f"<!-- bundle:{nonce}:end -->\n"
-            f"<!-- bundle:{nonce}:part {{\"kind\": \"cmd\", \"name\": \"failing_cmd\", \"group\": \".agents_bundle\", \"rc\": 2, \"ms\": 9}} -->\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"cmd\", \"name\": \"failing_cmd\", \"group\": \".context.bundle\", \"rc\": 2, \"ms\": 9}} -->\n"
             "error output\n"
             f"<!-- bundle:{nonce}:end -->\n"
             f"<!-- bundle:{nonce}:part {{\"kind\": \"file\", \"name\": \".env.bak\", \"group\": \"files\"}} -->\n"
@@ -1017,7 +1017,7 @@ class TestBundle(RunBlockTestCase):
         self.assertIn("rc=2", tty_out)
         self.assertIn("Skipped clipboard copy.", tty_out)
 
-        # 3. run_block --bundle-plan CLI: session mode, rejected --full, --json, stdin mode, legacy 0 fallback, and errors
+        # 3. run --bundle-plan CLI: session mode, rejected --full, --json, stdin mode, legacy 0 fallback, and errors
         import json
         r_bp_sess = self._run(
             [str(SCRIPT), "--bundle-plan", "s1"],
@@ -1122,7 +1122,7 @@ class TestBundle(RunBlockTestCase):
             "Title headers cleanly with an ellipsis instead of wrapping onto multiple lines"
         )
         bundle_payload = (
-            "Bundle-Command: agents_bundle role=execute task=F55\n"
+            "Bundle-Command: context role=execute task=F55\n"
             "Bundle-Boundary: deadbeef55\n"
             "Bundle-Protocol: 1\n"
             "Bundle-Custom: extra-transport\n"
@@ -1163,11 +1163,11 @@ class TestBundle(RunBlockTestCase):
         s1_dir = sessions / "s1"
         meta = self.mod.read_session_meta(s1_dir)
         meta_hdrs = dict(meta["headers"])
-        self.assertEqual(meta_hdrs.get("Bundle-Command"), "agents_bundle role=execute task=F55")
+        self.assertEqual(meta_hdrs.get("Bundle-Command"), "context role=execute task=F55")
         self.assertEqual(meta_hdrs.get("Bundle-Boundary"), "deadbeef55")
         self.assertEqual(meta_hdrs.get("Bundle-Protocol"), "1")
         self.assertEqual(meta_hdrs.get("Bundle-Custom"), "extra-transport")
-        self.assertEqual(self.mod.parse_bundle_headers(s1_dir).get("bundle-command"), "agents_bundle role=execute task=F55")
+        self.assertEqual(self.mod.parse_bundle_headers(s1_dir).get("bundle-command"), "context role=execute task=F55")
         self.assertNotIn("bundle-command", {k.lower() for k, _ in self.mod.parse_bundle_header_items(s1_dir, include_transport=False)})
 
         # 2. PLAN, END, NOT RUN, SYNTAX ERROR, and confirmation header lines exclude Bundle-* and clamp Title
@@ -1260,7 +1260,7 @@ class TestBundle(RunBlockTestCase):
         nonce = "f63nonce"
         body_with_section_hdr = (
             "===== Rules =====\n"
-            f"<!-- bundle:{nonce}:part {{\"kind\": \"rule\", \"id\": \"vitalio/run_block:blocks/bash\", \"chain\": [\"vitalio/run_block\"]}} -->\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"rule\", \"id\": \"vitalio/run-block:run\", \"chain\": [\"vitalio/run-block\"]}} -->\n"
             "Rule body\n"
             f"<!-- bundle:{nonce}:end -->\n"
         )
@@ -1282,7 +1282,7 @@ class TestBundle(RunBlockTestCase):
 
         # 3. Neutral chain hierarchy, prefix dedup, legacy fallback, and older meta.json bytes->chars fallback
         nested_body = (
-            f"<!-- bundle:{nonce}:part {{\"kind\": \"rule\", \"id\": \"vitalio/run_block:blocks/bash\", \"chain\": [\"vitalio/run_block\"]}} -->\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"rule\", \"id\": \"vitalio/run-block:run\", \"chain\": [\"vitalio/run-block\"]}} -->\n"
             + ("bash rule line\n" * 4)
             + f"<!-- bundle:{nonce}:end -->\n"
             + f"<!-- bundle:{nonce}:part {{\"kind\": \"rule\", \"id\": \"bundleA:r1\", \"chain\": [\"bundleA\", \"rulesetB\"]}} -->\n"
@@ -1326,13 +1326,13 @@ class TestBundle(RunBlockTestCase):
         assert plan1 is not None
         sum1_text = "\n".join(self.mod.format_bundle_parts_lines(plan1, max_width=100))
         self.assertIn("[header]  Headers & spacing", sum1_text)
-        self.assertNotIn("vitalio/run_block: vitalio/run_block:", sum1_text)
-        self.assertIn("vitalio/run_block:blocks/bash", sum1_text)
+        self.assertNotIn("vitalio/run-block: vitalio/run-block:", sum1_text)
+        self.assertIn("vitalio/run-block:run", sum1_text)
         self.assertIn("[bundle]  bundleA (2)", sum1_text)
         self.assertIn("[bundle]  └─ rulesetB (2)", sum1_text)
         self.assertIn("[cmd]     git status -sb", sum1_text)
         self.assertIn("[prompt]  Prompt", sum1_text)
-        self.assertLess(sum1_text.index("[header]  Headers & spacing"), sum1_text.index("vitalio/run_block:blocks/bash"))
+        self.assertLess(sum1_text.index("[header]  Headers & spacing"), sum1_text.index("vitalio/run-block:run"))
 
         with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))):
             det_box, _, _ = self.mod.format_clipboard_box(
@@ -1394,7 +1394,7 @@ class TestBundle(RunBlockTestCase):
         self.assertNotIn(" B ·", r_bp.stdout)
 
     def test_embedded_block_rules_injection_dedup_and_tty_bare_start(self):
-        # 1. Built ./run_block embeds run.md without '# Description:' lines
+        # 1. Built ./run embeds run.md without '# Description:' lines
         built_text = SCRIPT.read_text(encoding="utf-8")
         self.assertNotIn('EMBEDDED_RULE_BASH = "__EMBEDDED_RULE_BASH__"', built_text)
         self.assertFalse(hasattr(self.mod, "EMBEDDED_RULE_PWSH"))
@@ -1415,7 +1415,7 @@ class TestBundle(RunBlockTestCase):
         self.assertIn("Never pass `-y` or `--yes` on a `{cmd:run}` command line.", flat_rule)
         self.assertTrue(all(len(ln) <= 80 for ln in self.mod.EMBEDDED_RULE_BASH.splitlines()))
 
-        # 2. prog_name() substitution in embedded run rule (both {cmd:run} and {cmd:run_block})
+        # 2. prog_name() substitution in embedded run rule ({cmd:run})
         saved_argv0 = self.mod.sys.argv[0]
         try:
             self.mod.sys.argv[0] = "/usr/local/bin/rxb"
@@ -1424,7 +1424,6 @@ class TestBundle(RunBlockTestCase):
             self.assertIn("## Terminal blocks (`rxb`)", rtxt_bash)
             self.assertIn("rxb s1/1 <<'RUN_BLOCK'", rtxt_bash)
             self.assertNotIn("{cmd:run}", rtxt_bash)
-            self.assertNotIn("{cmd:run_block}", rtxt_bash)
         finally:
             self.mod.sys.argv[0] = saved_argv0
 
@@ -1493,22 +1492,7 @@ class TestBundle(RunBlockTestCase):
         self.assertIn("===== Rules =====\n## Terminal blocks (`", full_fb_plain)
         self.assertIn("\n\n===== Prompt =====\nUnlabeled user request\n", full_fb_plain)
 
-        # 6. Deduplication against legacy vitalio/run_block parts and existing '## Terminal blocks (' headings
-        legacy_part_body = (
-            f"<!-- bundle:{nonce}:part {{\"kind\": \"rule\", \"id\": \"vitalio/run_block:blocks/bash\", \"chain\": [\"vitalio/run_block\"]}} -->\n"
-            "Legacy rule without standard heading\n"
-            f"<!-- bundle:{nonce}:end -->\n"
-        )
-        res_dedup_part = self.mod.format_start_bundle(
-            "s5",
-            stdin_body=f"Bundle-Boundary: {nonce}\n\n{legacy_part_body}",
-            work_dir=proj,
-        )
-        self.assertEqual(res_dedup_part["bundle_plan"]["part_count"], 2)
-        self.assertEqual(
-            [part.get("id") or part.get("kind") for part in res_dedup_part["bundle_plan"]["parts"]],
-            ["header", "vitalio/run_block:blocks/bash"],
-        )
+        # 6. Deduplication against existing vitalio/run-block:run parts and '## Terminal blocks (' headings
         new_part_body = (
             f"<!-- bundle:{nonce}:part {{\"kind\": \"rule\", \"id\": \"vitalio/run-block:run\", \"chain\": [\"vitalio/run-block\"]}} -->\n"
             "New run rule without standard heading\n"
@@ -1527,7 +1511,7 @@ class TestBundle(RunBlockTestCase):
 
         res_dedup_heading = self.mod.format_start_bundle(
             "s6",
-            stdin_body="===== Rules =====\n## Terminal blocks (`run_block`)\nAlready present\n",
+            stdin_body="===== Rules =====\n## Terminal blocks (`run`)\nAlready present\n",
             work_dir=proj,
         )
         self.assertEqual(str(res_dedup_heading["full"]).count("## Terminal blocks ("), 1)
@@ -1901,7 +1885,7 @@ class TestBundle(RunBlockTestCase):
                     return True
 
             with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=True):
-                # Bare run_block -p in TTY without stdin
+                # Bare run -p in TTY without stdin
                 with unittest.mock.patch.object(self.mod.sys, "stdin", _FakeTtyIn()):
                     buf = io.StringIO()
                     with contextlib.redirect_stdout(buf):
@@ -1911,7 +1895,7 @@ class TestBundle(RunBlockTestCase):
                     self.assertIn("===== Rules =====\n## Terminal blocks (`", b_s1)
                     self.assertIn("===== Prompt =====\nTTY prompt 1\n\nTTY prompt 2\n", b_s1)
 
-                    # run_block --start -p in TTY with --session, --sandbox, --force
+                    # run --start -p in TTY with --session, --sandbox, --force
                     buf2 = io.StringIO()
                     with contextlib.redirect_stdout(buf2):
                         rc2 = self.mod.main([
@@ -1923,7 +1907,7 @@ class TestBundle(RunBlockTestCase):
                     self.assertIn("Sandbox: strict", b_s1_forced)
                     self.assertIn("===== Prompt =====\nStart prompt\n", b_s1_forced)
 
-                    # Bare run_block -p with --session, --sandbox, --force in TTY
+                    # Bare run -p with --session, --sandbox, --force in TTY
                     buf3 = io.StringIO()
                     with contextlib.redirect_stdout(buf3):
                         rc3 = self.mod.main([
@@ -1934,7 +1918,7 @@ class TestBundle(RunBlockTestCase):
                     self.assertIn("Sandbox: nonet", b_s2)
                     self.assertIn("===== Prompt =====\nBare combined\n", b_s2)
 
-                # Piped stdin: <cmd> | run_block -p and <cmd> | run_block --start -p
+                # Piped stdin: <cmd> | run -p and <cmd> | run --start -p
                 with unittest.mock.patch.object(
                     self.mod.sys, "stdin", io.StringIO("===== Prompt =====\nFrom pipe\n")
                 ):
@@ -2111,7 +2095,7 @@ class TestBundle(RunBlockTestCase):
 
         table_lines = self.mod.format_bundle_parts_lines(plan, max_width=120, edited=True)
         table_text = "\n".join(table_lines)
-        self.assertNotIn(".agents_bundle", table_text)
+        self.assertNotIn(".context.bundle", table_text)
         self.assertNotIn("external", table_text)
         # Header row omits # and starts with blank num column padding before %
         self.assertRegex(table_lines[0], r"^   \s+%\s+CHARS\s+LINES\s+~TOK\s+KIND\s+SOURCE$")
@@ -2128,7 +2112,7 @@ class TestBundle(RunBlockTestCase):
             [[1], [2], [3, 4], [3, 4], [3], [4], [5], [6]],
         )
 
-        # Physical appearance order: #1 [header] -> #2 run_block -> pkgA -> subB -> #3 r1 -> #4 r2 -> #5 cmd -> #6 prompt
+        # Physical appearance order: #1 [header] -> #2 run-block -> pkgA -> subB -> #3 r1 -> #4 r2 -> #5 cmd -> #6 prompt
         idx_hdr = next(i for i, ln in enumerate(table_lines) if "[header]" in ln)
         idx_rb = next(i for i, ln in enumerate(table_lines) if "vitalio/run-block:run" in ln)
         idx_pkga = next(i for i, ln in enumerate(table_lines) if "pkgA (2)" in ln)
@@ -2373,8 +2357,8 @@ class TestBundle(RunBlockTestCase):
         # Upstream prompt fragments (with non-empty chain) are deduplicated, while root user Prompt (chain: []) is never dropped
         dup_prompt_lines = ["Prompt line 1", "Prompt line 2", "Prompt line 3"]
         prompt_dedup_body = (
-            part('{"kind":"prompt","name":"F96","chain":["todo_md"]}', dup_prompt_lines)
-            + part('{"kind":"prompt","name":"F96_dup","chain":[".agents_bundle","todo_md"]}', dup_prompt_lines)
+            part('{"kind":"prompt","name":"F96","chain":["todo"]}', dup_prompt_lines)
+            + part('{"kind":"prompt","name":"F96_dup","chain":[".context.bundle","todo"]}', dup_prompt_lines)
             + part('{"kind":"prompt","name":"Prompt","chain":[]}', dup_prompt_lines)
         )
         _, p_plan = self.mod.parse_bundle_fragments(prompt_dedup_body, boundary=nonce)

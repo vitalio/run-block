@@ -418,14 +418,14 @@ class TestUi(RunBlockTestCase):
                         "Step: s1/1",
                         "Exit: 2",
                         "Error: boom",
-                        "Fix: run_block --fix s1/1 (0/2 failed attempts)",
+                        "Fix: run --fix s1/1 (0/2 failed attempts)",
                         "Output: /tmp/s1/1/out",
                         "Stats: 1 line · 5 B · ~2 tokens",
                     ],
                 )
                 self.assertIn("\x1b[2mExit:\x1b[0m   \x1b[1;31m2\x1b[0m", end_box)
                 self.assertIn("\x1b[2mError:\x1b[0m  \x1b[1;91mboom\x1b[0m", end_box)
-                self.assertIn("\x1b[2mFix:    run_block --fix s1/1 (0/2 failed attempts)\x1b[0m", end_box)
+                self.assertIn("\x1b[2mFix:    run --fix s1/1 (0/2 failed attempts)\x1b[0m", end_box)
                 self.assertIn("\x1b[2mOutput: /tmp/s1/1/out\x1b[0m", end_box)
                 self.assertIn("\x1b[2mStats:  1 line · 5 B · ~2 tokens\x1b[0m", end_box)
 
@@ -761,7 +761,7 @@ class TestUi(RunBlockTestCase):
         sdir = sessions / "s1"
         sdir.mkdir()
         bundle_txt = (
-            "Bundle-Command: agents_bundle role=execute task=B10\n"
+            "Bundle-Command: context role=execute task=B10\n"
             f"Workdir: {proj}\n"
             "Chat-Lang: Russian\n"
             "Role: execute\n"
@@ -1705,7 +1705,7 @@ class TestUi(RunBlockTestCase):
             sdir = self.tmp / "s54"
             sdir.mkdir(parents=True)
             bundle_in = (
-                "Bundle-Command: agents_bundle role=work task=F54\n"
+                "Bundle-Command: context role=work task=F54\n"
                 "Bundle-Boundary: bnd54\n"
                 "Role: work\n"
                 "Task: F54\n"
@@ -1742,7 +1742,7 @@ class TestUi(RunBlockTestCase):
             self.assertIn("Sandbox:", frame0)
             self.assertIn("off", frame0)
             self.assertIn("Bundle-Command:", frame0)
-            self.assertIn("agents_bundle role=work task=F54", frame0)
+            self.assertIn("context role=work task=F54", frame0)
             self.assertIn("[total]", frame0)
             self.assertIn("\x1b[2mStats:", compact_box)
             self.assertNotIn("\x1b[97m", compact_box)
@@ -1772,7 +1772,7 @@ class TestUi(RunBlockTestCase):
             self.assertEqual(len(viewed_reports), 1)
             self.assertNotIn("\x1b[", viewed_reports[0])
             self.assertRegex(viewed_reports[0], r"Sandbox:\s+off")
-            self.assertRegex(viewed_reports[0], r"Bundle-Command:\s+agents_bundle role=work task=F54")
+            self.assertRegex(viewed_reports[0], r"Bundle-Command:\s+context role=work task=F54")
 
             # 3. END STEP omits Steps:, while i(nfo) shows the output breakdown table with TIME, (failed), and [total] rows
             step1 = sdir / "1"
@@ -1868,8 +1868,8 @@ class TestUi(RunBlockTestCase):
 
         # 2. Home-shortened title bar (~path) and (edited) suffix in borderless _build_info_screen
         home_dir = Path.home()
-        fake_in_home = home_dir / ".local/state/run_block/s77/0"
-        self.assertEqual(self.mod._shorten_home_path(fake_in_home), "~/.local/state/run_block/s77/0")
+        fake_in_home = home_dir / ".local/state/run-block/s77/0"
+        self.assertEqual(self.mod._shorten_home_path(fake_in_home), "~/.local/state/run-block/s77/0")
 
         sdir = self.tmp / "s77"
         sdir.mkdir(parents=True)

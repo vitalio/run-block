@@ -24,7 +24,7 @@ def fetch_remote_script(url: str | None = None) -> str:
     )
     with urllib.request.urlopen(req, timeout=15) as resp:
         data = resp.read().decode("utf-8")
-    if REPO_MARKERS and not any(m in data for m in REPO_MARKERS):
+    if REPO_MARKER and REPO_MARKER not in data:
         raise ValueError("downloaded file does not contain expected repository marker")
     ast.parse(data)
     return data
@@ -45,30 +45,9 @@ def cmd_check_update(url: str | None = None) -> int:
     return 0
 
 
-def _cleanup_legacy_binary_and_state(dest: Path) -> None:
-    _ = default_base_dir()
-    parent = dest.parent
-    if (parent / "build.py").is_file() and (parent / "src" / "header.py").is_file():
-        return
-    if dest.name != "run_block":
-        legacy_bin = parent / "run_block"
-        if _is_our_installed_binary(legacy_bin):
-            try:
-                legacy_bin.unlink()
-                sys.stdout.write(f"Removed legacy binary: {legacy_bin}\n")
-            except OSError:
-                pass
-
-
 def cmd_update(force: bool = False, url: str | None = None, target_path: Path | None = None) -> int:
     prog = prog_name()
     dest = target_path or Path(__file__).resolve()
-    if target_path is None and dest.name == "run_block":
-        parent = dest.parent
-        if not ((parent / "build.py").is_file() and (parent / "src" / "header.py").is_file()):
-            cand_run = parent / "run"
-            if not cand_run.exists() or _is_our_installed_binary(cand_run):
-                dest = cand_run
     try:
         remote_src = fetch_remote_script(url)
     except Exception as exc:
@@ -76,7 +55,6 @@ def cmd_update(force: bool = False, url: str | None = None, target_path: Path | 
         return 1
     remote_ver = parse_version_from_source(remote_src) or "unknown"
     if not force and version_tuple(remote_ver) <= version_tuple(VERSION) and dest.is_file():
-        _cleanup_legacy_binary_and_state(dest)
         sys.stdout.write(f"{prog} {VERSION} is already up to date.\n")
         return 0
     try:
@@ -93,7 +71,6 @@ def cmd_update(force: bool = False, url: str | None = None, target_path: Path | 
     except Exception as exc:
         sys.stderr.write(f"{prog}: could not write updated binary to {dest}: {exc}\n")
         return 1
-    _cleanup_legacy_binary_and_state(dest)
     sys.stdout.write(f"{prog}: updated {VERSION} -> {remote_ver} ({dest})\n")
     return 0
 
@@ -105,7 +82,7 @@ def _is_our_installed_binary(path: Path) -> bool:
         head = path.read_text(encoding="utf-8", errors="replace")[:4096]
     except OSError:
         return False
-    return any(marker in head for marker in REPO_MARKERS)
+    return REPO_MARKER in head
 
 
 def cmd_uninstall(purge: bool = False, target_dir: Path | None = None) -> int:
@@ -123,7 +100,7 @@ def cmd_uninstall(purge: bool = False, target_dir: Path | None = None) -> int:
         seen_dirs.add(rd)
         if (rd / "build.py").is_file() and (rd / "src" / "header.py").is_file():
             return
-        names = ["run", "run_block"]
+        names = ["run"]
         if prog not in names:
             names.insert(0, prog)
         for name in names:
@@ -160,14 +137,7 @@ def cmd_uninstall(purge: bool = False, target_dir: Path | None = None) -> int:
         sys.stdout.write(f"{prog}: no installed binary found.\n")
 
     if purge:
-        state_dirs: list[Path] = [default_base_dir()]
-        if not os.environ.get("RUN_BLOCK_DIR"):
-            parent = _state_parent_dir()
-            for name in ("run-block", "run_block"):
-                sd = parent / name
-                if sd not in state_dirs:
-                    state_dirs.append(sd)
-        for sd in state_dirs:
+        for sd in (default_base_dir(),):
             try:
                 if sd.is_symlink():
                     sd.unlink()

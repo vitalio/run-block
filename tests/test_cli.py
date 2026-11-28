@@ -387,9 +387,7 @@ class TestCli(RunBlockTestCase):
         bin_dir = self.tmp / "up_bin"
         bin_dir.mkdir()
         installed = bin_dir / "my_block"
-        legacy_bin = bin_dir / "run_block"
         shutil.copy2(SCRIPT, installed)
-        shutil.copy2(SCRIPT, legacy_bin)
         remote_file = self.tmp / "remote_run"
         cur_v = self.mod.VERSION
         src = SCRIPT.read_text(encoding="utf-8").replace(f'VERSION = "{cur_v}"', 'VERSION = "9.9.9"', 1)
@@ -408,25 +406,11 @@ class TestCli(RunBlockTestCase):
         r_up = self._run([str(installed), "--update"], capture_output=True, text=True, env=env, check=False)
         self.assertEqual(r_up.returncode, 0)
         self.assertIn(f"updated {cur_v} -> 9.9.9", r_up.stdout)
-        self.assertFalse(legacy_bin.exists(), "legacy run_block binary should be removed on --update")
-
-        # Invoking --update from legacy run_block binary installs run and removes run_block
-        shutil.copy2(SCRIPT, legacy_bin)
-        r_leg = self._run([str(legacy_bin), "--update"], capture_output=True, text=True, env=env, check=False)
-        self.assertEqual(r_leg.returncode, 0, msg=r_leg.stderr)
-        self.assertTrue((bin_dir / "run").is_file())
-        self.assertFalse(legacy_bin.exists())
 
     def test_install_sh_fresh_and_conflict(self):
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir()
         state_base = self.tmp / "inst_state"
-        legacy_state = state_base / "run_block"
-        (legacy_state / "s1").mkdir(parents=True)
-        # Seed a legacy run_block binary with legacy repo marker to verify cutover cleanup
-        legacy_bin = bin_dir / "run_block"
-        legacy_bin.write_text("#!/usr/bin/env python3\n# run_block-repo: vitalio/run_block\n", encoding="utf-8")
-        legacy_bin.chmod(0o755)
         env = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin", "XDG_STATE_HOME": str(state_base)}
         env.pop("RUN_BLOCK_DIR", None)
         env.pop("IN_RUN_BLOCK", None)
@@ -440,11 +424,7 @@ class TestCli(RunBlockTestCase):
         )
         self.assertEqual(r1.returncode, 0, r1.stderr)
         self.assertTrue((bin_dir / "run").is_file())
-        self.assertFalse(legacy_bin.exists(), "legacy run_block binary should be removed by install.sh")
         self.assertIn("Installed: run", r1.stdout)
-        self.assertIn("Removed legacy binary:", r1.stdout)
-        self.assertTrue((state_base / "run-block" / "s1").is_dir())
-        self.assertFalse(legacy_state.exists())
 
         (bin_dir / "run").write_text("#!/bin/sh\necho other_tool\n", encoding="utf-8")
         (bin_dir / "run").chmod(0o755)
@@ -456,8 +436,8 @@ class TestCli(RunBlockTestCase):
             check=False,
         )
         self.assertEqual(r2.returncode, 0, r2.stderr)
-        self.assertTrue((bin_dir / "run_block").is_file())
-        self.assertIn("Installed: run_block", r2.stdout)
+        self.assertTrue((bin_dir / "run_cli").is_file())
+        self.assertIn("Installed: run_cli", r2.stdout)
 
     def test_clean_sessions_and_build_py_check(self):
         r_bhelp = subprocess.run([sys.executable, str(ROOT / "build.py"), "-h"], capture_output=True, text=True, check=False)
@@ -498,7 +478,7 @@ class TestCli(RunBlockTestCase):
             os.environ.pop("RUN_BLOCK_DIR", None)
             os.environ["XDG_STATE_HOME"] = str(self.tmp / "xdg_state")
             self.assertEqual(
-                self.mod.default_base_dir("run_block"),
+                self.mod.default_base_dir("run"),
                 self.tmp / "xdg_state" / "run-block",
             )
             self.assertEqual(
@@ -508,11 +488,11 @@ class TestCli(RunBlockTestCase):
             os.environ.pop("XDG_STATE_HOME", None)
             with unittest.mock.patch.object(self.mod.Path, "home", return_value=fake_home):
                 self.assertEqual(
-                    self.mod.default_base_dir("run_block"),
+                    self.mod.default_base_dir("run"),
                     fake_home / ".local" / "state" / "run-block",
                 )
             os.environ["RUN_BLOCK_DIR"] = str(self.tmp / "explicit_override")
-            self.assertEqual(self.mod.default_base_dir("run_block"), self.tmp / "explicit_override")
+            self.assertEqual(self.mod.default_base_dir("run"), self.tmp / "explicit_override")
         finally:
             os.environ["RUN_BLOCK_DIR"] = str(self.tmp)
             if saved_xdg is None:
@@ -522,7 +502,7 @@ class TestCli(RunBlockTestCase):
 
         # 2. Sandbox rules keep persistent BASE_DIR read-only even when Workdir is HOME
         home_dir = Path.home().resolve()
-        persistent_bdir = home_dir / ".local" / "state" / "run_block"
+        persistent_bdir = home_dir / ".local" / "state" / "run-block"
         with unittest.mock.patch.object(self.mod.sys, "platform", "darwin"), unittest.mock.patch.object(self.mod.Path, "is_file", return_value=True):
             sb_cmd = self.mod.build_sandbox_exec(["bash", "1.sh"], home_dir, persistent_bdir, "strict")
             self.assertEqual(sb_cmd[0], "/usr/bin/sandbox-exec")
@@ -609,7 +589,7 @@ class TestCli(RunBlockTestCase):
         subproj = repo / "apps" / "canary"
         subproj_nested = subproj / "src"
         subproj_nested.mkdir(parents=True)
-        (subproj / ".agents_bundle").write_text("bundle vitalio/agents-rules:default\n", encoding="utf-8")
+        (subproj / ".context.bundle").write_text("bundle vitalio/agents-rules:default\n", encoding="utf-8")
 
         regular_subdir = repo / "packages" / "plain"
         regular_subdir.mkdir(parents=True)
@@ -618,7 +598,7 @@ class TestCli(RunBlockTestCase):
         base_env = {**os.environ, "RUN_BLOCK_DIR": str(sessions_dir)}
         base_env.pop("RUN_BLOCK_CWD", None)
 
-        # 1. Starting session from nested dir inside a subproject with .agents_bundle keeps subproject root
+        # 1. Starting session from nested dir inside a subproject with .context.bundle keeps subproject root
         r_sub = self._run(
             [str(SCRIPT), "--start", "--session", "s1"],
             input="Role: execute\n",
@@ -645,7 +625,7 @@ class TestCli(RunBlockTestCase):
         self.assertEqual(r_sub_step.returncode, 0, r_sub_step.stderr)
         self.assertIn(str(subproj.resolve()), r_sub_step.stdout)
 
-        # 2. Subproject with AGENTS.md or .context.bundle (without .agents_bundle) also resolves to subproject root
+        # 2. Subproject with AGENTS.md or .context.bundle resolves to subproject root
         subproj_agents = repo / "apps" / "docs_sub"
         subproj_agents.mkdir(parents=True)
         (subproj_agents / "AGENTS.md").write_text("# Subproject rules\n", encoding="utf-8")
@@ -679,7 +659,7 @@ class TestCli(RunBlockTestCase):
         s2_ctx_hdrs = self.mod.parse_bundle_headers(sessions_dir / "s2_ctx")
         self.assertEqual(Path(s2_ctx_hdrs["workdir"]).resolve(), subproj_ctx.resolve())
 
-        # 3. Regular Git subdir without .agents_bundle or AGENTS.md climbs to Git toplevel
+        # 3. Regular Git subdir without .context.bundle or AGENTS.md climbs to Git toplevel
         r_reg = self._run(
             [str(SCRIPT), "--start", "--session", "s3"],
             input="Role: execute\n",
@@ -798,40 +778,7 @@ class TestCli(RunBlockTestCase):
                 r_rem = self._run(removed_argv)
                 self.assertNotEqual(r_rem.returncode, 0)
 
-    def test_state_migration_live_step_symlink_and_workdir_fallback(self):
-        xdg = self.tmp / "state_mig"
-        legacy = xdg / "run_block"
-        target = xdg / "run-block"
-        (legacy / "s1" / "1").mkdir(parents=True)
-        (legacy / "s1" / "0").write_text("Session: s1\n", encoding="utf-8")
-
-        os.environ.pop("RUN_BLOCK_DIR", None)
-        os.environ["XDG_STATE_HOME"] = str(xdg)
-        os.environ["IN_RUN_BLOCK"] = "1"
-        try:
-            # 1. Inside live step (IN_RUN_BLOCK=1): os.replace migrates to run-block and leaves symlink run_block -> run-block
-            resolved = self.mod.default_base_dir()
-            self.assertEqual(resolved, target)
-            self.assertTrue(target.is_dir())
-            self.assertFalse(target.is_symlink())
-            self.assertTrue(legacy.is_symlink())
-            self.assertEqual(os.readlink(legacy), "run-block")
-            # Parent process writing via legacy path reaches migrated target
-            (legacy / "s1" / "1" / "out").write_text("ok_from_parent\n", encoding="utf-8")
-            self.assertEqual((target / "s1" / "1" / "out").read_text(encoding="utf-8"), "ok_from_parent\n")
-
-            # 2. Subsequent outer invocation (IN_RUN_BLOCK!=1) cleans up transitional symlink
-            os.environ.pop("IN_RUN_BLOCK", None)
-            resolved_outer = self.mod.default_base_dir()
-            self.assertEqual(resolved_outer, target)
-            self.assertFalse(legacy.exists())
-            self.assertFalse(legacy.is_symlink())
-            self.assertTrue((target / "s1" / "1" / "out").is_file())
-        finally:
-            os.environ.pop("IN_RUN_BLOCK", None)
-            os.environ["RUN_BLOCK_DIR"] = str(self.tmp)
-
-        # 3. Hyphen/underscore fallback in _resolve_existing_dir()
+    def test_resolve_existing_dir_hyphen_underscore_fallback(self):
         renamed_hyphen = self.tmp / "my-checkout"
         renamed_hyphen.mkdir()
         self.assertEqual(
@@ -853,8 +800,6 @@ class TestCli(RunBlockTestCase):
         (state_dir / "s1").mkdir(parents=True)
         (state_dir / "s1" / "0").write_text("Session: s1\n", encoding="utf-8")
 
-        # Install both run_block and run plus a foreign binary
-        shutil.copy2(SCRIPT, bin_dir / "run_block")
         shutil.copy2(SCRIPT, bin_dir / "run")
         foreign = bin_dir / "other_tool"
         foreign.write_text("#!/bin/sh\necho foreign\n", encoding="utf-8")
@@ -867,11 +812,10 @@ class TestCli(RunBlockTestCase):
         }
         env.pop("RUN_BLOCK_DIR", None)
 
-        # 1. CLI --uninstall removes run and run_block but preserves state and foreign tool
-        r_un = self._run([str(bin_dir / "run_block"), "--uninstall"], env=env)
+        # 1. CLI --uninstall removes run but preserves state and foreign tool
+        r_un = self._run([str(bin_dir / "run"), "--uninstall"], env=env)
         self._assert_ok(r_un)
         self.assertIn("Removed:", r_un.stdout)
-        self.assertFalse((bin_dir / "run_block").exists())
         self.assertFalse((bin_dir / "run").exists())
         self.assertTrue(foreign.is_file())
         self.assertTrue(state_dir.is_dir())
@@ -907,7 +851,7 @@ class TestCli(RunBlockTestCase):
         self.assertFalse((bin_dir / "run").exists())
         self.assertTrue(state_dir.is_dir())
 
-        shutil.copy2(SCRIPT, bin_dir / "run_block")
+        shutil.copy2(SCRIPT, bin_dir / "run")
         r_sh_purge = subprocess.run(
             ["sh", str(INSTALL_SH), "--dir", str(bin_dir), "--uninstall", "--purge"],
             capture_output=True,
@@ -916,7 +860,7 @@ class TestCli(RunBlockTestCase):
             check=False,
         )
         self._assert_ok(r_sh_purge)
-        self.assertFalse((bin_dir / "run_block").exists())
+        self.assertFalse((bin_dir / "run").exists())
         self.assertFalse(state_dir.exists())
 
 

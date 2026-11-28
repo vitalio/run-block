@@ -40,7 +40,7 @@ RUN_TOOL_INPUT_SCHEMA: dict[str, object] = {
     "additionalProperties": False,
 }
 
-_ROOT_AGENTS_MD_CHAINS = frozenset({"", ".context.bundle", ".agents_bundle", "local", "root"})
+_ROOT_AGENTS_MD_CHAINS = frozenset({"", ".context.bundle", "local", "root"})
 _USAGE_COUNTER_KEYS = (
     "input_tokens",
     "output_tokens",
@@ -72,7 +72,7 @@ def get_embedded_api_rule() -> tuple[str, str]:
     rule_id = "vitalio/run-block:run"
     raw = EMBEDDED_RULE_API if EMBEDDED_RULE_API != "__EMBEDDED_RULE_API__" else ""
     prog = prog_name()
-    rendered = raw.replace("{cmd:run}", prog).replace("{cmd:run_block}", prog)
+    rendered = raw.replace("{cmd:run}", prog)
     return rule_id, rendered
 
 
