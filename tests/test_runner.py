@@ -350,9 +350,9 @@ class TestRunner(RunBlockTestCase):
         # END box displays Error: <last_error_line> and Fix: status line
         end_rendered = buf_end.getvalue()
         self.assertIn("╭─ END STEP ", end_rendered)
-        self.assertIn("Exit:   1", end_rendered)
-        self.assertIn("Error:  IndexError: list index out of range", end_rendered)
-        self.assertIn(f"Fix:    {self.mod.prog_name()} --fix s1/1 (0/2 failed attempts)", end_rendered)
+        self.assertIn("Exit: 1", end_rendered)
+        self.assertIn("Error: IndexError: list index out of range", end_rendered)
+        self.assertIn(f"Fix: {self.mod.prog_name()} --fix s1/1 (0/2 failed attempts)", end_rendered)
 
         # 2. Failed --fix NOT RUN box shows Target: <session>/<target> -> <label> and clean Guard: line
         buf_fix1 = io.StringIO()
@@ -390,8 +390,8 @@ class TestRunner(RunBlockTestCase):
             rc_f2_run = self.mod.cmd_fix("s1/2_1", "text = text.replace('exit 6', 'exit 7')\n")
         self.assertEqual(rc_f2_run, 7)
         end_stop_rendered = buf_end_stop.getvalue()
-        self.assertIn("Error:  boom", end_stop_rendered)
-        self.assertIn("Fix:    STOP --fix (2/2 failed attempts; emit a fresh s1/3 block instead)", end_stop_rendered)
+        self.assertIn("Error: boom", end_stop_rendered)
+        self.assertIn("Fix: STOP --fix (2/2 failed attempts; emit a fresh s1/3 block instead)", end_stop_rendered)
 
     def test_operation_step_lines_and_instrumented_scripts(self):
         # 1. Top-level line mapping keeps nested Python AST sub-entries under parent Python step
@@ -592,7 +592,7 @@ class TestRunner(RunBlockTestCase):
         self.assertLess(out_txt.index("out_before"), out_txt.index("err_diag"))
         self.assertLess(out_txt.index("err_diag"), out_txt.index("out_after"))
         self.assertFalse((self.tmp / "s1/1/err").exists())
-        self.assertIn("Error:  out_after", buf.getvalue())
+        self.assertIn("Error: out_after", buf.getvalue())
 
         # Direct helper: ignores blank trailing lines and any legacy err file
         step = self.tmp / "s7/1"
@@ -724,11 +724,10 @@ class TestRunner(RunBlockTestCase):
         self.assertIn("rm -rf /tmp/f51_danger_2", tty_out)
         self.assertIn("(edited)", tty_out)
 
-        sum1 = self.mod.summarize_script_actions(edit_1_script, work_dir=work)
-        sum2 = self.mod.summarize_script_actions(edit_2_script, work_dir=work)
         self.assertIn("2 operations (edited)", tty_out)
         self.assertNotIn("Original Plan (block.orig.sh):\n  Script:", tty_out.replace("\r", ""))
-        self.assertIn(f"{sum2['meta']} (edited)", tty_out)
+        self.assertIn("Script (3 lines · 54 chars", tty_out)
+        self.assertIn("Stats: 3 lines · 54 chars", tty_out)
 
         # --show notes the original backup
         buf_show = io.StringIO()
@@ -771,7 +770,7 @@ class TestRunner(RunBlockTestCase):
         with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((90, 24))):
             end_box, _, _ = self.mod.format_clipboard_box("s1/1", f, rc=2, stats=self.mod.stats_line(f))
             self.assertIn("-> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:", end_box)
-            self.assertIn("Error:  noisy stderr line", end_box)
+            self.assertIn("Error: noisy stderr line", end_box)
 
         # 2. Inside END STEP i(nfo), e(dit) creates out.orig and o(utput) preserves out.orig;
         #    recomputes stats_line(), re-extracts Error: from edited out,
@@ -815,13 +814,14 @@ class TestRunner(RunBlockTestCase):
         tty_out = tty_w.getvalue()
         self.assertEqual(tty_out.count("╭─ END STEP "), 2)
         self.assertEqual(tty_out.count("END STEP · s1/1 · "), 3)
-        self.assertIn("Error:  noisy stderr line", tty_out)
-        self.assertIn("Error:       cleaned failure reason", tty_out)
-        self.assertIn("Error:  updated final error", tty_out)
-        self.assertIn(f"Output: {attach_file}", tty_out)
+        self.assertIn("Error: noisy stderr line", tty_out)
+        self.assertIn("cleaned failure reason", tty_out)
+        self.assertIn("Error: updated final error", tty_out)
+        self.assertIn("│   attached report body", tty_out)
+        self.assertIn(f"Copied {attach_file} to clipboard", tty_out)
         attach_stats = self.mod.stats_line(attach_file)
         assert attach_stats is not None
-        self.assertIn(f"Stats:  {attach_stats} (edited)", tty_out)
+        self.assertIn(f"Stats: {attach_stats} (edited)", tty_out)
         self.assertIn(f"✓ Copied {attach_file} to clipboard.", tty_out)
 
         # 3. START SESSION preserves 0.orig on first e(dit) inside i(nfo) without overwriting on subsequent edits
@@ -903,7 +903,7 @@ class TestRunner(RunBlockTestCase):
         out1_txt = out1.read_text(encoding="utf-8")
         self.assertIn("[s49/1] END (2.4s)\n", out1_txt)
         self.assertIn("· 2.4s", buf1.getvalue())
-        self.assertIn("Stats:  ", buf1.getvalue())
+        self.assertIn("│ Stats: ", buf1.getvalue())
         self.assertEqual(self.mod._step_status(sdir, "1"), "ok (2.4s)")
         meta1 = self.mod.read_step_meta(step1_dir)
         self.assertEqual(meta1.get("duration_ms"), 2400)

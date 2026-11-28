@@ -52,14 +52,22 @@ def format_stats(data: bytes) -> str:
     return f"{line_lbl} · {sz} · {tok_str}"
 
 
-def stats_line(path: Path) -> str | None:
+def _stats_text(data: bytes) -> str | None:
     enabled, _ = get_setting("token_stats")
     if enabled == "false":
         return None
     try:
-        return format_stats(path.read_bytes())
+        return format_stats(data)
     except Exception:
         return None
+
+
+def stats_line(path: Path) -> str | None:
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    return _stats_text(data)
 
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -376,6 +384,17 @@ def _hr_width() -> int:
     return _term_size()[0]
 
 
+MAX_CARD_COLS = 100
+STEP_CARD_TITLES = ("START STEP", "END STEP")
+SECTION_PREVIEW_LINES = 6
+STEP_PROMPT_FILE = "prompt.md"
+
+
+def card_cols(term_cols: int | None = None) -> int:
+    cols = term_cols if term_cols is not None else _hr_width()
+    return max(1, min(cols, MAX_CARD_COLS))
+
+
 def _term_rows() -> int:
     return _term_size()[1]
 
@@ -634,7 +653,7 @@ def _wrap_box_line(line: str, max_width: int) -> list[str]:
 
 
 _SECTION_HDR_RE = re.compile(
-    r"^(?:Reasoning:|Operations:|Safety warnings(?: \(\d+\))?:|Analyzer:|Bundle warnings(?: \(\d+\))?:|Parts(?: \(\d+\))?:)$"
+    r"^(?:(?:Reasoning|Script|Output|Prompt)(?: \(.*\))?:|Safety warnings(?: \(\d+\))?:|Analyzer:|Bundle warnings(?: \(\d+\))?:|Parts(?: \(\d+\))?:)$"
 )
 
 
@@ -759,14 +778,16 @@ def _render_block(
 ) -> tuple[str, int, int]:
     clean_title = title.strip()
     hdr = clean_title
-    cols = term_cols if term_cols is not None else _hr_width()
+    cols = card_cols(term_cols)
     rows_limit = term_rows if term_rows is not None else _term_rows()
     if prompt_line is None and term_rows is None:
         rows_limit = max(6, rows_limit - 1)
     width = max(min(cols, 48), display_width(hdr) + 8)
     max_content_w = max(1, cols - 2)
     expanded_content = [_expand_tabs(ln) for ln in content_lines]
-    aligned_lines = _align_kv_lines(expanded_content)
+    aligned_lines = (
+        expanded_content if clean_title in STEP_CARD_TITLES else _align_kv_lines(expanded_content)
+    )
     has_exit = any(l.startswith("Exit:") for l in aligned_lines)
     title_color, border_color = _block_colors(clean_title, has_exit=has_exit)
     top = _format_top_rule(title, width, title_color=title_color, border_color=border_color)
@@ -991,6 +1012,107 @@ def _build_start_bundle_parts(
         warnings_sec.extend(_colorize_warning_lines(_wrap_labeled_items(warn_items, max_row_len, indent="  ")))
     return breakdown, warnings_sec
 
+
+def _read_bytes(path: Path | None) -> bytes:
+    if path is None:
+        return b""
+    try:
+        return path.read_bytes() if path.is_file() else b""
+    except OSError:
+        return b""
+
+
+def step_prompt_path(step_file: Path) -> Path | None:
+    return step_file.parent / STEP_PROMPT_FILE if step_file.name == "out" else None
+
+
+def _key_text(text: str) -> str:
+    return f"{_KEY_COLOR}{text}{_ANSI_RESET}" if _use_color() else text
+
+
+def _section_label(name: str, data: bytes) -> str:
+    stats = _stats_text(data) if data else None
+    return f"{name} ({stats}):" if stats else f"{name}:"
+
+
+def _phase_stats_line(data: bytes, duration_str: str | None, edited: bool) -> str | None:
+    items = [x for x in ((_stats_text(data) if data else None), duration_str) if x]
+    if items:
+        return "Stats: " + " · ".join(items) + (" (edited)" if edited else "")
+    return "Stats: (edited)" if edited else None
+
+
+def _preview_lines(
+    text: str,
+    max_width: int,
+    max_lines: int = SECTION_PREVIEW_LINES,
+    *,
+    tail: bool = False,
+) -> list[str]:
+    avail = max(8, max_width - 2)
+    fitted: list[str] = []
+    for raw in text.splitlines():
+        line = _expand_tabs(raw).rstrip()
+        body = line.lstrip(" ")
+        if not body:
+            continue
+        ind = line[: len(line) - len(body)]
+        if display_width(ind) >= avail // 2:
+            ind = ""
+        fitted.append("  " + ind + _truncate_display_width(body, avail - display_width(ind)))
+    if max_lines >= 2 and len(fitted) > max_lines:
+        kept = max_lines - 1
+        hint = _key_text(f"  ... +{len(fitted) - kept} more")
+        fitted = [hint, *fitted[-kept:]] if tail else [*fitted[:kept], hint]
+    return fitted
+
+
+def _step_output_text(out_path: Path, label: str | None) -> str:
+    raw = _read_bytes(out_path).decode("utf-8", errors="replace")
+    cleaned = ANSI_RE.sub("", raw).replace("\r\n", "\n")
+    if "\r" in cleaned:
+        cleaned = CR_LINE_RE.sub("", cleaned)
+    markers = (f"[{label}] START", f"[{label}] END") if label else ()
+    kept = [ln for ln in cleaned.splitlines() if not (markers and ln.strip().startswith(markers))]
+    return "\n".join(kept)
+
+
+def _build_end_step_lines(
+    out_path: Path,
+    err_src: Path,
+    rc: int | None,
+    label: str | None,
+    sdir: Path | None,
+    edited: bool,
+    duration_str: str | None,
+    max_width: int | None,
+) -> list[str]:
+    width = max_width if max_width is not None else max(24, card_cols() - 2)
+    lines = format_session_header_lines(
+        label=label, sdir=sdir, clamp_width=width, include_session_headers=False, align=False
+    )
+    if rc is not None and rc != 0:
+        lines.append(f"Exit: {rc}")
+        last_err = _extract_last_error_line(err_src, label=label, max_width=width)
+        if last_err:
+            lines.append(f"Error: {last_err}")
+        if label:
+            fix_status = _format_end_fix_status(label, sdir)
+            if fix_status:
+                lines.append(f"Fix: {fix_status}")
+    out_bytes = _read_bytes(out_path)
+    prompt_bytes = _read_bytes(step_prompt_path(err_src))
+    stats_ln = _phase_stats_line(out_bytes + prompt_bytes, duration_str, edited)
+    if stats_ln:
+        lines.append(stats_ln)
+    lines.extend(["", _key_text(_section_label("Output", out_bytes))])
+    lines.extend(_preview_lines(_step_output_text(out_path, label), width, tail=True) or ["  (empty)"])
+    if prompt_bytes.strip():
+        lines.extend(["", _key_text(_section_label("Prompt", prompt_bytes))])
+        lines.extend(_preview_lines(prompt_bytes.decode("utf-8", errors="replace"), width))
+    return lines
+
+
 def build_box_body_lines(
     out_path: Path,
     rc: int | None = None,
@@ -1028,6 +1150,10 @@ def build_box_body_lines(
             failed_step = int(step_meta["failed_step"])
     _ = op_timings, failed_step
     duration_str = format_duration(duration_s) if duration_s is not None else None
+    if extra_lines is None and title_kind is not None and title_kind.strip() == "END STEP":
+        return _build_end_step_lines(
+            out_path, err_src, rc, label, resolved_sdir, is_edited, duration_str, max_width
+        )
     if extra_lines is not None:
         detail_lines = list(extra_lines)
     else:
@@ -1205,6 +1331,7 @@ def _wrap_labeled_items(
     indent: str = "  ",
     step_nums: list[int | None] | None = None,
     num_width: int | None = None,
+    single_line: bool = False,
 ) -> list[str]:
     if not items:
         return []
@@ -1234,6 +1361,9 @@ def _wrap_labeled_items(
         prefix = f"{indent}{num_prefix}{sub_marker}{tag}  "
         sub_indent = " " * len(prefix)
         avail = max(12, max_width - len(prefix))
+        if single_line:
+            out.append(prefix + _truncate_display_width(v, avail))
+            continue
         wrapped = textwrap.wrap(v, width=avail, break_long_words=True, break_on_hyphens=False) or [v]
         out.append(prefix + wrapped[0])
         for cont in wrapped[1:]:
@@ -1351,6 +1481,8 @@ def format_session_header_lines(
     cd_dirs: list[str] | None = None,
     max_width: int | None = None,
     clamp_width: int | None = None,
+    include_session_headers: bool = True,
+    align: bool = True,
 ) -> list[str]:
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label)
     hdr_items = parse_bundle_header_items(resolved_sdir, include_transport=False)
@@ -1385,7 +1517,7 @@ def format_session_header_lines(
         lines.append(f"Sandbox: {format_sandbox_header(sb_val)}")
 
     exposed_indices: set[int] = set()
-    for raw_k, val in hdr_items:
+    for raw_k, val in (hdr_items if include_session_headers else []):
         if is_bundle_transport_header(raw_k) or raw_k.lower() in HIDDEN_SESSION_HEADER_KEYS or not val:
             continue
         exposed_indices.add(len(lines))
@@ -1413,7 +1545,7 @@ def format_session_header_lines(
             clamped = _truncate_display_width(val_txt, avail_val)
             lines[idx] = f"{key_lbl} {clamped}"
 
-    aligned = _align_kv_lines(lines)
+    aligned = _align_kv_lines(lines) if align else list(lines)
     if max_width is None:
         return aligned
     wrapped: list[str] = []
@@ -1429,11 +1561,17 @@ def _safety_prompt_suffix(default_yes: bool) -> str:
     return "[Y/n/i(nfo)]:" if default_yes else "[y/n/i(nfo)]:"
 
 
-def _format_reasoning_lines(reasoning: str, max_width: int, *, max_lines: int | None = 6) -> list[str]:
+def _format_reasoning_lines(
+    reasoning: str,
+    max_width: int,
+    *,
+    max_lines: int | None = SECTION_PREVIEW_LINES,
+    header: str = "Reasoning:",
+) -> list[str]:
     clean = reasoning.strip()
     if not clean:
         return []
-    hdr = f"{_KEY_COLOR}Reasoning:{_ANSI_RESET}" if _use_color() else "Reasoning:"
+    hdr = _key_text(header)
     wrapped: list[str] = []
     avail = max(16, max_width - 2)
     raw_lines = [ln.strip() for ln in clean.splitlines() if ln.strip()]
@@ -1490,16 +1628,15 @@ def format_safety_box(
     term_rows: int | None = None,
     reasoning: str | None = None,
 ) -> tuple[str, int, int]:
-    meta_str = str(summary.get("meta", "")) if summary else ""
     title = " START STEP "
-    prompt_suffix = _safety_prompt_suffix(default_yes)
-    prompt_line = f"-> Execute this block? {prompt_suffix}"
+    prompt_line = f"-> Execute this block? {_safety_prompt_suffix(default_yes)}"
     if term_cols is None or term_rows is None:
         det_cols, det_rows = _term_size()
         if term_cols is None:
             term_cols = det_cols
         if term_rows is None:
             term_rows = det_rows
+    term_cols = card_cols(term_cols)
     max_row_len = max(24, term_cols - 2)
 
     sdir = _resolve_session_dir(label, script_path)
@@ -1513,51 +1650,54 @@ def format_safety_box(
         sandbox_mode=sb_mode or None,
         cd_dirs=cd_dirs,
         clamp_width=max_row_len,
+        include_session_headers=False,
+        align=False,
     )
     resolved_reasoning = _resolve_step_reasoning(reasoning, summary=summary, script_path=script_path)
+    reasoning_bytes = resolved_reasoning.encode("utf-8") if resolved_reasoning else b""
+    script_bytes = _read_bytes(script_path)
+    stats_ln = _phase_stats_line(reasoning_bytes + script_bytes, None, edited)
+    if stats_ln:
+        content_lines.append(stats_ln)
     if resolved_reasoning:
-        if content_lines:
-            content_lines.append("")
-        content_lines.extend(_format_reasoning_lines(resolved_reasoning, max_row_len))
+        content_lines.append("")
+        content_lines.extend(
+            _format_reasoning_lines(
+                resolved_reasoning, max_row_len, header=_section_label("Reasoning", reasoning_bytes)
+            )
+        )
     if summary:
-        detail_lines: list[str] = []
-        if meta_str:
-            script_line = f"Script: {meta_str} (edited)" if edited else f"Script: {meta_str}"
-            detail_lines.append(script_line)
-        elif edited:
-            detail_lines.append("Script: (edited)")
+        content_lines.extend(["", _key_text(_section_label("Script", script_bytes))])
         ops = list(summary.get("operations") or [])
         op_groups = list(summary.get("operation_groups") or [])
         op_steps = list(summary.get("operation_steps") or [])
         max_step_num = max((int(s.get("step") or 0) for s in op_steps), default=0)
         step_num_w = len(f"{max_step_num}.") if max_step_num > 0 else None
         if ops:
-            if detail_lines:
-                detail_lines.append("")
-            detail_lines.append(f"{_KEY_COLOR}Operations:{_ANSI_RESET}" if _use_color() else "Operations:")
             op_lines: list[str] = []
-            display_groups = _group_operations_for_display(ops, op_groups, op_steps)
-            for g_dir, g_items, g_nums in display_groups:
+            for g_dir, g_items, g_nums in _group_operations_for_display(ops, op_groups, op_steps):
                 if g_dir is not None:
                     dir_hdr = g_dir if g_dir else (wdir or ".")
-                    op_lines.append(f"  {dir_hdr}:")
+                    op_lines.append(f"  {_truncate_display_width(dir_hdr, max_row_len - 3)}:")
                     item_indent = "    "
                 else:
                     item_indent = "  "
                 op_lines.extend(
                     _wrap_labeled_items(
-                        g_items, max_row_len, indent=item_indent, step_nums=g_nums, num_width=step_num_w
+                        g_items,
+                        max_row_len,
+                        indent=item_indent,
+                        step_nums=g_nums,
+                        num_width=step_num_w,
+                        single_line=True,
                     )
                 )
-            detail_lines.extend(_colorize_operation_lines(op_lines))
-        if detail_lines:
-            if content_lines:
-                content_lines.append("")
-            content_lines.extend(detail_lines)
+            content_lines.extend(_colorize_operation_lines(op_lines))
+        else:
+            content_lines.append("  (no detected operations)")
 
     if findings:
-        if content_lines:
-            content_lines.append("")
+        content_lines.append("")
         warn_hdr = f"Safety warnings ({len(findings)}):"
         content_lines.append(f"{_WARN_COLOR}{warn_hdr}{_ANSI_RESET}" if _use_color() else warn_hdr)
         warn_items = [(str(f["category"]), str(f["snippet"])) for f in findings]
@@ -1565,9 +1705,7 @@ def format_safety_box(
         content_lines.extend(_colorize_warning_lines(warn_lines))
 
     if note.strip():
-        if content_lines:
-            content_lines.append("")
-        content_lines.append("Analyzer:")
+        content_lines.extend(["", "Analyzer:"])
         for nline in note.strip().splitlines():
             content_lines.extend(
                 textwrap.wrap(nline, width=max_row_len - 2, initial_indent="  ", subsequent_indent="  ")

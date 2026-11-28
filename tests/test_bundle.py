@@ -94,11 +94,11 @@ class TestBundle(RunBlockTestCase):
         )
         self.assertEqual(r_step1.returncode, 0, r_step1.stderr)
         self.assertIn("╭─ END STEP ", r_step1.stdout)
-        self.assertIn("Step:      s1/1", r_step1.stdout)
+        self.assertIn("│ Step: s1/1", r_step1.stdout)
         self.assertNotIn("Bundle-Command:", r_step1.stdout)
-        self.assertIn("Chat-Lang: Russian", r_step1.stdout)
-        self.assertIn("Role:      execute", r_step1.stdout)
-        self.assertIn("Task:      F14", r_step1.stdout)
+        self.assertNotIn("Chat-Lang:", r_step1.stdout)
+        self.assertNotIn("Role:", r_step1.stdout)
+        self.assertNotIn("Task:", r_step1.stdout)
         self.assertIn("ran_s1_step1", r_step1.stdout)
 
         r_start = self._run(
@@ -1170,7 +1170,8 @@ class TestBundle(RunBlockTestCase):
         self.assertEqual(self.mod.parse_bundle_headers(s1_dir).get("bundle-command"), "context role=execute task=F55")
         self.assertNotIn("bundle-command", {k.lower() for k, _ in self.mod.parse_bundle_header_items(s1_dir, include_transport=False)})
 
-        # 2. PLAN, END, NOT RUN, SYNTAX ERROR, and confirmation header lines exclude Bundle-* and clamp Title
+        # 2. PLAN, END, NOT RUN, SYNTAX ERROR, and confirmation header lines exclude Bundle-*;
+        #    step cards hide session headers while confirmation lines clamp Title
         old_base = os.environ.get("RUN_BLOCK_DIR")
         os.environ["RUN_BLOCK_DIR"] = str(sessions)
         try:
@@ -1186,10 +1187,12 @@ class TestBundle(RunBlockTestCase):
                     for hidden_hdr in ("Bundle-Command:", "Bundle-Boundary:", "Bundle-Protocol:", "Bundle-Custom:"):
                         self.assertNotIn(hidden_hdr, rendered)
                     t_lines = [ln for ln in rendered.splitlines() if "Title:" in ln]
+                    if box_name != "CONFIRM":
+                        self.assertEqual(t_lines, [])
+                        continue
                     self.assertEqual(len(t_lines), 1)
                     self.assertTrue(t_lines[0].endswith("…"))
-                    max_row = 70 if box_name == "CONFIRM" else 72
-                    self.assertLessEqual(self.mod.display_width(t_lines[0]), max_row)
+                    self.assertLessEqual(self.mod.display_width(t_lines[0]), 70)
 
             # NOT RUN & SYNTAX ERROR via runner
             buf_nr = io.StringIO()
