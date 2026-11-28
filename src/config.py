@@ -28,8 +28,8 @@ def _state_parent_dir() -> Path:
     return Path.home() / ".local" / "state"
 
 
-def _os_default_base_dir(prog: str | None = None, *, migrate: bool = True) -> Path:
-    _ = (prog, migrate)
+def _os_default_base_dir(prog: str | None = None) -> Path:
+    _ = prog
     return _state_parent_dir() / "run-block"
 
 
@@ -244,7 +244,7 @@ def _config_scalar(value: object) -> str | None:
     return None
 
 
-def get_setting(key: str, prog: str | None = None, *, migrate: bool = True) -> tuple[str, str]:
+def get_setting(key: str, prog: str | None = None) -> tuple[str, str]:
     """Returns (value, source) resolved as env > project (.run-block.json) > config (config.json) > default."""
     spec = _SETTING_SPECS.get(key)
     if spec is None:
@@ -266,12 +266,12 @@ def get_setting(key: str, prog: str | None = None, *, migrate: bool = True) -> t
             if val is not None:
                 return val, source
     if key == "base_dir":
-        return str(_os_default_base_dir(prog, migrate=migrate)), "default"
+        return str(_os_default_base_dir(prog)), "default"
     return str(default), "default"
 
 
 def effective_settings() -> list[tuple[str, str, str]]:
-    return [(key, *get_setting(key, migrate=False)) for key in SETTING_KEYS]
+    return [(key, *get_setting(key)) for key in SETTING_KEYS]
 
 
 def config_profiles() -> dict[str, dict[str, object]]:
@@ -447,7 +447,7 @@ def _config_key_path(key: str) -> list[str]:
 def get_config_value(key: str) -> tuple[object, str]:
     parts = _config_key_path(key)
     if len(parts) == 1 and parts[0] in _SETTING_SPECS:
-        return get_setting(parts[0], migrate=False)
+        return get_setting(parts[0])
     if parts[0] == "default_profile":
         for source, data in _config_layers("default_profile"):
             if data.get("default_profile") not in (None, ""):
@@ -507,8 +507,8 @@ def set_config_value(key: str, raw_value: str) -> Path:
     return write_user_config(data)
 
 
-def default_base_dir(prog: str | None = None, *, migrate: bool = True) -> Path:
-    val, _ = get_setting("base_dir", prog=prog, migrate=migrate)
+def default_base_dir(prog: str | None = None) -> Path:
+    val, _ = get_setting("base_dir", prog=prog)
     return Path(val)
 
 
@@ -536,7 +536,7 @@ def _help_section(title: str, rows: tuple, fmt: dict, col: int) -> list[str]:
 
 def usage_text() -> str:
     prog = prog_name()
-    fmt = {"prog": prog, "base_dir": default_base_dir(prog, migrate=False)}
+    fmt = {"prog": prog, "base_dir": default_base_dir(prog)}
     sections = (*HELP_COMMAND_SECTIONS, ("Options:", HELP_OPTIONS), ("Environment:", HELP_ENV))
     all_labels = [label.format(**fmt) for _, rows in sections for label, _ in rows]
     col = min(max(display_width(x) for x in all_labels) + 4, HELP_MAX_LABEL_COL)

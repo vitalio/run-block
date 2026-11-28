@@ -109,61 +109,18 @@ def _meta_int(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _legacy_end_info(kind: str, rest: str, info: dict[str, object]) -> None:
-    rc_m = re.search(r"exit (\d+)", rest)
-    if rc_m:
-        info["exit_code"] = int(rc_m.group(1))
-    if kind == "NOT RUN":
-        info["outcome"] = "not-run"
-        info["reason"] = rest.lstrip(": ").strip() or None
-        return
-    if "syntax error" in rest:
-        info["outcome"] = "syntax-error"
-        return
-    info["outcome"] = "failed" if (kind == "FAILED" or rc_m) else "ok"
-    dur_m = re.search(r"\((?:exit \d+, )?([^)]+)\)", rest)
-    if dur_m and not dur_m.group(1).startswith("exit"):
-        info["duration"] = dur_m.group(1)
-
-
-def _apply_legacy_step_artifacts(
-    sdir: Path, stem: str, meta: dict[str, object], info: dict[str, object]
-) -> None:
-    step_d = _step_dir(sdir, stem)
-    if (step_d / "aborted").exists():
-        info["outcome"] = "aborted"
-        return
-    if "exit_code" in meta:
-        info["outcome"] = "ok" if info["exit_code"] == 0 else "failed"
-        return
-    label = f"{sdir.name}/{stem}"
-    pat = re.compile(rf"^\[{re.escape(label)}\]\s+(END|SUCCESS|FAILED|NOT RUN)([^\n]*)", re.MULTILINE)
-    for candidate in (step_d / "out", step_d / "error"):
-        if candidate.is_file():
-            matches = pat.findall(candidate.read_text(encoding="utf-8", errors="replace"))
-            if matches:
-                kind, rest = matches[-1]
-                _legacy_end_info(kind, rest.split("—")[0], info)
-            return
-
-
 def _step_outcome(sdir: Path, stem: str) -> dict[str, object]:
     meta = read_step_meta(_step_dir(sdir, stem))
     recorded = meta.get("outcome")
-    info: dict[str, object] = {
+    duration_ms = _meta_int(meta.get("duration_ms"))
+    return {
         "outcome": recorded if recorded in STEP_OUTCOMES else "saved",
         "exit_code": _meta_int(meta.get("exit_code")),
-        "duration_ms": _meta_int(meta.get("duration_ms")),
-        "duration": None,
+        "duration_ms": duration_ms,
+        "duration": format_duration(duration_ms / 1000.0) if isinstance(duration_ms, int) else None,
         "reason": meta.get("reason") or None,
         "fix_target": meta.get("fix_target") or None,
     }
-    if recorded not in STEP_OUTCOMES:
-        _apply_legacy_step_artifacts(sdir, stem, meta, info)
-    duration_ms = info["duration_ms"]
-    if info["duration"] is None and isinstance(duration_ms, int):
-        info["duration"] = format_duration(duration_ms / 1000.0)
-    return info
 
 
 def _step_status(sdir: Path, stem: str) -> str:

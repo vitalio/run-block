@@ -242,26 +242,6 @@ class TestInspectCmd(RunBlockTestCase):
         self.mod.set_session_completed(sdir)
         self.assertEqual(self.mod.get_session_state(sdir), "done")
 
-    def test_step_outcome_legacy_artifact_fallback(self):
-        sdir = self.tmp / "s8"
-        legacy = {
-            "1": ("out", "[s8/1] START\n\n[s8/1] END (1.5s)\n", "ok", "ok (1.5s)"),
-            "2": ("out", "[s8/2] END (exit 2, 1.0s)\n", "failed", "exit 2 (1.0s)"),
-            "3": ("out", "[s8/3] END (syntax error, exit 2)\n", "syntax-error", "syntax-error (exit 2)"),
-            "4": ("error", "[s8/4] NOT RUN: empty script on stdin\n", "not-run", "not-run"),
-            "5": ("aborted", "aborted\n", "aborted", "aborted"),
-            "6": ("block.sh", "echo 6\n", "saved", "saved"),
-        }
-        for stem, (fname, text, _outcome, _status) in legacy.items():
-            (sdir / stem).mkdir(parents=True)
-            (sdir / stem / fname).write_text(text, encoding="utf-8")
-        for stem, (_fname, _text, outcome, status) in legacy.items():
-            with self.subTest(step=stem):
-                self.assertEqual(self.mod._step_outcome(sdir, stem)["outcome"], outcome)
-                self.assertEqual(self.mod._step_status(sdir, stem), status)
-        self.assertEqual([d.name for d in self.mod._iter_session_steps(sdir)], list(legacy))
-        self.assertEqual(self.mod._step_outcome(sdir, "4")["reason"], "empty script on stdin")
-
     def test_list_open_session_next_hint_and_not_run_rows(self):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.mod.cmd_normal("s1/1", "echo one\n"), 0)
