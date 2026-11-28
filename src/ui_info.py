@@ -2,8 +2,6 @@ def _parse_pager_line(line: str) -> str:
     if line.startswith("\t"):
         return "tab"
     raw = line.strip()
-    if raw == "O":
-        return "overwrite"
     ans = raw.lower()
     if ans in ("tab", "parts"):
         return "tab"
@@ -27,8 +25,6 @@ def _parse_pager_line(line: str) -> str:
         return "script"
     if ans in ("o", "output"):
         return "output"
-    if ans == "overwrite":
-        return "overwrite"
     if ans in ("v", "view"):
         return "view"
     if ans in ("m", "meta"):
@@ -97,10 +93,8 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                     return "prompt"
                 if ch in (b"s", b"S"):
                     return "script"
-                if ch == b"o":
+                if ch in (b"o", b"O"):
                     return "output"
-                if ch == b"O":
-                    return "overwrite"
                 if ch in (b"v", b"V"):
                     return "view"
                 if ch in (b"m", b"M"):
@@ -233,7 +227,7 @@ def _find_selectable_part_rows(items: list[str]) -> list[tuple[int, int]]:
     return found
 
 
-_STEP_INFO_KINDS = ("START STEP", "END STEP", "SYNTAX ERROR", "NOT RUN", "STEP ALREADY EXISTS")
+_STEP_INFO_KINDS = ("START STEP", "END STEP", "SYNTAX ERROR", "NOT RUN")
 
 
 def _info_operation_steps(
@@ -855,7 +849,7 @@ def _collect_info_report(
         smeta_file = step_dir / "meta.json"
         if smeta_file.is_file():
             meta_kv.append(f"Meta: {smeta_file}")
-    if resolved_sdir is not None and kind in ("MISSING PREVIOUS STEP", "SESSION COMPLETED"):
+    if resolved_sdir is not None and kind == "SESSION COMPLETED":
         b0 = resolved_sdir / "0"
         if b0.is_file():
             meta_kv.append(f"Bundle: {b0}")
@@ -968,7 +962,6 @@ def _build_info_screen(
     extra_lines: list[str] | None = None,
     edited: bool | None = None,
     allow_copy: bool = False,
-    allow_overwrite: bool = False,
     part_cursor: int | None = None,
 ) -> tuple[str, int, int]:
     kind = title_kind.strip()
@@ -1060,8 +1053,6 @@ def _build_info_screen(
             footer_tail.append("s(cript)")
         if has_output:
             footer_tail.append("o(utput)")
-        if allow_overwrite:
-            footer_tail.append("O(verwrite)" if has_output else "o(verwrite)")
         footer_tail.append("v(iew)")
         if meta_file is not None:
             footer_tail.append("m(eta)")
@@ -1128,7 +1119,6 @@ def _show_info_fullscreen(
     extra_lines: list[str] | None = None,
     edited: bool | None = None,
     allow_copy: bool = False,
-    allow_overwrite: bool = False,
     on_edit_callback=None,
 ) -> dict[str, object]:
     kind = title_kind.strip()
@@ -1461,7 +1451,6 @@ def _show_info_fullscreen(
                 extra_lines=extra_lines,
                 edited=cur_edited,
                 allow_copy=allow_copy,
-                allow_overwrite=allow_overwrite,
                 part_cursor=part_cursor,
             )
             tty_w.write(frame)
@@ -1510,13 +1499,8 @@ def _show_info_fullscreen(
                 cb = _edit_artifact(resolved_script)
                 if cb and cb.get("reject_msg"):
                     return {"action": "reject", "edited": any_edited, "reject_msg": cb["reject_msg"]}
-            elif key == "output":
-                if has_output and out_path is not None:
-                    _edit_artifact(out_path)
-                elif allow_overwrite and not has_output:
-                    return {"action": "overwrite", "edited": any_edited}
-            elif key == "overwrite" and allow_overwrite:
-                return {"action": "overwrite", "edited": any_edited}
+            elif key == "output" and has_output and out_path is not None:
+                _edit_artifact(out_path)
             elif key == "meta":
                 _open_meta(_info_meta_path(kind, resolved_sdir, resolved_script, out_path))
             elif key == "view":

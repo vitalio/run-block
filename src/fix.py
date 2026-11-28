@@ -404,6 +404,12 @@ def _consecutive_failed_fixes(sdir: Path, base_step: str) -> int:
     return failures
 
 
+def _reset_fix_step(step_dir: Path, fix_path: Path, script_path: Path) -> None:
+    _reset_step_artifacts(step_dir)
+    fix_path.unlink(missing_ok=True)
+    script_path.unlink(missing_ok=True)
+
+
 def cmd_fix(
     ref: str,
     fix_code: str,
@@ -455,108 +461,36 @@ def cmd_fix(
     if rc_done is not None:
         return rc_done
 
-    aborted_marker = new_step_dir / "aborted"
-    overwrite = aborted_marker.exists()
+    overwrite = (new_step_dir / "aborted").exists()
     if overwrite:
-        out_path.unlink(missing_ok=True)
-        fix_path.unlink(missing_ok=True)
-        existing_script.unlink(missing_ok=True)
-        (new_step_dir / "meta.json").unlink(missing_ok=True)
-        (new_step_dir / "error").unlink(missing_ok=True)
-        aborted_marker.unlink(missing_ok=True)
-        for orig_p in (
-            new_step_dir / "block.orig.sh",
-            new_step_dir / "fix.orig.py",
-            new_step_dir / "out.orig",
-        ):
-            orig_p.unlink(missing_ok=True)
+        _reset_fix_step(new_step_dir, fix_path, existing_script)
     elif existing_script.exists() or fix_path.exists() or out_path.exists():
+        conflict = _step_exists_conflict(label, out_path, f"{session}/{next_fix_step(target, sdir=sdir)}")
         if sys.stdout.isatty() and not no_clipboard() and not headless:
-            next_fix = next_fix_step(target, sdir=sdir)
-            next_label = f"{session}/{next_fix}"
-            existing_lines = [f"Next: {next_label}"]
-            info_script = existing_script if existing_script.exists() else (fix_path if fix_path.exists() else None)
-            if info_script is not None:
-                existing_lines.append(f"Script: {info_script}")
-            if out_path.exists():
-                existing_lines.append(f"Output: {out_path}")
-
-            def _fix_exists_lines() -> list[str]:
-                hdr = format_session_header_lines(
-                    label=label, sdir=sdir, sandbox_mode=sandbox_override
-                )
-                return [*hdr, "", *existing_lines]
-
-            if out_path.exists():
-                choice = prompt_yes_no_box(
-                    "STEP ALREADY EXISTS",
-                    _fix_exists_lines(),
-                    "Copy out to clipboard?",
-                    default_yes=True,
-                    no_status=f"✗ Keeping existing {label}.",
-                    script_path=info_script,
-                    out_path=out_path,
-                    renumber_label=next_label,
-                    renumber_status=f"✓ Renumbering {label} -> {next_label}.",
-                    content_builder=_fix_exists_lines,
-                    copy_on_yes=True,
-                    label=label,
-                    sdir=sdir,
-                    sandbox_mode=sandbox_override,
-                    allow_overwrite=True,
-                )
-            else:
-                choice = prompt_yes_no_box(
-                    "STEP ALREADY EXISTS",
-                    _fix_exists_lines(),
-                    f"Renumber to {next_label}?",
-                    default_yes=False,
-                    no_status=f"✗ Keeping existing {label}.",
-                    script_path=info_script,
-                    renumber_label=next_label,
-                    renumber_status=f"✓ Renumbering {label} -> {next_label}.",
-                    content_builder=_fix_exists_lines,
-                    renumber_only=True,
-                    label=label,
-                    sdir=sdir,
-                    sandbox_mode=sandbox_override,
-                    allow_overwrite=True,
-                )
-            if choice == "renumber":
+            choice, fix_code = _resolve_step_conflict(
+                label, sdir, fix_code, conflict, reasoning, sandbox_override, pending_name="fix.py"
+            )
+            if choice == "append":
                 renumbered_from = label
-                new_step = next_fix
-                label = next_label
+                label = str(conflict["append_label"])
+                new_step = label.split("/", 1)[1]
                 new_step_dir = _step_dir(sdir, new_step)
                 fix_path = new_step_dir / "fix.py"
                 existing_script = _find_step_script(sdir, new_step)
                 out_path = new_step_dir / "out"
-                aborted_marker = new_step_dir / "aborted"
-                overwrite = False
             elif choice == "overwrite":
-                out_path.unlink(missing_ok=True)
-                fix_path.unlink(missing_ok=True)
-                existing_script.unlink(missing_ok=True)
-                (new_step_dir / "meta.json").unlink(missing_ok=True)
-                (new_step_dir / "error").unlink(missing_ok=True)
-                aborted_marker.unlink(missing_ok=True)
-                for orig_p in (
-                    new_step_dir / "block.orig.sh",
-                    new_step_dir / "fix.orig.py",
-                    new_step_dir / "out.orig",
-                ):
-                    orig_p.unlink(missing_ok=True)
+                _reset_fix_step(new_step_dir, fix_path, existing_script)
                 overwrite = True
-            elif choice == "copy":
-                return 0
             else:
                 return 2
-        if not overwrite and renumbered_from is None:
+            auto_yes = True
+        elif renumbered_from is None:
             return not_run_exit(
                 label,
                 sdir,
                 new_step,
                 out_path,
-                f"[{label}] NOT RUN: step already exists — output: {out_path}",
+                f"[{label}] NOT RUN: {conflict['not_run']}",
                 headless=headless,
                 fix_target=target_ref,
             )

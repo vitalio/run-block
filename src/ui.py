@@ -81,8 +81,6 @@ _TITLE_COLORS = {
     "END STEP": "\x1b[1;92m",
     "SYNTAX ERROR": "\x1b[1;91m",
     "NOT RUN": "\x1b[1;91m",
-    "MISSING PREVIOUS STEP": "\x1b[1;93m",
-    "STEP ALREADY EXISTS": "\x1b[1;93m",
     "SESSION COMPLETED": "\x1b[1;93m",
     "END SESSION": "\x1b[1;92m",
 }
@@ -208,6 +206,8 @@ def _colorize_kv_line(line: str, *, bright: bool = False) -> str:
             return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_WARN_COLOR}{val}{_ANSI_RESET}"
         if key == "Error:":
             return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_ERROR_COLOR}{val}{_ANSI_RESET}"
+        if key == "Conflict:":
+            return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_WARN_COLOR}{val}{_ANSI_RESET}"
         if key in ("Fix:", "Output:", "Stats:"):
             return f"{_KEY_COLOR}{key}{spaces}{val}{_ANSI_RESET}"
         return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{val}"
@@ -1557,8 +1557,14 @@ def format_session_header_lines(
     return wrapped
 
 
-def _safety_prompt_suffix(default_yes: bool) -> str:
-    return "[Y/n/i(nfo)]:" if default_yes else "[y/n/i(nfo)]:"
+START_STEP_VIEW_KEYS = "i(nfo) h(eaders) r(easoning) s(cript)"
+
+
+def _safety_prompt_suffix(default_yes: bool, conflict: dict[str, object] | None = None) -> str:
+    if conflict:
+        choices = ["a(ppend)", *(["o(verwrite)"] if conflict.get("allow_overwrite") else []), "n"]
+        return f"[{'/'.join(choices)}] · {START_STEP_VIEW_KEYS}:"
+    return f"[{'Y' if default_yes else 'y'}/n] · {START_STEP_VIEW_KEYS}:"
 
 
 def _format_reasoning_lines(
@@ -1627,9 +1633,10 @@ def format_safety_box(
     term_cols: int | None = None,
     term_rows: int | None = None,
     reasoning: str | None = None,
+    conflict: dict[str, object] | None = None,
 ) -> tuple[str, int, int]:
     title = " START STEP "
-    prompt_line = f"-> Execute this block? {_safety_prompt_suffix(default_yes)}"
+    prompt_line = f"-> Execute this block? {_safety_prompt_suffix(default_yes, conflict)}"
     if term_cols is None or term_rows is None:
         det_cols, det_rows = _term_size()
         if term_cols is None:
@@ -1653,6 +1660,9 @@ def format_safety_box(
         include_session_headers=False,
         align=False,
     )
+    if conflict:
+        conflict_line = f"Conflict: {conflict['reason']}; a(ppend) -> {conflict['append_label']}"
+        content_lines.insert(1 if content_lines else 0, conflict_line)
     resolved_reasoning = _resolve_step_reasoning(reasoning, summary=summary, script_path=script_path)
     reasoning_bytes = resolved_reasoning.encode("utf-8") if resolved_reasoning else b""
     script_bytes = _read_bytes(script_path)
@@ -1712,7 +1722,7 @@ def format_safety_box(
                 or [f"  {nline}"]
             )
 
-    if findings and _use_color():
+    if (findings or conflict) and _use_color():
         prompt_line = f"{_PROMPT_WARN_COLOR}{prompt_line}{_ANSI_RESET}"
     return _render_block(
         title,

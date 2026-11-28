@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline unit tests for src/runner.py: step execution, --plan, headless and auto-confirm modes, step collision renumbering, and live progress capture."""
+"""Offline unit tests for src/runner.py: step execution, --plan, headless and auto-confirm modes, START STEP conflict handling, and live progress capture."""
 
 from __future__ import annotations
 
@@ -178,150 +178,98 @@ class TestRunner(RunBlockTestCase):
         self.assertFalse(self.mod.is_session_completed(sdir))
         self.assertNotIn("stats", self.mod.read_session_meta(sdir))
 
-    def test_step_collision_interactive_renumbering(self):
-        # 1. next_free_step and first_missing_step scan existing step & fix directories cleanly
+    def test_step_conflicts_fold_into_start_step(self):
+        # 1. next_free_step scans existing step & fix directories
         s_scan = self.tmp / "s_scan"
         s_scan.mkdir(parents=True, exist_ok=True)
         self.assertEqual(self.mod.next_free_step(s_scan, min_step=1), 1)
-        self.assertEqual(self.mod.first_missing_step(s_scan), 1)
         for d_name in ("1", "2", "8", "8_1"):
             (s_scan / d_name).mkdir()
-        (s_scan / "1" / "block.sh").write_text("echo 1\n", encoding="utf-8")
-        (s_scan / "2" / "out").write_text("ok\n", encoding="utf-8")
-        self.assertEqual(self.mod.first_missing_step(s_scan), 3)
-        (s_scan / "2" / "aborted").write_text("", encoding="utf-8")
-        self.assertEqual(self.mod.first_missing_step(s_scan), 2)
-        self.assertEqual(self.mod.next_free_step(s_scan, min_step=9), 9)
-        self.assertEqual(self.mod.next_free_step(s_scan, min_step=3), 9)
+        self.assertEqual(self.mod.next_free_step(s_scan), 9)
+        self.assertEqual(self.mod.next_free_step(s_scan, min_step=12), 12)
 
-        # 2. prompt_yes_no_box handles case-insensitive r/R -> renumber, copy_on_yes, and renumber_only (no Enter default)
-        for r_key in ("r\n", "R\n"):
-            with self.subTest(r_key=r_key):
-                tty_w_r = io.StringIO()
-                tty_r_r = io.StringIO(r_key)
-                res_renum = self.mod.prompt_yes_no_box(
-                    "STEP ALREADY EXISTS",
-                    ["Step: s154/8", "", "Next: s154/9"],
-                    "Renumber to s154/9?",
-                    default_yes=False,
-                    no_status="✗ Keeping existing s154/8.",
-                    tty_streams=(tty_w_r, tty_r_r),
-                    renumber_label="s154/9",
-                    renumber_status="✓ Renumbering s154/8 -> s154/9.",
-                    renumber_only=True,
-                )
-                self.assertEqual(res_renum, "renumber")
-                out_r_text = tty_w_r.getvalue()
-                self.assertIn("-> Renumber to s154/9? [r(enumber)/n/i(nfo)]:", out_r_text)
-                self.assertIn("✓ Renumbering s154/8 -> s154/9.", out_r_text)
+        s154 = self.tmp / "s154"
+        for idx in range(1, 9):
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.mod.cmd_normal(f"s154/{idx}", f"echo original_step_{idx}\n", auto_yes=True), 0)
+        orig_8_script = (s154 / "8" / "block.sh").read_text(encoding="utf-8")
+        orig_8_out = (s154 / "8" / "out").read_text(encoding="utf-8")
 
-        # renumber_only ignores Enter and 'y' (requires explicit r or n/Esc)
-        tty_w_no_def = io.StringIO()
-        tty_r_no_def = io.StringIO("\ny\nr\n")
-        res_no_def = self.mod.prompt_yes_no_box(
-            "STEP ALREADY EXISTS",
-            ["Step: s154/8", "", "Next: s154/9"],
-            "Renumber to s154/9?",
-            default_yes=False,
-            tty_streams=(tty_w_no_def, tty_r_no_def),
-            renumber_label="s154/9",
-            renumber_only=True,
-        )
-        self.assertEqual(res_no_def, "renumber")
+        # 2. Without a TTY a conflict stays NOT RUN and keeps the existing step
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_normal("s154/8", "echo dup\n", auto_yes=True), 2)
+        self.assertEqual((s154 / "8" / "out").read_text(encoding="utf-8"), orig_8_out)
+        self.assertFalse((s154 / "9").exists())
 
         class _NoCloseStringIO(io.StringIO):
             def close(self) -> None:
                 pass
 
-        # 3. End-to-end cmd_normal collision: choosing 'r' preserves s154/8, runs as s154/9, and writes renumber Note in out
-        s154 = self.tmp / "s154"
-        s154.mkdir(parents=True, exist_ok=True)
-        for idx in range(1, 9):
-            with contextlib.redirect_stdout(io.StringIO()):
-                rc_init = self.mod.cmd_normal(f"s154/{idx}", f"echo original_step_{idx}\n", auto_yes=True)
-            self.assertEqual(rc_init, 0)
-        orig_8_script = (s154 / "8" / "block.sh").read_text(encoding="utf-8")
-        orig_8_out = (s154 / "8" / "out").read_text(encoding="utf-8")
+        def run_conflict(ref: str, payload: str, keys: str, editor=None) -> tuple[int, str]:
+            fake_stdout = io.StringIO()
+            fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+            tty_w = _NoCloseStringIO()
+            with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+                 unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="never"), \
+                 unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO(keys))), \
+                 unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=editor or (lambda *_a: None)), \
+                 unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
+                 unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+                rc = self.mod.cmd_normal(ref, payload, auto_yes=False)
+            return rc, tty_w.getvalue()
 
-        fake_stdout = io.StringIO()
-        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
-        tty_w_coll = _NoCloseStringIO()
-        tty_r_coll = io.StringIO("r\n")
-        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-             unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="never"), \
-             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w_coll, tty_r_coll)), \
-             unittest.mock.patch.object(self.mod, "confirm_execution", return_value=(True, None)) as mock_exec, \
-             unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
-             unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-            rc_renum = self.mod.cmd_normal(
-                "s154/8",
-                "# Block: s154/8\necho renumbered_to_nine\n",
-                auto_yes=False,
-            )
-        self.assertEqual(rc_renum, 0)
-        self.assertEqual(mock_exec.call_args[0][0], "s154/9")
-        self.assertIn("# Block: s154/9", mock_exec.call_args[0][1])
+        def pending_dirs() -> list[str]:
+            return [p.name for p in s154.iterdir() if p.name.startswith(".pending-")]
+
+        # 3. START STEP shows the conflict; Enter is ignored and EOF cancels without touching s154/8
+        rc_cancel, tty_cancel = run_conflict("s154/8", "echo nope\n", "\n")
+        self.assertEqual(rc_cancel, 2)
+        self.assertIn("╭─ START STEP ", tty_cancel)
+        self.assertIn("Conflict: s154/8 already exists; a(ppend) -> s154/9", tty_cancel)
+        self.assertIn("-> Execute this block? [a(ppend)/o(verwrite)/n] · i(nfo) h(eaders) r(easoning) s(cript):", tty_cancel)
+        self.assertIn("✗ Canceled s154/8; existing steps kept.", tty_cancel)
         self.assertEqual((s154 / "8" / "block.sh").read_text(encoding="utf-8"), orig_8_script)
         self.assertEqual((s154 / "8" / "out").read_text(encoding="utf-8"), orig_8_out)
-        self.assertTrue((s154 / "9" / "block.sh").is_file())
+        self.assertFalse((s154 / "9").exists())
+        self.assertEqual(pending_dirs(), [])
+
+        # 4. Editing the pending block in i(nfo) and pressing a(ppend) runs the edited block as s154/9
+        def append_editor(p: Path, _r, _w) -> None:
+            p.write_text(p.read_text(encoding="utf-8") + "echo edited_in_conflict\n", encoding="utf-8")
+
+        rc_app, tty_app = run_conflict(
+            "s154/8", "# Block: s154/8\necho renumbered_to_nine\n", "i\ne\nq\na\n", editor=append_editor
+        )
+        self.assertEqual(rc_app, 0)
+        self.assertIn("✓ Appending as s154/9 ...", tty_app)
+        self.assertEqual((s154 / "8" / "out").read_text(encoding="utf-8"), orig_8_out)
+        block_9 = (s154 / "9" / "block.sh").read_text(encoding="utf-8")
+        self.assertIn("# Block: s154/9", block_9)
+        self.assertIn("echo edited_in_conflict", block_9)
         out_9 = (s154 / "9" / "out").read_text(encoding="utf-8")
-        self.assertIn("[s154/9] START", out_9)
         self.assertIn("[s154/9] Note: renumbered from s154/8 to s154/9; continue from s154/9.", out_9)
         self.assertIn("renumbered_to_nine", out_9)
-        self.assertIn("[s154/9] END", out_9)
-        meta_9 = self.mod.read_step_meta(s154 / "9")
-        self.assertEqual(meta_9.get("renumbered_from"), "s154/8")
-        self.assertIn("-> Copy out to clipboard? [Y/n/r(enumber)/i(nfo)]:", tty_w_coll.getvalue())
-        self.assertIn("✓ Renumbering s154/8 -> s154/9.", tty_w_coll.getvalue())
+        self.assertIn("edited_in_conflict", out_9)
+        self.assertEqual(self.mod.read_step_meta(s154 / "9").get("renumbered_from"), "s154/8")
+        self.assertEqual(pending_dirs(), [])
 
-        # 4. Choosing Enter on STEP ALREADY EXISTS (with out) copies existing out to clipboard and exits 0
-        tty_w_cp = _NoCloseStringIO()
-        tty_r_cp = io.StringIO("\n")
-        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-             unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["pbcopy"], "pbcopy < out")), \
-             unittest.mock.patch.object(self.mod, "copy_file_to_clipboard", return_value=True) as mock_cp, \
-             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w_cp, tty_r_cp)), \
-             unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
-             unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-            rc_cp = self.mod.cmd_normal("s154/8", "echo should_not_overwrite\n", auto_yes=False)
-        self.assertEqual(rc_cp, 0)
-        mock_cp.assert_called_once_with(["pbcopy"], s154 / "8" / "out")
-        self.assertEqual((s154 / "8" / "out").read_text(encoding="utf-8"), orig_8_out)
+        # 5. o(verwrite) replaces s154/8 in place without allocating a new step
+        rc_ov, tty_ov = run_conflict("s154/8", "echo overwritten_eight\n", "o\n")
+        self.assertEqual(rc_ov, 0)
+        self.assertIn("✓ Overwriting s154/8 ...", tty_ov)
+        self.assertIn("overwritten_eight", (s154 / "8" / "out").read_text(encoding="utf-8"))
+        self.assertFalse((s154 / "10").exists())
 
-        # 5. STEP ALREADY EXISTS when out is missing prompts [r(enumber)/n/i(nfo)]: with no Enter default
-        (s154 / "10").mkdir()
-        (s154 / "10" / "block.sh").write_text("echo partial\n", encoding="utf-8")
-        tty_w_noout = _NoCloseStringIO()
-        tty_r_noout = io.StringIO("r\n")
-        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-             unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="never"), \
-             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w_noout, tty_r_noout)), \
-             unittest.mock.patch.object(self.mod, "confirm_execution", return_value=(True, None)), \
-             unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
-             unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-            rc_noout = self.mod.cmd_normal("s154/10", "echo moved_to_11\n", auto_yes=False)
-        self.assertEqual(rc_noout, 0)
-        self.assertIn("-> Renumber to s154/11? [r(enumber)/n/i(nfo)]:", tty_w_noout.getvalue())
-        self.assertIn("[s154/11] Note: renumbered from s154/10 to s154/11; continue from s154/11.", (s154 / "11" / "out").read_text(encoding="utf-8"))
-
-        # 6. MISSING PREVIOUS STEP renumbers to first_missing_step (s154/14 -> s154/12) and writes Note in out
-        tty_w_mp = _NoCloseStringIO()
-        tty_r_mp = io.StringIO("r\n")
-        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-             unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="never"), \
-             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w_mp, tty_r_mp)), \
-             unittest.mock.patch.object(self.mod, "confirm_execution", return_value=(True, None)), \
-             unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
-             unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-            rc_mp = self.mod.cmd_normal("s154/14", "# Block: s154/14\necho gap_filled\n", auto_yes=False)
-        self.assertEqual(rc_mp, 0)
-        mp_tty = tty_w_mp.getvalue()
-        self.assertIn("Missing: s154/13", mp_tty)
-        self.assertIn("Next:    s154/12", mp_tty)
-        self.assertIn("-> Renumber to s154/12? [r(enumber)/n/i(nfo)]:", mp_tty)
-        out_12 = (s154 / "12" / "out").read_text(encoding="utf-8")
-        self.assertIn("[s154/12] Note: renumbered from s154/14 to s154/12; continue from s154/12.", out_12)
-        self.assertEqual(self.mod.read_step_meta(s154 / "12").get("renumbered_from"), "s154/14")
+        # 6. A missing previous step offers only a(ppend) (o is ignored) and appends at the session end
+        rc_gap, tty_gap = run_conflict("s154/14", "# Block: s154/14\necho gap_filled\n", "o\na\n")
+        self.assertEqual(rc_gap, 0)
+        self.assertIn("Conflict: previous step s154/13 has not run yet; a(ppend) -> s154/10", tty_gap)
+        self.assertIn("-> Execute this block? [a(ppend)/n] · i(nfo) h(eaders) r(easoning) s(cript):", tty_gap)
+        out_10 = (s154 / "10" / "out").read_text(encoding="utf-8")
+        self.assertIn("[s154/10] Note: renumbered from s154/14 to s154/10; continue from s154/10.", out_10)
+        self.assertIn("gap_filled", out_10)
+        self.assertEqual(self.mod.read_step_meta(s154 / "10").get("renumbered_from"), "s154/14")
+        self.assertEqual(pending_dirs(), [])
 
         # 7. Embedded rules instruct agents to continue from renumbered step
         rule_txt = (ROOT / "agents/run.md").read_text(encoding="utf-8")
@@ -657,8 +605,16 @@ class TestRunner(RunBlockTestCase):
 
     def test_block_plan_edit_backup_recalc_and_syntax_error(self):
         # 1. START STEP prompt shows i(nfo), keeps d(etails) as alias
-        self.assertEqual(self.mod._safety_prompt_suffix(True), "[Y/n/i(nfo)]:")
-        self.assertEqual(self.mod._safety_prompt_suffix(False), "[y/n/i(nfo)]:")
+        self.assertEqual(self.mod._safety_prompt_suffix(True), "[Y/n] · i(nfo) h(eaders) r(easoning) s(cript):")
+        self.assertEqual(self.mod._safety_prompt_suffix(False), "[y/n] · i(nfo) h(eaders) r(easoning) s(cript):")
+        self.assertEqual(
+            self.mod._safety_prompt_suffix(False, {"append_label": "s1/9", "allow_overwrite": True}),
+            "[a(ppend)/o(verwrite)/n] · i(nfo) h(eaders) r(easoning) s(cript):",
+        )
+        self.assertEqual(
+            self.mod._safety_prompt_suffix(True, {"append_label": "s1/9", "allow_overwrite": False}),
+            "[a(ppend)/n] · i(nfo) h(eaders) r(easoning) s(cript):",
+        )
         self.assertEqual(
             self.mod.read_confirm_key(io.StringIO("i\n"), default_yes=True, extra_keys={"i": "info", "d": "info"}),
             "info",
@@ -697,7 +653,7 @@ class TestRunner(RunBlockTestCase):
         fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
         tty_w = _KeepOpenStringIO()
         # Press 'i' to open i(nfo), 'e' twice to edit (creating block.orig.sh once),
-        # 'q' to return to START STEP (now [y/n/i(nfo)]:), then 'y' to approve.
+        # 'q' to return to START STEP (now [y/n] · i(nfo) h(eaders) r(easoning) s(cript):), then 'y' to approve.
         tty_r = io.StringIO("i\ne\ne\nq\ny\n")
         with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
              unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, tty_r)), \
@@ -717,8 +673,8 @@ class TestRunner(RunBlockTestCase):
         self.assertEqual(tty_out.count("╭─ START STEP "), 2)
         self.assertEqual(tty_out.count("START STEP · s1/1 · "), 3)
         self.assertIn("Original Plan (block.orig.sh):", tty_out)
-        self.assertIn("-> Execute this block? [Y/n/i(nfo)]:", tty_out)
-        self.assertIn("-> Execute this block? [y/n/i(nfo)]:", tty_out)
+        self.assertIn("-> Execute this block? [Y/n] · i(nfo) h(eaders) r(easoning) s(cript):", tty_out)
+        self.assertIn("-> Execute this block? [y/n] · i(nfo) h(eaders) r(easoning) s(cript):", tty_out)
         self.assertIn("Safety warnings (1):", tty_out)
         self.assertIn("[fs-destructive]", tty_out)
         self.assertIn("rm -rf /tmp/f51_danger_2", tty_out)
@@ -1227,33 +1183,40 @@ class TestRunner(RunBlockTestCase):
         def fake_offer(label, _out_p, **kw):
             clip_calls.append((label, str(kw.get("title_kind") or "END STEP")))
 
+        conflict_calls: list[tuple[str, str]] = []
+
+        def fake_confirm(label, _script_text, **kw):
+            if kw.get("conflict"):
+                conflict_calls.append((label, str(kw["conflict"]["reason"])))
+                return True, "append"
+            return True, ""
+
         tty_out = _Tty()
         with contextlib.redirect_stdout(tty_out), \
                 unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
                 unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
                 unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["pbcopy"], "pbcopy")), \
                 unittest.mock.patch.object(self.mod, "offer_clipboard_copy", side_effect=fake_offer), \
-                unittest.mock.patch.object(self.mod, "prompt_yes_no_box", return_value="renumber") as mock_box:
+                unittest.mock.patch.object(self.mod, "prompt_yes_no_box", return_value=False) as mock_box, \
+                unittest.mock.patch.object(self.mod, "confirm_execution", side_effect=fake_confirm):
             # Reopens completed session and runs s1/2 without SESSION COMPLETED prompt
             self.assertEqual(self.mod.cmd_normal("s1/2", "echo two\n", auto_yes=True), 0)
             self.assertFalse(self.mod.is_session_completed(self.tmp / "s1"))
             self.assertEqual(mock_box.call_count, 0)
             self.assertEqual(clip_calls, [("s1/2", "END STEP")])
 
-            # STEP ALREADY EXISTS still prompts interactively under auto_yes=True
+            # Step conflicts still prompt in START STEP under auto_yes=True
             clip_calls.clear()
             self.assertEqual(self.mod.cmd_normal("s1/2", "echo two_renum\n", auto_yes=True), 0)
-            self.assertEqual(mock_box.call_count, 1)
-            self.assertEqual(mock_box.call_args[0][0], "STEP ALREADY EXISTS")
+            self.assertEqual(conflict_calls, [("s1/2", "s1/2 already exists")])
             self.assertEqual(clip_calls, [("s1/3", "END STEP")])
 
-            # MISSING PREVIOUS STEP still prompts interactively under auto_yes=True
-            mock_box.reset_mock()
+            conflict_calls.clear()
             clip_calls.clear()
             self.assertEqual(self.mod.cmd_normal("s1/6", "echo gap_renum\n", auto_yes=True), 0)
-            self.assertEqual(mock_box.call_count, 1)
-            self.assertEqual(mock_box.call_args[0][0], "MISSING PREVIOUS STEP")
+            self.assertEqual(conflict_calls, [("s1/6", "previous step s1/5 has not run yet")])
             self.assertEqual(clip_calls, [("s1/4", "END STEP")])
+            self.assertEqual(mock_box.call_count, 0)
 
             # NOT RUN and SYNTAX ERROR still invoke offer_clipboard_copy under auto_yes=True
             clip_calls.clear()
