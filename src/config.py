@@ -513,7 +513,7 @@ def default_base_dir(prog: str | None = None) -> Path:
 
 
 HELP_MAX_COLS = 100
-HELP_MAX_LABEL_COL = 48
+HELP_MAX_LABEL_COL = 38
 
 
 def _help_section(title: str, rows: tuple, fmt: dict, col: int) -> list[str]:
