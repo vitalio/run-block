@@ -36,12 +36,15 @@ RUN_BLOCK
    literals (chat Markdown/LaTeX renderers treat `$ ... $` outside broken
    fences as inline math and strip spaces; use `chr(36)` or separate lines).
 4. ISOLATED SHELL & FAIL-FAST: Each block runs in a fresh `bash` process in
-   `Workdir` (`cd` and shell variables do not persist across blocks). Enable
-   `set -euo pipefail` only in state-mutating/build/commit blocks, never in
-   read-only inspection blocks. If any command inside a block prints a
-   traceback or error (even when a later command in the same block exits `0`
-   without `set -e`), treat the step as failed and fix the error before
-   proceeding.
+   `Workdir` (`cd` and shell variables do not persist across blocks). Run
+   shell and CLI commands directly at the top level of the `bash` block —
+   never wrap commands in `python3` `subprocess` / `os.system` calls or nested
+   shells (use inline `python3` solely for in-process file or data
+   operations). Enable `set -euo pipefail` only in
+   state-mutating/build/commit blocks, never in read-only inspection blocks.
+   If any command inside a block prints a traceback or error (even when a
+   later command in the same block exits `0` without `set -e`), treat the step
+   as failed and fix the error before proceeding.
 
 ### Session & Step Numbering (`<session>/<step>`) & `--fix`
 

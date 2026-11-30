@@ -19,11 +19,14 @@ optional `fix_target` when patching a failed step).
    code fences or `RUN_BLOCK` / `RUN_FIX` heredoc wrappers.
 3. ISOLATED SHELL & FAIL-FAST:
    Each step runs in a fresh `bash` process in `Workdir` (`cd` and shell
-   variables do not persist across steps). Enable `set -euo pipefail` only in
-   state-mutating/build/commit steps, never in read-only inspection steps. If
-   any command inside a step prints a traceback or error (even when a later
-   command in the same step exits `0` without `set -e`), treat the step as
-   failed and fix the error before proceeding.
+   variables do not persist across steps). Run shell and CLI commands directly
+   at the top level of the `bash` script — never wrap commands in `python3`
+   `subprocess` / `os.system` calls or nested shells (use inline `python3`
+   solely for in-process file or data operations). Enable `set -euo pipefail`
+   only in state-mutating/build/commit steps, never in read-only inspection
+   steps. If any command inside a step prints a traceback or error (even when
+   a later command in the same step exits `0` without `set -e`), treat the
+   step as failed and fix the error before proceeding.
 
 ### Session & Step Numbering (`<session>/<step>`) & `fix_target` (`--fix`)
 
