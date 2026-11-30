@@ -14,28 +14,32 @@ Claude/GPT/Gemini token counts.
 
 ## Quick Installation
 
+Install on Linux or macOS:
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/vitalio/run-block/main/install.sh | sh
 ```
 
+Check for updates, self-update in place, or uninstall:
+
+```bash
+run --update --check
+run --update
+run --uninstall
+```
+
 ## Quick Start
 
-### 1. Start a session (`run` or `<cmd> | run`)
+Start a rule-only session on a TTY or pipe a context bundle into `<session>/0`:
 
 ```bash
 run
 run -p "Investigate failing test"
-cat context.txt | run -p "Focus on edge cases"
+todo F1 -B | context | run
 run --start --session s1 -p "Implement feature" < context.txt
 ```
 
-Run bare `run` (or `run --start`) in an interactive TTY to create a
-rule-only `<session>/0` bundle with embedded `bash` rules, or pipe any
-context bundle on `stdin` to inject rules and copy `<session>/0` to the
-clipboard. Repeatable `-p TEXT` / `--prompt TEXT` flags append prompt sections
-to `===== Prompt =====` (joining multiple non-empty values with `\n\n`).
-
-### 2. Run numbered blocks (`<session>/<step>`) or full replies (`-r` / `--run`)
+Run a numbered block (`<session>/<step>`) or ingest a full model reply from the clipboard (`-rc`), `$EDITOR`, or `stdin`:
 
 ```bash
 run s1/1 <<'RUN_BLOCK'
@@ -44,40 +48,10 @@ python3 -m unittest
 RUN_BLOCK
 
 run -rc
-run -r --clipboard s1
-run -r
 wl-paste | run -r s1
 ```
 
-With `run -r [-c] [session]` / `run --run [--clipboard] [session]` (or shorthand
-`run -rc [session]`), you can ingest an entire model reply (reasoning prose +
-code block): with `-c` / `--clipboard`, `run` reads directly from the system
-clipboard (`wl-paste`, `xclip`, `xsel`, `pbpaste`, or `powershell.exe`); when
-`stdin` is a TTY without `-c`, `run -r` opens a temporary buffer in `$VISUAL` /
-`$EDITOR`; when piped, it reads from `stdin`. Replies are validated before
-allocating `<session>/<step>/` on disk, so accidental invocations with plain
-clipboard text fail cleanly with zero orphan step directories. It automatically
-extracts the first actionable `RUN_BLOCK` or
-`--fix` / `RUN_FIX` block (matching `[session]` when given, preserving nested
-doc/heredoc examples, and discarding any trailing hallucinated output or
-subsequent blocks), repairs split fences or missing terminators, preserves
-explicit block step numbers (or infers `next_free_step()` when omitted) so
-repeated runs hit duplicate guards, and persists the model's preceding prose in
-`<session>/<step>/meta.json` and `plan.md`.
-
-Before execution, `START STEP` shows compact step headers (`Step`, `Workdir`,
-non-`off` `Sandbox`), a `Stats:` line for the whole model reply (`Reasoning` +
-`Script`), a `Reasoning (<stats>):` preview (if present), a `Script (<stats>):`
-section with one truncated row per numbered operation (with AST-expanded Python
-sub-items), and any safety warnings. During execution, live `[N/M]` progress
-markers and per-operation timings stream to the terminal. `END STEP` mirrors the
-layout with `Exit`/`Error`/`Fix` on failure, a `Stats:` line for `Output` +
-`Prompt` plus duration, a tail preview of `Output (<stats>):`, and an optional
-`Prompt (<stats>):` preview, and offers one-keystroke clipboard copy. Normal-mode
-cards are capped at 100 display columns; session headers (`Role`, `Task`, ...)
-are shown in `i(nfo)` rather than on step cards.
-
-### 3. Patch a failed block (`--fix`)
+Apply small, targeted patches to a failed step (`--fix`) or re-run the latest block (`--retry`):
 
 ```bash
 run --fix s1/1 <<'RUN_FIX'
@@ -86,36 +60,113 @@ new = 'right_arg'
 assert text.count(old) == 1
 text = text.replace(old, new, 1)
 RUN_FIX
+
+run --retry s1
 ```
 
-Use `--fix <session>/<target>` for small, targeted patches to a failed step
-(`text` and `re` are preloaded; targeting `<base>` allocates `<base>_1`, and
-chaining `--fix <base>_1` allocates `<base>_2`, up to
-`RUN_BLOCK_MAX_FIX_ATTEMPTS`). When a fix requires rewriting
-multiple sections, emit a fresh `<session>/<step+1>` block instead.
-
-### 4. Complete a session (`--done`)
+Inspect sessions, bundle parts, or pre-execution safety plans, and close a completed session:
 
 ```bash
+run --list
+run --bundle-plan s1
+run --show s1 --part 1
 run --done s1 -m "Completed feature and tests"
 ```
 
-`--done` persists completion metadata (`completed`, `completed_at`,
-`completed_note`) and accumulated step statistics in `<session>/meta.json` and
-renders the `END SESSION` summary card (`--list` marks completed sessions with
-`[DONE]`). Inside a running step (`IN_RUN_BLOCK=1`), `--done` queues a deferred
-`END SESSION` card after the outer `END STEP`, while nested session
-initialization (`--start` or piped bundles) and step execution are rejected
-with exit status `2`.
-
-### 5. Persist settings and model profiles (`--config`, `-P`)
+Configure persistent settings and model profiles (`--config`, `-P`):
 
 ```bash
-run --config                      # settings with sources, profiles, roles
-run --config pager=less           # persist a setting in config.json (0600)
+run --config
+run --config pager=less
 run --config profiles.opus.provider=anthropic
-<command> | run -P opus           # start a session pinned to a profile
+todo F1 -B | context | run -P opus
 ```
+
+## CLI Reference
+
+### Commands
+
+| Command | Description |
+| :--- | :--- |
+| `run [-p TEXT]` | Start a rule-only session on TTY `stdin` (or read context bundle from piped `stdin`), embedding optional repeatable `-p`/`--prompt` text |
+| `<command> \| run [-p TEXT]` | Start a new session from `stdin` context bundle into `<session>/0`, appending optional `-p`/`--prompt` text |
+| `run [-y] [--headless] <session>/<step>` | Run a block from `stdin` (`-y`/`--yes` auto-confirms `START STEP` and reopens a completed session while keeping TUI cards; `--headless` disables TUI boxes and prompts) |
+| `run -r`, `--run [-c] [-y] [session]` | Ingest a full model reply from the system clipboard (`-c`/`--clipboard`, e.g. `run -rc`), `$VISUAL`/`$EDITOR` (on TTY `stdin`), or piped `stdin`, validate and repair the `RUN_BLOCK` / `RUN_FIX` block (or fenced code block when `[session]` is given) before allocating `<session>/<next_step>`, and display model reasoning in `START STEP` |
+| `run --plan` | Analyze script from `stdin` and print JSON execution and safety plan |
+| `run --bundle-plan [<session>] [--json]` | Print the `Parts (<N>):` table and diagnostics from `stdin` or an existing session |
+| `run --fix [-y] <session>/<target>` | Patch `<target>` script via Python on `stdin` and run as `<target>_N` |
+| `run --retry [-y] [session[/step]]` | Re-run a block, or the latest block of a session when only `<session>` is given (default: latest block overall) |
+| `run --list`, `-l [session \| --filter TEXT]` | List sessions with block count, size, UTC timestamp, `Workdir`/`Role`/`Task` headers, the last step outcome (`ok (<duration>)`, `exit <rc> (<duration>)`, `syntax-error (exit <rc>)`, `not-run`, `aborted`, `saved`) and `next: <session>/<step>` for open sessions (`[DONE]` marks completed sessions without `next:`); `--filter TEXT` keeps only sessions whose name or any header value contains `TEXT` (case-insensitive) |
+| `run --done [-y] [session] [-m NOTE]` | Mark a session (default: latest) as completed and print the `END SESSION` summary with accumulated statistics |
+| `run --show [session[/step]] [--script \| --out]` | Show session path, state, size, update time, statistics, headers (including `Bundle-*` transport headers), and all blocks for a bare `<session>`, the `<session>/0` bundle, or saved script and output of `<session>/<step>`; `--script` / `--out` print only the script or only the captured output (a bare `<session>` selects its latest block) |
+| `run --show [<session>[/0]] --part N` | Print only part `N` (1-based part `index` from `--bundle-plan --json`) of `<session>/0` (latest session when omitted); exits non-zero for non-zero steps or out-of-range parts |
+| `run --sandbox [MODE] [session]` | Show or update session sandbox mode (`off`, `strict`, `nonet`) in `<session>/0` |
+| `run --clean [opts] [session...]` | Prune sessions (`--keep N`, `--older-than DAYS`, `--max-size MB`, `--all`, or named sessions) |
+| `run --start [-p TEXT] [--session NAME]` | Start session from `stdin` context bundle or rule-only on TTY into `<session>/0` |
+| `run --config [KEY[=VALUE] \| --edit \| --path]` | Show effective settings with their sources, profiles, roles, and the active profile (secrets redacted); print one key, set it in `config.json` (`0600`; `KEY=` unsets; rejected inside a running block), open `config.json` in the configured editor (`--edit`), or print its path (`--path`) |
+| `run --update [--check \| --force]` | Self-update `run` from GitHub (`vitalio/run-block`) or check for a newer version (`--check`) |
+| `run --uninstall [--purge]` | Remove installed `run` binary (`--purge` also removes the state directory) |
+| `run -V`, `--version` | Print version and exit `0` |
+| `run -h`, `--help` | Print usage help and exit `0` |
+
+### Options
+
+| Option | Description |
+| :--- | :--- |
+| `-r`, `--run [session]` | Full-reply mode: extract block and reasoning from clipboard (`-c`), `$VISUAL`/`$EDITOR` (on TTY `stdin`), or piped `stdin` and infer `<session>/<next_step>` |
+| `-c`, `--clipboard` | Read full model reply directly from the system clipboard (combine with `-r`/`--run`, e.g. `run -rc [session]`) |
+| `-y`, `--yes` | Auto-confirm `START STEP` and reopen a completed session (keeps TUI cards and clipboard prompts) |
+| `--headless` | Non-interactive headless mode without TUI boxes or prompts (same as `RUN_BLOCK_HEADLESS=1`) |
+| `-p`, `--prompt TEXT` | Embed repeatable prompt text into the started session bundle (`===== Prompt =====`) |
+| `-P`, `--profile NAME` | Model profile (or `<provider>:<model>`) for the started session; overrides role routing and `default_profile` and is saved in `<session>/meta.json` |
+| `--sandbox [MODE]` | Set the sandbox mode for the run or started session (`off`, `strict`, `nonet`); bare flag means `strict` |
+| `-V`, `--version` | Print version and exit `0` |
+| `-h`, `--help` | Print usage help and exit `0` |
+
+### Environment
+
+`run` works out of the box without configuration files. Environment
+variables override `.run-block.json` and `config.json` values:
+
+| Environment Variable | Default | Description |
+| :--- | :--- | :--- |
+| `RUN_BLOCK_DIR` | `~/.local/state/run-block` | Session storage directory (`$XDG_STATE_HOME/run-block` on POSIX) |
+| `RUN_BLOCK_CWD` | `auto` | `auto` (existing `Workdir` preamble header or session `Workdir` from `<session>/0`, nearest `.context.bundle`/`AGENTS.md` dir up to Git root, Git root, or `$PWD`), `cwd` (always `$PWD`), or explicit path |
+| `RUN_BLOCK_CLIPBOARD` | `prompt` | `prompt` (interactive `[Y/n]` prompt), `auto` (copy automatically), `never` |
+| `RUN_BLOCK_NO_CLIPBOARD` | `0` | Set to `1` to disable clipboard prompts and automatic copying (same as `RUN_BLOCK_CLIPBOARD=never`) |
+| `RUN_BLOCK_HEADLESS` | `0` | Set to `1` (or pass `--headless`) for raw stdout protocol without TUI boxes or prompts |
+| `RUN_BLOCK_SANDBOX` | `off` | Execution sandbox mode (`off`, `strict`, `nonet`, or custom wrapper prefix; active non-`off` modes are persisted in `<session>/0` `Sandbox:` header) |
+| `RUN_BLOCK_APPROVE_CMD` | *(none)* | External/LLM validator command receiving `--plan` JSON on `stdin` (`0`=approve, `2`=prompt user with stdout note, other=reject) |
+| `RUN_BLOCK_TOKEN_STATS` | `true` | Show char size and Claude/GPT/Gemini token counts (`true` / `false`) |
+| `RUN_BLOCK_BUNDLE_MAX_TOKENS` | `100000` | Warn in `START SESSION` / `--bundle-plan` when total tokens exceed budget (`0` disables) |
+| `RUN_BLOCK_FRAGMENT_MAX_TOKENS` | `20000` | Warn in `START SESSION` / `--bundle-plan` when a single fragment exceeds limit (`0` disables) |
+| `RUN_BLOCK_PAGER` | `cat` | Non-interactive pager command exported to child steps across `PAGER`, `GIT_PAGER`, `GH_PAGER`, `MANPAGER`, `SYSTEMD_PAGER`, `BAT_PAGER`, `AWS_PAGER`, `PSQL_PAGER`, and `DELTA_PAGER` (`inherit`/`off`/`0`/`false` preserves parent pager variables) |
+| `RUN_BLOCK_PROGRESS` | `1` | Show live `[N/M]` step progress markers and elapsed timings during interactive execution (`0`/`false` to disable) |
+| `RUN_BLOCK_MAX_FIX_ATTEMPTS` | `2` | Max consecutive failed `--fix` attempts per base step before requiring `<session>/<step+1>` |
+| `RUN_BLOCK_MAX_STATE_MB` | `100` | Warn on `stderr` when total session state size exceeds this threshold in MB (`0` disables) |
+| `RUN_BLOCK_SHELL` | `bash` | Shell binary (`bash` or POSIX `sh`) |
+| `RUN_BLOCK_EDITOR` | `auto` | Override editor command for `e(dit)`/`s(cript)`/`o(utput)`/`v(iew)` inside `i(nfo)` (`auto` uses `VISUAL` / `EDITOR`) |
+| `VISUAL` / `EDITOR` | `vim`/`less`/`nano` | Terminal editor/viewer for `e(dit)`/`s(cript)`/`o(utput)`/`v(iew)` inside `i(nfo)` |
+| `RUN_BLOCK_SAFETY_DISABLE` | *(none)* | Comma-separated built-in risk categories to disable |
+| `RUN_BLOCK_SAFETY_RULES` | *(none)* | Semicolon-separated `<cat>=<regex>` rules |
+| `RUN_BLOCK_UPDATE_URL` | GitHub `main/run` | Override remote script URL used by `--update [--check]` |
+| `RUN_BLOCK_CONFIG` | `XDG_CONFIG_HOME/run-block/config.json` | User config file path |
+| `RUN_BLOCK_MODEL` | *(none)* | Model profile name (or `<provider>:<model>`) for all sessions |
+| `RUN_BLOCK_MODEL_<ROLE>` | *(none)* | Model profile for one role (`PLAN`, `DESIGN`, `WORK`, `REVIEW`, `LAW`) |
+| `RUN_BLOCK_CACHE` | `auto` | Prompt cache breakpoint mode for API sessions (`auto`, `system`, `off`) |
+| `RUN_BLOCK_COMPACT_TOKENS` | `120000` | Input token threshold for API history compaction |
+| `RUN_BLOCK_MAX_STEPS` | *(none)* | Step limit for API autopilot sessions |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY` | *(none)* | Provider API keys, read only by `run` and never exported to steps |
+
+### Variables Exported to Step Processes
+
+Every block runs with these variables in its environment:
+
+| Environment Variable | Description |
+| :--- | :--- |
+| `IN_RUN_BLOCK` | Always `1` inside a running step |
+| `RUN_BLOCK_PARENT_SESSION` / `RUN_BLOCK_PARENT_STEP` | Session name and step directory of the running block |
+| `PAGER`, `GIT_PAGER`, `GH_PAGER`, `MANPAGER`, `SYSTEMD_PAGER`, `BAT_PAGER`, `AWS_PAGER`, `PSQL_PAGER`, `DELTA_PAGER` | Set to `RUN_BLOCK_PAGER` (default `cat`) unless disabled via `RUN_BLOCK_PAGER=inherit\|off\|0\|false` |
 
 ## Interactive TUI & Keyboard Shortcuts
 
@@ -284,47 +335,6 @@ run --show s1/0 --part 2
   wrappers and fence debris, and recover a missing terminator before a closing
   fence.
 
-## CLI Reference
-
-### Commands
-
-| Command | Description |
-| :--- | :--- |
-| `run [-p TEXT]` | Start a rule-only session on TTY `stdin` (or read context bundle from piped `stdin`), embedding optional repeatable `-p`/`--prompt` text |
-| `<command> \| run [-p TEXT]` | Start a new session from `stdin` context bundle into `<session>/0`, appending optional `-p`/`--prompt` text |
-| `run [-y] [--headless] <session>/<step>` | Run a block from `stdin` (`-y`/`--yes` auto-confirms `START STEP` and reopens a completed session while keeping TUI cards; `--headless` disables TUI boxes and prompts) |
-| `run -r`, `--run [-c] [-y] [session]` | Ingest a full model reply from the system clipboard (`-c`/`--clipboard`, e.g. `run -rc`), `$VISUAL`/`$EDITOR` (on TTY `stdin`), or piped `stdin`, validate and repair the `RUN_BLOCK` / `RUN_FIX` block (or fenced code block when `[session]` is given) before allocating `<session>/<next_step>`, and display model reasoning in `START STEP` |
-| `run --plan` | Analyze script from `stdin` and print JSON execution and safety plan |
-| `run --bundle-plan [<session>] [--json]` | Print the `Parts (<N>):` table and diagnostics from `stdin` or an existing session |
-| `run --fix [-y] <session>/<target>` | Patch `<target>` script via Python on `stdin` and run as `<target>_N` |
-| `run --retry [-y] [session[/step]]` | Re-run a block, or the latest block of a session when only `<session>` is given (default: latest block overall) |
-| `run --list`, `-l [session \| --filter TEXT]` | List sessions with block count, size, UTC timestamp, `Workdir`/`Role`/`Task` headers, the last step outcome (`ok (<duration>)`, `exit <rc> (<duration>)`, `syntax-error (exit <rc>)`, `not-run`, `aborted`, `saved`) and `next: <session>/<step>` for open sessions (`[DONE]` marks completed sessions without `next:`); `--filter TEXT` keeps only sessions whose name or any header value contains `TEXT` (case-insensitive) |
-| `run --done [-y] [session] [-m NOTE]` | Mark a session (default: latest) as completed and print the `END SESSION` summary with accumulated statistics |
-| `run --show [session[/step]] [--script \| --out]` | Show session path, state, size, update time, statistics, headers (including `Bundle-*` transport headers), and all blocks for a bare `<session>`, the `<session>/0` bundle, or saved script and output of `<session>/<step>`; `--script` / `--out` print only the script or only the captured output (a bare `<session>` selects its latest block) |
-| `run --show [<session>[/0]] --part N` | Print only part `N` (1-based part `index` from `--bundle-plan --json`) of `<session>/0` (latest session when omitted); exits non-zero for non-zero steps or out-of-range parts |
-| `run --sandbox [MODE] [session]` | Show or update session sandbox mode (`off`, `strict`, `nonet`) in `<session>/0` |
-| `run --clean [opts] [session...]` | Prune sessions (`--keep N`, `--older-than DAYS`, `--max-size MB`, `--all`, or named sessions) |
-| `run --start [-p TEXT] [--session NAME]` | Start session from `stdin` context bundle or rule-only on TTY into `<session>/0` |
-| `run --config [KEY[=VALUE] \| --edit \| --path]` | Show effective settings with their sources, profiles, roles, and the active profile (secrets redacted); print one key, set it in `config.json` (`0600`; `KEY=` unsets; rejected inside a running block), open `config.json` in the configured editor (`--edit`), or print its path (`--path`) |
-| `run --update [--check \| --force]` | Self-update `run` from GitHub (`vitalio/run-block`) or check for a newer version (`--check`) |
-| `run --uninstall [--purge]` | Remove installed `run` binary (`--purge` also removes the state directory) |
-| `run -V`, `--version` | Print version and exit `0` |
-| `run -h`, `--help` | Print usage help and exit `0` |
-
-### Options
-
-| Option | Description |
-| :--- | :--- |
-| `-r`, `--run [session]` | Full-reply mode: extract block and reasoning from clipboard (`-c`), `$VISUAL`/`$EDITOR` (on TTY `stdin`), or piped `stdin` and infer `<session>/<next_step>` |
-| `-c`, `--clipboard` | Read full model reply directly from the system clipboard (combine with `-r`/`--run`, e.g. `run -rc [session]`) |
-| `-y`, `--yes` | Auto-confirm `START STEP` and reopen a completed session (keeps TUI cards and clipboard prompts) |
-| `--headless` | Non-interactive headless mode without TUI boxes or prompts (same as `RUN_BLOCK_HEADLESS=1`) |
-| `-p`, `--prompt TEXT` | Embed repeatable prompt text into the started session bundle (`===== Prompt =====`) |
-| `-P`, `--profile NAME` | Model profile (or `<provider>:<model>`) for the started session; overrides role routing and `default_profile` and is saved in `<session>/meta.json` |
-| `--sandbox [MODE]` | Set the sandbox mode for the run or started session (`off`, `strict`, `nonet`); bare flag means `strict` |
-| `-V`, `--version` | Print version and exit `0` |
-| `-h`, `--help` | Print usage help and exit `0` |
-
 ## Configuration Files & Model Profiles
 
 Every setting resolves from the environment first, then the project
@@ -379,51 +389,6 @@ variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
 `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY`, and every
 profile `api_key_env`) are always removed from step environments, in every
 sandbox mode.
-
-## Environment Variables
-
-`run` works out of the box without configuration files. Environment
-variables override `.run-block.json` and `config.json` values:
-
-| Environment Variable | Default | Description |
-| :--- | :--- | :--- |
-| `RUN_BLOCK_DIR` | `~/.local/state/run-block` | Session storage directory (`$XDG_STATE_HOME/run-block` on POSIX) |
-| `RUN_BLOCK_CWD` | `auto` | `auto` (existing `Workdir` preamble header or session `Workdir` from `<session>/0`, nearest `.context.bundle`/`AGENTS.md` dir up to Git root, Git root, or `$PWD`), `cwd` (always `$PWD`), or explicit path |
-| `RUN_BLOCK_CLIPBOARD` | `prompt` | `prompt` (interactive `[Y/n]` prompt), `auto` (copy automatically), `never` |
-| `RUN_BLOCK_NO_CLIPBOARD` | `0` | Set to `1` to disable clipboard prompts and automatic copying (same as `RUN_BLOCK_CLIPBOARD=never`) |
-| `RUN_BLOCK_HEADLESS` | `0` | Set to `1` (or pass `--headless`) for raw stdout protocol without TUI boxes or prompts |
-| `RUN_BLOCK_SANDBOX` | `off` | Execution sandbox mode (`off`, `strict`, `nonet`, or custom wrapper prefix; active non-`off` modes are persisted in `<session>/0` `Sandbox:` header) |
-| `RUN_BLOCK_APPROVE_CMD` | *(none)* | External/LLM validator command receiving `--plan` JSON on `stdin` (`0`=approve, `2`=prompt user with stdout note, other=reject) |
-| `RUN_BLOCK_TOKEN_STATS` | `true` | Show char size and Claude/GPT/Gemini token counts (`true` / `false`) |
-| `RUN_BLOCK_BUNDLE_MAX_TOKENS` | `100000` | Warn in `START SESSION` / `--bundle-plan` when total tokens exceed budget (`0` disables) |
-| `RUN_BLOCK_FRAGMENT_MAX_TOKENS` | `20000` | Warn in `START SESSION` / `--bundle-plan` when a single fragment exceeds limit (`0` disables) |
-| `RUN_BLOCK_PAGER` | `cat` | Non-interactive pager command exported to child steps across `PAGER`, `GIT_PAGER`, `GH_PAGER`, `MANPAGER`, `SYSTEMD_PAGER`, `BAT_PAGER`, `AWS_PAGER`, `PSQL_PAGER`, and `DELTA_PAGER` (`inherit`/`off`/`0`/`false` preserves parent pager variables) |
-| `RUN_BLOCK_PROGRESS` | `1` | Show live `[N/M]` step progress markers and elapsed timings during interactive execution (`0`/`false` to disable) |
-| `RUN_BLOCK_MAX_FIX_ATTEMPTS` | `2` | Max consecutive failed `--fix` attempts per base step before requiring `<session>/<step+1>` |
-| `RUN_BLOCK_MAX_STATE_MB` | `100` | Warn on `stderr` when total session state size exceeds this threshold in MB (`0` disables) |
-| `RUN_BLOCK_SHELL` | `bash` | Shell binary (`bash` or POSIX `sh`) |
-| `RUN_BLOCK_EDITOR` | `auto` | Override editor command for `e(dit)`/`s(cript)`/`o(utput)`/`v(iew)` inside `i(nfo)` (`auto` uses `VISUAL` / `EDITOR`) |
-| `VISUAL` / `EDITOR` | `vim`/`less`/`nano` | Terminal editor/viewer for `e(dit)`/`s(cript)`/`o(utput)`/`v(iew)` inside `i(nfo)` |
-| `RUN_BLOCK_SAFETY_DISABLE` | *(none)* | Comma-separated built-in risk categories to disable |
-| `RUN_BLOCK_SAFETY_RULES` | *(none)* | Semicolon-separated `<cat>=<regex>` rules |
-| `RUN_BLOCK_UPDATE_URL` | GitHub `main/run` | Override remote script URL used by `--update [--check]` |
-| `RUN_BLOCK_CONFIG` | `XDG_CONFIG_HOME/run-block/config.json` | User config file path |
-| `RUN_BLOCK_MODEL` | *(none)* | Model profile name (or `<provider>:<model>`) for all sessions |
-| `RUN_BLOCK_MODEL_<ROLE>` | *(none)* | Model profile for one role (`PLAN`, `DESIGN`, `WORK`, `REVIEW`, `LAW`) |
-| `RUN_BLOCK_CACHE` | `auto` | Prompt cache breakpoint mode for API sessions (`auto`, `system`, `off`) |
-| `RUN_BLOCK_COMPACT_TOKENS` | `120000` | Input token threshold for API history compaction |
-| `RUN_BLOCK_MAX_STEPS` | *(none)* | Step limit for API autopilot sessions |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY` | *(none)* | Provider API keys, read only by `run` and never exported to steps |
-
-### Variables Exported to Step Processes
-
-Every block runs with these variables in its environment:
-
-| Environment Variable | Description |
-| :--- | :--- |
-| `IN_RUN_BLOCK` | Always `1` inside a running step |
-| `RUN_BLOCK_PARENT_SESSION` / `RUN_BLOCK_PARENT_STEP` | Session name and step directory of the running block |
-| `PAGER`, `GIT_PAGER`, `GH_PAGER`, `MANPAGER`, `SYSTEMD_PAGER`, `BAT_PAGER`, `AWS_PAGER`, `PSQL_PAGER`, `DELTA_PAGER` | Set to `RUN_BLOCK_PAGER` (default `cat`) unless disabled via `RUN_BLOCK_PAGER=inherit\|off\|0\|false` |
 
 ## License
 
