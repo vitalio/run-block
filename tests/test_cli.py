@@ -353,7 +353,7 @@ class TestCli(RunBlockTestCase):
         self.assertFalse((ROOT / "agents/blocks/bash.md").exists())
         self.assertFalse((ROOT / "agents/blocks").exists())
         run_md = (ROOT / "agents/run.md").read_text(encoding="utf-8")
-        self.assertIn("## Terminal blocks (`{cmd:run}`)", run_md)
+        self.assertIn("## Terminal blocks (`{{cmd:run}}`)", run_md)
         self.assertIn("ONE BLOCK PER MESSAGE, ALWAYS AT THE VERY END (BATCH COMMANDS INSIDE IT)", run_md)
         self.assertIn("small, targeted patch", run_md)
         self.assertIn("comparable in size to the original block", run_md)

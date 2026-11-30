@@ -103,10 +103,10 @@ class TestAgentProtocolAndClients(RunBlockTestCase):
         rule_id, rendered = self.mod.get_embedded_api_rule()
         self.assertEqual(rule_id, "vitalio/run-block:run")
         self.assertNotEqual(self.mod.EMBEDDED_RULE_API, "__EMBEDDED_RULE_API__")
-        self.assertNotIn("{cmd:run}", rendered)
+        self.assertNotIn("{{cmd:run}}", rendered)
         self.assertNotIn("# Description:", rendered)
 
-        for forbidden in ("-rc", "--run", "--clipboard", "--bundle-plan", "| run", "| {cmd:run}"):
+        for forbidden in ("-rc", "--run", "--clipboard", "--bundle-plan", "| run", "| {{cmd:run}}"):
             with self.subTest(forbidden=forbidden):
                 self.assertEqual(raw_md.count(forbidden), 0)
 

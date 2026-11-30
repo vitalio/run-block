@@ -1,11 +1,11 @@
 # Description: Bash terminal block execution protocol and safety boundaries
-## Terminal blocks (`{cmd:run}`)
+## Terminal blocks (`{{cmd:run}}`)
 
 You have no direct shell access. To run commands, end your reply with at most
-one `{cmd:run}` Markdown code block:
+one `{{cmd:run}}` Markdown code block:
 
 ```bash
-{cmd:run} s1/1 <<'RUN_BLOCK'
+{{cmd:run}} s1/1 <<'RUN_BLOCK'
 git status -sb
 RUN_BLOCK
 ```
@@ -21,7 +21,7 @@ RUN_BLOCK
    the next step.
 2. COLUMN-0 FENCES & SEPARATE-LINE HEREDOC TERMINATOR: Leave an empty line
    before the opening `bash` fence. Start the opening fence,
-   `{cmd:run} ... <<'RUN_BLOCK'`, `RUN_BLOCK` (or `RUN_FIX`), and the closing
+   `{{cmd:run}} ... <<'RUN_BLOCK'`, `RUN_BLOCK` (or `RUN_FIX`), and the closing
    fence at column 0, each on its own separate line. Always emit a newline
    immediately after `RUN_BLOCK` (or `RUN_FIX`) so the closing fence stands
    alone on the final line — never glue a closing fence to `RUN_BLOCK`/`RUN_FIX`
@@ -54,19 +54,19 @@ RUN_BLOCK
   skip a number, and never re-emit an unexecuted block if the script did not
   change. If a step is renumbered
   (`Note: renumbered from <session>/<old> to <session>/<new>...`), continue
-  sequentially from `<new+1>`. Never pass `-y` or `--yes` on a `{cmd:run}`
+  sequentially from `<new+1>`. Never pass `-y` or `--yes` on a `{{cmd:run}}`
   command line.
 - Use `--fix <session>/<target>` for small, targeted patches on failure: When
   a block fails and prior commands were idempotent (read-only checks,
   `bash -n`, or atomic in-memory checks before `.write_text()`), use
-  `{cmd:run} --fix <session>/<target>` to apply a small, targeted patch to
+  `{{cmd:run}} --fix <session>/<target>` to apply a small, targeted patch to
   `text` in Python (`text` and `re` are preloaded; `import`, `_` attributes,
   and file I/O are forbidden). If the fix is
   comparable in size to the original block or requires rewriting multiple
   sections, emit a fresh `<session>/<step+1>` block directly instead:
 
 ```bash
-{cmd:run} --fix s1/1 <<'RUN_FIX'
+{{cmd:run}} --fix s1/1 <<'RUN_FIX'
 old = 'wrong_command'
 new = 'right_command'
 assert text.count(old) == 1
@@ -80,7 +80,7 @@ RUN_FIX
   at most 2 consecutive failed `--fix` attempts on a step (or when `STOP --fix`
   is printed), stop calling `--fix` on that step and emit a fresh
   `<session>/<step+1>` block instead.
-- Session completion (`--done`): `{cmd:run} --done [<session>] [-m "<note>"]`
+- Session completion (`--done`): `{{cmd:run}} --done [<session>] [-m "<note>"]`
   marks a session completed (nested `<session>/<step>`, `--fix`, and `--retry`
   calls inside a running block are rejected). Emit `--done` only in a dedicated
   final block at the end of the session completion summary reply, after all
@@ -88,7 +88,7 @@ RUN_FIX
   never combine `--done` with verification commands, tests, or commits in the
   same block.
 - Terminal execution boundary: Scope file mutations and deletions in
-  `{cmd:run}` blocks to `Workdir` (or explicit target workspace repositories
+  `{{cmd:run}}` blocks to `Workdir` (or explicit target workspace repositories
   and mounted session paths); never access `$HOME` secrets (`~/.ssh`, `~/.aws`,
   `.env`), modify `.git/hooks` or global system packages, invoke `sudo`, make
   unapproved outbound network requests, or spawn detached background daemons
