@@ -17,7 +17,7 @@ def get_embedded_block_rule() -> tuple[str, str]:
     rule_id = "vitalio/run-block:run"
     raw = EMBEDDED_RULE_BASH if EMBEDDED_RULE_BASH != "__EMBEDDED_RULE_BASH__" else ""
     prog = prog_name()
-    rendered = raw.replace("{cmd:run}", prog)
+    rendered = raw.replace("{{cmd:run}}", prog)
     return rule_id, rendered
 
 
