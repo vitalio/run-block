@@ -1,3 +1,8 @@
+# ✅ [DONE] L4: Forbid wrapping commands in python3 subprocess/os.system inside run blocks in agents/run.md and agents/run-api.md — *2026-11-30, Required direct top-level bash execution without python3 subprocess/os.system wrapping in agents/run.md and agents/run-api.md (v0.42.5)*
+
+- In `agents/run.md` (item 4 `ISOLATED SHELL & FAIL-FAST`) and `agents/run-api.md` (item 3 `ISOLATED SHELL & FAIL-FAST`), require running shell and CLI commands directly at the top level of the `bash` block/script rather than wrapping commands in `python3` `subprocess` / `os.system` calls or nested shells (reserving inline `python3` strictly for in-process file or data operations).
+- Rebuild `run` via `python3 build.py && python3 build.py --check` and verify all lines in `agents/run.md` and `agents/run-api.md` stay within 80 columns.
+
 # ✅ [DONE] F110: Remove legacy run_block, .agents_bundle, and models.json migration shims — *2026-11-28, Verified legacy run_block, .agents_bundle, and models.json shim removal, tests/test_config.py extraction, and AGENTS.md compaction*
 
 - Depends on: F108, F93
