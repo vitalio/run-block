@@ -116,7 +116,7 @@ class TestCli(RunBlockTestCase):
             "--script",
             "--out",
             "--part N",
-            "--config [KEY[=VALUE] | --edit | --path]",
+            "--config [KEY[=VAL] | opts]",
             "--update [--check | --force]",
             "-r",
             "--run",
@@ -362,20 +362,22 @@ class TestCli(RunBlockTestCase):
         self.assertIn('chain: ["vitalio/todo-md"]', readme_md)
         self.assertNotIn('chain: ["todo_md"]', readme_md)
         qs_idx = readme_md.index("## Quick Start")
-        tui_idx = readme_md.index("## Interactive TUI & Keyboard Shortcuts")
-        ref_idx = readme_md.index("## Step Artifacts & `--fix` Diagnostics")
         cli_idx = readme_md.index("## CLI Reference")
         opts_idx = readme_md.index("### Options")
-        env_idx = readme_md.index("## Environment Variables")
-        self.assertLess(qs_idx, tui_idx)
-        self.assertLess(tui_idx, ref_idx)
-        self.assertLess(ref_idx, cli_idx)
+        env_idx = readme_md.index("### Environment")
+        tui_idx = readme_md.index("## Interactive TUI & Keyboard Shortcuts")
+        ref_idx = readme_md.index("## Step Artifacts & `--fix` Diagnostics")
+        cfg_idx = readme_md.index("## Configuration Files & Model Profiles")
+        self.assertLess(qs_idx, cli_idx)
         self.assertLess(cli_idx, opts_idx)
         self.assertLess(opts_idx, env_idx)
-        quick_start_section = readme_md[qs_idx:tui_idx]
+        self.assertLess(env_idx, tui_idx)
+        self.assertLess(tui_idx, ref_idx)
+        self.assertLess(ref_idx, cfg_idx)
+        quick_start_section = readme_md[qs_idx:cli_idx]
         self.assertNotIn("<session>/<step>/out", quick_start_section)
         self.assertNotIn("similarity >= 0.85", quick_start_section)
-        step_ref_section = readme_md[ref_idx:cli_idx]
+        step_ref_section = readme_md[ref_idx:cfg_idx]
         self.assertIn("<session>/<step>/out", step_ref_section)
         self.assertIn("similarity >= 0.85", step_ref_section)
         options_section = readme_md[opts_idx:env_idx]

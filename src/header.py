@@ -70,7 +70,7 @@ HELP_INSPECT_COMMANDS = (
 )
 
 HELP_CONFIG_COMMANDS = (
-    ("--config [KEY[=VALUE] | --edit | --path]", "Show settings with sources, profiles, and roles; get/set a key in config.json (KEY= unsets), open in editor (--edit), or print path (--path)"),
+    ("--config [KEY[=VAL] | opts]", "Show settings with sources, profiles, and roles; get/set KEY[=VALUE] in config.json (KEY= unsets), open in editor (--edit), or print path (--path)"),
     ("--sandbox [MODE] [session]", "Show or set session sandbox mode (off, strict, nonet)"),
     ("--clean [opts] [session...]", "Prune sessions in {base_dir} (--keep N, --older-than DAYS, --max-size MB, --all)"),
     ("--update [--check | --force]", "Self-update {prog} from GitHub (vitalio/run-block) or check for a newer version (--check)"),
