@@ -50,8 +50,12 @@ rules are loaded via `.context.bundle`.
   initialization (`bundle.py`); CLI routing, `--config`, `-P`/`--profile`,
   `--update [--check | --force]`, and `--uninstall [--purge]` (`cli.py`).
 - `agents/run.md` & `agents/run-api.md` — embedded execution rules injected into
-  `src/header.py` by `build.py`; update both files in the same commit whenever
-  step numbering, `--fix` constraints, or session rules change.
+  `src/header.py` by `build.py` (`<= 80` cols); strictly scoped to the
+  in-session `{cmd:run}` block/tool protocol (`<session>/<step>`, `--fix` /
+  `fix_target`, `--done`, and sandbox execution boundaries) without host
+  operator flags (`-r`, `-c`, `--bundle-plan`, `--config`, `| run`) or general
+  cognitive/workflow rules from `agents-rules`. Update both files in the same
+  commit whenever step numbering, `--fix` constraints, or session rules change.
 - `tests/helpers.py` & `tests/test_*.py` — shared `RunBlockTestCase` and
   modular offline unit test suites (`test_cli`, `test_config`, `test_safety`,
   `test_ui`, `test_bundle`, `test_runner`, `test_reply`, `test_fix`,
