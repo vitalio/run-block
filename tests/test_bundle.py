@@ -1404,7 +1404,7 @@ class TestBundle(RunBlockTestCase):
         built_text = SCRIPT.read_text(encoding="utf-8")
         self.assertNotIn('EMBEDDED_RULE_BASH = "__EMBEDDED_RULE_BASH__"', built_text)
         self.assertFalse(hasattr(self.mod, "EMBEDDED_RULE_PWSH"))
-        self.assertIn("## Terminal blocks (`{cmd:run}`)", self.mod.EMBEDDED_RULE_BASH)
+        self.assertIn("## Terminal blocks (`{{cmd:run}}`)", self.mod.EMBEDDED_RULE_BASH)
         self.assertFalse(self.mod.EMBEDDED_RULE_BASH.startswith("# Description:"))
         flat_rule = " ".join(self.mod.EMBEDDED_RULE_BASH.split())
         self.assertEqual(
@@ -1418,10 +1418,10 @@ class TestBundle(RunBlockTestCase):
         self.assertNotIn("Session completion & handoff", flat_rule)
         self.assertNotIn("to initialize a new session", flat_rule)
         self.assertIn("- Session completion (`--done`):", self.mod.EMBEDDED_RULE_BASH)
-        self.assertIn("Never pass `-y` or `--yes` on a `{cmd:run}` command line.", flat_rule)
+        self.assertIn("Never pass `-y` or `--yes` on a `{{cmd:run}}` command line.", flat_rule)
         self.assertTrue(all(len(ln) <= 80 for ln in self.mod.EMBEDDED_RULE_BASH.splitlines()))
 
-        # 2. prog_name() substitution in embedded run rule ({cmd:run})
+        # 2. prog_name() substitution in embedded run rule ({{cmd:run}})
         saved_argv0 = self.mod.sys.argv[0]
         try:
             self.mod.sys.argv[0] = "/usr/local/bin/rxb"
@@ -1429,7 +1429,7 @@ class TestBundle(RunBlockTestCase):
             self.assertEqual(rid_bash, "vitalio/run-block:run")
             self.assertIn("## Terminal blocks (`rxb`)", rtxt_bash)
             self.assertIn("rxb s1/1 <<'RUN_BLOCK'", rtxt_bash)
-            self.assertNotIn("{cmd:run}", rtxt_bash)
+            self.assertNotIn("{{cmd:run}}", rtxt_bash)
         finally:
             self.mod.sys.argv[0] = saved_argv0
 

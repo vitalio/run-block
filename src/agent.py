@@ -72,7 +72,7 @@ def get_embedded_api_rule() -> tuple[str, str]:
     rule_id = "vitalio/run-block:run"
     raw = EMBEDDED_RULE_API if EMBEDDED_RULE_API != "__EMBEDDED_RULE_API__" else ""
     prog = prog_name()
-    rendered = raw.replace("{cmd:run}", prog)
+    rendered = raw.replace("{{cmd:run}}", prog)
     return rule_id, rendered
 
 

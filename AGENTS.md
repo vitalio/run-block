@@ -21,7 +21,7 @@ rules are loaded via `.context.bundle`.
   preserving interleaved `stdout`/`stderr` order.
 - Embedded execution rules (`agents/run.md` & `agents/run-api.md`): keep both
   embedded rules (`<= 80` columns, injected into `src/header.py` by `build.py`)
-  strictly scoped to the in-session `{cmd:run}` block/tool execution protocol
+  strictly scoped to the in-session `{{cmd:run}}` block/tool execution protocol
   (`<session>/<step>`, `--fix` / `fix_target`, `--done`, sandbox boundaries, and
   the untrusted output data boundary) without host operator flags (`-r`, `-c`,
   `--bundle-plan`, `--config`, `| run`) or general workflow rules from
