@@ -976,7 +976,7 @@ class TestBundle(RunBlockTestCase):
         fake_stdout = io.StringIO()
         fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
         tty_w = _KeepOpenStringIO()
-        tty_r = io.StringIO("d\nd\nesc\n")
+        tty_r = io.StringIO("d\nq\nesc\n")
         old_dir = os.environ.get("RUN_BLOCK_DIR")
         os.environ["RUN_BLOCK_DIR"] = str(sessions)
         saved_frag = os.environ.get("RUN_BLOCK_FRAGMENT_MAX_TOKENS")

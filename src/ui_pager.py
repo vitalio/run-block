@@ -21,8 +21,6 @@ def _parse_pager_line(line: str) -> str:
         return "bottom"
     if ans in HISTORY_KEYS:
         return HISTORY_KEYS[ans]
-    if raw == "\x1b[Z" or ans in ("btab", "backtab"):
-        return "backtab"
     if ans in ("h", "headers"):
         return "headers"
     if ans in ("r", "reasoning"):
@@ -35,8 +33,10 @@ def _parse_pager_line(line: str) -> str:
         return "script"
     if ans in ("o", "output"):
         return "output"
-    if ans in ("v", "view"):
-        return "view"
+    if ans in ("l", "log"):
+        return "log"
+    if ans in ("d", "delete"):
+        return "delete"
     if ans in ("m", "meta"):
         return "meta"
     if ans == "n":
@@ -115,15 +115,17 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                     return "script"
                 if ch in (b"o", b"O"):
                     return "output"
-                if ch in (b"v", b"V"):
-                    return "view"
+                if ch in (b"l", b"L"):
+                    return "log"
+                if ch in (b"d", b"D"):
+                    return "delete"
                 if ch in (b"m", b"M"):
                     return "meta"
                 if ch == b"n":
                     return "next_part"
                 if ch == b"N":
                     return "prev_part"
-                if ch in (b"q", b"Q", b"d", b"D", b"i", b"I", b"\x03"):
+                if ch in (b"q", b"Q", b"i", b"I", b"\x03"):
                     return "back"
                 if ch == b"\x1b":
                     rlist, _, _ = select.select([fd], [], [], 0.05)
@@ -140,8 +142,6 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                         return "pgdn"
                     if ESCAPE_KEY_NAMES.get(seq) in HISTORY_KEYS:
                         return HISTORY_KEYS[ESCAPE_KEY_NAMES[seq]]
-                    if seq == b"[Z":
-                        return "backtab"
     finally:
         try:
             termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
