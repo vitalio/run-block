@@ -1,3 +1,12 @@
+# 🔎 [REVIEW] F115: Split src/ui_info.py pager, viewers, and step section loop into focused modules — *Split ui_info.py into ui_pager.py, ui_artifacts.py, ui_viewers.py, and moved the step section loop into ui_sections.py via an explicit InfoViewState; 167 tests pass*
+
+- Depends on: F109
+Bump: `PATCH`
+Perform a pure structural split of `src/ui_info.py` (~1743 lines) into focused modules under the ~1000-line guideline without changing runtime behavior:
+  - Extract low-level pager key parsing, raw TTY key reading, scroll math, and frame composition (`_parse_pager_line`, `_read_pager_key`, `_apply_pager_scroll`, `_compose_pager_frame`) into a dedicated pager module or clean boundary.
+  - Separate the `PART` / `BUNDLE` / operation viewer screens (`_build_part_screen`, `_build_operation_screen`, `_open_part_viewer`, `_open_operation_viewer`) from the step section loop (`_run_sections` / `src/ui_sections.py`) and artifact editor helpers (`_edit_artifact`, `_prompt_artifact`, `_open_meta`).
+  - Update `MODULE_ORDER` in `build.py`, rebuild `./run` (`python3 build.py && python3 build.py --check`), and verify the full unit test suite passes without regressions.
+
 # 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
 
 - Depends on: F102, F108
@@ -17,15 +26,6 @@
 - Depends on: F92, F93
 - Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py`.
 - Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in `src/ui.py` (`START STEP` / `END STEP`), and classified as mutating vs read-only in `src/safety.py` and `tests/test_runner.py` and `tests/test_safety.py`.
-
-# 🎯 [NEXT] F115: Split src/ui_info.py pager, viewers, and step section loop into focused modules
-
-- Depends on: F109
-Bump: `PATCH`
-Perform a pure structural split of `src/ui_info.py` (~1743 lines) into focused modules under the ~1000-line guideline without changing runtime behavior:
-  - Extract low-level pager key parsing, raw TTY key reading, scroll math, and frame composition (`_parse_pager_line`, `_read_pager_key`, `_apply_pager_scroll`, `_compose_pager_frame`) into a dedicated pager module or clean boundary.
-  - Separate the `PART` / `BUNDLE` / operation viewer screens (`_build_part_screen`, `_build_operation_screen`, `_open_part_viewer`, `_open_operation_viewer`) from the step section loop (`_run_sections` / `src/ui_sections.py`) and artifact editor helpers (`_edit_artifact`, `_prompt_artifact`, `_open_meta`).
-  - Update `MODULE_ORDER` in `build.py`, rebuild `./run` (`python3 build.py && python3 build.py --check`), and verify the full unit test suite passes without regressions.
 
 # 🎯 [NEXT] F116: Separate fullscreen Script/Output/Log sections, side-by-side split, default Parts cursor, and Prompt deletion
 
@@ -157,6 +157,10 @@ Connect the built-in API agent loop (`F103`) and token/cache telemetry to the un
   - **Provider token & cache telemetry**:
     - Display provider token usage, cache hit percentage, and remaining Anthropic cache TTL in `Stats:` across `END STEP`, `END SESSION`, and fullscreen `Step Headers` while keeping fast offline `count_tokens()` estimation for pre-flight steps.
   - Document `--profile` / `-P`, `--continue`, `--autopilot`, `--step`, and fullscreen TUI controls in `src/header.py` (`--help`), `agents/run.md`, and `README.md`, and add unit tests in `tests/test_ui.py` and `tests/test_cli.py`.
+
+# ⚪ [NEW] F119: Mirror ui_pager and ui_viewers unit tests into dedicated test modules
+
+Problem: after the F115 split, tests for pager key parsing, scroll math, frame composition, and part/operation viewer screens still live in tests/test_ui.py, tests/test_bundle.py, and tests/test_ui_history.py instead of mirrored tests/test_ui_pager.py and tests/test_ui_viewers.py. Context: mirrored test layout rule. Impact: harder to locate and maintain component tests; large test files keep growing.
 
 # ⏸️ [HOLD] D9: Design machine-readable runner contract (--json step output and plan/execute handshake) — *Defer external machine-readable runner contract until an external client is needed; built-in API agent mode (D10) runs in-process*
 
