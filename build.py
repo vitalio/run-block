@@ -23,6 +23,7 @@ MODULE_ORDER = [
     "session_meta.py",
     "safety.py",
     "ui.py",
+    "ui_markdown.py",
     "ui_pager.py",
     "ui_info.py",
     "ui_artifacts.py",

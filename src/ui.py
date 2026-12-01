@@ -519,14 +519,17 @@ def _split_ansi_prefix(line: str, visible_count: int) -> tuple[str, str, str]:
     return line[:pos], line[pos:], active_sgr
 
 
-def _wrap_box_line(line: str, max_width: int) -> list[str]:
+def _wrap_box_line(line: str, max_width: int, *, hang: tuple[int, str] | None = None) -> list[str]:
     line = _expand_tabs(line)
     if max_width <= 0 or display_width(line) <= max_width:
         return [line]
     plain = ANSI_RE.sub("", line)
     if not plain.strip():
         return [line]
-    prefix_chars, sub_indent = _detect_box_hanging_indent(plain, max_width)
+    if hang is not None:
+        prefix_chars, sub_indent = hang
+    else:
+        prefix_chars, sub_indent = _detect_box_hanging_indent(plain, max_width)
     prefix_raw, body_raw, active_after_prefix = _split_ansi_prefix(line, prefix_chars)
     prefix_w = display_width(prefix_raw)
     if prefix_w >= max_width:
@@ -1628,18 +1631,10 @@ def _format_reasoning_lines(
     max_lines: int | None = SECTION_PREVIEW_LINES,
     header: str = "Reasoning:",
 ) -> list[str]:
-    clean = reasoning.strip()
-    if not clean:
+    if not reasoning.strip():
         return []
     hdr = _key_text(header)
-    wrapped: list[str] = []
-    avail = max(16, max_width - 2)
-    raw_lines = [ln.strip() for ln in clean.splitlines() if ln.strip()]
-    for rline in raw_lines:
-        wrapped.extend(
-            textwrap.wrap(rline, width=avail, initial_indent="  ", subsequent_indent="  ")
-            or [f"  {rline}"]
-        )
+    wrapped = render_markdown_lines(reasoning, max(18, max_width))
     if max_lines is not None and max_lines > 0 and len(wrapped) > max_lines:
         kept = max(1, max_lines - 1)
         hidden = len(wrapped) - kept

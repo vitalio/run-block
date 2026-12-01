@@ -13,6 +13,32 @@ from helpers import RunBlockTestCase
 
 
 class TestUiSections(RunBlockTestCase):
+    def test_reasoning_section_renders_markdown_with_hanging_indents(self):
+        sdir = self.mod.start_session("s1")
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        script = step_dir / "block.sh"
+        script.write_text("echo hi\n", encoding="utf-8")
+        (step_dir / "plan.md").write_text(
+            "1. Run the full unit test suite now and verify every module\n"
+            "   - keep snake_case_name and other_long_identifier_value intact\n",
+            encoding="utf-8",
+        )
+        with unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True):
+            sections = self.mod.build_step_sections(
+                kind="START STEP", label="s1/1", cols=40, sdir=sdir, out_path=None, script_path=script,
+                rc=None, duration_s=None, op_timings=None, failed_step=None, summary=None, findings=None,
+                note="", sandbox_mode=None, extra_lines=None, edited=None,
+            )
+        by_name = {s["name"]: s for s in sections}
+        self.assertEqual(by_name["Reasoning"]["lines"], [
+            "  1. Run the full unit test suite now",
+            "     and verify every module",
+            "     • keep snake_case_name and",
+            "       other_long_identifier_value",
+            "       intact",
+        ])
+
     def test_section_names_per_card_kind(self):
         names = self.mod.step_section_names
         self.assertEqual(names("START STEP", True), ["Headers", "Reasoning", "Script"])

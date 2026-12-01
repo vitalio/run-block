@@ -2188,6 +2188,35 @@ class TestStepCardSections(RunBlockTestCase):
     def _no_color(self):
         return unittest.mock.patch.object(self.mod, "_use_color", return_value=False)
 
+    def test_start_step_reasoning_renders_markdown(self):
+        sdir = self.mod.start_session("s1")
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True, exist_ok=True)
+        script_path = step_dir / "block.sh"
+        script_path.write_text("echo hi\n", encoding="utf-8")
+        summary = self.mod.summarize_script_actions("echo hi\n")
+        reasoning = "- Run **tests** in `tests/`\n  - nested_item stays"
+        with self._no_color(), unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True):
+            box, _, _ = self.mod.format_safety_box(
+                "s1/1", [], default_yes=True, summary=summary, script_path=script_path,
+                reasoning=reasoning, term_cols=88, term_rows=40,
+            )
+        rows = box.splitlines()
+        self.assertIn("│   • Run tests in `tests/`", rows)
+        self.assertIn("│     • nested_item stays", rows)
+        self.assertEqual(box.count("**"), 0)
+
+    def test_reasoning_lines_style_markdown_only_with_color(self):
+        text = "**Plan:** run `make` via [docs](https://e.x)"
+        self.assertEqual(
+            self.mod._format_reasoning_lines(text, 60),
+            ["Reasoning:", "  Plan: run `make` via docs (https://e.x)"],
+        )
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=True):
+            styled = self.mod._format_reasoning_lines(text, 60)
+        self.assertEqual(styled[1].count(f"{self.mod._MD_BOLD_STYLE}Plan:"), 1)
+        self.assertEqual(self.mod.ANSI_RE.sub("", styled[1]), "  Plan: run make via docs (https://e.x)")
+
     def test_stats_value_renders_in_normal_color(self):
         with unittest.mock.patch.object(self.mod, "_use_color", return_value=True):
             stats_line = self.mod._colorize_kv_line("Stats: 3 lines · 54 chars")
