@@ -1161,6 +1161,7 @@ def _step_exists_conflict(label: str, out_path: Path, append_label: str) -> dict
         "not_run": f"step already exists — output: {out_path}",
         "append_label": append_label,
         "allow_overwrite": True,
+        "copy_path": str(out_path) if out_path.is_file() else None,
     }
 
 
@@ -1280,6 +1281,8 @@ def cmd_normal(
         elif choice == "overwrite":
             _reset_step_artifacts(step_dir)
             overwrite = True
+        elif choice == "copy":
+            return 0
         else:
             return 2
         auto_yes = True

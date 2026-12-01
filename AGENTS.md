@@ -53,8 +53,10 @@ rules are loaded via `.context.bundle`.
   completion.
 - Step outcomes & artifacts: persist structured `"outcome"` (`"ok"`, `"failed"`,
   `"syntax-error"`, `"not-run"`, `"aborted"`, `"saved"`), `"exit_code"`,
-  `"duration_ms"`, optional `"reason"`, `"fix_target"`, and `"reasoning"` (also
-  saved to `<step>/plan.md`) in `<session>/<step>/meta.json`. Keep
+  `"duration_ms"`, ISO-8601 UTC `"started_at"` / `"completed_at"`, optional
+  `"reason"`, `"fix_target"`, and `"reasoning"` (also saved to
+  `<step>/plan.md`) in `<session>/<step>/meta.json` (plus `"created_at"` in
+  `<session>/meta.json`, set once on session initialization). Keep
   `[<session>/<step>] END (...)` exclusively as the stream marker inside
   `<step>/out`, while human/CLI status labels render `ok (<duration>)`,
   `exit <rc> (<duration>)`, `syntax-error (exit <rc>)`, `not-run`, `aborted`, or

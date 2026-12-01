@@ -93,8 +93,9 @@ class TestUi(RunBlockTestCase):
         self.assertNotIn("Sandbox:", box)
         self.assertNotIn("END STEP (", box)
         self.assertIn("│ Stats: 1 line · 6 chars · ~2 tokens", box)
-        self.assertIn("│ Output (1 line · 6 chars · ~2 tokens):", box)
-        self.assertIn("│   hello", box)
+        self.assertIn("│ Output:", box)
+        self.assertIn("│   (no detected operations)", box)
+        self.assertNotIn("│   hello", box)
         self.assertIn("│ -> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:", box)
         lines = box.splitlines()
         self.assertEqual(len(lines), 10)
@@ -109,7 +110,8 @@ class TestUi(RunBlockTestCase):
         self.assertIn("╭─ END STEP ", box_err)
         self.assertIn("│ Step: s2/2", box_err)
         self.assertIn("│ Exit: 2", box_err)
-        self.assertIn("│ Output (1 line · 6 chars · ~2 tokens):", box_err)
+        self.assertIn("│ Output:", box_err)
+        self.assertIn("│   (no detected operations)", box_err)
         self.assertIn("│ Stats: 1 line · 6 chars · ~2 tokens", box_err)
 
     def test_info_and_prompt_boxes_and_skipped_step_confirmation(self):
@@ -363,7 +365,7 @@ class TestUi(RunBlockTestCase):
                 self.assertIn("\x1b[2mError:\x1b[0m \x1b[1;91mboom\x1b[0m", end_box)
                 self.assertIn("\x1b[2mFix: run --fix s1/1 (0/2 failed attempts)\x1b[0m", end_box)
                 self.assertIn("\x1b[2mOutput: /tmp/s1/1/out\x1b[0m", end_box)
-                self.assertIn("\x1b[2mStats: 1 line · 5 B · ~2 tokens\x1b[0m", end_box)
+                self.assertIn("\x1b[2mStats:\x1b[0m 1 line · 5 B · ~2 tokens", end_box)
 
                 syn_box = self.mod.format_info_box(
                     "SYNTAX ERROR",
@@ -378,7 +380,7 @@ class TestUi(RunBlockTestCase):
                 self.assertIn("\x1b[2mExit:\x1b[0m   \x1b[1;31m2\x1b[0m", syn_box)
                 self.assertIn("\x1b[2mError:\x1b[0m  \x1b[1;91munexpected EOF\x1b[0m", syn_box)
                 self.assertIn("\x1b[2mOutput: /tmp/s1/2/out\x1b[0m", syn_box)
-                self.assertIn("\x1b[2mStats:  1 line · 15 B · ~4 tokens\x1b[0m", syn_box)
+                self.assertIn("\x1b[2mStats:\x1b[0m  1 line · 15 B · ~4 tokens", syn_box)
 
                 not_run_box = self.mod.format_info_box(
                     "NOT RUN",
@@ -392,7 +394,7 @@ class TestUi(RunBlockTestCase):
                 )
                 self.assertIn("\x1b[2mError:\x1b[0m  \x1b[1;91mfile not found\x1b[0m", not_run_box)
                 self.assertIn("\x1b[2mOutput: /tmp/s1/3/out\x1b[0m", not_run_box)
-                self.assertIn("\x1b[2mStats:  1 line · 20 B · ~5 tokens\x1b[0m", not_run_box)
+                self.assertIn("\x1b[2mStats:\x1b[0m  1 line · 20 B · ~5 tokens", not_run_box)
         finally:
             if saved_no_color is None:
                 os.environ.pop("NO_COLOR", None)
@@ -1879,9 +1881,10 @@ class TestUi(RunBlockTestCase):
         finally:
             if saved_nc is not None:
                 os.environ["NO_COLOR"] = saved_nc
-        # Header has no '#' and is reverse-video; row 2 is heavy (>25%) but its row number '2 ' is colored with dim _KEY_COLOR
+        # Header has no '#' and is bold-underlined (no reverse video); row 2 is heavy (>25%) but its row number '2 ' is colored with dim _KEY_COLOR
         self.assertNotIn("#", raw_tbl[0])
-        self.assertIn("\x1b[7m", col_tbl[0])
+        self.assertIn(self.mod._TABLE_HEADER_STYLE, col_tbl[0])
+        self.assertNotIn("\x1b[7m", col_tbl[0])
         row2_col = next(ln for ln in col_tbl if "vitalio/run-block:run" in ln)
         self.assertIn(f"{self.mod._KEY_COLOR}2 {self.mod._ANSI_RESET}{self.mod._WARN_COLOR}", row2_col)
 
@@ -2170,8 +2173,8 @@ class TestUi(RunBlockTestCase):
             next(i for i, ln in enumerate(end_rows) if ln.startswith("│ Output (")),
             next(i for i, ln in enumerate(end_rows) if ln.startswith("│ Prompt (")),
         )
-        self.assertIn("│   ... +5 more", end_rows)
-        self.assertIn("│   line10", end_rows)
+        self.assertIn("│   (no detected operations)", end_rows)
+        self.assertNotIn("│   line10", end_rows)
         self.assertNotIn("│   line1", end_rows)
         self.assertIn("│   please also check docs", end_rows)
         self.assertEqual(end_box.count("[s1/1] START"), 0)
@@ -2182,6 +2185,88 @@ class TestUi(RunBlockTestCase):
             narrow_end, _, _ = self.mod.format_clipboard_box("s1/1", empty_out, rc=0, sdir=sdir)
         self.assertIn("│ Output:", narrow_end.splitlines())
         self.assertIn("│   (empty)", narrow_end.splitlines())
+
+
+class TestStepCardSections(RunBlockTestCase):
+    def _no_color(self):
+        return unittest.mock.patch.object(self.mod, "_use_color", return_value=False)
+
+    def test_stats_value_renders_in_normal_color(self):
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=True):
+            stats_line = self.mod._colorize_kv_line("Stats: 3 lines · 54 chars")
+            out_line = self.mod._colorize_kv_line("Output: /tmp/out")
+        key_col, reset = self.mod._KEY_COLOR, self.mod._ANSI_RESET
+        self.assertEqual(stats_line, f"{key_col}Stats:{reset} 3 lines · 54 chars")
+        self.assertTrue(out_line.endswith(f"/tmp/out{reset}"))
+
+    def test_parts_header_row_avoids_inverse_video(self):
+        hdr = "  #  %  CHARS  LINES  ~TOK  TIME  KIND  SOURCE"
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=True):
+            (styled,) = self.mod._colorize_bundle_lines([hdr])
+        self.assertNotIn("\x1b[7m", styled)
+        self.assertTrue(styled.startswith("  " + self.mod._TABLE_HEADER_STYLE))
+
+    def test_start_step_script_heading_stats_only_with_reasoning(self):
+        step_dir = self.tmp / "s1" / "1"
+        step_dir.mkdir(parents=True)
+        script = step_dir / "block.sh"
+        script.write_text("echo hi\n", encoding="utf-8")
+        summary = {"operations": [], "work_dir": str(self.tmp)}
+        kw = {"summary": summary, "script_path": script, "term_cols": 100, "term_rows": 40}
+        with self._no_color():
+            plain, _, _ = self.mod.format_safety_box("s1/1", [], **kw)
+            reasoned, _, _ = self.mod.format_safety_box("s1/1", [], reasoning="Check greeting.", **kw)
+        self.assertNotIn("Script (", plain)
+        self.assertEqual(reasoned.count("Script ("), 1)
+        self.assertEqual(reasoned.count("Reasoning ("), 1)
+
+    def test_end_step_output_renders_operation_breakdown(self):
+        sdir = self.tmp / "s1"
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        out = step_dir / "out"
+        out.write_text("[s1/1] START\nalpha_line\nbeta_line\n[s1/1] END (exit 1, 1.5s)\n", encoding="utf-8")
+        self.mod.write_step_meta(
+            step_dir,
+            duration_ms=1500,
+            exit_code=1,
+            failed_step=2,
+            operations=[
+                {"step": 1, "tag": "exec", "duration_ms": 1200, "out_line_start": 2, "out_line_end": 3},
+                {"step": 2, "tag": "python", "duration_ms": 300},
+            ],
+        )
+
+        def card() -> list[str]:
+            with self._no_color():
+                return self.mod.build_box_body_lines(
+                    out, rc=1, label="s1/1", sdir=sdir, title_kind="END STEP", max_width=98
+                )
+
+        lines = card()
+        self.assertIn("Output:", lines)
+        self.assertEqual(len([ln for ln in lines if re.search(r"1\.\s+\[exec\]\s+2 lines · ", ln)]), 1)
+        failed = [ln for ln in lines if re.search(r"2\.\s+\[python\]\s+\(no output\) · .*\(failed\)$", ln)]
+        self.assertEqual(len(failed), 1)
+        body = [ln for ln in lines if not ln.startswith("Error:")]
+        self.assertFalse(any("alpha_line" in ln for ln in body))
+
+        (step_dir / "prompt.md").write_text("Continue please.\n", encoding="utf-8")
+        with_prompt = card()
+        self.assertEqual(len([ln for ln in with_prompt if ln.startswith("Output (")]), 1)
+        self.assertEqual(len([ln for ln in with_prompt if ln.startswith("Prompt (")]), 1)
+
+    def test_end_step_output_without_operations_shows_summary_line(self):
+        sdir = self.tmp / "s2"
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        out = step_dir / "out"
+        out.write_text("[s2/1] START\nplain\n[s2/1] END (0.1s)\n", encoding="utf-8")
+        self.mod.write_step_meta(step_dir, duration_ms=100, exit_code=0)
+        with self._no_color():
+            lines = self.mod.build_box_body_lines(out, rc=0, label="s2/1", sdir=sdir, title_kind="END STEP", max_width=98)
+        self.assertIn("  (no detected operations)", lines)
+        self.assertFalse(any("plain" in ln for ln in lines))
 
 
 if __name__ == "__main__":

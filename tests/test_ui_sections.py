@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import unittest
 import unittest.mock
 
@@ -164,6 +165,50 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(parse("h\n"), "headers")
         self.assertEqual(parse("r\n"), "reasoning")
         self.assertEqual(parse("\x1b[Z\n"), "backtab")
+
+
+class TestStepSectionNames(RunBlockTestCase):
+    def test_start_step_adds_existing_output_sections(self):
+        names = self.mod.step_section_names
+        self.assertEqual(names("START STEP", False), ["Headers", "Reasoning", "Script"])
+        self.assertEqual(names("START STEP", True), ["Headers", "Reasoning", "Script"])
+        self.assertEqual(names("START STEP", False, True), ["Headers", "Reasoning", "Script", "Output"])
+        self.assertEqual(names("START STEP", True, True), ["Headers", "Reasoning", "Script", "Output", "Prompt"])
+
+
+class TestHeaderTimestamps(RunBlockTestCase):
+    def test_timestamps_split_between_session_and_step_columns(self):
+        left, right = self.mod.split_header_columns(
+            [
+                "Session: s1",
+                "Created: 2026-01-02T03:04:05Z",
+                "Step: s1/1",
+                "Started: 2026-01-02T03:05:00Z",
+                "Stats: 2 lines · 10 chars · 1.0s",
+            ],
+            None,
+        )
+        self.assertEqual([ln.split(":", 1)[0] for ln in left], ["Session", "Created"])
+        self.assertEqual([ln.split(":", 1)[0] for ln in right], ["Step", "Started", "Stats"])
+
+    def test_step_headers_surface_session_created_and_step_timing(self):
+        sdir = self.tmp / "s1"
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        self.mod.write_session_meta(sdir, [("Session", "s1")])
+        out = step_dir / "out"
+        out.write_text("[s1/1] START\nhello\n[s1/1] END (1.0s)\n", encoding="utf-8")
+        self.mod.write_step_meta(step_dir, duration_ms=1000, exit_code=0)
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=False):
+            sections = self.mod.build_step_sections(
+                kind="END STEP", label="s1/1", cols=140, sdir=sdir, out_path=out, script_path=None,
+                rc=None, duration_s=None, op_timings=None, failed_step=None, summary=None,
+                findings=None, note="", sandbox_mode=None, extra_lines=None, edited=None,
+            )
+        hdr = [str(ln) for ln in sections[0]["lines"]]
+        self.assertEqual(len([ln for ln in hdr if "Created: " in ln]), 1)
+        self.assertEqual(len([ln for ln in hdr if "Started: " in ln]), 1)
+        self.assertEqual(len([ln for ln in hdr if re.search(r"Stats: +3 lines · .* · 1\.0s", ln)]), 1)
 
 
 if __name__ == "__main__":
