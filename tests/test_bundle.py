@@ -189,8 +189,11 @@ class TestBundle(RunBlockTestCase):
         self.assertIn(str(proj.resolve()), r_imp2.stdout)
 
     def test_stdin_preamble_metadata_and_legacy_fallback(self):
-        self.assertNotIn("bundle-command", self.mod.HIDDEN_SESSION_HEADER_KEYS)
-        self.assertNotIn("chat-lang", self.mod.HIDDEN_SESSION_HEADER_KEYS)
+        self.assertEqual(
+            self.mod.HIDDEN_SESSION_HEADER_KEYS,
+            frozenset({"session", "next-block", "workdir", "sandbox", "date"}),
+        )
+        self.assertFalse(hasattr(self.mod, "FULLSCREEN_HIDDEN_HEADER_KEYS"))
 
         hdrs, body = self.mod.parse_stdin_preamble(
             "Role: plan\nTask: F28\n\n===== Prompt =====\nDo work\n"
@@ -330,12 +333,18 @@ class TestBundle(RunBlockTestCase):
             self.assertIn(f"Workdir: {target.resolve()}\n", res["full"])
             self.assertIn(f"Workdir: {target.resolve()}", res["console_lines"])
 
-            # 2. Hyphenated Work-Dir header also resolves when directory exists
+            # 2. Bundle-Workdir transport header wins; legacy Work-Dir alias is ignored
             res_hy = self.mod.format_start_bundle(
+                "s2",
+                stdin_body=f"Bundle-Workdir: {target}\nWorkdir: {other_cwd}\n\nPrompt body\n",
+            )
+            self.assertIn(f"Workdir: {target.resolve()}\n", res_hy["full"])
+            self.assertNotIn("Bundle-Workdir", res_hy["full"])
+            res_legacy = self.mod.format_start_bundle(
                 "s2",
                 stdin_body=f"Work-Dir: {target}\n\nPrompt body\n",
             )
-            self.assertIn(f"Workdir: {target.resolve()}\n", res_hy["full"])
+            self.assertIn(f"Workdir: {other_cwd.resolve()}\n", res_legacy["full"])
 
             # 3. Nonexistent Workdir header is ignored and falls back to get_work_dir()
             res_bad = self.mod.format_start_bundle(
@@ -2372,6 +2381,45 @@ class TestBundle(RunBlockTestCase):
         p_codes = by_code(p_plan)
         self.assertEqual(len(p_codes["fragment_deduped"]), 1)
         self.assertEqual(p_codes["fragment_deduped"][0]["removed_name"], "F96_dup")
+
+
+class TestSessionMounts(RunBlockTestCase):
+    def test_get_session_mounts_filters_unsafe_targets(self):
+        P = self.mod.Path
+        with self.mod.tempfile.TemporaryDirectory() as td:
+            root = P(td).resolve()
+            home = root / "home"
+            wdir = home / "proj"
+            tickets = home / "tickets"
+            other = home / "other"
+            for d in (home / ".ssh", wdir / ".git" / "hooks", tickets, other):
+                d.mkdir(parents=True)
+            todo = tickets / "TODO.md"
+            todo.write_text("x\n", encoding="utf-8")
+            ctx = tickets / ".context.bundle"
+            ctx.write_text("x\n", encoding="utf-8")
+            sdir = P(self.tmp) / "s1"
+            sdir.mkdir()
+            candidates = (
+                todo, tickets, other, ctx, home / ".ssh", home, P("/"), P(self.tmp), sdir,
+                wdir / ".git" / "hooks", wdir, root, tickets / "missing.md", todo,
+            )
+            headers = [
+                ("Bundle-Workdir", str(wdir)),
+                ("Bundle-Mount", ", ".join(str(c) for c in candidates)),
+            ]
+            with unittest.mock.patch.object(self.mod.Path, "home", return_value=home):
+                self.assertEqual(self.mod.get_session_mounts(sdir, headers=headers), [todo, tickets, other])
+                self.assertEqual(self.mod.get_session_mounts(headers=[("Bundle-Mount", " , ")]), [])
+                self.mod.write_session_meta(sdir, headers)
+                self.assertEqual(self.mod.get_session_mounts(sdir), [todo, tickets, other])
+
+    def test_sandbox_header_reports_mount_count(self):
+        fmt = self.mod.format_sandbox_header
+        self.assertEqual(fmt("strict"), "strict (rw: Workdir, /tmp; secrets: hidden; net: on)")
+        self.assertEqual(fmt("nonet", 1), "nonet (rw: Workdir, +1 mount, /tmp; secrets: hidden; net: off)")
+        self.assertEqual(fmt("strict", 2), "strict (rw: Workdir, +2 mounts, /tmp; secrets: hidden; net: on)")
+        self.assertEqual(fmt("off", 3), "off")
 
 
 if __name__ == "__main__":

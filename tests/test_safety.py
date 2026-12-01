@@ -768,5 +768,94 @@ class TestSafety(RunBlockTestCase):
         self.assertGreater(marker_lines[2], close_subst_idx)
 
 
+class TestSandboxMounts(RunBlockTestCase):
+    @staticmethod
+    def _seq_index(cmd, seq):
+        seq = list(seq)
+        for i in range(len(cmd) - len(seq) + 1):
+            if cmd[i:i + len(seq)] == seq:
+                return i
+        return -1
+
+    def _layout(self, root):
+        home = root / "home"
+        wdir = home / "proj"
+        tickets = home / "tickets"
+        repo = home / "other"
+        for d in (home / ".ssh", wdir, tickets, repo / ".git" / "hooks"):
+            d.mkdir(parents=True)
+        (tickets / "TODO.md").write_text("x\n", encoding="utf-8")
+        (repo / ".context.bundle").write_text("x\n", encoding="utf-8")
+        bdir = root / "state"
+        bdir.mkdir()
+        return {"home": home, "wdir": wdir, "todo": tickets / "TODO.md", "repo": repo, "bdir": bdir}
+
+    def test_bwrap_binds_file_and_directory_mounts_before_masks(self):
+        with tempfile.TemporaryDirectory() as td:
+            lay = self._layout(Path(td).resolve())
+            repo, todo = lay["repo"], lay["todo"]
+            with unittest.mock.patch.object(self.mod.sys, "platform", "linux"), \
+                    unittest.mock.patch.object(self.mod.shutil, "which", return_value="/usr/bin/bwrap"), \
+                    unittest.mock.patch.object(self.mod.Path, "home", return_value=lay["home"]):
+                cmd = self.mod.build_sandbox_exec(
+                    ["bash", "1.sh"], lay["wdir"], lay["bdir"], "strict", mounts=[todo, repo]
+                )
+        idx = self._seq_index
+        self.assertGreaterEqual(idx(cmd, ["--bind", str(todo), str(todo)]), 0)
+        self.assertEqual(idx(cmd, ["--bind", str(todo.parent), str(todo.parent)]), -1)
+        repo_bind = idx(cmd, ["--bind", str(repo), str(repo)])
+        hooks = str(repo / ".git" / "hooks")
+        ctx = str(repo / ".context.bundle")
+        self.assertGreater(idx(cmd, ["--ro-bind", hooks, hooks]), repo_bind)
+        self.assertGreater(idx(cmd, ["--ro-bind", ctx, ctx]), repo_bind)
+        bdir_ro = idx(cmd, ["--ro-bind", str(lay["bdir"]), str(lay["bdir"])])
+        self.assertGreater(bdir_ro, repo_bind)
+        self.assertGreater(idx(cmd, ["--tmpfs", str(lay["home"] / ".ssh")]), bdir_ro)
+        self.assertEqual(cmd[-3:], ["--", "bash", "1.sh"])
+
+    def test_seatbelt_allows_literal_files_and_subpath_directories(self):
+        orig_is_file = self.mod.Path.is_file
+
+        def fake_is_file(p):
+            return True if str(p) == "/usr/bin/sandbox-exec" else orig_is_file(p)
+
+        with tempfile.TemporaryDirectory() as td:
+            lay = self._layout(Path(td).resolve())
+            repo, todo = lay["repo"], lay["todo"]
+            with unittest.mock.patch.object(self.mod.sys, "platform", "darwin"), \
+                    unittest.mock.patch.object(self.mod.Path, "is_file", autospec=True, side_effect=fake_is_file), \
+                    unittest.mock.patch.object(self.mod.Path, "home", return_value=lay["home"]):
+                cmd = self.mod.build_sandbox_exec(
+                    ["bash", "1.sh"], lay["wdir"], lay["bdir"], "nonet", mounts=[todo, repo]
+                )
+        profile = cmd[2]
+        self.assertEqual(profile.count(f'(allow file-write* (literal "{todo}"))'), 1)
+        self.assertEqual(profile.count(f'(allow file-write* (subpath "{todo.parent}"))'), 0)
+        allow_repo = profile.index(f'(allow file-write* (subpath "{repo}"))')
+        for prot in (repo / ".git" / "hooks", repo / ".context.bundle", lay["bdir"]):
+            self.assertGreater(profile.index(f'(deny file-write* (subpath "{prot}"))'), allow_repo)
+        self.assertGreater(profile.index(f'(deny file-read* (subpath "{lay["home"] / ".ssh"}"))'), allow_repo)
+        self.assertIn("(deny network* (remote ip))", profile)
+
+
+class TestMountAwareAnalysis(RunBlockTestCase):
+    def test_mounted_paths_are_not_external_dirs(self):
+        home = Path.home().resolve()
+        mnt = home / "zz_mounted_tickets"
+        script = f"echo x > {mnt}/TODO.md\n"
+        plain = self.mod.summarize_script_actions(script, Path("/tmp/work"))
+        mounted = self.mod.summarize_script_actions(script, Path("/tmp/work"), mounts=[mnt])
+
+        def group_dirs(summary):
+            return [str(g[0]) for g in (summary.get("operation_groups") or [])]
+
+        self.assertTrue(any("zz_mounted_tickets" in g for g in group_dirs(plain)), group_dirs(plain))
+        self.assertFalse(any("zz_mounted_tickets" in g for g in group_dirs(mounted)), group_dirs(mounted))
+        self.assertEqual(mounted["mounts"], [str(mnt)])
+        plan = self.mod.analyze_script(script, work_dir=Path("/tmp/work"), check_syntax=False, mounts=[mnt])
+        self.assertEqual(plan["mounts"], [str(mnt)])
+        self.assertEqual(self.mod.analyze_script(script, work_dir=Path("/tmp/work"), check_syntax=False)["mounts"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

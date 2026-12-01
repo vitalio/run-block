@@ -2269,5 +2269,32 @@ class TestStepCardSections(RunBlockTestCase):
         self.assertFalse(any("plain" in ln for ln in lines))
 
 
+class TestInfoSessionHeaders(RunBlockTestCase):
+    def test_fullscreen_info_renders_all_session_headers_and_mounts(self):
+        P = self.mod.Path
+        with self.mod.tempfile.TemporaryDirectory() as td:
+            root = P(td).resolve()
+            wdir = root / "proj"
+            mnt = root / "tickets"
+            wdir.mkdir()
+            mnt.mkdir()
+            sdir = P(self.tmp) / "s1"
+            sdir.mkdir()
+            (sdir / "0").write_text(
+                f"Session: s1\nNext-Block: s1/1\nWorkdir: {wdir}\nSandbox: strict\n"
+                "Date: 2026-12-01 18:48 UTC\nChat-Lang: ru\n\nbody\n",
+                encoding="utf-8",
+            )
+            self.mod.write_session_meta(
+                sdir, [("Bundle-Name", "demo"), ("Bundle-Mount", str(mnt)), ("Chat-Lang", "ru")]
+            )
+            lines = self.mod._format_info_header_lines(sdir=sdir, sandbox_mode="strict")
+        self.assertIn("Chat-Lang: ru", lines)
+        self.assertIn("Bundle-Name: demo", lines)
+        self.assertIn(f"Bundle-Mount: {mnt}", lines)
+        self.assertIn("Sandbox: strict (rw: Workdir, +1 mount, /tmp; secrets: hidden; net: on)", lines)
+        self.assertEqual(sum(1 for ln in lines if ln.startswith("Workdir:")), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

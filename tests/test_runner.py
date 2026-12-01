@@ -1399,5 +1399,39 @@ class TestRunner(RunBlockTestCase):
                 self.assertLess(elapsed_ms, 50.0)
 
 
+class TestRunnerSandboxMounts(RunBlockTestCase):
+    def test_run_script_passes_session_mounts_to_sandbox_and_plan(self):
+        P = self.mod.Path
+        with self.mod.tempfile.TemporaryDirectory() as td:
+            root = P(td).resolve()
+            wdir = root / "proj"
+            mnt = root / "tickets"
+            wdir.mkdir()
+            mnt.mkdir()
+            sdir = P(self.tmp) / "s9"
+            step_dir = sdir / "1"
+            step_dir.mkdir(parents=True)
+            self.mod.write_session_meta(sdir, [("Bundle-Workdir", str(wdir)), ("Bundle-Mount", f"{mnt}, /")])
+            script_path = step_dir / "block.sh"
+            script_path.write_text("true\n", encoding="utf-8")
+            captured = {}
+
+            def spy_sandbox(exec_cmd, **kwargs):
+                captured.update(kwargs)
+                return exec_cmd
+
+            with unittest.mock.patch.object(self.mod, "HAS_PTY", False), \
+                 unittest.mock.patch.object(self.mod, "in_run_block", return_value=False), \
+                 unittest.mock.patch.object(self.mod, "no_clipboard", return_value=True), \
+                 unittest.mock.patch.object(self.mod, "confirm_execution", return_value=(True, None)) as confirm, \
+                 unittest.mock.patch.object(self.mod, "build_sandbox_exec", side_effect=spy_sandbox), \
+                 unittest.mock.patch.object(self.mod.sys, "stdout", io.StringIO()):
+                rc = self.mod.run_script("s9/1", script_path, step_dir / "out", sandbox_override="strict")
+        self.assertEqual(rc, 0)
+        self.assertEqual(captured["mounts"], [mnt])
+        self.assertEqual(captured["sandbox_mode"], "strict")
+        self.assertEqual(confirm.call_args.kwargs["summary"]["mounts"], [str(mnt)])
+
+
 if __name__ == "__main__":
     unittest.main()

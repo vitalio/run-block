@@ -131,7 +131,7 @@ variables override `.run-block.json` and `config.json` values:
 | Environment Variable | Default | Description |
 | :--- | :--- | :--- |
 | `RUN_BLOCK_DIR` | `~/.local/state/run-block` | Session storage directory (`$XDG_STATE_HOME/run-block` on POSIX) |
-| `RUN_BLOCK_CWD` | `auto` | `auto` (existing `Workdir` preamble header or session `Workdir` from `<session>/0`, nearest `.context.bundle`/`AGENTS.md` dir up to Git root, Git root, or `$PWD`), `cwd` (always `$PWD`), or explicit path |
+| `RUN_BLOCK_CWD` | `auto` | `auto` (existing `Bundle-Workdir` or `Workdir` preamble header or session `Workdir` from `<session>/0`, nearest `.context.bundle`/`AGENTS.md` dir up to Git root, Git root, or `$PWD`), `cwd` (always `$PWD`), or explicit path |
 | `RUN_BLOCK_CLIPBOARD` | `prompt` | `prompt` (interactive `[Y/n]` prompt), `auto` (copy automatically), `never` |
 | `RUN_BLOCK_NO_CLIPBOARD` | `0` | Set to `1` to disable clipboard prompts and automatic copying (same as `RUN_BLOCK_CLIPBOARD=never`) |
 | `RUN_BLOCK_HEADLESS` | `0` | Set to `1` (or pass `--headless`) for raw stdout protocol without TUI boxes or prompts |
@@ -232,9 +232,11 @@ lowercase `[y/n]` and require an explicit `y` or `n`.
   `<session>/meta.json`. Non-transport preamble headers emitted via `export`
   (such as `Role`, `Task`, `Title`) appear in TUI headers and `<session>/0`
   by default, while `Bundle-*` transport headers (`Bundle-Name`,
-  `Bundle-Command`, `Bundle-Protocol`, `Bundle-Boundary`) remain in
-  `<session>/meta.json` only. When `RUN_BLOCK_CWD=auto`, an existing piped
-  `Workdir` directory is preferred over the current directory or Git root.
+  `Bundle-Command`, `Bundle-Protocol`, `Bundle-Boundary`, `Bundle-Workdir`,
+  `Bundle-Mount`) remain in `<session>/meta.json` only. When
+  `RUN_BLOCK_CWD=auto`, an existing `Bundle-Workdir` directory (falling back to
+  a piped `Workdir` header) is preferred over the current directory or Git root
+  and rendered as `Workdir:` in `<session>/0`.
 - **Rule injection & deduplication**: `run` injects embedded `bash`
   execution rules into `===== Rules =====`, deduplicating against existing
   `vitalio/run-block:run` parts or `## Terminal blocks (` headings, and wraps
@@ -299,6 +301,18 @@ run --show s1/0 --part 2
   disabled), or a custom wrapper command prefix. Query or update a session's
   sandbox mode via `run --sandbox [MODE] [session]`; active non-`off`
   modes are recorded in `<session>/0`'s `Sandbox:` header.
+- **Writable mounts (`Bundle-Mount`)**: A comma-separated `Bundle-Mount`
+  transport header grants `strict`/`nonet` blocks write access to extra
+  existing files or directories (for example `~/tickets/TODO.md`), bound
+  read-write by `bwrap` (`--bind`) or Seatbelt (`literal` for files, `subpath`
+  for directories) while parent directories stay read-only. Mounts resolving to
+  `/`, `$HOME`, ancestors of `Workdir` or `$HOME`, the session state directory,
+  secret directories (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`,
+  `~/.config/gh`, `~/.config/gcloud`), `.git` paths, `.context.bundle`, or
+  `.run-block.json` are dropped, and `.git/hooks` / `.context.bundle` inside
+  mounted directories stay read-only. The `Sandbox:` header reports the count
+  (`+N mount(s)`). File mounts must be edited in place: atomic rename-over
+  writes need a writable parent directory.
 - **External approval hook (`RUN_BLOCK_APPROVE_CMD`)**: When set, `run`
   pipes the `--plan` JSON to this validator command before execution: exit `0`
   approves automatically, exit `2` requires interactive user confirmation with
