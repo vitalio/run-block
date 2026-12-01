@@ -1,28 +1,22 @@
-# 🔵 [WIP] F109: Redesign START/END STEP cards, multi-section fullscreen info, editor prompts, and in-TUI history navigation
+# 🔵 [WIP] F109: Fix START/END STEP card symmetry, non-dimmed Stats, conflict C(opy) default, and session/step timestamps
 
 - Depends on: F93
-- Bump: `MINOR`
-- Redesign `START STEP` / `END STEP` TUI cards, step conflict resolution, fullscreen `i(nfo)` section layout, `$EDITOR`-backed step prompts, and in-TUI session history navigation in `src/ui.py`, `src/ui_info.py`, `src/ui_prompt.py`, and `src/runner.py` per `D11`:
-  - Cap normal-mode TUI cards (`START SESSION`, `START STEP`, `END STEP`, `END SESSION`, `CLEAN SESSIONS`, `SESSION COMPLETED`) at `min(term_cols, 100)` display columns (`MAX_CARD_COLS = 100`) with minimal unspaced headers (`Step`, `Workdir`, non-`off` `Sandbox`, plus `Exit`/`Error`/`Fix` on failure), a phase-level `Stats:` line (`Reasoning + Script` on `START STEP`; `Output + Prompt` plus duration on `END STEP`), and per-section `<Section> (<stats>):` previews (`Reasoning` preview lines + single-line `…`-truncated `Script` operation rows on `START STEP`; `Output` preview lines + optional user `Prompt` preview lines on `END STEP`).
-  - Simplify the `START STEP` prompt to `-> Execute this block? [Y/n] · i(nfo) h(eaders) r(easoning) s(cript):` (dropping top-level `e(dit)` so `e` opens `$EDITOR` inside fullscreen view) and fold step-number conflicts directly into `START STEP` using `a(ppend)` (renumber to the latest free step at the end of the session) and `o(verwrite)` (replace the existing step in place) instead of separate `STEP ALREADY EXISTS` / `MISSING PREVIOUS STEP` cards.
-  - Replace single-line `readline()` prompt appending on `END STEP` with `$EDITOR`-backed editing of `<session>/<step>/prompt.md` via `p(rompt)`: pressing `p` when no prompt exists opens `$EDITOR` and renders the saved `Prompt (<stats>):` section on the card; pressing `p` again reopens `$EDITOR` to edit the existing prompt and refreshes the card (and copies `<step>/out` + `<step>/prompt.md` together).
-  - Structure fullscreen `i(nfo)` (using full `term_cols`) into horizontal-rule-separated sections (`Headers`, `Reasoning`, `Script`, `Output`, `Prompt`): render `Headers` as a two-column vertical split (`Session Headers │ Step Headers`), cap each section in overview mode to ~1/3 terminal height with single-line operation rows, bind `Tab` to cycle sections, and bind `Enter` or direct hotkeys (`h`, `r`, `s`, `o`, `p`) to expand a section to fullscreen (`e(dit)` opens `$EDITOR`).
-  - Add in-TUI session history navigation across cards and `i(nfo)`: `b(undle)` to inspect `<session>/0`, `[`/`]` (`Left`/`Right`) to step backward/forward through `<session>/0 .. <session>/<latest>`, and `{`/`}` (`Home`/`End`) to jump to the start (`<session>/0`) or latest step of the session.
-- Add unit tests in `tests/test_ui.py` and `tests/test_runner.py` covering the 100-column card cap, symmetric `START STEP` / `END STEP` `Stats:` and section previews, inline `a(ppend)` / `o(verwrite)` conflict handling, `$EDITOR` prompt creation/re-editing, two-column `Headers` split, multi-section `i(nfo)` overview/fullscreen transitions, and `[`/`]`/`{`/`}`/`b` history navigation.
-
-- Update the `src/ui.py`, `src/ui_info.py`, and `src/ui_prompt.py` entries in `AGENTS.md` concisely (1-3 lines per module) to match the implemented TUI card, `i(nfo)`, and history navigation boundaries.
-
-- Progress (2026-12-01): stages 1-5 are implemented and committed without a version bump:
-  - 100-column card cap, unspaced step headers, phase `Stats:` lines, and `Reasoning`/`Script`/`Output`/`Prompt` card previews.
-  - `START STEP` prompt with `i h r s` view keys and inline `Conflict:` handling via `a(ppend)` / `o(verwrite)` for `cmd_normal` and `cmd_fix` (old conflict cards removed).
-  - `END STEP` `p(rompt)` edits `<step>/prompt.md` in `$EDITOR`; clipboard copies join `out` and `prompt.md`.
-  - Step `i(nfo)` sections in `src/ui_sections.py` (overview caps, `Session Headers │ Step Headers`, `Tab`/`Shift-Tab`, `Enter`/`h r s o p`, `e` per section, `y` copies, operation cursor inside `Script`).
-  - Session history in `src/ui_history.py` (`[ ] { } b`, arrows, `Home`/`End`) from cards and `i(nfo)`.
-  - `RunBlockTestCase` makes `open_tty` fail and subprocess tests start a new session so no test reaches the real terminal.
-- Remaining:
-  - Sync `README.md` (history key rows on cards and in `i(nfo)`; `b` and `Home`/`End` no longer scroll the pager, `PgUp`/`Ctrl-B`/`g`/`G` remain) and `AGENTS.md` (`ui.py`, `ui_info.py`, `ui_prompt.py` entries, new `ui_sections.py` and `ui_history.py`, test list with `test_ui_sections`/`test_ui_history`, `open_tty` test guard). An uncommitted 2-line `README.md` edit from the previous session is in the work tree; review it first.
-  - Review the full F109 diff since `803bcdb`, then bump `VERSION` (`MINOR`), `todo --done F109`, tag, and push.
-- Notes: the `Reasoning` section is read-only (reasoning is shown from `meta.json`, so editing `plan.md` would not change it); `SYNTAX ERROR` / `NOT RUN` keep appending `p(rompt)` notes to `out`.
+Bump: `MINOR`
+Refine `START STEP` / `END STEP` TUI cards, conflict prompt defaults, `Stats:` styling, and session/step timestamps in `src/ui.py`, `src/ui_prompt.py`, `src/ui_sections.py`, `src/session_meta.py`, and `src/runner.py` per `D11`:
+  - **100-column cards, non-dimmed `Stats:`, and symmetric `START STEP` / `END STEP` previews (`src/ui.py`)**:
+    - Keep normal-mode TUI cards (`START SESSION`, `START STEP`, `END STEP`, `END SESSION`, `CLEAN SESSIONS`, `SESSION COMPLETED`) capped at `min(term_cols, 100)` display columns (`MAX_CARD_COLS = 100`).
+    - Remove `"Stats:"` from the dimmed value list in `_colorize_kv_line()` so only the `Stats:` key label is dimmed while the stats value renders in normal foreground color.
+    - Omit redundant per-section `(<stats>)` suffixes on card section headings whenever the card has only one content section whose stats equal the top-level `Stats:` (`Script:` when `START STEP` has no `Reasoning`; `Output:` when `END STEP` has no `Prompt`), showing per-section `(<stats>)` only when multiple sections contribute (`Reasoning (<stats>):` + `Script (<stats>):`, or `Output (<stats>):` + `Prompt (<stats>):`).
+    - Make `END STEP` card structure symmetric with `START STEP`: instead of dumping the raw trailing lines of `<step>/out` (already visible in the terminal above the card in normal mode), render `Output` as the per-operation (`Part`) execution breakdown matching `Script` operations (`1. [<tag>] <lines> · <chars> · ~<tok> · <duration>`, flagging `(failed)` on the failing operation, and falling back to a concise summary line when no operation steps exist), followed by optional `Prompt` preview lines.
+  - **Conflict prompt with default `C(opy)` and existing step `Output` visibility (`src/ui.py`, `src/ui_prompt.py`, `src/runner.py`)**:
+    - On step-number conflicts (`already exists`), make copying the existing step result (`<step>/out` + optional `<step>/prompt.md`) the default `Enter` / `c` action and drop `h(eaders) r(easoning) s(cript)` from the conflict prompt: `-> Execute this block? [C(opy)/a(ppend)/o(verwrite)/n] · i(nfo):` (or `[a(ppend)/n] · i(nfo):` when a previous step is missing and no output exists to copy).
+    - Pass the existing step `<step>/out` and metadata into `confirm_execution()` / `_show_info_fullscreen()` when a step already exists so opening `i(nfo)` on an already-executed step displays its existing `Output` alongside the candidate `Script`.
+  - **Session & step timestamps, fullscreen `Stats:`, and `Parts` table header styling (`src/session_meta.py`, `src/ui_sections.py`, `src/ui.py`)**:
+    - Persist exact ISO-8601 UTC creation/execution timestamps (`created_at` in `<session>/meta.json`; `started_at` / `completed_at` in `<session>/<step>/meta.json`).
+    - In fullscreen `Headers` (`Session Headers │ Step Headers`), surface the session start timestamp in `Session Headers` and the step timestamp plus total step `Stats:` in `Step Headers`.
+    - Remove inverse video (`\x1b[7m`) from the `Parts` table header row (`# % CHARS LINES ~TOK TIME KIND SOURCE`) in `_colorize_bundle_lines()`, styling the header with bold/underline or accent color so `\x1b[7m` background highlight belongs exclusively to the active cursor row.
+Add and update unit tests in `tests/test_ui.py`, `tests/test_ui_sections.py`, `tests/test_ui_history.py`, and `tests/test_runner.py`.
+Progress note: commits `803bcdb..3667967` are on `main` (without a version bump) plus an uncommitted 2-line `README.md` edit in the work tree.
 
 # 🔎 [REVIEW] F112: Remove remaining legacy step artifact, bundle plan bytes, and runner step-header fallbacks — *Removed legacy step artifact parsing, bundle_plan bytes fallback, runner _block header fallback, and config migrate parameter*
 
@@ -53,16 +47,6 @@
     - Update `summarize_script_actions()` / `analyze_script()` to accept optional `mounts: list[Path] | None = None` so operations targeting explicitly mounted paths are recognized cleanly.
   - Update `AGENTS.md`, `README.md`, and add unit tests in `tests/test_safety.py`, `tests/test_bundle.py`, and `tests/test_runner.py` covering file-level and directory-level `Bundle-Mount` handling in `bwrap` and Seatbelt, rejection of unsafe mount targets (`.context.bundle`, `~/.ssh`, `$HOME`, `/`, `base_dir`), and read-only parent directory preservation.
 
-# 🎯 [NEXT] B20: Fix buffered SSE streaming, OpenAI cached prompt token double-counting, and AI gateway/Vertex endpoint & header support
-
-- Depends on: F102
-- Bump: `PATCH`
-- Fix `F102` review findings and cloud/enterprise AI gateway compatibility in `src/agent.py` and `src/config.py`:
-  - **Incremental SSE streaming (`iter_sse_events`, `_open_sse_request`, `stream_anthropic_messages`, `stream_openai_chat`):** Yield `(event_name, data_str)` tuples incrementally as lines arrive from the HTTP response stream inside the `with` context instead of buffering the entire response into a `list` before returning from `_open_sse_request()`, so `on_text` callbacks fire live during streaming.
-  - **Accurate total input context tokens across Anthropic and OpenAI-compatible providers (`normalize_usage_dict`, `_accumulate_usage`, `_reported_prompt_tokens`, `append_assistant_turn`):** Account for provider semantics where Anthropic `input_tokens` excludes `cache_read_input_tokens + cache_creation_input_tokens` whereas OpenAI-compatible `prompt_tokens` already includes `cached_tokens` (copied to `cache_read_input_tokens`), avoiding double-counting cached tokens when checking `RUN_BLOCK_COMPACT_TOKENS` and recording `last_input_tokens`.
-  - **Cloud & enterprise AI gateway compatibility (`resolve_provider_endpoint`, profile `headers` / `auth_header`):** Recognize `/openapi` (e.g. GCP Vertex AI `.../endpoints/openapi`) alongside `/v1` and `/openai` in `resolve_provider_endpoint()` so it appends `/chat/completions` rather than `/v1/chat/completions`, and support optional profile `headers` (dict of custom HTTP headers) and `auth_header` (`"bearer"` or `"x-api-key"`) so Anthropic/OpenAI enterprise gateways (such as `claude-appgw`, LiteLLM, Cloudflare, Portkey, or Vertex proxies) can authenticate with either `x-api-key` or `Authorization: Bearer`.
-- Add unit tests in `tests/test_agent.py` verifying incremental `on_text` emission before stream completion, OpenAI vs Anthropic compaction threshold token accounting, `/endpoints/openapi` URL resolution, and custom gateway headers.
-
 # 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
 
 - Depends on: F102, F108
@@ -83,9 +67,37 @@
 - Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py`.
 - Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in `src/ui.py` (`START STEP` / `END STEP`), and classified as mutating vs read-only in `src/safety.py` and `tests/test_runner.py` and `tests/test_safety.py`.
 
-# 🎯 [NEXT] F113: Render terminal Markdown in Reasoning section on START STEP cards and fullscreen info
+# 🎯 [NEXT] F115: Split src/ui_info.py pager, viewers, and step section loop into focused modules
 
 - Depends on: F109
+Bump: `PATCH`
+Perform a pure structural split of `src/ui_info.py` (~1743 lines) into focused modules under the ~1000-line guideline without changing runtime behavior:
+  - Extract low-level pager key parsing, raw TTY key reading, scroll math, and frame composition (`_parse_pager_line`, `_read_pager_key`, `_apply_pager_scroll`, `_compose_pager_frame`) into a dedicated pager module or clean boundary.
+  - Separate the `PART` / `BUNDLE` / operation viewer screens (`_build_part_screen`, `_build_operation_screen`, `_open_part_viewer`, `_open_operation_viewer`) from the step section loop (`_run_sections` / `src/ui_sections.py`) and artifact editor helpers (`_edit_artifact`, `_prompt_artifact`, `_open_meta`).
+  - Update `MODULE_ORDER` in `build.py`, rebuild `./run` (`python3 build.py && python3 build.py --check`), and verify the full unit test suite passes without regressions.
+
+# 🎯 [NEXT] F116: Separate fullscreen Script/Output/Log sections, side-by-side split, default Parts cursor, and Prompt deletion
+
+- Depends on: F115
+Bump: `MINOR`
+Redesign the fullscreen step `i(nfo)` sections and navigation across `src/ui_sections.py`, `src/ui_info.py`, and `README.md`:
+  - **Five distinct fullscreen sections (`Headers`, `Reasoning`, `Script │ Output`, `Log`, `Prompt`) with visual spacing**:
+    - Add a blank separator line between sections in `render_sections_overview()` so the fullscreen overview is clean and uncramped.
+    - Separate `Script`, `Output`, and `Log`:
+      - `Script` (`s`) always displays the script operations breakdown (`_format_script_breakdown`) and opens the selected operation slice from `block.sh` (never `<step>/out`).
+      - `Output` (`o`) always displays the per-operation execution output breakdown (`_format_output_breakdown` from `op_timings`) and opens the selected operation output slice.
+      - `Log` (`l`) displays the raw terminal output stream (`<step>/out`, showing the trailing lines in overview mode and the full scrollable log when expanded via `l`).
+    - When both `Script` and `Output` are present and terminal width permits (`>= 80` cols), render `Script │ Output` side-by-side in overview mode (Norton Commander two-panel style).
+  - **Direct section hotkeys (`h`/`r`/`s`/`o`/`l`/`p`), default `Parts` cursor, and `Parts <-> Full` toggle**:
+    - Remove `Tab` / `Shift-Tab` cycling between sections and remove the legacy `v(iew)` temporary-file report dump; navigate sections directly via `h`, `r`, `s`, `o`, `l`, `p` (plus `Enter` and `Esc`).
+    - When expanding `Script` (`s`) or `Output` (`o`), activate `Parts` cursor navigation (`Up`/`Down` or `j`/`k`, `Enter` to inspect part) by default on entry, and provide a hotkey toggle between the `Parts` breakdown table and the full raw script/output text.
+  - **Fullscreen `Prompt` deletion with confirmation**:
+    - Inside the expanded fullscreen `Prompt` (`p`) section, bind `d` to delete `<step>/prompt.md` after an inline confirmation prompt (`Delete prompt? [y/N]`), refreshing the step view and removing the `Prompt` section when confirmed.
+  - Add unit tests in `tests/test_ui_sections.py` and `tests/test_ui.py` covering the 5-section layout, side-by-side `Script │ Output` rendering, separate `Script` vs `Output` operation viewers, default `Parts` cursor activation, `Tab`/`v` removal, and `Prompt` deletion confirmation, and sync fullscreen keybindings in `README.md`.
+
+# 🎯 [NEXT] F113: Render terminal Markdown in Reasoning section on START STEP cards and fullscreen info
+
+- Depends on: F116
 - Bump: `MINOR`
 - Render Markdown formatting in the `Reasoning` section across `START STEP` cards and fullscreen `i(nfo)` views (`src/ui.py`, `src/ui_sections.py`, `src/ui_info.py`) while keeping raw Markdown untouched on disk in `<step>/plan.md` and `<step>/meta.json`:
   - **Block-level Markdown & hanging indents (`_format_reasoning_lines`, `build_step_sections`):** Preserve leading indentation for nested lists instead of stripping all leading spaces (`ln.strip()`), and wrap lines via ANSI-aware `_wrap_box_line()` with hanging indents so continuation lines align cleanly under list item text and blockquotes:
@@ -97,6 +109,45 @@
   - **Inline Markdown spans:** Style inline code spans (backtick-delimited identifiers, paths, and commands), `**bold**` / `__bold__`, `*italic*` / `_italic_` (without matching intraword `snake_case` underscores), and `[label](url)` links when color is enabled (`_use_color()`), degrading cleanly to readable plain text when `NO_COLOR` / `dumb` terminal mode is active.
   - **Consistent card preview & `i(nfo)` rendering:** Use the Markdown formatter for `Reasoning (<stats>):` previews on `START STEP` cards (`src/ui.py`), in the multi-section `i(nfo)` overview, and in the expanded fullscreen `Reasoning` section (`src/ui_sections.py` / `src/ui_info.py`).
 - Add unit tests in `tests/test_ui.py` and `tests/test_ui_sections.py` covering headings, nested unordered/ordered lists with hanging-indent wrapping, blockquotes, inline code/bold/italic spans, `snake_case` preservation, and `NO_COLOR` plain-text fallback.
+
+# 🎯 [NEXT] F117: Add in-TUI pager search, minimalist inline text editor with $EDITOR handoff, and SGR mouse/pane resize
+
+- Depends on: F113
+Bump: `MINOR`
+Add interactive search, a minimalist built-in text editor (`src/ui_editor.py`), and SGR mouse/pane resizing to the fullscreen TUI (`src/ui_info.py`, `src/ui_sections.py`, `src/ui_editor.py`, `build.py`):
+  - **In-TUI search (`/`, `n`, `N`)**:
+    - Support `/` in fullscreen overview and expanded section/part/log views to enter a search query in the footer bar, highlight matching spans with ANSI styling, and jump forward/backward between matches with `n` / `N`.
+  - **Minimalist built-in text editor with seamless `$EDITOR` handoff (`src/ui_editor.py`)**:
+    - Provide a lightweight stdlib in-TUI multiline editor (`e`) for `Prompt`, `Script`, and `Output` supporting cursor movement, UTF-8 text insertion/deletion, line editing, save (`Ctrl-S`), and cancel (`Esc`) without leaving the alternate screen.
+    - Bind a dedicated hotkey (`E` / `Ctrl-E`) inside the built-in editor to open the external `$EDITOR`: flush any in-memory buffer edits before spawning `$EDITOR`, reload the file back into the in-TUI editor upon `$EDITOR` exit, and detect concurrent external disk changes via `mtime`/`sha256` (auto-reloading when clean, or prompting `[o(verwrite)/r(eload)/Esc]` when dirty).
+  - **SGR mouse tracking & resizable panes**:
+    - Enable SGR mouse tracking (`\033[?1000h\033[?1002h\033[?1006h`) while preserving full keyboard-only operation: click section headers or `Part` rows to focus/open, scroll panes with the mouse wheel, and resize section heights or the `Script │ Output` split via mouse drag or keyboard resize hotkeys (`+`/`-`).
+  - Add unit tests in `tests/test_ui_sections.py` and `tests/test_ui.py` covering search highlighting/navigation, in-TUI editor buffer operations and external `$EDITOR` reload/conflict handling, and SGR mouse event parsing.
+
+# 🎯 [NEXT] F118: Unify fullscreen STEP lifecycle (review -> live executing -> overview) and in-TUI clipboard paste (run -rc)
+
+- Depends on: F117
+Bump: `MINOR`
+Merge fullscreen `START STEP` and `END STEP` into a single continuous fullscreen `STEP <session>/<step>` control center with live execution streaming and in-TUI clipboard paste (`src/ui_sections.py`, `src/ui_info.py`, `src/ui_prompt.py`, `src/runner.py`, `src/reply.py`):
+  - **Unified fullscreen `STEP` state machine (`script review` -> `script executing` -> `step overview`)**:
+    - `script review`: inspect `Headers`, `Reasoning`, and `Script` parts (no `Output` yet), add/edit/delete `Prompt`, and approve (`Enter`/`y`/`a`/`o`) or reject (`n`) execution directly inside fullscreen mode.
+    - `script executing`: on approval, transition in place without exiting fullscreen; populate `Output` parts live in the right pane (`Script │ Output`) as each operation completes while streaming raw child PTY output into the `Log` section below (expandable to fullscreen live terminal view via `l`).
+    - `step overview`: once execution finishes, transition in place to completed step overview with `Headers`, `Reasoning`, side-by-side `Script │ Output` parts, `Log`, and `Prompt`.
+  - **Continuous in-TUI clipboard copy & paste workflow (manual chat mode without exiting fullscreen)**:
+    - Copy step output (`+ prompt.md`) to clipboard from fullscreen mode (`c` / `y`) with an inline footer confirmation while remaining in fullscreen `step overview`.
+    - Add an in-TUI clipboard paste hotkey (`v` / `P`, equivalent to `run -rc`) that reads a model reply from the system clipboard (`read_clipboard_text()` / `extract_reply_block()`): when valid for the active session, materialize the new step and transition the fullscreen TUI directly into `script review` on that new step (with `[`/`]` history navigation available to inspect previous steps). If the pasted reply has a step-number conflict or was already executed in another terminal, open the new step in `script review` with the inline `Conflict:` warning banner (`[C(opy)/a(ppend)/o(verwrite)/n]`).
+  - Add unit tests in `tests/test_ui_sections.py`, `tests/test_runner.py`, and `tests/test_reply.py` covering in-TUI `review -> executing -> overview` state transitions, live `Output`/`Log` updates, and in-TUI clipboard paste with normal and conflicting step numbers.
+
+# 🎯 [NEXT] B20: Fix buffered SSE streaming, OpenAI cached prompt token double-counting, and AI gateway/Vertex endpoint & header support
+
+- Depends on: F102
+- Depends on: F118
+- Bump: `PATCH`
+- Fix `F102` review findings and cloud/enterprise AI gateway compatibility in `src/agent.py` and `src/config.py`:
+  - **Incremental SSE streaming (`iter_sse_events`, `_open_sse_request`, `stream_anthropic_messages`, `stream_openai_chat`):** Yield `(event_name, data_str)` tuples incrementally as lines arrive from the HTTP response stream inside the `with` context instead of buffering the entire response into a `list` before returning from `_open_sse_request()`, so `on_text` callbacks fire live during streaming.
+  - **Accurate total input context tokens across Anthropic and OpenAI-compatible providers (`normalize_usage_dict`, `_accumulate_usage`, `_reported_prompt_tokens`, `append_assistant_turn`):** Account for provider semantics where Anthropic `input_tokens` excludes `cache_read_input_tokens + cache_creation_input_tokens` whereas OpenAI-compatible `prompt_tokens` already includes `cached_tokens` (copied to `cache_read_input_tokens`), avoiding double-counting cached tokens when checking `RUN_BLOCK_COMPACT_TOKENS` and recording `last_input_tokens`.
+  - **Cloud & enterprise AI gateway compatibility (`resolve_provider_endpoint`, profile `headers` / `auth_header`):** Recognize `/openapi` (e.g. GCP Vertex AI `.../endpoints/openapi`) alongside `/v1` and `/openai` in `resolve_provider_endpoint()` so it appends `/chat/completions` rather than `/v1/chat/completions`, and support optional profile `headers` (dict of custom HTTP headers) and `auth_header` (`"bearer"` or `"x-api-key"`) so Anthropic/OpenAI enterprise gateways (such as `claude-appgw`, LiteLLM, Cloudflare, Portkey, or Vertex proxies) can authenticate with either `x-api-key` or `Authorization: Bearer`.
+- Add unit tests in `tests/test_agent.py` verifying incremental `on_text` emission before stream completion, OpenAI vs Anthropic compaction threshold token accounting, `/endpoints/openapi` URL resolution, and custom gateway headers.
 
 # 🎯 [NEXT] D6: Design session execution policies and post-step revert guards
 
@@ -121,7 +172,8 @@
 
 # 🎯 [NEXT] D8: Design explicit parent-step DAG lineage for session branches and retries
 
-- Depends on: D5, F109
+- Depends on: D5
+- Depends on: F116
 - Explore recording explicit `parent_step` / `parent_hash` metadata for every step, `--fix` patch (`s1/1_1`), and `--retry` run in `src/runner.py` so session history forms an unambiguous DAG rather than relying solely on lexical step names.
 - Align the parent-step DAG and time-travel model with the unified step node and five-section TUI structure (`Headers`, `Reasoning`, `Script`, `Output`, `Prompt`) from `D11`:
   - Treat each step `sN/k` as a single navigation node for `[`/`]` (`Left`/`Right`) and `{`/`}` (`Home`/`End`), while supporting two distinct branching points: pre-execution branching from `parent_step = k - 1` (re-generating, editing, or patching a proposed `Reasoning` + `Script` reply against the post-`k-1` workspace state) and post-execution branching from `parent_step = k` (forking from a completed step `k`'s `Output` by editing/adding a user `Prompt` via `p(rompt)` in `$EDITOR` or reverting the workspace snapshot).
@@ -142,20 +194,18 @@
   - Implement safe autopilot pausing automatically whenever `src/safety.py` reports risk findings, `RUN_BLOCK_APPROVE_CMD` prompts/rejects, the model enters `awaiting_reply`, or `max_steps` / consecutive failure limits are reached.
   - Add unit tests in `tests/test_agent.py` and `tests/test_runner.py` covering `proposed` and `awaiting_reply` lifecycle, 1:1 `chat.json` step materialization, `--continue`, supervisor `--step` commands, active-session guards, and safe autopilot pause triggers.
 
-# 🎯 [NEXT] F88: Integrate interactive TUI agent loop, model reply prompts, and provider cache stats in cards
+# 🎯 [NEXT] F88: Integrate interactive TUI API agent loop, live awaiting_reply SSE streaming, and provider cache stats
 
 - Depends on: F103
-- Depends on: F109 -> F113
-- Bump: `MINOR`
-- Integrate the built-in API agent loop and token/cache telemetry into the interactive TUI (`src/ui.py`, `src/ui_info.py`, `src/ui_prompt.py`, `src/cli.py`, `src/header.py`, `README.md`) per `docs/adr/0001-built-in-api-agent-mode.md` and `D11`:
-  - When a model profile is active, set the default `Enter`/`y` action in `START SESSION` and `END STEP` to `Send to model (<profile>)? [Y/n/a(uto)/c(opy)] · i(nfo) ...` while preserving `c(opy)` for clipboard mode, `p(rompt)` for `$EDITOR` prompt editing, and `run -r` full-reply mode.
-  - Stream model reasoning and tool-call progress cleanly in the terminal, transition into `START STEP` (showing `Stats:`, `Reasoning (<stats>):`, single-line `Script (<stats>):`, and safety warnings), and when the model replies with prose only (`outcome: "awaiting_reply"`), present `[r(eply)/d(one)/q(uit)/i(nfo)]` so the user can answer (`r`), manually confirm completion (`d`, promoting the model's summary to `completed_note`), or exit to shell (`q`/`n`).
-  - Display provider token usage, cache hit percentage, and remaining Anthropic cache TTL in `Stats:` across `END STEP` and `END SESSION` while keeping fast offline `count_tokens()` estimation for pre-flight cards.
-  - Document `--profile` / `-P`, `--continue`, `--autopilot`, `--step`, `config.json` / `.run-block.json`, and `RUN_BLOCK_MODEL*` / `RUN_BLOCK_CACHE` in `src/header.py` (`--help`), `agents/run.md`, and `README.md`, and add unit tests in `tests/test_ui.py` and `tests/test_cli.py`.
-
-# ⚪ [NEW] F115: Split src/ui_info.py pager, viewers, and step section loop into focused modules
-
-Problem: src/ui_info.py grew to ~1740 lines (pager key parsing, report collection, PART/BUNDLE/operation viewers, and the step section loop as closures inside _show_info_view). Context: F109 added the section loop and history hooks there. Impact: the module exceeds the ~1000-line guideline and mixes rendering, key handling, and artifact editing, which makes further TUI changes harder to review.
+Bump: `MINOR`
+Connect the built-in API agent loop (`F103`) and token/cache telemetry to the unified fullscreen TUI control center (`F118`) and normal-mode cards (`src/ui.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/ui_prompt.py`, `src/cli.py`, `src/header.py`, `README.md`) per `docs/adr/0001-built-in-api-agent-mode.md`:
+  - **API send & live `awaiting reply` streaming in fullscreen TUI and cards**:
+    - When a model profile is active, bind the primary send action (`Enter`/`y`) in `START SESSION` and `step overview` / `END STEP` to send the bundle or `[<session>/<step>]` result (`+ prompt.md`) to the model profile (`Send to model (<profile>)? [Y/n/a(uto)/c(opy)]`), while preserving `c(opy)` for clipboard mode.
+    - Automatically transition the step to `awaiting reply` upon sending to the API, streaming incremental SSE model reasoning and tool-call progress (`B20`) live into the `Reasoning` section in fullscreen TUI (or terminal in card mode) until the next proposed block transitions the view into `script review` on step `<k+1>`.
+    - When the model replies with prose only (`outcome: "awaiting_reply"`), present `[r(eply)/d(one)/q(uit)/i(nfo)]` so the user can answer via `Prompt` (`r`), confirm session completion (`d`, promoting the model summary to `completed_note`), or exit (`q`).
+  - **Provider token & cache telemetry**:
+    - Display provider token usage, cache hit percentage, and remaining Anthropic cache TTL in `Stats:` across `END STEP`, `END SESSION`, and fullscreen `Step Headers` while keeping fast offline `count_tokens()` estimation for pre-flight steps.
+  - Document `--profile` / `-P`, `--continue`, `--autopilot`, `--step`, and fullscreen TUI controls in `src/header.py` (`--help`), `agents/run.md`, and `README.md`, and add unit tests in `tests/test_ui.py` and `tests/test_cli.py`.
 
 # ⏸️ [HOLD] D9: Design machine-readable runner contract (--json step output and plan/execute handshake) — *Defer external machine-readable runner contract until an external client is needed; built-in API agent mode (D10) runs in-process*
 
