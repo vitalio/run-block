@@ -7,16 +7,19 @@ SECTION_HOTKEYS = {
 }
 SECTION_OVERVIEW_ROW_DIVISOR = 3
 HEADERS_SPLIT_MIN_COLS = 80
-_SESSION_COLUMN_KEYS = frozenset({"session", "next-block", "date", "sandbox", "completed", "completed-note"})
+_SESSION_COLUMN_KEYS = frozenset({
+    "session", "next-block", "date", "created", "sandbox", "completed", "completed-note",
+})
 _STEP_COLUMN_KEYS = frozenset({
-    "step", "workdir", "renumbered", "exit", "error", "fix", "script", "script-orig",
+    "step", "started", "stats", "workdir", "renumbered", "exit", "error", "fix", "script", "script-orig",
     "output", "output-orig", "meta",
 })
 
 
-def step_section_names(kind: str, has_prompt: bool) -> list[str]:
+def step_section_names(kind: str, has_prompt: bool, has_out: bool = False) -> list[str]:
     if kind == "START STEP":
-        return ["Headers", "Reasoning", "Script"]
+        existing = ["Output", *(["Prompt"] if has_prompt else [])] if has_out else []
+        return ["Headers", "Reasoning", "Script", *existing]
     if kind == "END STEP":
         return ["Headers", "Reasoning", "Script", "Output", *(["Prompt"] if has_prompt else [])]
     return ["Headers", "Script", "Output"]
@@ -177,7 +180,7 @@ def build_step_sections(
     prompt_path = step_prompt_path(out_path) if has_out and out_path is not None else None
     prompt_bytes = _read_bytes(prompt_path)
     sections: list[dict[str, object]] = []
-    for name in step_section_names(kind, bool(prompt_bytes.strip())):
+    for name in step_section_names(kind, bool(prompt_bytes.strip()), has_out):
         if name == "Headers":
             left, right = split_header_columns(hdr_kv, resolved_sdir)
             sections.append(_section(name, b"", render_header_columns(left, right, cols), None))

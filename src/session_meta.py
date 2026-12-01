@@ -149,6 +149,9 @@ def write_session_meta(
     if not data:
         meta_file.unlink(missing_ok=True)
         return None
+    created_at = prev.get("created_at") or (None if "headers" in prev else _utc_now_iso())
+    if created_at:
+        data = {"created_at": str(created_at), **data}
     payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     fd = os.open(meta_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -185,8 +188,12 @@ _SESSION_STATE_KEYS = (
 _STAT_COUNTERS = ("steps", "ok", "failed", "fix", "renumbered", "duration_ms")
 
 
+def _utc_iso(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return _utc_iso(datetime.now(timezone.utc))
 
 
 def _session_stats(meta: dict[str, object]) -> dict[str, object]:
@@ -307,10 +314,15 @@ def write_step_meta(
     if reasoning is None and isinstance(prev.get("reasoning"), str):
         reasoning = str(prev["reasoning"])
     meta_file = step_dir / "meta.json"
+    dur_ms = max(0, int(duration_ms))
+    completed = datetime.now(timezone.utc)
+    started = datetime.fromtimestamp(completed.timestamp() - dur_ms / 1000.0, tz=timezone.utc)
     data: dict[str, object] = {
         "outcome": outcome,
-        "duration_ms": max(0, int(duration_ms)),
+        "duration_ms": dur_ms,
         "exit_code": int(exit_code),
+        "started_at": _utc_iso(started),
+        "completed_at": _utc_iso(completed),
     }
     if reason:
         data["reason"] = str(reason)

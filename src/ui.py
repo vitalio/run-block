@@ -208,7 +208,7 @@ def _colorize_kv_line(line: str, *, bright: bool = False) -> str:
             return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_ERROR_COLOR}{val}{_ANSI_RESET}"
         if key == "Conflict:":
             return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_WARN_COLOR}{val}{_ANSI_RESET}"
-        if key in ("Fix:", "Output:", "Stats:"):
+        if key in ("Fix:", "Output:"):
             return f"{_KEY_COLOR}{key}{spaces}{val}{_ANSI_RESET}"
         return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{val}"
     return line
@@ -283,6 +283,9 @@ def _colorize_warning_lines(lines: list[str]) -> list[str]:
     return out
 
 
+_TABLE_HEADER_STYLE = "\x1b[1;4m"
+
+
 def _colorize_bundle_lines(lines: list[str]) -> list[str]:
     if not _use_color():
         return lines
@@ -297,7 +300,7 @@ def _colorize_bundle_lines(lines: list[str]) -> list[str]:
     for line in lines:
         m_hdr = hdr_re.match(line)
         if m_hdr:
-            out.append(f"{m_hdr.group(1)}\x1b[7m{m_hdr.group(2)}{_ANSI_RESET}")
+            out.append(f"{m_hdr.group(1)}{_TABLE_HEADER_STYLE}{m_hdr.group(2)}{_ANSI_RESET}")
             continue
         m_tab = tab_re.match(line)
         if m_tab:
@@ -1030,8 +1033,8 @@ def _key_text(text: str) -> str:
     return f"{_KEY_COLOR}{text}{_ANSI_RESET}" if _use_color() else text
 
 
-def _section_label(name: str, data: bytes) -> str:
-    stats = _stats_text(data) if data else None
+def _section_label(name: str, data: bytes, *, show_stats: bool = True) -> str:
+    stats = _stats_text(data) if (data and show_stats) else None
     return f"{name} ({stats}):" if stats else f"{name}:"
 
 
@@ -1046,8 +1049,6 @@ def _preview_lines(
     text: str,
     max_width: int,
     max_lines: int = SECTION_PREVIEW_LINES,
-    *,
-    tail: bool = False,
 ) -> list[str]:
     avail = max(8, max_width - 2)
     fitted: list[str] = []
@@ -1063,7 +1064,7 @@ def _preview_lines(
     if max_lines >= 2 and len(fitted) > max_lines:
         kept = max_lines - 1
         hint = _key_text(f"  ... +{len(fitted) - kept} more")
-        fitted = [hint, *fitted[-kept:]] if tail else [*fitted[:kept], hint]
+        fitted = [*fitted[:kept], hint]
     return fitted
 
 
@@ -1077,6 +1078,42 @@ def _step_output_text(out_path: Path, label: str | None) -> str:
     return "\n".join(kept)
 
 
+def _format_output_operation_lines(
+    out_path: Path,
+    op_timings: list[dict[str, object]] | None,
+    failed_step: int | None,
+    width: int,
+) -> list[str]:
+    out_data = _read_bytes(out_path)
+    ops = [op for op in (op_timings or []) if isinstance(op.get("step"), int)]
+    if not ops:
+        return ["  (no detected operations)" if out_data.strip() else "  (empty)"]
+    out_lines = out_data.decode("utf-8", errors="replace").splitlines()
+    items: list[tuple[str, str]] = []
+    nums: list[int] = []
+    for op in ops:
+        start, end = op.get("out_line_start"), op.get("out_line_end")
+        if isinstance(start, int) and isinstance(end, int) and 1 <= start <= end:
+            chunk = "\n".join(out_lines[start - 1 : end]) + "\n"
+            parts = [_stats_text(chunk.encode("utf-8"))]
+        else:
+            parts = ["(no output)"]
+        try:
+            dur_ms = max(0, int(op.get("duration_ms") or 0))
+        except (TypeError, ValueError):
+            dur_ms = 0
+        parts.append(format_duration(dur_ms / 1000.0))
+        text = " · ".join(parts)
+        if failed_step is not None and op["step"] == failed_step:
+            text += " (failed)"
+        items.append((str(op.get("tag") or "exec"), text))
+        nums.append(int(op["step"]))
+    lines = _wrap_labeled_items(
+        items, width, indent="  ", step_nums=nums, num_width=len(f"{max(nums)}."), single_line=True
+    )
+    return _colorize_operation_lines(lines)
+
+
 def _build_end_step_lines(
     out_path: Path,
     err_src: Path,
@@ -1086,6 +1123,8 @@ def _build_end_step_lines(
     edited: bool,
     duration_str: str | None,
     max_width: int | None,
+    op_timings: list[dict[str, object]] | None = None,
+    failed_step: int | None = None,
 ) -> list[str]:
     width = max_width if max_width is not None else max(24, card_cols() - 2)
     lines = format_session_header_lines(
@@ -1105,9 +1144,10 @@ def _build_end_step_lines(
     stats_ln = _phase_stats_line(out_bytes + prompt_bytes, duration_str, edited)
     if stats_ln:
         lines.append(stats_ln)
-    lines.extend(["", _key_text(_section_label("Output", out_bytes))])
-    lines.extend(_preview_lines(_step_output_text(out_path, label), width, tail=True) or ["  (empty)"])
-    if prompt_bytes.strip():
+    has_prompt = bool(prompt_bytes.strip())
+    lines.extend(["", _key_text(_section_label("Output", out_bytes, show_stats=has_prompt))])
+    lines.extend(_format_output_operation_lines(out_path, op_timings, failed_step, width))
+    if has_prompt:
         lines.extend(["", _key_text(_section_label("Prompt", prompt_bytes))])
         lines.extend(_preview_lines(prompt_bytes.decode("utf-8", errors="replace"), width))
     return lines
@@ -1148,11 +1188,19 @@ def build_box_body_lines(
             op_timings = [x for x in step_meta["operations"] if isinstance(x, dict)]
         if failed_step is None and isinstance(step_meta.get("failed_step"), int):
             failed_step = int(step_meta["failed_step"])
-    _ = op_timings, failed_step
     duration_str = format_duration(duration_s) if duration_s is not None else None
     if extra_lines is None and title_kind is not None and title_kind.strip() == "END STEP":
         return _build_end_step_lines(
-            out_path, err_src, rc, label, resolved_sdir, is_edited, duration_str, max_width
+            out_path,
+            err_src,
+            rc,
+            label,
+            resolved_sdir,
+            is_edited,
+            duration_str,
+            max_width,
+            op_timings=op_timings,
+            failed_step=failed_step,
         )
     if extra_lines is not None:
         detail_lines = list(extra_lines)
@@ -1558,12 +1606,18 @@ def format_session_header_lines(
 
 
 START_STEP_VIEW_KEYS = "i(nfo) h(eaders) r(easoning) s(cript)"
+CONFLICT_VIEW_KEYS = "i(nfo)"
 
 
 def _safety_prompt_suffix(default_yes: bool, conflict: dict[str, object] | None = None) -> str:
     if conflict:
-        choices = ["a(ppend)", *(["o(verwrite)"] if conflict.get("allow_overwrite") else []), "n"]
-        return f"[{'/'.join(choices)}] · {START_STEP_VIEW_KEYS}:"
+        choices = [
+            *(["C(opy)"] if conflict.get("copy_path") else []),
+            "a(ppend)",
+            *(["o(verwrite)"] if conflict.get("allow_overwrite") else []),
+            "n",
+        ]
+        return f"[{'/'.join(choices)}] · {CONFLICT_VIEW_KEYS}:"
     return f"[{'Y' if default_yes else 'y'}/n] · {START_STEP_VIEW_KEYS}:"
 
 
@@ -1677,7 +1731,9 @@ def format_safety_box(
             )
         )
     if summary:
-        content_lines.extend(["", _key_text(_section_label("Script", script_bytes))])
+        content_lines.extend(
+            ["", _key_text(_section_label("Script", script_bytes, show_stats=bool(resolved_reasoning)))]
+        )
         ops = list(summary.get("operations") or [])
         op_groups = list(summary.get("operation_groups") or [])
         op_steps = list(summary.get("operation_steps") or [])

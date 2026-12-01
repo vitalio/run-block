@@ -857,6 +857,9 @@ def write_session_meta(
     if not data:
         meta_file.unlink(missing_ok=True)
         return None
+    created_at = prev.get("created_at") or (None if "headers" in prev else _utc_now_iso())
+    if created_at:
+        data = {"created_at": str(created_at), **data}
     payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     fd = os.open(meta_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -893,8 +896,12 @@ _SESSION_STATE_KEYS = (
 _STAT_COUNTERS = ("steps", "ok", "failed", "fix", "renumbered", "duration_ms")
 
 
+def _utc_iso(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return _utc_iso(datetime.now(timezone.utc))
 
 
 def _session_stats(meta: dict[str, object]) -> dict[str, object]:
@@ -1015,10 +1022,15 @@ def write_step_meta(
     if reasoning is None and isinstance(prev.get("reasoning"), str):
         reasoning = str(prev["reasoning"])
     meta_file = step_dir / "meta.json"
+    dur_ms = max(0, int(duration_ms))
+    completed = datetime.now(timezone.utc)
+    started = datetime.fromtimestamp(completed.timestamp() - dur_ms / 1000.0, tz=timezone.utc)
     data: dict[str, object] = {
         "outcome": outcome,
-        "duration_ms": max(0, int(duration_ms)),
+        "duration_ms": dur_ms,
         "exit_code": int(exit_code),
+        "started_at": _utc_iso(started),
+        "completed_at": _utc_iso(completed),
     }
     if reason:
         data["reason"] = str(reason)
@@ -3315,7 +3327,7 @@ def _colorize_kv_line(line: str, *, bright: bool = False) -> str:
             return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_ERROR_COLOR}{val}{_ANSI_RESET}"
         if key == "Conflict:":
             return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_WARN_COLOR}{val}{_ANSI_RESET}"
-        if key in ("Fix:", "Output:", "Stats:"):
+        if key in ("Fix:", "Output:"):
             return f"{_KEY_COLOR}{key}{spaces}{val}{_ANSI_RESET}"
         return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{val}"
     return line
@@ -3390,6 +3402,9 @@ def _colorize_warning_lines(lines: list[str]) -> list[str]:
     return out
 
 
+_TABLE_HEADER_STYLE = "\x1b[1;4m"
+
+
 def _colorize_bundle_lines(lines: list[str]) -> list[str]:
     if not _use_color():
         return lines
@@ -3404,7 +3419,7 @@ def _colorize_bundle_lines(lines: list[str]) -> list[str]:
     for line in lines:
         m_hdr = hdr_re.match(line)
         if m_hdr:
-            out.append(f"{m_hdr.group(1)}\x1b[7m{m_hdr.group(2)}{_ANSI_RESET}")
+            out.append(f"{m_hdr.group(1)}{_TABLE_HEADER_STYLE}{m_hdr.group(2)}{_ANSI_RESET}")
             continue
         m_tab = tab_re.match(line)
         if m_tab:
@@ -4137,8 +4152,8 @@ def _key_text(text: str) -> str:
     return f"{_KEY_COLOR}{text}{_ANSI_RESET}" if _use_color() else text
 
 
-def _section_label(name: str, data: bytes) -> str:
-    stats = _stats_text(data) if data else None
+def _section_label(name: str, data: bytes, *, show_stats: bool = True) -> str:
+    stats = _stats_text(data) if (data and show_stats) else None
     return f"{name} ({stats}):" if stats else f"{name}:"
 
 
@@ -4153,8 +4168,6 @@ def _preview_lines(
     text: str,
     max_width: int,
     max_lines: int = SECTION_PREVIEW_LINES,
-    *,
-    tail: bool = False,
 ) -> list[str]:
     avail = max(8, max_width - 2)
     fitted: list[str] = []
@@ -4170,7 +4183,7 @@ def _preview_lines(
     if max_lines >= 2 and len(fitted) > max_lines:
         kept = max_lines - 1
         hint = _key_text(f"  ... +{len(fitted) - kept} more")
-        fitted = [hint, *fitted[-kept:]] if tail else [*fitted[:kept], hint]
+        fitted = [*fitted[:kept], hint]
     return fitted
 
 
@@ -4184,6 +4197,42 @@ def _step_output_text(out_path: Path, label: str | None) -> str:
     return "\n".join(kept)
 
 
+def _format_output_operation_lines(
+    out_path: Path,
+    op_timings: list[dict[str, object]] | None,
+    failed_step: int | None,
+    width: int,
+) -> list[str]:
+    out_data = _read_bytes(out_path)
+    ops = [op for op in (op_timings or []) if isinstance(op.get("step"), int)]
+    if not ops:
+        return ["  (no detected operations)" if out_data.strip() else "  (empty)"]
+    out_lines = out_data.decode("utf-8", errors="replace").splitlines()
+    items: list[tuple[str, str]] = []
+    nums: list[int] = []
+    for op in ops:
+        start, end = op.get("out_line_start"), op.get("out_line_end")
+        if isinstance(start, int) and isinstance(end, int) and 1 <= start <= end:
+            chunk = "\n".join(out_lines[start - 1 : end]) + "\n"
+            parts = [_stats_text(chunk.encode("utf-8"))]
+        else:
+            parts = ["(no output)"]
+        try:
+            dur_ms = max(0, int(op.get("duration_ms") or 0))
+        except (TypeError, ValueError):
+            dur_ms = 0
+        parts.append(format_duration(dur_ms / 1000.0))
+        text = " · ".join(parts)
+        if failed_step is not None and op["step"] == failed_step:
+            text += " (failed)"
+        items.append((str(op.get("tag") or "exec"), text))
+        nums.append(int(op["step"]))
+    lines = _wrap_labeled_items(
+        items, width, indent="  ", step_nums=nums, num_width=len(f"{max(nums)}."), single_line=True
+    )
+    return _colorize_operation_lines(lines)
+
+
 def _build_end_step_lines(
     out_path: Path,
     err_src: Path,
@@ -4193,6 +4242,8 @@ def _build_end_step_lines(
     edited: bool,
     duration_str: str | None,
     max_width: int | None,
+    op_timings: list[dict[str, object]] | None = None,
+    failed_step: int | None = None,
 ) -> list[str]:
     width = max_width if max_width is not None else max(24, card_cols() - 2)
     lines = format_session_header_lines(
@@ -4212,9 +4263,10 @@ def _build_end_step_lines(
     stats_ln = _phase_stats_line(out_bytes + prompt_bytes, duration_str, edited)
     if stats_ln:
         lines.append(stats_ln)
-    lines.extend(["", _key_text(_section_label("Output", out_bytes))])
-    lines.extend(_preview_lines(_step_output_text(out_path, label), width, tail=True) or ["  (empty)"])
-    if prompt_bytes.strip():
+    has_prompt = bool(prompt_bytes.strip())
+    lines.extend(["", _key_text(_section_label("Output", out_bytes, show_stats=has_prompt))])
+    lines.extend(_format_output_operation_lines(out_path, op_timings, failed_step, width))
+    if has_prompt:
         lines.extend(["", _key_text(_section_label("Prompt", prompt_bytes))])
         lines.extend(_preview_lines(prompt_bytes.decode("utf-8", errors="replace"), width))
     return lines
@@ -4255,11 +4307,19 @@ def build_box_body_lines(
             op_timings = [x for x in step_meta["operations"] if isinstance(x, dict)]
         if failed_step is None and isinstance(step_meta.get("failed_step"), int):
             failed_step = int(step_meta["failed_step"])
-    _ = op_timings, failed_step
     duration_str = format_duration(duration_s) if duration_s is not None else None
     if extra_lines is None and title_kind is not None and title_kind.strip() == "END STEP":
         return _build_end_step_lines(
-            out_path, err_src, rc, label, resolved_sdir, is_edited, duration_str, max_width
+            out_path,
+            err_src,
+            rc,
+            label,
+            resolved_sdir,
+            is_edited,
+            duration_str,
+            max_width,
+            op_timings=op_timings,
+            failed_step=failed_step,
         )
     if extra_lines is not None:
         detail_lines = list(extra_lines)
@@ -4665,12 +4725,18 @@ def format_session_header_lines(
 
 
 START_STEP_VIEW_KEYS = "i(nfo) h(eaders) r(easoning) s(cript)"
+CONFLICT_VIEW_KEYS = "i(nfo)"
 
 
 def _safety_prompt_suffix(default_yes: bool, conflict: dict[str, object] | None = None) -> str:
     if conflict:
-        choices = ["a(ppend)", *(["o(verwrite)"] if conflict.get("allow_overwrite") else []), "n"]
-        return f"[{'/'.join(choices)}] · {START_STEP_VIEW_KEYS}:"
+        choices = [
+            *(["C(opy)"] if conflict.get("copy_path") else []),
+            "a(ppend)",
+            *(["o(verwrite)"] if conflict.get("allow_overwrite") else []),
+            "n",
+        ]
+        return f"[{'/'.join(choices)}] · {CONFLICT_VIEW_KEYS}:"
     return f"[{'Y' if default_yes else 'y'}/n] · {START_STEP_VIEW_KEYS}:"
 
 
@@ -4784,7 +4850,9 @@ def format_safety_box(
             )
         )
     if summary:
-        content_lines.extend(["", _key_text(_section_label("Script", script_bytes))])
+        content_lines.extend(
+            ["", _key_text(_section_label("Script", script_bytes, show_stats=bool(resolved_reasoning)))]
+        )
         ops = list(summary.get("operations") or [])
         op_groups = list(summary.get("operation_groups") or [])
         op_steps = list(summary.get("operation_steps") or [])
@@ -5606,6 +5674,22 @@ def _format_script_breakdown(
     return _render_operation_table(ops, _total_stats_entry(data), max_width, edited=edited, failed_step=None)
 
 
+def _step_total_stats_line(
+    out_path: Path | None,
+    script_path: Path | None,
+    step_dir: Path | None,
+    summary: dict[str, object] | None,
+    duration_s: float | None,
+) -> str | None:
+    if out_path is not None and out_path.is_file():
+        data = _read_bytes(out_path) + _read_bytes(step_prompt_path(out_path))
+    else:
+        reasoning = _resolve_step_reasoning(summary=summary, script_path=script_path, step_dir=step_dir)
+        data = reasoning.encode("utf-8") + _read_bytes(script_path)
+    duration_str = format_duration(duration_s) if duration_s is not None else None
+    return _phase_stats_line(data, duration_str, False)
+
+
 def _collect_info_report(
     *,
     title_kind: str,
@@ -5661,6 +5745,15 @@ def _collect_info_report(
     )
     if step_meta.get("renumbered_from"):
         hdr_lines.append(f"Renumbered: from {step_meta['renumbered_from']}")
+    created_at = read_session_meta(resolved_sdir).get("created_at")
+    if created_at:
+        hdr_lines.append(f"Created: {created_at}")
+    if step_meta.get("started_at"):
+        hdr_lines.append(f"Started: {step_meta['started_at']}")
+    if kind != "START SESSION":
+        total_stats = _step_total_stats_line(out_path, resolved_script, step_dir, summary, duration_s)
+        if total_stats:
+            hdr_lines.append(total_stats)
 
     meta_kv: list[str] = []
     if extra_lines:
@@ -6634,16 +6727,19 @@ SECTION_HOTKEYS = {
 }
 SECTION_OVERVIEW_ROW_DIVISOR = 3
 HEADERS_SPLIT_MIN_COLS = 80
-_SESSION_COLUMN_KEYS = frozenset({"session", "next-block", "date", "sandbox", "completed", "completed-note"})
+_SESSION_COLUMN_KEYS = frozenset({
+    "session", "next-block", "date", "created", "sandbox", "completed", "completed-note",
+})
 _STEP_COLUMN_KEYS = frozenset({
-    "step", "workdir", "renumbered", "exit", "error", "fix", "script", "script-orig",
+    "step", "started", "stats", "workdir", "renumbered", "exit", "error", "fix", "script", "script-orig",
     "output", "output-orig", "meta",
 })
 
 
-def step_section_names(kind: str, has_prompt: bool) -> list[str]:
+def step_section_names(kind: str, has_prompt: bool, has_out: bool = False) -> list[str]:
     if kind == "START STEP":
-        return ["Headers", "Reasoning", "Script"]
+        existing = ["Output", *(["Prompt"] if has_prompt else [])] if has_out else []
+        return ["Headers", "Reasoning", "Script", *existing]
     if kind == "END STEP":
         return ["Headers", "Reasoning", "Script", "Output", *(["Prompt"] if has_prompt else [])]
     return ["Headers", "Script", "Output"]
@@ -6804,7 +6900,7 @@ def build_step_sections(
     prompt_path = step_prompt_path(out_path) if has_out and out_path is not None else None
     prompt_bytes = _read_bytes(prompt_path)
     sections: list[dict[str, object]] = []
-    for name in step_section_names(kind, bool(prompt_bytes.strip())):
+    for name in step_section_names(kind, bool(prompt_bytes.strip()), has_out):
         if name == "Headers":
             left, right = split_header_columns(hdr_kv, resolved_sdir)
             sections.append(_section(name, b"", render_header_columns(left, right, cols), None))
@@ -7454,6 +7550,7 @@ def confirm_execution(
     orig_path = _orig_backup_path(script_path) if script_path is not None else None
     is_edited = _is_file_edited(script_path, orig_path)
     default_yes = (len(findings) == 0 and approve_decision != "prompt")
+    copy_out = Path(str(conflict["copy_path"])) if conflict and conflict.get("copy_path") else None
     prev_cols, prev_rows = _term_size()
     box, rule_width, cursor_offset = format_safety_box(
         label,
@@ -7479,17 +7576,19 @@ def confirm_execution(
             choice = ""
             info_extra_keys = {
                 "i": "info", "info": "info", "d": "info", "details": "info",
-                "h": "section:Headers", "r": "section:Reasoning", "s": "section:Script",
+                **({} if conflict is not None else START_STEP_SECTION_KEYS),
                 **HISTORY_KEYS,
             }
             if conflict is not None:
                 info_extra_keys["a"] = "append"
+                if copy_out is not None:
+                    info_extra_keys["c"] = "copy"
                 if conflict.get("allow_overwrite"):
                     info_extra_keys["o"] = "overwrite"
             while True:
                 action = read_confirm_key(
                     tty_r,
-                    default_yes=default_yes and conflict is None,
+                    default_yes=(default_yes and conflict is None) or copy_out is not None,
                     default_no=False,
                     extra_keys=info_extra_keys,
                     allow_yes=conflict is None,
@@ -7565,6 +7664,7 @@ def confirm_execution(
                         tty_w=tty_w,
                         allow_copy=False,
                         on_edit_callback=_on_start_step_edit,
+                        **_existing_step_info(copy_out),
                     )
                     if info_state.get("reject_msg"):
                         reject_msg = str(info_state["reject_msg"])
@@ -7594,17 +7694,21 @@ def confirm_execution(
                         tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
                         tty_w.flush()
                     continue
-                if action in ("append", "overwrite"):
+                if action in ("append", "overwrite", "copy"):
                     approved = True
                     choice = action
                     break
                 if action == "yes":
                     approved = True
+                    if conflict is not None:
+                        choice = "copy"
                     break
                 if action == "no":
                     approved = False
                     break
-            if choice == "append" and conflict is not None:
+            if choice == "copy" and copy_out is not None:
+                status_line = copy_step_result(copy_out)
+            elif choice == "append" and conflict is not None:
                 status_line = f"✓ Appending as {conflict['append_label']} ..."
             elif choice == "overwrite":
                 status_line = f"✓ Overwriting {label} ..."
@@ -7755,6 +7859,32 @@ def _step_prompt_extra(out_path: Path) -> tuple[Path, ...]:
 def _copied_status(copy_target: Path, extra: tuple[Path, ...]) -> str:
     suffix = "".join(f" + {p.name}" for p in extra)
     return f"✓ Copied {copy_target}{suffix} to clipboard."
+
+
+START_STEP_SECTION_KEYS = {"h": "section:Headers", "r": "section:Reasoning", "s": "section:Script"}
+
+
+def _existing_step_info(out_path: Path | None) -> dict[str, object]:
+    if out_path is None or not out_path.is_file():
+        return {}
+    exit_code = read_step_meta(out_path.parent).get("exit_code")
+    return {"out_path": out_path, "rc": exit_code if isinstance(exit_code, int) else None}
+
+
+def copy_step_result(out_path: Path) -> str:
+    try:
+        text = out_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    target = resolve_clipboard_target(out_path, text)
+    clip = clipboard_command(target)
+    if clip is None:
+        return f"✗ No clipboard command found; existing output: {target}"
+    cmd, cmd_str = clip
+    extra = _step_prompt_extra(out_path)
+    if copy_file_to_clipboard(cmd, target, *extra):
+        return _copied_status(target, extra)
+    return f"✗ Clipboard copy failed; run: {cmd_str}"
 
 
 def _prompt_append_text(tty_r, tty_w) -> str:
@@ -10951,6 +11081,7 @@ def _step_exists_conflict(label: str, out_path: Path, append_label: str) -> dict
         "not_run": f"step already exists — output: {out_path}",
         "append_label": append_label,
         "allow_overwrite": True,
+        "copy_path": str(out_path) if out_path.is_file() else None,
     }
 
 
@@ -11070,6 +11201,8 @@ def cmd_normal(
         elif choice == "overwrite":
             _reset_step_artifacts(step_dir)
             overwrite = True
+        elif choice == "copy":
+            return 0
         else:
             return 2
         auto_yes = True
@@ -12869,6 +13002,8 @@ def cmd_fix(
             elif choice == "overwrite":
                 _reset_fix_step(new_step_dir, fix_path, existing_script)
                 overwrite = True
+            elif choice == "copy":
+                return 0
             else:
                 return 2
             auto_yes = True
