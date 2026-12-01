@@ -180,7 +180,7 @@ def _step_row_desc(sdir: Path, stem: str) -> str:
     script = step_d / "block.sh"
     if script.is_file():
         sh_text = script.read_text(encoding="utf-8", errors="replace")
-        summary = summarize_script_actions(sh_text, work_dir=get_work_dir(sdir))
+        summary = summarize_script_actions(sh_text, work_dir=get_work_dir(sdir), mounts=get_session_mounts(sdir))
         rows = summary.get("rows") or []
         return _clip_list_desc("; ".join(f"{k}: {v}" for k, v in rows[:2]) if rows else "")
     info = _step_outcome(sdir, stem)
@@ -431,7 +431,7 @@ def cmd_sandbox(argv: list[str]) -> int:
         sess_lbl = sdir.name if sdir is not None else "(no active session)"
         sys.stdout.write(
             f"Session: {sess_lbl}\n"
-            f"Sandbox: {format_sandbox_header(cur_mode)}\n"
+            f"Sandbox: {format_sandbox_header(cur_mode, len(get_session_mounts(sdir)))}\n"
             f"Backend: {backend}\n"
         )
         return 0
@@ -440,12 +440,12 @@ def cmd_sandbox(argv: list[str]) -> int:
         return 2
     if sdir is None:
         sdir = start_session(session_arg, sandbox_mode=mode_arg)
+        sb_header = format_sandbox_header(mode_arg)
     else:
         sdir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        set_session_bundle_header(sdir, "Sandbox", format_sandbox_header(mode_arg))
-    sys.stdout.write(
-        f"Updated {sdir.name}/0 -> Sandbox: {format_sandbox_header(mode_arg)} (backend: {backend})\n"
-    )
+        sb_header = format_sandbox_header(mode_arg, len(get_session_mounts(sdir)))
+        set_session_bundle_header(sdir, "Sandbox", sb_header)
+    sys.stdout.write(f"Updated {sdir.name}/0 -> Sandbox: {sb_header} (backend: {backend})\n")
     return 0
 
 

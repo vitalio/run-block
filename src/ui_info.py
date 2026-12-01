@@ -257,7 +257,9 @@ def _info_operation_steps(
         return []
     try:
         text = script_path.read_text(encoding="utf-8", errors="replace")
-        plan = analyze_script(text, work_dir=get_work_dir(sdir), label=label or "", check_syntax=False)
+        plan = analyze_script(
+            text, work_dir=get_work_dir(sdir), label=label or "", check_syntax=False, mounts=get_session_mounts(sdir)
+        )
     except Exception:
         return []
     return [
@@ -493,13 +495,13 @@ def _format_info_header_lines(
     lines.append(wline)
 
     sb_val = sandbox_mode if (sandbox_mode is not None and str(sandbox_mode)) else get_sandbox_mode(resolved_sdir)
-    lines.append(f"Sandbox: {format_sandbox_header(sb_val)}")
+    lines.append(f"Sandbox: {format_sandbox_header(sb_val, len(get_session_mounts(resolved_sdir)))}")
 
     if hdr_map.get("date"):
         lines.append(f"Date: {hdr_map['date']}")
 
     for raw_k, val in hdr_items:
-        if raw_k.lower() in HIDDEN_SESSION_HEADER_KEYS or raw_k.lower() in FULLSCREEN_HIDDEN_HEADER_KEYS or not val:
+        if raw_k.lower() in HIDDEN_SESSION_HEADER_KEYS or not val:
             continue
         lines.append(f"{raw_k}: {val}")
 
@@ -934,7 +936,10 @@ def _collect_info_report(
             try:
                 orig_text = orig_script.read_text(encoding="utf-8", errors="replace")
                 w_eff = Path(wdir) if wdir else get_work_dir(resolved_sdir)
-                orig_plan = analyze_script(orig_text, work_dir=w_eff, label=label, check_syntax=False)
+                orig_plan = analyze_script(
+                    orig_text, work_dir=w_eff, label=label, check_syntax=False,
+                    mounts=get_session_mounts(resolved_sdir),
+                )
                 if body_sections:
                     body_sections.append("")
                 body_sections.extend(

@@ -1,9 +1,10 @@
-def format_sandbox_header(mode: str) -> str:
+def format_sandbox_header(mode: str, mount_count: int = 0) -> str:
     norm = normalize_sandbox_mode(mode)
+    mounts = f"+{mount_count} mount{'s' if mount_count != 1 else ''}, " if mount_count > 0 else ""
     if norm == "strict":
-        return "strict (rw: Workdir, /tmp; secrets: hidden; net: on)"
+        return f"strict (rw: Workdir, {mounts}/tmp; secrets: hidden; net: on)"
     if norm == "nonet":
-        return "nonet (rw: Workdir, /tmp; secrets: hidden; net: off)"
+        return f"nonet (rw: Workdir, {mounts}/tmp; secrets: hidden; net: off)"
     if norm == "off":
         return "off"
     return norm
@@ -36,10 +37,10 @@ def format_start_bundle(
         hdr_wdir: Path | None = None
         if cwd_setting.lower() == "auto":
             hdr_map = {k.lower(): v for k, v in stdin_headers}
-            hdr_wdir = _resolve_existing_dir(hdr_map.get("workdir") or hdr_map.get("work-dir") or "")
+            hdr_wdir = _workdir_from_header_map(hdr_map)
         wdir = (hdr_wdir if hdr_wdir is not None else get_work_dir()).resolve()
     sb_mode = get_sandbox_mode(override=sandbox_mode)
-    sb_hdr = format_sandbox_header(sb_mode)
+    sb_hdr = format_sandbox_header(sb_mode, len(get_session_mounts(headers=stdin_headers)))
     dt_utc = now.astimezone(timezone.utc) if now is not None else datetime.now(timezone.utc)
     ts = dt_utc.strftime("%Y-%m-%d %H:%M UTC")
     bundle_header_lines = [

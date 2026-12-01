@@ -774,8 +774,13 @@ def _analyze_python_ast(
     _visit(tree)
 
 
-def summarize_script_actions(script_text: str, work_dir: Path | None = None) -> dict[str, object]:
+def summarize_script_actions(
+    script_text: str,
+    work_dir: Path | None = None,
+    mounts: list[Path] | None = None,
+) -> dict[str, object]:
     wdir = work_dir if work_dir is not None else get_work_dir()
+    mount_paths = [m.resolve() for m in (mounts or [])]
     lines = script_text.splitlines()
     non_empty = [l for l in lines if l.strip()]
     writes: list[str] = []
@@ -814,6 +819,8 @@ def summarize_script_actions(script_text: str, work_dir: Path | None = None) -> 
             try:
                 exp = os.path.expanduser(cand.replace("$HOME", home_str))
                 res = (wdir / exp).resolve()
+                if any(res.is_relative_to(m) or m.is_relative_to(res) for m in mount_paths):
+                    return False
                 return res != w_res and res != w_parent
             except Exception:
                 return True
@@ -1161,6 +1168,7 @@ def summarize_script_actions(script_text: str, work_dir: Path | None = None) -> 
         "operation_steps": operation_steps,
         "cd_dirs": cd_dirs,
         "work_dir": str(wdir),
+        "mounts": [str(m) for m in mount_paths],
     }
 
 def _bash_compound_delta(line: str) -> tuple[int, int, bool]:
@@ -1521,9 +1529,10 @@ def analyze_script(
     work_dir: Path | None = None,
     label: str | None = None,
     check_syntax: bool = True,
+    mounts: list[Path] | None = None,
 ) -> dict[str, object]:
     wdir = (work_dir if work_dir is not None else get_work_dir()).resolve()
-    summary = summarize_script_actions(script_text, work_dir=wdir)
+    summary = summarize_script_actions(script_text, work_dir=wdir, mounts=mounts)
     findings = scan_script_risks(script_text)
     syntax_ok = True
     syntax_error: str | None = None
@@ -1534,6 +1543,7 @@ def analyze_script(
         "syntax_ok": syntax_ok,
         "syntax_error": syntax_error,
         "work_dir": str(wdir),
+        "mounts": list(summary.get("mounts") or []),
         "meta": summary.get("meta", ""),
         "rows": [list(r) for r in (summary.get("rows") or [])],
         "operations": [list(op) for op in (summary.get("operations") or [])],
@@ -1767,11 +1777,18 @@ def detect_sandbox_backend() -> str:
     return "env-only"
 
 
+def _sandbox_protected_subpaths(mount_dir: Path) -> list[Path]:
+    """Returns existing paths inside a writable mounted directory that stay read-only."""
+    candidates = (mount_dir / ".git" / "hooks", mount_dir / ".context.bundle")
+    return [p for p in candidates if p.exists()]
+
+
 def build_sandbox_exec(
     exec_cmd: list[str],
     work_dir: Path,
     base_dir: Path,
     sandbox_mode: str,
+    mounts: list[Path] | None = None,
 ) -> list[str]:
     norm = normalize_sandbox_mode(sandbox_mode)
     if norm == "off":
@@ -1782,7 +1799,8 @@ def build_sandbox_exec(
     wdir = work_dir.resolve()
     bdir = base_dir.resolve()
     home = Path.home().resolve()
-    secret_rel_subpaths = (".ssh", ".aws", ".gnupg", ".kube", ".config/gh", ".config/gcloud")
+    secret_paths = [home / rel for rel in SANDBOX_SECRET_REL_SUBPATHS]
+    mount_paths = list(mounts or [])
 
     if sys.platform.startswith("linux") and shutil.which("bwrap"):
         cmd: list[str] = [
@@ -1793,46 +1811,54 @@ def build_sandbox_exec(
             "--tmpfs", "/tmp",
             "--die-with-parent",
         ]
-        for rel in secret_rel_subpaths:
-            sp = home / rel
-            if sp.is_dir():
-                cmd.extend(["--tmpfs", str(sp)])
         if wdir.exists():
             cmd.extend(["--bind", str(wdir), str(wdir)])
             git_hooks = wdir / ".git" / "hooks"
             if git_hooks.is_dir():
                 cmd.extend(["--ro-bind", str(git_hooks), str(git_hooks)])
+        for mpath in mount_paths:
+            cmd.extend(["--bind", str(mpath), str(mpath)])
+            if mpath.is_dir():
+                for prot in _sandbox_protected_subpaths(mpath):
+                    cmd.extend(["--ro-bind", str(prot), str(prot)])
         if bdir.exists():
             cmd.extend(["--ro-bind", str(bdir), str(bdir)])
+        for sp in secret_paths:
+            if sp.is_dir():
+                cmd.extend(["--tmpfs", str(sp)])
         if norm == "nonet":
             cmd.append("--unshare-net")
         cmd.extend(["--", *exec_cmd])
         return cmd
 
     if sys.platform == "darwin" and Path("/usr/bin/sandbox-exec").is_file():
-        def _sbpl_subpath(p: Path | str) -> str:
+        def _sbpl(kind: str, p: Path | str) -> str:
             escaped = str(p).replace("\\", "\\\\").replace('"', '\\"')
-            return f'(subpath "{escaped}")'
+            return f'({kind} "{escaped}")'
 
         tmp_real = Path(tempfile.gettempdir()).resolve()
         rules = [
             "(version 1)",
             "(allow default)",
             '(deny file-write* (subpath "/"))',
-            f"(allow file-write* {_sbpl_subpath(tmp_real)})",
+            f"(allow file-write* {_sbpl('subpath', tmp_real)})",
             '(allow file-write* (subpath "/private/tmp"))',
             '(allow file-write* (subpath "/dev"))',
-            f"(allow file-write* {_sbpl_subpath(wdir)})",
-            f"(deny file-write* {_sbpl_subpath(bdir)})",
+            f"(allow file-write* {_sbpl('subpath', wdir)})",
         ]
-        git_hooks = wdir / ".git" / "hooks"
-        if git_hooks.exists():
-            rules.append(f"(deny file-write* {_sbpl_subpath(git_hooks)})")
-        for rel in secret_rel_subpaths:
-            sp = home / rel
+        for mpath in mount_paths:
+            kind = "subpath" if mpath.is_dir() else "literal"
+            rules.append(f"(allow file-write* {_sbpl(kind, mpath)})")
+        wdir_hooks = wdir / ".git" / "hooks"
+        protected = [wdir_hooks] if wdir_hooks.exists() else []
+        protected.extend(p for m in mount_paths if m.is_dir() for p in _sandbox_protected_subpaths(m))
+        for prot in protected:
+            rules.append(f"(deny file-write* {_sbpl('subpath', prot)})")
+        rules.append(f"(deny file-write* {_sbpl('subpath', bdir)})")
+        for sp in secret_paths:
             if sp.exists():
-                rules.append(f"(deny file-read* {_sbpl_subpath(sp)})")
-                rules.append(f"(deny file-write* {_sbpl_subpath(sp)})")
+                rules.append(f"(deny file-read* {_sbpl('subpath', sp)})")
+                rules.append(f"(deny file-write* {_sbpl('subpath', sp)})")
         if norm == "nonet":
             rules.append('(deny network* (remote ip))')
         profile = " ".join(rules)

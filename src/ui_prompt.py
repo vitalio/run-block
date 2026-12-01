@@ -499,8 +499,9 @@ def confirm_execution(
     approve_cmd, _ = get_setting("approve_cmd")
     wdir = Path(str(summary.get("work_dir"))) if summary and summary.get("work_dir") else get_work_dir()
     orig_sandbox = str(summary.get("sandbox") or "") if summary else ""
+    mounts = [Path(m) for m in (summary.get("mounts") or [])] if summary else []
     if approve_cmd and conflict is None:
-        plan_obj = analyze_script(script_text, work_dir=wdir, label=label, check_syntax=False)
+        plan_obj = analyze_script(script_text, work_dir=wdir, label=label, check_syntax=False, mounts=mounts)
         approve_decision, note = run_approve_cmd(approve_cmd, label, script_text, plan_obj, script_path=script_path)
         if approve_decision == "reject":
             return False, (note or "rejected by RUN_BLOCK_APPROVE_CMD")
@@ -598,12 +599,12 @@ def confirm_execution(
                             return {}
                         new_text = script_path.read_text(encoding="utf-8", errors="replace")
                         script_text = new_text
-                        summary = summarize_script_actions(script_text, work_dir=wdir)
+                        summary = summarize_script_actions(script_text, work_dir=wdir, mounts=mounts)
                         if orig_sandbox:
                             summary["sandbox"] = orig_sandbox
                         findings = scan_script_risks(script_text)
                         if approve_cmd:
-                            plan_obj = analyze_script(script_text, work_dir=wdir, label=label, check_syntax=False)
+                            plan_obj = analyze_script(script_text, work_dir=wdir, label=label, check_syntax=False, mounts=mounts)
                             approve_decision, note = run_approve_cmd(
                                 approve_cmd, label, script_text, plan_obj, script_path=script_path
                             )

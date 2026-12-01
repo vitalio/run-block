@@ -717,6 +717,7 @@ def run_script(
     clean_reasoning = _persist_step_reasoning(step_dir, reasoning) or _resolve_step_reasoning(step_dir=step_dir) or None
     work_dir = get_work_dir(sdir)
     sandbox_mode = get_sandbox_mode(sdir, override=sandbox_override)
+    mounts = get_session_mounts(sdir)
     shell_bin, _ = get_setting("shell")
     script_text = script_path.read_text(encoding="utf-8")
     exec_cmd = [shell_bin, str(script_path)]
@@ -740,7 +741,7 @@ def run_script(
         return rc_syn
 
     aborted_marker = step_dir / "aborted"
-    summary_obj = summarize_script_actions(script_text, work_dir=work_dir)
+    summary_obj = summarize_script_actions(script_text, work_dir=work_dir, mounts=mounts)
     summary_obj["sandbox"] = sandbox_mode
     if clean_reasoning:
         summary_obj["reasoning"] = clean_reasoning
@@ -791,7 +792,7 @@ def run_script(
             )
             if rc_syn != 0:
                 return rc_syn
-            summary_obj = summarize_script_actions(script_text, work_dir=work_dir)
+            summary_obj = summarize_script_actions(script_text, work_dir=work_dir, mounts=mounts)
             summary_obj["sandbox"] = sandbox_mode
             if clean_reasoning:
                 summary_obj["reasoning"] = clean_reasoning
@@ -880,7 +881,9 @@ def run_script(
         },
         sandbox_mode,
     )
-    exec_cmd = build_sandbox_exec(exec_cmd, work_dir=work_dir, base_dir=ensure_base(), sandbox_mode=sandbox_mode)
+    exec_cmd = build_sandbox_exec(
+        exec_cmd, work_dir=work_dir, base_dir=ensure_base(), sandbox_mode=sandbox_mode, mounts=mounts
+    )
     exec_started = time.monotonic()
     try:
         if master_fd is not None and slave_fd is not None:
@@ -1205,7 +1208,7 @@ def _resolve_step_conflict(
         write_private(pending, payload, overwrite=True)
         summary: dict[str, object] | None = None
         if pending_name == "block.sh":
-            summary = summarize_script_actions(payload, work_dir=get_work_dir(sdir))
+            summary = summarize_script_actions(payload, work_dir=get_work_dir(sdir), mounts=get_session_mounts(sdir))
             summary["sandbox"] = get_sandbox_mode(sdir, override=sandbox_override)
             if reasoning:
                 summary["reasoning"] = reasoning

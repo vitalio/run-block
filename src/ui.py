@@ -1562,7 +1562,7 @@ def format_session_header_lines(
     sb_val = sandbox_mode if (sandbox_mode is not None and str(sandbox_mode)) else get_sandbox_mode(resolved_sdir)
     norm_sb = normalize_sandbox_mode(sb_val)
     if norm_sb and norm_sb != "off":
-        lines.append(f"Sandbox: {format_sandbox_header(sb_val)}")
+        lines.append(f"Sandbox: {format_sandbox_header(sb_val, len(get_session_mounts(resolved_sdir)))}")
 
     exposed_indices: set[int] = set()
     for raw_k, val in (hdr_items if include_session_headers else []):
