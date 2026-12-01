@@ -278,12 +278,14 @@ def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, di
             return row_no, None
 
 
-def _open_operation_viewer(view: InfoViewState, initial_no: int) -> tuple[int, dict[str, object] | None]:
+def _open_operation_viewer(
+    view: InfoViewState, initial_no: int, source: str
+) -> tuple[int, dict[str, object] | None]:
     script = _resolve_info_step_script(view.label, view.resolved_sdir, view.script_path, view.out_path)
     if script is None or not script.is_file():
         return initial_no, None
     raw_timings = _step_op_timings(view.op_timings, script)
-    use_out = view.kind != "START STEP" and view.out_path is not None and view.out_path.is_file()
+    use_out = source == "output" and view.out_path is not None and view.out_path.is_file()
     meta_file = _info_meta_path(view.kind, view.resolved_sdir, script, view.out_path)
     op_no = initial_no
     op_scroll = 0

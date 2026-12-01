@@ -332,6 +332,77 @@ def _step_total_stats_line(
     return _phase_stats_line(data, duration_str, False)
 
 
+def _info_step_dir(
+    label: str, sdir: Path | None, script: Path | None, out_path: Path | None
+) -> Path | None:
+    if script is not None:
+        return script.parent
+    if out_path is not None and out_path.name in ("out", "error"):
+        return out_path.parent
+    if sdir is not None and "/" in label:
+        st_name = label.split("/", 1)[1].strip()
+        if st_name and st_name != "0":
+            return _step_dir(sdir, st_name)
+    return None
+
+
+def _resolve_step_run(
+    step_dir: Path | None,
+    *,
+    rc: int | None,
+    duration_s: float | None,
+    op_timings: list[dict[str, object]] | None,
+    failed_step: int | None,
+) -> tuple[dict[str, object], int | None, float | None, list[dict[str, object]] | None, int | None]:
+    step_meta = read_step_meta(step_dir) if step_dir is not None else {}
+    if duration_s is None and isinstance(step_meta.get("duration_ms"), (int, float)):
+        duration_s = float(step_meta["duration_ms"]) / 1000.0
+    if rc is None and isinstance(step_meta.get("exit_code"), int):
+        rc = int(step_meta["exit_code"])
+    if op_timings is None and isinstance(step_meta.get("operations"), list):
+        op_timings = [x for x in step_meta["operations"] if isinstance(x, dict)]
+    if failed_step is None and isinstance(step_meta.get("failed_step"), int):
+        failed_step = int(step_meta["failed_step"])
+    return step_meta, rc, duration_s, op_timings, failed_step
+
+
+def _collect_step_output_breakdown(
+    *,
+    label: str,
+    sdir: Path | None,
+    out_path: Path | None,
+    script_path: Path | None,
+    rc: int | None,
+    duration_s: float | None,
+    op_timings: list[dict[str, object]] | None,
+    failed_step: int | None,
+    edited: bool | None,
+    max_width: int,
+) -> list[str]:
+    if out_path is None or not out_path.is_file():
+        return []
+    script = _resolve_info_step_script(label, sdir, script_path, out_path)
+    step_dir = _info_step_dir(label, sdir, script, out_path)
+    _, rc, duration_s, op_timings, failed_step = _resolve_step_run(
+        step_dir, rc=rc, duration_s=duration_s, op_timings=op_timings, failed_step=failed_step
+    )
+    if not op_timings:
+        return []
+    script_edited = _is_file_edited(script, _orig_backup_path(script) if script is not None else None)
+    out_edited = _is_file_edited(out_path, _orig_file_backup_path(out_path))
+    return _format_output_breakdown(
+        op_timings,
+        out_path,
+        total_ms=int(round(duration_s * 1000.0)) if duration_s is not None else None,
+        failed_step=failed_step if (rc is not None and rc != 0) else None,
+        edited=bool(edited) if edited is not None else (out_edited or script_edited),
+        max_width=max_width,
+        step_ops=_info_operation_steps(script, sdir, label),
+        out_edited=out_edited,
+        script_edited=script_edited,
+    )
+
+
 def _collect_info_report(
     *,
     title_kind: str,
@@ -355,25 +426,10 @@ def _collect_info_report(
     kind = title_kind.strip()
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path)
     resolved_script = _resolve_info_step_script(label, resolved_sdir, script_path, out_path)
-    step_dir: Path | None = None
-    if resolved_script is not None:
-        step_dir = resolved_script.parent
-    elif out_path is not None and out_path.name in ("out", "error"):
-        step_dir = out_path.parent
-    elif resolved_sdir is not None and "/" in label:
-        st_name = label.split("/", 1)[1].strip()
-        if st_name and st_name != "0":
-            step_dir = _step_dir(resolved_sdir, st_name)
-
-    step_meta = read_step_meta(step_dir) if step_dir is not None else {}
-    if duration_s is None and isinstance(step_meta.get("duration_ms"), (int, float)):
-        duration_s = float(step_meta["duration_ms"]) / 1000.0
-    if rc is None and isinstance(step_meta.get("exit_code"), int):
-        rc = int(step_meta["exit_code"])
-    if op_timings is None and isinstance(step_meta.get("operations"), list):
-        op_timings = [x for x in step_meta["operations"] if isinstance(x, dict)]
-    if failed_step is None and isinstance(step_meta.get("failed_step"), int):
-        failed_step = int(step_meta["failed_step"])
+    step_dir = _info_step_dir(label, resolved_sdir, resolved_script, out_path)
+    step_meta, rc, duration_s, op_timings, failed_step = _resolve_step_run(
+        step_dir, rc=rc, duration_s=duration_s, op_timings=op_timings, failed_step=failed_step
+    )
 
     wdir = str(summary.get("work_dir") or "") if summary else ""
     cd_dirs = list(summary.get("cd_dirs") or []) if summary else []
@@ -483,24 +539,25 @@ def _collect_info_report(
     step_reasoning = _resolve_step_reasoning(summary=summary, script_path=resolved_script, step_dir=step_dir)
     if step_reasoning and not for_sections:
         body_sections.extend(_format_reasoning_lines(step_reasoning, max_content_w, max_lines=None))
-    step_ops = _info_operation_steps(resolved_script, resolved_sdir, label)
-    total_ms = int(round(duration_s * 1000.0)) if duration_s is not None else None
-    if kind != "START STEP" and op_timings and out_path is not None and out_path.is_file():
+    out_breakdown: list[str] = []
+    if kind != "START STEP" and not for_sections:
+        out_breakdown = _collect_step_output_breakdown(
+            label=label,
+            sdir=resolved_sdir,
+            out_path=out_path,
+            script_path=resolved_script,
+            rc=rc,
+            duration_s=duration_s,
+            op_timings=op_timings,
+            failed_step=failed_step,
+            edited=any_edited,
+            max_width=max_content_w,
+        )
+    step_ops = [] if out_breakdown else _info_operation_steps(resolved_script, resolved_sdir, label)
+    if out_breakdown:
         if body_sections:
             body_sections.append("")
-        body_sections.extend(
-            _format_output_breakdown(
-                op_timings,
-                out_path,
-                total_ms=total_ms,
-                failed_step=failed_step if (rc is not None and rc != 0) else None,
-                edited=any_edited,
-                max_width=max_content_w,
-                step_ops=step_ops,
-                out_edited=out_edited,
-                script_edited=script_edited,
-            )
-        )
+        body_sections.extend(out_breakdown)
     elif step_ops and resolved_script is not None:
         if body_sections:
             body_sections.append("")
@@ -556,13 +613,6 @@ def _collect_info_report(
     if not body_sections:
         body_sections = ["(no additional details)"]
     return _align_kv_lines([*hdr_lines, *meta_kv]), body_sections
-
-
-def _build_plain_info_report(**kwargs) -> str:
-    max_w = int(kwargs.pop("max_content_w", 100))
-    hdr_lines, body_lines = _collect_info_report(max_content_w=max_w, **kwargs)
-    plain_lines = [ANSI_RE.sub("", ln) for ln in [*hdr_lines, "", *body_lines]]
-    return "\n".join(plain_lines) + "\n"
 
 
 def _info_title_line(
@@ -699,7 +749,6 @@ def _build_info_screen(
             footer_tail.append("s(cript)")
         if has_output:
             footer_tail.append("o(utput)")
-        footer_tail.append("v(iew)")
         if meta_file is not None:
             footer_tail.append("m(eta)")
         if selectable or (kind == "START SESSION" and _info_part_total(resolved_sdir, out_path) > 0):
@@ -873,8 +922,6 @@ def _show_info_view(
                 _edit_artifact(view, out_path)
             elif key == "meta":
                 _open_meta(view, _info_meta_path(kind, resolved_sdir, resolved_script, out_path))
-            elif key == "view":
-                _open_plain_report(view, cols, resolved_script)
             elif key == "copy" and allow_copy:
                 return {"action": "copy", "edited": view.any_edited}
             elif key in ("back", "esc"):
