@@ -197,3 +197,181 @@ def build_step_sections(
             text = prompt_bytes.decode("utf-8", errors="replace")
             sections.append(_section(name, prompt_bytes, [f"  {ln}" for ln in text.splitlines()], prompt_path))
     return sections
+
+
+def _common_tail(view: InfoViewState, meta_file: Path | None) -> list[str]:
+    tail = ["v(iew)"]
+    if meta_file is not None:
+        tail.append("m(eta)")
+    if view.allow_copy:
+        tail.append("y: copy")
+    tail.append(HISTORY_HINT)
+    return tail
+
+
+def _reject(view: InfoViewState, cb: dict[str, object] | None) -> dict[str, object] | None:
+    if cb and cb.get("reject_msg"):
+        return {"action": "reject", "edited": view.any_edited, "reject_msg": cb["reject_msg"]}
+    return None
+
+
+def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
+    selected = 0
+    expanded: int | None = None
+    ov_scroll = 0
+    sec_scroll = 0
+    op_cursor: int | None = None
+    first = True
+    while True:
+        cols, rows = _term_size()
+        script_now = _resolve_info_step_script(view.label, view.resolved_sdir, view.script_path, view.out_path)
+        sections = build_step_sections(
+            kind=view.kind,
+            label=view.label,
+            cols=cols,
+            sdir=view.resolved_sdir,
+            out_path=view.out_path,
+            script_path=script_now,
+            rc=view.rc,
+            duration_s=view.duration_s,
+            op_timings=view.op_timings,
+            failed_step=view.failed_step,
+            summary=view.cur_summary,
+            findings=view.cur_findings,
+            note=view.cur_note,
+            sandbox_mode=view.sandbox_mode,
+            extra_lines=view.extra_lines,
+            edited=view.cur_edited,
+        )
+        names = [str(s["name"]) for s in sections]
+        if focus in names:
+            selected = expanded = names.index(focus)
+        focus = None
+        selected = min(selected, len(sections) - 1)
+        title_line, _, _ = _info_title_line(
+            view.kind,
+            view.label,
+            sdir=view.resolved_sdir,
+            out_path=view.out_path,
+            script_path=script_now,
+            edit_target=view.edit_target,
+            rc=view.rc,
+            edited=view.cur_edited,
+        )
+        meta_file = _info_meta_path(view.kind, view.resolved_sdir, script_now, view.out_path)
+        tail: list[str] = []
+        starts: list[int] = []
+        selectable: list[tuple[int, int]] = []
+        edit_path: Path | None = None
+        if expanded is None:
+            items, starts = render_sections_overview(sections, selected, cols, rows)
+            hot = "/".join(k[0] for k, v in SECTION_HOTKEYS.items() if v in names)
+            tail.extend(["Tab: section", f"Enter/{hot}: expand"])
+            if view.edit_target is not None and view.edit_target.is_file():
+                edit_path = view.edit_target
+                tail.append("e(dit)")
+                if view.allow_copy and "Prompt" not in names:
+                    tail.append("p(rompt)")
+            tail.extend([*_common_tail(view, meta_file), "Esc: back"])
+            frame, ov_scroll, vp_rows = _compose_pager_frame([title_line], items, cols, rows, ov_scroll, tail)
+        else:
+            sec = sections[expanded]
+            items = expand_section_lines(sec, cols)
+            selectable = _find_selectable_part_rows(items) if sec["name"] == "Script" else []
+            sec_edit = sec["edit"]
+            edit_path = sec_edit if isinstance(sec_edit, Path) and sec_edit.is_file() else None
+            if op_cursor is not None and selectable:
+                op_cursor = max(1, min(len(selectable), op_cursor))
+                row_idx = selectable[op_cursor - 1][1]
+                items[row_idx] = _highlight_selected_part_row(items[row_idx], cols)
+                vp = max(1, rows - 3)
+                if row_idx < sec_scroll:
+                    sec_scroll = row_idx
+                elif row_idx >= sec_scroll + vp:
+                    sec_scroll = row_idx - vp + 1
+                tail.extend(["Enter: open part", "Tab/Esc: exit parts"])
+            else:
+                op_cursor = None
+                if edit_path is not None:
+                    tail.append("e(dit)")
+                if selectable:
+                    tail.append("Tab: parts")
+                tail.extend([*_common_tail(view, meta_file), "Esc: overview"])
+            header = [title_line, section_rule(str(sec["title"]), cols, selected=True)]
+            frame, sec_scroll, vp_rows = _compose_pager_frame(
+                header,
+                items,
+                cols,
+                rows,
+                sec_scroll,
+                tail,
+                scroll_hint="Up/Down j/k: select part" if op_cursor is not None else "Up/Down j/k PgUp/PgDn: scroll",
+                position_label=f"Part {op_cursor}/{len(selectable)}" if op_cursor is not None else None,
+                always_hint=op_cursor is not None,
+            )
+        view.tty_w.write(frame)
+        view.tty_w.flush()
+        key = _read_pager_key(view.tty_r, flush=first)
+        first = False
+        if key == "resize":
+            continue
+        if op_cursor is not None:
+            if key in ("tab", "esc", "back"):
+                op_cursor = None
+            elif key == "down":
+                op_cursor += 1
+            elif key == "up":
+                op_cursor = max(1, op_cursor - 1)
+            elif key == "top":
+                op_cursor = 1
+            elif key == "bottom":
+                op_cursor = len(selectable)
+            elif key == "enter":
+                op_cursor, cb = _open_operation_viewer(view, op_cursor)
+                rej = _reject(view, cb)
+                if rej:
+                    return rej
+            continue
+        if key in HISTORY_NAV:
+            return {"action": "history", "nav": key, "edited": view.any_edited}
+        if key in SECTION_HOTKEYS and SECTION_HOTKEYS[key] in names:
+            selected = expanded = names.index(SECTION_HOTKEYS[key])
+            sec_scroll = 0
+            continue
+        if key == "prompt" and view.allow_copy and view.edit_target is not None and view.edit_target.is_file():
+            rej = _reject(view, _prompt_artifact(view, view.edit_target))
+            if rej:
+                return rej
+            continue
+        if expanded is None and key in ("tab", "backtab"):
+            selected = (selected + (1 if key == "tab" else -1)) % len(sections)
+            if not ov_scroll <= starts[selected] < ov_scroll + vp_rows:
+                ov_scroll = starts[selected]
+            continue
+        if expanded is None and key == "enter":
+            expanded = selected
+            sec_scroll = 0
+            continue
+        if expanded is not None and key == "tab" and selectable:
+            op_cursor = 1
+            continue
+        new_scroll = _apply_pager_scroll(key, ov_scroll if expanded is None else sec_scroll, vp_rows)
+        if new_scroll is not None:
+            if expanded is None:
+                ov_scroll = new_scroll
+            else:
+                sec_scroll = new_scroll
+        elif key == "edit" and edit_path is not None:
+            rej = _reject(view, _edit_artifact(view, edit_path))
+            if rej:
+                return rej
+        elif key == "meta":
+            _open_meta(view, meta_file)
+        elif key == "view":
+            _open_plain_report(view, cols, script_now)
+        elif key == "copy" and view.allow_copy:
+            return {"action": "copy", "edited": view.any_edited}
+        elif key in ("back", "esc"):
+            if expanded is None:
+                return {"action": "back", "edited": view.any_edited}
+            expanded = None

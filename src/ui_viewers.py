@@ -1,0 +1,378 @@
+def _info_table_rows(sdir: Path | None, bundle_path: Path | None) -> tuple[dict[str, object] | None, list[dict[str, object]]]:
+    fn_load = globals().get("load_session_bundle_plan")
+    fn_rows = globals().get("_collect_hierarchy_rows")
+    if not callable(fn_load) or not callable(fn_rows) or sdir is None or bundle_path is None or not bundle_path.is_file():
+        return None, []
+    plan = fn_load(sdir, bundle_path)
+    if not isinstance(plan, dict):
+        return None, []
+    all_rows = fn_rows(plan)
+    numbered = [r for r in all_rows if isinstance(r, dict) and str(r.get("num_str") or "").isdigit()]
+    return plan, numbered
+
+
+def _info_part_total(sdir: Path | None, bundle_path: Path | None) -> int:
+    _, numbered = _info_table_rows(sdir, bundle_path)
+    return len(numbered)
+
+
+_PART_ROW_NUM_RE = re.compile(
+    r"^\s*(\d+)\s+\d+(?:\.\d+)?%\s+\S+\s+\d+\s+~\S+\s+" + TABLE_TIME_COL_PATTERN + r"\[[a-z0-9_-]+\]"
+)
+
+
+def _find_selectable_part_rows(items: list[str]) -> list[tuple[int, int]]:
+    found: list[tuple[int, int]] = []
+    seen_parts: set[int] = set()
+    for row_idx, raw_line in enumerate(items):
+        plain = ANSI_RE.sub("", raw_line)
+        m = _PART_ROW_NUM_RE.match(plain)
+        if m:
+            pno = int(m.group(1))
+            if pno not in seen_parts:
+                seen_parts.add(pno)
+                found.append((pno, row_idx))
+    return found
+
+
+def _step_op_timings(
+    op_timings: list[dict[str, object]] | None, script: Path | None
+) -> list[dict[str, object]]:
+    if op_timings is not None:
+        return op_timings
+    if script is None:
+        return []
+    ops_meta = read_step_meta(script.parent).get("operations")
+    return [x for x in ops_meta if isinstance(x, dict)] if isinstance(ops_meta, list) else []
+
+
+def _build_operation_screen(
+    label: str,
+    op_no: int,
+    total: int,
+    step: dict[str, object],
+    script_path: Path,
+    script_lines: list[str],
+    timing: dict[str, object] | None,
+    failed: bool,
+    cols: int,
+    rows: int,
+    scroll_top: int,
+    *,
+    can_edit: bool,
+    out_path: Path | None = None,
+    out_lines: list[str] | None = None,
+    has_meta: bool = False,
+) -> tuple[str, int, int]:
+    tag = str(step.get("tag") or "exec")
+    desc = str(step.get("desc") or "").strip()
+    line_no = int(step.get("line") or 0)
+    end_no = int(step.get("end_line") or line_no)
+    hdr = [f"Command: [{tag}] {desc}" if desc else f"Command: [{tag}]"]
+    if step.get("dir"):
+        hdr.append(f"Directory: {step['dir']}")
+    if timing is not None:
+        try:
+            dur_ms = max(0, int(timing.get("duration_ms") or 0))
+        except (TypeError, ValueError):
+            dur_ms = 0
+        hdr.append(f"Timing: {format_duration(dur_ms / 1000.0)}" + (" (failed)" if failed else ""))
+    elif failed:
+        hdr.append("Timing: (failed)")
+    hdr.append(f"Script-Range: lines {line_no}-{end_no} of {_shorten_home_path(script_path)}")
+    footer = ["n/N: next/prev operation"]
+    if out_path is not None:
+        body = list(out_lines or [])
+        out_start = timing.get("out_line_start") if timing is not None else None
+        out_end = timing.get("out_line_end") if timing is not None else None
+        if isinstance(out_start, int) and isinstance(out_end, int) and out_end >= out_start:
+            hdr.append(f"Range: lines {out_start}-{out_end} of {_shorten_home_path(out_path)}")
+            body = body[max(0, out_start - 1) : out_end]
+        else:
+            hdr.append("Range: (no output)")
+            body = ["(no output)"]
+        shown_path = out_path
+        footer.extend(["e(dit)/o(utput)", "s(cript)"])
+    else:
+        body = script_lines[max(0, line_no - 1) : end_no]
+        shown_path = script_path
+        footer.append("e(dit)/s(cript)" if can_edit else "")
+    if has_meta:
+        footer.append("m(eta)")
+    footer.append("Esc: back")
+    return _build_part_screen(
+        label,
+        op_no,
+        total,
+        None,
+        body,
+        cols,
+        rows,
+        scroll_top,
+        can_edit=can_edit,
+        title=f"PART {op_no}/{total} · {label} · {_shorten_home_path(shown_path)}",
+        header_kv=hdr,
+        footer_tail=[f for f in footer if f],
+    )
+
+
+def _highlight_selected_part_row(line: str, cols: int) -> str:
+    plain = ANSI_RE.sub("", line)
+    if _use_color():
+        padded = _truncate_display_width(plain, cols) if display_width(plain) > cols else plain.ljust(cols)
+        return f"\x1b[7m{padded}\x1b[0m"
+    if plain.startswith("  "):
+        return "> " + plain[2:]
+    return ">" + plain
+
+
+def _build_part_screen(
+    label: str,
+    part_no: int,
+    total: int,
+    entry: dict[str, object] | None,
+    body_lines: list[str],
+    cols: int,
+    rows: int,
+    scroll_top: int,
+    *,
+    can_edit: bool,
+    error: str = "",
+    folder_row: dict[str, object] | None = None,
+    folder_entries: list[dict[str, object]] | None = None,
+    title: str | None = None,
+    header_kv: list[str] | None = None,
+    footer_tail: list[str] | None = None,
+    has_meta: bool = False,
+) -> tuple[str, int, int]:
+    title_col, border_col = _block_colors("START SESSION", has_exit=False)
+    is_folder = folder_row is not None and folder_entries is not None and len(folder_entries) > 1
+    if is_folder:
+        panel_title = f"BUNDLE {part_no}/{total} · {label}" if label else f"BUNDLE {part_no}/{total}"
+    else:
+        panel_title = f"PART {part_no}/{total} · {label}" if label else f"PART {part_no}/{total}"
+    if title is not None:
+        panel_title = title
+    max_content_w = max(1, cols)
+    title_line = f"{title_col}{panel_title}{_ANSI_RESET}" if _use_color() else panel_title
+
+    hdr_kv: list[str] = []
+    if header_kv is not None:
+        hdr_kv.extend(header_kv)
+    elif is_folder and folder_row is not None and folder_entries:
+        f_desc = str(folder_row.get("desc") or "bundle")
+        f_kind = str(folder_row.get("kind") or "bundle")
+        hdr_kv.append(f"Source: {f_desc} ({f_kind})")
+        starts = [int(e["line_start"]) for e in folder_entries if isinstance(e.get("line_start"), int)]
+        ends = [int(e["line_end"]) for e in folder_entries if isinstance(e.get("line_end"), int)]
+        idxs = [int(e["index"]) for e in folder_entries if isinstance(e.get("index"), int)]
+        if starts and ends:
+            p_span = f"parts {idxs[0]}..{idxs[-1]}, " if len(idxs) >= 2 else ""
+            hdr_kv.append(f"Range: {p_span}lines {min(starts)}-{max(ends)} of {label}")
+    elif entry is not None:
+        hdr_kv.append(f"Source: {_part_label(entry)} ({entry.get('kind') or 'part'})")
+        hdr_kv.append(f"Range: lines {entry.get('line_start')}-{entry.get('line_end')} of {label}")
+    header_rows: list[str] = [title_line]
+    for hline in hdr_kv:
+        colored = _colorize_kv_line(_expand_tabs(hline), bright=True)
+        for wline in _wrap_box_line(colored, max_content_w):
+            header_rows.append(wline)
+    div_char = "─" if _supports_utf8() else "-"
+    div_line = div_char * max(8, max_content_w)
+    header_rows.append(f"{border_col}{div_line}{_ANSI_RESET}" if _use_color() else div_line)
+
+    all_items: list[str] = []
+    for bline in ([error] if error else body_lines):
+        for wline in _wrap_box_line(_expand_tabs(bline), max_content_w):
+            all_items.append(wline)
+
+    tail = list(footer_tail) if footer_tail is not None else ["n/N: next/prev part"]
+    if footer_tail is None:
+        if can_edit:
+            tail.append("e(dit) bundle")
+        if has_meta:
+            tail.append("m(eta)")
+        tail.append("Esc: back")
+    return _compose_pager_frame(header_rows, all_items, cols, rows, scroll_top, tail)
+
+
+def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, dict[str, object] | None]:
+    fn_extract = globals().get("extract_bundle_part")
+    if not callable(fn_extract) or view.resolved_sdir is None or view.out_path is None:
+        return initial_row_no, None
+    plan, numbered_rows = _info_table_rows(view.resolved_sdir, view.out_path)
+    total_rows = len(numbered_rows)
+    if not isinstance(plan, dict) or total_rows < 1:
+        return initial_row_no, None
+    total_parts = len([p for p in (plan.get("parts") or []) if isinstance(p, dict)])
+    meta_file = _info_meta_path("START SESSION", view.resolved_sdir, None, view.out_path)
+    row_no = max(1, min(total_rows, initial_row_no))
+    part_scroll = 0
+    while True:
+        cur_row = numbered_rows[row_no - 1]
+        p_indices = [int(i) for i in (cur_row.get("part_indices") or []) if isinstance(i, int) and i > 0]
+        if not p_indices and row_no <= total_parts:
+            p_indices = [row_no]
+        entry: dict[str, object] | None = None
+        folder_entries: list[dict[str, object]] = []
+        body_lines: list[str] = []
+        err = ""
+        try:
+            bundle_txt = view.out_path.read_text(encoding="utf-8", errors="replace")
+            if len(p_indices) == 1:
+                entry, chunk = fn_extract(plan, bundle_txt, p_indices[0])
+                body_lines = chunk.splitlines()
+            else:
+                for idx_pos, p_idx in enumerate(p_indices):
+                    p_entry, p_chunk = fn_extract(plan, bundle_txt, p_idx)
+                    folder_entries.append(p_entry)
+                    if idx_pos > 0:
+                        body_lines.append("")
+                    p_kind = str(p_entry.get("kind") or "part")
+                    p_src = _part_label(p_entry)
+                    p_ls = p_entry.get("line_start")
+                    p_le = p_entry.get("line_end")
+                    delim = f"===== [part {p_idx}/{total_parts}] [{p_kind}] {p_src} (lines {p_ls}-{p_le}) ====="
+                    body_lines.append(f"{_KEY_COLOR}{delim}{_ANSI_RESET}" if _use_color() else delim)
+                    body_lines.extend(p_chunk.splitlines())
+        except (ValueError, OSError) as exc:
+            err = str(exc)
+        cols, rows = _term_size()
+        is_single = len(p_indices) == 1
+        disp_no = p_indices[0] if is_single else row_no
+        disp_total = total_parts if is_single else total_rows
+        frame, part_scroll, vp_rows = _build_part_screen(
+            view.label,
+            disp_no,
+            disp_total,
+            entry,
+            body_lines,
+            cols,
+            rows,
+            part_scroll,
+            can_edit=view.edit_target is not None and view.edit_target.is_file(),
+            error=err,
+            folder_row=None if is_single else cur_row,
+            folder_entries=None if is_single else folder_entries,
+            has_meta=meta_file is not None,
+        )
+        view.tty_w.write(frame)
+        view.tty_w.flush()
+        key = _read_pager_key(view.tty_r)
+        if key == "resize":
+            continue
+        new_scroll = _apply_pager_scroll(key, part_scroll, vp_rows)
+        if new_scroll is not None:
+            part_scroll = new_scroll
+        elif key == "next_part":
+            row_no = min(total_rows, row_no + 1)
+            part_scroll = 0
+        elif key == "prev_part":
+            row_no = max(1, row_no - 1)
+            part_scroll = 0
+        elif key == "meta":
+            _open_meta(view, meta_file)
+        elif key == "edit" and view.edit_target is not None and view.edit_target.is_file():
+            return row_no, _edit_artifact(view, view.edit_target)
+        elif key in ("back", "esc", "tab"):
+            return row_no, None
+
+
+def _open_operation_viewer(view: InfoViewState, initial_no: int) -> tuple[int, dict[str, object] | None]:
+    script = _resolve_info_step_script(view.label, view.resolved_sdir, view.script_path, view.out_path)
+    if script is None or not script.is_file():
+        return initial_no, None
+    raw_timings = _step_op_timings(view.op_timings, script)
+    use_out = view.kind != "START STEP" and view.out_path is not None and view.out_path.is_file()
+    meta_file = _info_meta_path(view.kind, view.resolved_sdir, script, view.out_path)
+    op_no = initial_no
+    op_scroll = 0
+    while True:
+        steps = _info_operation_steps(script, view.resolved_sdir, view.label)
+        try:
+            script_lines = script.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            script_lines = []
+        out_lines: list[str] | None = None
+        out_total_chars = 0
+        if use_out and view.out_path is not None:
+            try:
+                out_text = view.out_path.read_text(encoding="utf-8", errors="replace")
+                out_total_chars = len(out_text)
+                out_lines = out_text.splitlines()
+            except OSError:
+                out_lines = []
+        script_edited = _is_file_edited(script, _orig_backup_path(script))
+        out_edited = _is_file_edited(view.out_path, _orig_file_backup_path(view.out_path)) if view.out_path is not None else False
+        refreshed_timings = (
+            _refresh_output_operations(
+                raw_timings,
+                out_lines or [],
+                out_total_chars,
+                step_ops=steps,
+                out_edited=out_edited,
+                script_edited=script_edited,
+            )
+            if (use_out and raw_timings)
+            else raw_timings
+        )
+        timing_by_step = {
+            int(t["step"]): t for t in refreshed_timings if isinstance(t.get("step"), int)
+        }
+        if use_out and refreshed_timings and not (script_edited and steps):
+            st_by_no = {int(st.get("step") or i): st for i, st in enumerate(steps, 1)}
+            view_steps = [
+                {**st_by_no.get(int(t.get("step") or i), {}), **t}
+                for i, t in enumerate(refreshed_timings, 1)
+            ]
+        else:
+            view_steps = steps
+        if not view_steps:
+            return initial_no, None
+        total = len(view_steps)
+        op_no = max(1, min(total, op_no))
+        cur_step = view_steps[op_no - 1]
+        cur_step_no = int(cur_step.get("step") or op_no)
+        cols, rows = _term_size()
+        is_failed = view.rc is not None and view.rc != 0 and view.failed_step == cur_step_no
+        frame, op_scroll, vp_rows = _build_operation_screen(
+            view.label,
+            op_no,
+            total,
+            cur_step,
+            script,
+            script_lines,
+            timing_by_step.get(cur_step_no),
+            is_failed,
+            cols,
+            rows,
+            op_scroll,
+            can_edit=True,
+            out_path=view.out_path if use_out else None,
+            out_lines=out_lines,
+            has_meta=meta_file is not None,
+        )
+        view.tty_w.write(frame)
+        view.tty_w.flush()
+        key = _read_pager_key(view.tty_r)
+        if key == "resize":
+            continue
+        new_scroll = _apply_pager_scroll(key, op_scroll, vp_rows)
+        if new_scroll is not None:
+            op_scroll = new_scroll
+        elif key == "next_part":
+            op_no = min(total, op_no + 1)
+            op_scroll = 0
+        elif key == "prev_part":
+            op_no = max(1, op_no - 1)
+            op_scroll = 0
+        elif key == "meta":
+            _open_meta(view, meta_file)
+        elif key in ("edit", "output", "script"):
+            target = view.out_path if (use_out and key in ("edit", "output") and view.out_path is not None) else script
+            cb_edit = _edit_artifact(view, target)
+            op_scroll = 0
+            if cb_edit and cb_edit.get("reject_msg"):
+                return op_no, cb_edit
+        elif key in ("back", "esc", "tab"):
+            return op_no, None
