@@ -12,6 +12,18 @@
 
 - Update the `src/ui.py`, `src/ui_info.py`, and `src/ui_prompt.py` entries in `AGENTS.md` concisely (1-3 lines per module) to match the implemented TUI card, `i(nfo)`, and history navigation boundaries.
 
+- Progress (2026-12-01): stages 1-5 are implemented and committed without a version bump:
+  - 100-column card cap, unspaced step headers, phase `Stats:` lines, and `Reasoning`/`Script`/`Output`/`Prompt` card previews.
+  - `START STEP` prompt with `i h r s` view keys and inline `Conflict:` handling via `a(ppend)` / `o(verwrite)` for `cmd_normal` and `cmd_fix` (old conflict cards removed).
+  - `END STEP` `p(rompt)` edits `<step>/prompt.md` in `$EDITOR`; clipboard copies join `out` and `prompt.md`.
+  - Step `i(nfo)` sections in `src/ui_sections.py` (overview caps, `Session Headers │ Step Headers`, `Tab`/`Shift-Tab`, `Enter`/`h r s o p`, `e` per section, `y` copies, operation cursor inside `Script`).
+  - Session history in `src/ui_history.py` (`[ ] { } b`, arrows, `Home`/`End`) from cards and `i(nfo)`.
+  - `RunBlockTestCase` makes `open_tty` fail and subprocess tests start a new session so no test reaches the real terminal.
+- Remaining:
+  - Sync `README.md` (history key rows on cards and in `i(nfo)`; `b` and `Home`/`End` no longer scroll the pager, `PgUp`/`Ctrl-B`/`g`/`G` remain) and `AGENTS.md` (`ui.py`, `ui_info.py`, `ui_prompt.py` entries, new `ui_sections.py` and `ui_history.py`, test list with `test_ui_sections`/`test_ui_history`, `open_tty` test guard). An uncommitted 2-line `README.md` edit from the previous session is in the work tree; review it first.
+  - Review the full F109 diff since `803bcdb`, then bump `VERSION` (`MINOR`), `todo --done F109`, tag, and push.
+- Notes: the `Reasoning` section is read-only (reasoning is shown from `meta.json`, so editing `plan.md` would not change it); `SYNTAX ERROR` / `NOT RUN` keep appending `p(rompt)` notes to `out`.
+
 # 🔎 [REVIEW] F112: Remove remaining legacy step artifact, bundle plan bytes, and runner step-header fallbacks — *Removed legacy step artifact parsing, bundle_plan bytes fallback, runner _block header fallback, and config migrate parameter*
 
 - Depends on: F110
@@ -140,6 +152,10 @@
   - Stream model reasoning and tool-call progress cleanly in the terminal, transition into `START STEP` (showing `Stats:`, `Reasoning (<stats>):`, single-line `Script (<stats>):`, and safety warnings), and when the model replies with prose only (`outcome: "awaiting_reply"`), present `[r(eply)/d(one)/q(uit)/i(nfo)]` so the user can answer (`r`), manually confirm completion (`d`, promoting the model's summary to `completed_note`), or exit to shell (`q`/`n`).
   - Display provider token usage, cache hit percentage, and remaining Anthropic cache TTL in `Stats:` across `END STEP` and `END SESSION` while keeping fast offline `count_tokens()` estimation for pre-flight cards.
   - Document `--profile` / `-P`, `--continue`, `--autopilot`, `--step`, `config.json` / `.run-block.json`, and `RUN_BLOCK_MODEL*` / `RUN_BLOCK_CACHE` in `src/header.py` (`--help`), `agents/run.md`, and `README.md`, and add unit tests in `tests/test_ui.py` and `tests/test_cli.py`.
+
+# ⚪ [NEW] F115: Split src/ui_info.py pager, viewers, and step section loop into focused modules
+
+Problem: src/ui_info.py grew to ~1740 lines (pager key parsing, report collection, PART/BUNDLE/operation viewers, and the step section loop as closures inside _show_info_view). Context: F109 added the section loop and history hooks there. Impact: the module exceeds the ~1000-line guideline and mixes rendering, key handling, and artifact editing, which makes further TUI changes harder to review.
 
 # ⏸️ [HOLD] D9: Design machine-readable runner contract (--json step output and plan/execute handshake) — *Defer external machine-readable runner contract until an external client is needed; built-in API agent mode (D10) runs in-process*
 
