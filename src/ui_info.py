@@ -13,12 +13,14 @@ def _parse_pager_line(line: str) -> str:
         return "up"
     if ans in ("pgdn", "pagedown", "f", "space"):
         return "pgdn"
-    if ans in ("pgup", "pageup", "b"):
+    if ans in ("pgup", "pageup"):
         return "pgup"
-    if ans in ("g", "top", "home"):
+    if ans in ("g", "top"):
         return "top"
-    if ans in ("end", "bottom"):
+    if ans == "bottom":
         return "bottom"
+    if ans in HISTORY_KEYS:
+        return HISTORY_KEYS[ans]
     if raw == "\x1b[Z" or ans in ("btab", "backtab"):
         return "backtab"
     if ans in ("h", "headers"):
@@ -85,8 +87,10 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                     return "up"
                 if ch in (b" ", b"\x06"):
                     return "pgdn"
-                if ch in (b"b", b"B", b"\x02"):
+                if ch == b"\x02":
                     return "pgup"
+                if ch.decode("latin1").lower() in HISTORY_KEYS:
+                    return HISTORY_KEYS[ch.decode("latin1").lower()]
                 if ch == b"\x04":
                     return "half_down"
                 if ch == b"\x15":
@@ -134,10 +138,8 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                         return "pgup"
                     if seq == b"[6~":
                         return "pgdn"
-                    if seq in (b"[H", b"[1~", b"OH"):
-                        return "top"
-                    if seq in (b"[F", b"[4~", b"OF"):
-                        return "bottom"
+                    if ESCAPE_KEY_NAMES.get(seq) in HISTORY_KEYS:
+                        return HISTORY_KEYS[ESCAPE_KEY_NAMES[seq]]
                     if seq == b"[Z":
                         return "backtab"
     finally:
@@ -1084,7 +1086,7 @@ def _build_info_screen(
             footer_tail.append("Tab: parts")
         if allow_copy:
             footer_tail.append("Enter: copy")
-        footer_tail.append("Esc: back")
+        footer_tail.extend([HISTORY_HINT, "Esc: back"])
 
     viewport_rows = max(1, rows - len(header_rows) - 1)
     if selected_row_idx is not None:
@@ -1122,7 +1124,7 @@ def _open_plain_report_in_editor(report_text: str, tty_r, tty_w) -> None:
             tmp_path.unlink(missing_ok=True)
 
 
-def _show_info_fullscreen(
+def _show_info_view(
     *,
     title_kind: str,
     label: str,
@@ -1468,6 +1470,7 @@ def _show_info_fullscreen(
             tail.append("m(eta)")
         if allow_copy:
             tail.append("y: copy")
+        tail.append(HISTORY_HINT)
         return tail
 
     def _reject(cb: dict[str, object] | None) -> dict[str, object] | None:
@@ -1592,6 +1595,8 @@ def _show_info_fullscreen(
                     if rej:
                         return rej
                 continue
+            if key in HISTORY_NAV:
+                return {"action": "history", "nav": key, "edited": any_edited}
             if key in SECTION_HOTKEYS and SECTION_HOTKEYS[key] in names:
                 selected = expanded = names.index(SECTION_HOTKEYS[key])
                 sec_scroll = 0
@@ -1682,6 +1687,8 @@ def _show_info_fullscreen(
                 continue
             if key == "enter":
                 key = "copy"
+            if key in HISTORY_NAV:
+                return {"action": "history", "nav": key, "edited": any_edited}
             if part_cursor is not None:
                 if key in ("tab", "esc"):
                     part_cursor = None
