@@ -3714,14 +3714,17 @@ def _split_ansi_prefix(line: str, visible_count: int) -> tuple[str, str, str]:
     return line[:pos], line[pos:], active_sgr
 
 
-def _wrap_box_line(line: str, max_width: int) -> list[str]:
+def _wrap_box_line(line: str, max_width: int, *, hang: tuple[int, str] | None = None) -> list[str]:
     line = _expand_tabs(line)
     if max_width <= 0 or display_width(line) <= max_width:
         return [line]
     plain = ANSI_RE.sub("", line)
     if not plain.strip():
         return [line]
-    prefix_chars, sub_indent = _detect_box_hanging_indent(plain, max_width)
+    if hang is not None:
+        prefix_chars, sub_indent = hang
+    else:
+        prefix_chars, sub_indent = _detect_box_hanging_indent(plain, max_width)
     prefix_raw, body_raw, active_after_prefix = _split_ansi_prefix(line, prefix_chars)
     prefix_w = display_width(prefix_raw)
     if prefix_w >= max_width:
@@ -4823,18 +4826,10 @@ def _format_reasoning_lines(
     max_lines: int | None = SECTION_PREVIEW_LINES,
     header: str = "Reasoning:",
 ) -> list[str]:
-    clean = reasoning.strip()
-    if not clean:
+    if not reasoning.strip():
         return []
     hdr = _key_text(header)
-    wrapped: list[str] = []
-    avail = max(16, max_width - 2)
-    raw_lines = [ln.strip() for ln in clean.splitlines() if ln.strip()]
-    for rline in raw_lines:
-        wrapped.extend(
-            textwrap.wrap(rline, width=avail, initial_indent="  ", subsequent_indent="  ")
-            or [f"  {rline}"]
-        )
+    wrapped = render_markdown_lines(reasoning, max(18, max_width))
     if max_lines is not None and max_lines > 0 and len(wrapped) > max_lines:
         kept = max(1, max_lines - 1)
         hidden = len(wrapped) - kept
@@ -5022,6 +5017,144 @@ def _shorten_home_path(path: Path | str | None) -> str:
         if s.startswith(norm_home + "/") or s.startswith(norm_home + "\\"):
             return "~" + s[len(norm_home) :]
     return s
+
+
+# Terminal Markdown rendering for model reasoning (cards and i(nfo) views).
+# Raw Markdown stays untouched on disk; only the displayed lines are styled.
+_MD_HEADING_STYLE = "\x1b[1;96m"
+_MD_CODE_STYLE = "\x1b[36m"
+_MD_BOLD_STYLE = "\x1b[1m"
+_MD_ITALIC_STYLE = "\x1b[3m"
+_MD_LINK_STYLE = "\x1b[4;94m"
+_MD_MIN_WRAP_COLS = 8
+
+_MD_FENCE_RE = re.compile(r"^(`{3,}|~{3,})")
+_MD_RULE_RE = re.compile(r"^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$")
+_MD_HEADING_RE = re.compile(r"^#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
+_MD_QUOTE_RE = re.compile(r"^((?:>[ \t]?)+)(.*)$")
+_MD_BULLET_RE = re.compile(r"^[-*+][ \t]+(.*)$")
+_MD_ORDERED_RE = re.compile(r"^(\d{1,9}[.)])[ \t]+(.*)$")
+_MD_INLINE_RE = re.compile(
+    r"(?P<tick>`+)(?P<code>.+?)(?P=tick)"
+    r"|\*\*(?=\S)(?P<bold>.+?)(?<=\S)\*\*"
+    r"|(?<!\w)__(?=\S)(?P<ubold>.+?)(?<=\S)__(?!\w)"
+    r"|\[(?P<label>[^\]\n]+)\]\((?P<url>[^)\s]+)\)"
+    r"|(?<![\w*])\*(?=[^\s*])(?P<em>.+?)(?<=[^\s*])\*(?![\w*])"
+    r"|(?<!\w)_(?=[^\s_])(?P<uem>.+?)(?<=[^\s_])_(?!\w)"
+)
+
+
+def _md_style(text: str, sgr: str) -> str:
+    if not text:
+        return text
+    return f"{sgr}{text.replace(_ANSI_RESET, _ANSI_RESET + sgr)}{_ANSI_RESET}"
+
+
+def render_markdown_inline(text: str, *, color: bool) -> str:
+    out: list[str] = []
+    pos = 0
+    for m in _MD_INLINE_RE.finditer(text):
+        out.append(text[pos:m.start()])
+        pos = m.end()
+        if m.group("code") is not None:
+            body = m.group("code")
+            out.append(_md_style(body, _MD_CODE_STYLE) if color else f"`{body}`")
+        elif m.group("label") is not None:
+            label = render_markdown_inline(m.group("label"), color=color)
+            url = m.group("url")
+            if color:
+                out.append(f"{_md_style(label, _MD_LINK_STYLE)} {_md_style(f'({url})', _KEY_COLOR)}")
+            else:
+                out.append(f"{label} ({url})")
+        else:
+            inner_raw, sgr = m.group("bold") or m.group("ubold"), _MD_BOLD_STYLE
+            if inner_raw is None:
+                inner_raw, sgr = m.group("em") or m.group("uem") or "", _MD_ITALIC_STYLE
+            inner = render_markdown_inline(inner_raw, color=color)
+            out.append(_md_style(inner, sgr) if color else inner)
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def render_markdown_lines(
+    text: str,
+    width: int,
+    *,
+    indent: str = "  ",
+    color: bool | None = None,
+    utf8: bool | None = None,
+) -> list[str]:
+    use_color = _use_color() if color is None else color
+    use_utf8 = _supports_utf8() if utf8 is None else utf8
+    bullet = "•" if use_utf8 else "-"
+    bar = "│ " if use_utf8 else "| "
+    rule_ch = "─" if use_utf8 else "-"
+    out: list[str] = []
+
+    def styled(s: str, sgr: str) -> str:
+        return _md_style(s, sgr) if use_color else s
+
+    def inline(s: str) -> str:
+        return render_markdown_inline(s, color=use_color)
+
+    def emit(prefix: str, cont: str, body: str) -> None:
+        if not body:
+            out.append(prefix)
+            return
+        if width - display_width(cont) < _MD_MIN_WRAP_COLS:
+            cont = indent
+        visible = len(ANSI_RE.sub("", prefix))
+        out.extend(_wrap_box_line(prefix + body, width, hang=(visible, cont)))
+
+    fence = ""
+    for raw in _expand_tabs(text).splitlines():
+        line = raw.rstrip()
+        stripped = line.lstrip()
+        lead = line[: len(line) - len(stripped)]
+        if fence:
+            if stripped and set(stripped) == {fence[0]} and len(stripped) >= len(fence):
+                fence = ""
+            elif stripped:
+                pfx = indent + "  " + lead
+                emit(pfx, pfx, styled(stripped, _MD_CODE_STYLE))
+            elif out and out[-1]:
+                out.append("")
+            continue
+        m_fence = _MD_FENCE_RE.match(stripped)
+        if m_fence:
+            fence = m_fence.group(1)
+            continue
+        if not stripped:
+            if out and out[-1]:
+                out.append("")
+            continue
+        base = indent + lead
+        if _MD_RULE_RE.match(stripped):
+            out.append(base + styled(rule_ch * max(1, width - display_width(base)), _KEY_COLOR))
+            continue
+        m_head = _MD_HEADING_RE.match(stripped)
+        if m_head:
+            emit(base, base, styled(inline(m_head.group(1)), _MD_HEADING_STYLE))
+            continue
+        m_quote = _MD_QUOTE_RE.match(stripped)
+        if m_quote:
+            pfx = base + styled(bar * m_quote.group(1).count(">"), _KEY_COLOR)
+            emit(pfx, pfx, inline(m_quote.group(2).strip()))
+            continue
+        m_bullet = _MD_BULLET_RE.match(stripped)
+        m_num = None if m_bullet else _MD_ORDERED_RE.match(stripped)
+        if m_bullet is not None:
+            marker, item = bullet, m_bullet.group(1)
+        elif m_num is not None:
+            marker, item = m_num.group(1), m_num.group(2)
+        else:
+            emit(base, base, inline(stripped))
+            continue
+        cont = " " * (display_width(base) + display_width(marker) + 1)
+        emit(base + styled(marker, _HIGHLIGHT_COLOR) + " ", cont, inline(item.strip()))
+    while out and not out[-1]:
+        out.pop()
+    return out
 
 
 def _parse_pager_line(line: str) -> str:
