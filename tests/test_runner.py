@@ -211,6 +211,8 @@ class TestRunner(RunBlockTestCase):
             tty_w = _NoCloseStringIO()
             with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
                  unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="never"), \
+                 unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["true"], "true")), \
+                 unittest.mock.patch.object(self.mod, "copy_file_to_clipboard", return_value=True), \
                  unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO(keys))), \
                  unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=editor or (lambda *_a: None)), \
                  unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
@@ -221,17 +223,32 @@ class TestRunner(RunBlockTestCase):
         def pending_dirs() -> list[str]:
             return [p.name for p in s154.iterdir() if p.name.startswith(".pending-")]
 
-        # 3. START STEP shows the conflict; Enter is ignored and EOF cancels without touching s154/8
-        rc_cancel, tty_cancel = run_conflict("s154/8", "echo nope\n", "\n")
+        # 3. START STEP shows the conflict; n cancels without touching s154/8
+        rc_cancel, tty_cancel = run_conflict("s154/8", "echo nope\n", "n\n")
         self.assertEqual(rc_cancel, 2)
         self.assertIn("╭─ START STEP ", tty_cancel)
         self.assertIn("Conflict: s154/8 already exists; a(ppend) -> s154/9", tty_cancel)
-        self.assertIn("-> Execute this block? [a(ppend)/o(verwrite)/n] · i(nfo) h(eaders) r(easoning) s(cript):", tty_cancel)
+        self.assertIn("-> Execute this block? [C(opy)/a(ppend)/o(verwrite)/n] · i(nfo):", tty_cancel)
         self.assertIn("✗ Canceled s154/8; existing steps kept.", tty_cancel)
         self.assertEqual((s154 / "8" / "block.sh").read_text(encoding="utf-8"), orig_8_script)
         self.assertEqual((s154 / "8" / "out").read_text(encoding="utf-8"), orig_8_out)
         self.assertFalse((s154 / "9").exists())
         self.assertEqual(pending_dirs(), [])
+
+        # 3a. Enter copies the existing s154/8 result (out + prompt.md) without running the block
+        (s154 / "8" / self.mod.STEP_PROMPT_FILE).write_text("follow-up\n", encoding="utf-8")
+        rc_copy, tty_copy = run_conflict("s154/8", "echo nope\n", "\n")
+        self.assertEqual(rc_copy, 0)
+        self.assertIn(f"✓ Copied {s154 / '8' / 'out'} + {self.mod.STEP_PROMPT_FILE} to clipboard.", tty_copy)
+        self.assertEqual((s154 / "8" / "out").read_text(encoding="utf-8"), orig_8_out)
+        self.assertFalse((s154 / "9").exists())
+        self.assertEqual(pending_dirs(), [])
+
+        # 3b. i(nfo) on the conflict shows the existing Output next to the candidate Script
+        rc_info, tty_info = run_conflict("s154/8", "echo nope\n", "i\nq\nn\n")
+        self.assertEqual(rc_info, 2)
+        self.assertTrue(re.search(r"Output \(\d+ lines? · ", tty_info))
+        self.assertFalse((s154 / "9").exists())
 
         # 4. Editing the pending block in i(nfo) and pressing a(ppend) runs the edited block as s154/9
         def append_editor(p: Path, _r, _w) -> None:
@@ -264,7 +281,7 @@ class TestRunner(RunBlockTestCase):
         rc_gap, tty_gap = run_conflict("s154/14", "# Block: s154/14\necho gap_filled\n", "o\na\n")
         self.assertEqual(rc_gap, 0)
         self.assertIn("Conflict: previous step s154/13 has not run yet; a(ppend) -> s154/10", tty_gap)
-        self.assertIn("-> Execute this block? [a(ppend)/n] · i(nfo) h(eaders) r(easoning) s(cript):", tty_gap)
+        self.assertIn("-> Execute this block? [a(ppend)/n] · i(nfo):", tty_gap)
         out_10 = (s154 / "10" / "out").read_text(encoding="utf-8")
         self.assertIn("[s154/10] Note: renumbered from s154/14 to s154/10; continue from s154/10.", out_10)
         self.assertIn("gap_filled", out_10)
@@ -608,12 +625,18 @@ class TestRunner(RunBlockTestCase):
         self.assertEqual(self.mod._safety_prompt_suffix(True), "[Y/n] · i(nfo) h(eaders) r(easoning) s(cript):")
         self.assertEqual(self.mod._safety_prompt_suffix(False), "[y/n] · i(nfo) h(eaders) r(easoning) s(cript):")
         self.assertEqual(
+            self.mod._safety_prompt_suffix(
+                False, {"append_label": "s1/9", "allow_overwrite": True, "copy_path": "/x/out"}
+            ),
+            "[C(opy)/a(ppend)/o(verwrite)/n] · i(nfo):",
+        )
+        self.assertEqual(
             self.mod._safety_prompt_suffix(False, {"append_label": "s1/9", "allow_overwrite": True}),
-            "[a(ppend)/o(verwrite)/n] · i(nfo) h(eaders) r(easoning) s(cript):",
+            "[a(ppend)/o(verwrite)/n] · i(nfo):",
         )
         self.assertEqual(
             self.mod._safety_prompt_suffix(True, {"append_label": "s1/9", "allow_overwrite": False}),
-            "[a(ppend)/n] · i(nfo) h(eaders) r(easoning) s(cript):",
+            "[a(ppend)/n] · i(nfo):",
         )
         self.assertEqual(
             self.mod.read_confirm_key(io.StringIO("i\n"), default_yes=True, extra_keys={"i": "info", "d": "info"}),
@@ -773,7 +796,7 @@ class TestRunner(RunBlockTestCase):
         self.assertIn("Error: noisy stderr line", tty_out)
         self.assertIn("cleaned failure reason", tty_out)
         self.assertIn("Error: updated final error", tty_out)
-        self.assertIn("│   attached report body", tty_out)
+        self.assertIn("│   (no detected operations)", tty_out)
         self.assertIn(f"Copied {attach_file} to clipboard", tty_out)
         attach_stats = self.mod.stats_line(attach_file)
         assert attach_stats is not None

@@ -481,6 +481,8 @@ def cmd_fix(
             elif choice == "overwrite":
                 _reset_fix_step(new_step_dir, fix_path, existing_script)
                 overwrite = True
+            elif choice == "copy":
+                return 0
             else:
                 return 2
             auto_yes = True

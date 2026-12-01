@@ -270,11 +270,11 @@ class TestFix(RunBlockTestCase):
                 rc = self.mod.cmd_fix("sfix/1", fix_payload, auto_yes=False)
             return rc, tty_w.getvalue()
 
-        # 3a. Enter is ignored and EOF cancels without overwriting 1_1 or allocating 1_2
-        rc_cancel, tty_cancel = run_fix_conflict(fix_v2, "\n")
+        # 3a. n cancels without overwriting 1_1 or allocating 1_2
+        rc_cancel, tty_cancel = run_fix_conflict(fix_v2, "n\n")
         self.assertEqual(rc_cancel, 2)
         self.assertIn("Conflict: sfix/1_1 already exists; a(ppend) -> sfix/1_2", tty_cancel)
-        self.assertIn("[a(ppend)/o(verwrite)/n]", tty_cancel)
+        self.assertIn("[C(opy)/a(ppend)/o(verwrite)/n] · i(nfo):", tty_cancel)
         self.assertFalse((sdir / "1_2").exists())
         self.assertEqual((sdir / "1_1" / "out").read_text(encoding="utf-8"), out_1_1)
 

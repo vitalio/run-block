@@ -1,4 +1,17 @@
-# 🔵 [WIP] F109: Fix START/END STEP card symmetry, non-dimmed Stats, conflict C(opy) default, and session/step timestamps
+# 🔎 [REVIEW] F112: Remove remaining legacy step artifact, bundle plan bytes, and runner step-header fallbacks — *Removed legacy step artifact parsing, bundle_plan bytes fallback, runner _block header fallback, and config migrate parameter*
+
+- Depends on: F110
+- Bump: `PATCH`
+- Remove remaining pre-`meta.json` and post-rename legacy fallbacks across `src/inspect_cmd.py`, `src/runner.py`, `src/bundle_plan.py`, `src/config.py`, `docs/adr/0001-built-in-api-agent-mode.md`, `AGENTS.md`, and `tests/`:
+  - `src/inspect_cmd.py`: remove legacy pre-`meta.json` step artifact parsing (`_legacy_end_info()` and `_apply_legacy_step_artifacts()`), relying on `<step>/meta.json` outcomes written across all step exit paths; remove `test_step_outcome_legacy_artifact_fallback` in `tests/test_inspect_cmd.py` and the legacy step artifact fallback note in `AGENTS.md`.
+  - `src/runner.py`: drop `(?:_block)?` from `_rewrite_script_step_header()` (`rf"^(\s*#\s*(?:run|Block|Next-Block)\s*:\s*){re.escape(old_label)}(\s*)$"`).
+  - `src/bundle_plan.py`: drop the legacy `p.get("bytes", 0)` fallback in `_enrich_bundle_plan()` (`chars = int(p.get("chars", 0) or 0)`).
+  - `src/config.py`: drop the unused `migrate: bool = True` keyword parameter from `_os_default_base_dir()`, `get_setting()`, and `default_base_dir()` (and callers `effective_settings()` / `usage_text()`).
+  - `tests/test_config.py` & `tests/test_runner.py`: move `test_clean_out_text_linear_time_on_long_single_line_output` from `TestConfigSettings` (`tests/test_config.py`) back to `TestRunner` (`tests/test_runner.py`).
+  - `docs/adr/0001-built-in-api-agent-mode.md`: update `models.json` reference to `config.json`.
+- Rebuild `./run` via `python3 build.py` and verify the full test suite passes.
+
+# 🔎 [REVIEW] F109: Fix START/END STEP card symmetry, non-dimmed Stats, conflict C(opy) default, and session/step timestamps — *Symmetric START/END STEP cards with per-operation Output, non-dimmed Stats, conflict C(opy) default with existing Output in i(nfo), session/step ISO-8601 timestamps in meta.json and Headers, bold-underlined Parts header*
 
 - Depends on: F93
 Bump: `MINOR`
@@ -17,19 +30,6 @@ Refine `START STEP` / `END STEP` TUI cards, conflict prompt defaults, `Stats:` s
     - Remove inverse video (`\x1b[7m`) from the `Parts` table header row (`# % CHARS LINES ~TOK TIME KIND SOURCE`) in `_colorize_bundle_lines()`, styling the header with bold/underline or accent color so `\x1b[7m` background highlight belongs exclusively to the active cursor row.
 Add and update unit tests in `tests/test_ui.py`, `tests/test_ui_sections.py`, `tests/test_ui_history.py`, and `tests/test_runner.py`.
 Progress note: commits `803bcdb..3667967` are on `main` (without a version bump) plus an uncommitted 2-line `README.md` edit in the work tree.
-
-# 🔎 [REVIEW] F112: Remove remaining legacy step artifact, bundle plan bytes, and runner step-header fallbacks — *Removed legacy step artifact parsing, bundle_plan bytes fallback, runner _block header fallback, and config migrate parameter*
-
-- Depends on: F110
-- Bump: `PATCH`
-- Remove remaining pre-`meta.json` and post-rename legacy fallbacks across `src/inspect_cmd.py`, `src/runner.py`, `src/bundle_plan.py`, `src/config.py`, `docs/adr/0001-built-in-api-agent-mode.md`, `AGENTS.md`, and `tests/`:
-  - `src/inspect_cmd.py`: remove legacy pre-`meta.json` step artifact parsing (`_legacy_end_info()` and `_apply_legacy_step_artifacts()`), relying on `<step>/meta.json` outcomes written across all step exit paths; remove `test_step_outcome_legacy_artifact_fallback` in `tests/test_inspect_cmd.py` and the legacy step artifact fallback note in `AGENTS.md`.
-  - `src/runner.py`: drop `(?:_block)?` from `_rewrite_script_step_header()` (`rf"^(\s*#\s*(?:run|Block|Next-Block)\s*:\s*){re.escape(old_label)}(\s*)$"`).
-  - `src/bundle_plan.py`: drop the legacy `p.get("bytes", 0)` fallback in `_enrich_bundle_plan()` (`chars = int(p.get("chars", 0) or 0)`).
-  - `src/config.py`: drop the unused `migrate: bool = True` keyword parameter from `_os_default_base_dir()`, `get_setting()`, and `default_base_dir()` (and callers `effective_settings()` / `usage_text()`).
-  - `tests/test_config.py` & `tests/test_runner.py`: move `test_clean_out_text_linear_time_on_long_single_line_output` from `TestConfigSettings` (`tests/test_config.py`) back to `TestRunner` (`tests/test_runner.py`).
-  - `docs/adr/0001-built-in-api-agent-mode.md`: update `models.json` reference to `config.json`.
-- Rebuild `./run` via `python3 build.py` and verify the full test suite passes.
 
 # 🎯 [NEXT] F114: Support Bundle-Workdir and Bundle-Mount file/directory sandbox mounts in bwrap, Seatbelt, and safety checks
 

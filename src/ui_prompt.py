@@ -521,6 +521,7 @@ def confirm_execution(
     orig_path = _orig_backup_path(script_path) if script_path is not None else None
     is_edited = _is_file_edited(script_path, orig_path)
     default_yes = (len(findings) == 0 and approve_decision != "prompt")
+    copy_out = Path(str(conflict["copy_path"])) if conflict and conflict.get("copy_path") else None
     prev_cols, prev_rows = _term_size()
     box, rule_width, cursor_offset = format_safety_box(
         label,
@@ -546,17 +547,19 @@ def confirm_execution(
             choice = ""
             info_extra_keys = {
                 "i": "info", "info": "info", "d": "info", "details": "info",
-                "h": "section:Headers", "r": "section:Reasoning", "s": "section:Script",
+                **({} if conflict is not None else START_STEP_SECTION_KEYS),
                 **HISTORY_KEYS,
             }
             if conflict is not None:
                 info_extra_keys["a"] = "append"
+                if copy_out is not None:
+                    info_extra_keys["c"] = "copy"
                 if conflict.get("allow_overwrite"):
                     info_extra_keys["o"] = "overwrite"
             while True:
                 action = read_confirm_key(
                     tty_r,
-                    default_yes=default_yes and conflict is None,
+                    default_yes=(default_yes and conflict is None) or copy_out is not None,
                     default_no=False,
                     extra_keys=info_extra_keys,
                     allow_yes=conflict is None,
@@ -632,6 +635,7 @@ def confirm_execution(
                         tty_w=tty_w,
                         allow_copy=False,
                         on_edit_callback=_on_start_step_edit,
+                        **_existing_step_info(copy_out),
                     )
                     if info_state.get("reject_msg"):
                         reject_msg = str(info_state["reject_msg"])
@@ -661,17 +665,21 @@ def confirm_execution(
                         tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
                         tty_w.flush()
                     continue
-                if action in ("append", "overwrite"):
+                if action in ("append", "overwrite", "copy"):
                     approved = True
                     choice = action
                     break
                 if action == "yes":
                     approved = True
+                    if conflict is not None:
+                        choice = "copy"
                     break
                 if action == "no":
                     approved = False
                     break
-            if choice == "append" and conflict is not None:
+            if choice == "copy" and copy_out is not None:
+                status_line = copy_step_result(copy_out)
+            elif choice == "append" and conflict is not None:
                 status_line = f"✓ Appending as {conflict['append_label']} ..."
             elif choice == "overwrite":
                 status_line = f"✓ Overwriting {label} ..."
@@ -822,6 +830,32 @@ def _step_prompt_extra(out_path: Path) -> tuple[Path, ...]:
 def _copied_status(copy_target: Path, extra: tuple[Path, ...]) -> str:
     suffix = "".join(f" + {p.name}" for p in extra)
     return f"✓ Copied {copy_target}{suffix} to clipboard."
+
+
+START_STEP_SECTION_KEYS = {"h": "section:Headers", "r": "section:Reasoning", "s": "section:Script"}
+
+
+def _existing_step_info(out_path: Path | None) -> dict[str, object]:
+    if out_path is None or not out_path.is_file():
+        return {}
+    exit_code = read_step_meta(out_path.parent).get("exit_code")
+    return {"out_path": out_path, "rc": exit_code if isinstance(exit_code, int) else None}
+
+
+def copy_step_result(out_path: Path) -> str:
+    try:
+        text = out_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    target = resolve_clipboard_target(out_path, text)
+    clip = clipboard_command(target)
+    if clip is None:
+        return f"✗ No clipboard command found; existing output: {target}"
+    cmd, cmd_str = clip
+    extra = _step_prompt_extra(out_path)
+    if copy_file_to_clipboard(cmd, target, *extra):
+        return _copied_status(target, extra)
+    return f"✗ Clipboard copy failed; run: {cmd_str}"
 
 
 def _prompt_append_text(tty_r, tty_w) -> str:

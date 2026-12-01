@@ -724,6 +724,22 @@ def _format_script_breakdown(
     return _render_operation_table(ops, _total_stats_entry(data), max_width, edited=edited, failed_step=None)
 
 
+def _step_total_stats_line(
+    out_path: Path | None,
+    script_path: Path | None,
+    step_dir: Path | None,
+    summary: dict[str, object] | None,
+    duration_s: float | None,
+) -> str | None:
+    if out_path is not None and out_path.is_file():
+        data = _read_bytes(out_path) + _read_bytes(step_prompt_path(out_path))
+    else:
+        reasoning = _resolve_step_reasoning(summary=summary, script_path=script_path, step_dir=step_dir)
+        data = reasoning.encode("utf-8") + _read_bytes(script_path)
+    duration_str = format_duration(duration_s) if duration_s is not None else None
+    return _phase_stats_line(data, duration_str, False)
+
+
 def _collect_info_report(
     *,
     title_kind: str,
@@ -779,6 +795,15 @@ def _collect_info_report(
     )
     if step_meta.get("renumbered_from"):
         hdr_lines.append(f"Renumbered: from {step_meta['renumbered_from']}")
+    created_at = read_session_meta(resolved_sdir).get("created_at")
+    if created_at:
+        hdr_lines.append(f"Created: {created_at}")
+    if step_meta.get("started_at"):
+        hdr_lines.append(f"Started: {step_meta['started_at']}")
+    if kind != "START SESSION":
+        total_stats = _step_total_stats_line(out_path, resolved_script, step_dir, summary, duration_s)
+        if total_stats:
+            hdr_lines.append(total_stats)
 
     meta_kv: list[str] = []
     if extra_lines:
