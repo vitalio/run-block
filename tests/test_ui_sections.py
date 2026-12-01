@@ -16,9 +16,9 @@ class TestUiSections(RunBlockTestCase):
     def test_section_names_per_card_kind(self):
         names = self.mod.step_section_names
         self.assertEqual(names("START STEP", True), ["Headers", "Reasoning", "Script"])
-        self.assertEqual(names("END STEP", False), ["Headers", "Reasoning", "Script", "Output"])
-        self.assertEqual(names("END STEP", True), ["Headers", "Reasoning", "Script", "Output", "Prompt"])
-        self.assertEqual(names("NOT RUN", True), ["Headers", "Script", "Output"])
+        self.assertEqual(names("END STEP", False), ["Headers", "Reasoning", "Script", "Output", "Log"])
+        self.assertEqual(names("END STEP", True), ["Headers", "Reasoning", "Script", "Output", "Log", "Prompt"])
+        self.assertEqual(names("NOT RUN", True), ["Headers", "Script", "Output", "Log"])
 
     def test_header_columns_split_session_and_step_headers(self):
         sdir = self.mod.start_session("s1")
@@ -44,26 +44,37 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(narrow[-1], "(none)")
         self.assertTrue(all(sep not in row for row in narrow))
 
-    def test_overview_caps_sections_and_marks_selection(self):
+    def test_overview_separates_caps_and_splits_script_output(self):
         body = [f"  line{i}" for i in range(1, 31)]
         sections = [
             {"name": "Script", "title": "Script", "lines": body, "edit": None},
             {"name": "Output", "title": "Output", "lines": body, "edit": None},
+            {"name": "Log", "title": "Log", "lines": body, "edit": None},
             {"name": "Prompt", "title": "Prompt", "lines": ["  " + "w" * 200], "edit": None},
         ]
-        items, starts = self.mod.render_sections_overview(sections, 1, 90, 24)
-        self.assertEqual(starts, [0, 9, 18])
-        self.assertEqual(items[1:8], body[:7])
-        self.assertEqual(items[8], "  ... +23 more")
-        self.assertEqual(items[10], "  ... +23 more")
-        self.assertEqual(items[11:18], body[-7:])
         mark = "▶" if self.mod._supports_utf8() else ">"
-        self.assertEqual(items[starts[1]].count(mark), 1)
-        self.assertEqual(items[starts[0]].count(mark), 0)
-        self.assertLessEqual(self.mod.display_width(items[19]), 90)
-        self.assertEqual(len(self.mod.expand_section_lines(sections[2], 90)), 3)
+        sep = "│" if self.mod._supports_utf8() else "|"
+        items, starts = self.mod.render_sections_overview(sections, 1, 90, 24)
+        self.assertEqual(starts, [0, 0, 10, 20])
+        self.assertEqual([items[9], items[19]], ["", ""])
+        self.assertEqual(items[0].count(sep), 1)
+        self.assertEqual(items[0].count(mark), 1)
+        self.assertGreater(items[0].index(mark), items[0].index("Script"))
+        left, right = items[1].split(f" {sep} ")
+        self.assertEqual((left.rstrip(), right), ("  line1", "  line1"))
+        self.assertEqual(items[8].count("... +23 more"), 2)
+        self.assertEqual(items[11], "  ... +23 more")
+        self.assertEqual(items[12:19], body[-7:])
         for row in items:
-            self.assertLessEqual(self.mod.display_width(row), 90)
+            with self.subTest(row=row):
+                self.assertLessEqual(self.mod.display_width(row), 90)
+
+        stacked, stacked_starts = self.mod.render_sections_overview(sections, 0, 70, 24)
+        self.assertEqual(stacked_starts, [0, 10, 20, 30])
+        self.assertEqual(stacked[1:8], body[:7])
+        self.assertEqual([stacked[9], stacked[19], stacked[29]], ["", "", ""])
+        self.assertTrue(all(sep not in row for row in stacked))
+        self.assertEqual(len(self.mod.expand_section_lines(sections[3], 90)), 3)
 
     def test_build_step_sections_for_end_step(self):
         sdir = self.mod.start_session("s1")
@@ -80,15 +91,44 @@ class TestUiSections(RunBlockTestCase):
                 rc=0, duration_s=None, op_timings=None, failed_step=None, summary=None, findings=None,
                 note="", sandbox_mode=None, extra_lines=None, edited=None,
             )
-        self.assertEqual([s["name"] for s in sections], ["Headers", "Reasoning", "Script", "Output", "Prompt"])
+        self.assertEqual([s["name"] for s in sections], ["Headers", "Reasoning", "Script", "Output", "Log", "Prompt"])
         by_name = {s["name"]: s for s in sections}
         self.assertEqual(by_name["Reasoning"]["lines"], ["  Say hi."])
-        self.assertEqual(by_name["Output"]["lines"], ["  hi"])
+        self.assertEqual(by_name["Script"]["full"], ["  echo hi"])
+        self.assertEqual(by_name["Output"]["lines"], ["  (no operation timings)"])
+        self.assertEqual(by_name["Output"]["full"], ["  hi"])
+        self.assertEqual(by_name["Log"]["lines"], ["  hi"])
+        self.assertIsNone(by_name["Log"]["full"])
+        self.assertEqual(by_name["Log"]["edit"], out)
         self.assertEqual(by_name["Prompt"]["lines"], ["  next?"])
         self.assertEqual(by_name["Prompt"]["edit"], step_dir / self.mod.STEP_PROMPT_FILE)
         self.assertEqual(by_name["Script"]["edit"], step_dir / "block.sh")
         self.assertIsNone(by_name["Reasoning"]["edit"])
         self.assertTrue(str(by_name["Output"]["title"]).startswith("Output ("))
+        self.assertTrue(str(by_name["Log"]["title"]).startswith("Log ("))
+
+    def test_script_and_output_sections_show_distinct_operation_tables(self):
+        sdir = self.mod.start_session("s1")
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        (step_dir / "block.sh").write_text("ls -la\n", encoding="utf-8")
+        out = step_dir / "out"
+        out.write_text("[s1/1] START\nfile1\n[s1/1] END (5ms)\n", encoding="utf-8")
+        timings = [{"step": 1, "tag": "read", "desc": "ls -la", "duration_ms": 5, "out_line_start": 2, "out_line_end": 2}]
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=False):
+            sections = self.mod.build_step_sections(
+                kind="END STEP", label="s1/1", cols=100, sdir=sdir, out_path=out, script_path=None,
+                rc=0, duration_s=None, op_timings=timings, failed_step=None, summary=None, findings=None,
+                note="", sandbox_mode=None, extra_lines=None, edited=None,
+            )
+        by_name = {s["name"]: s for s in sections}
+        script_rows = [self.mod.ANSI_RE.sub("", str(ln)) for ln in by_name["Script"]["lines"]]
+        output_rows = [self.mod.ANSI_RE.sub("", str(ln)) for ln in by_name["Output"]["lines"]]
+        self.assertEqual(sum("TIME" in row for row in script_rows), 0)
+        self.assertEqual(sum("TIME" in row for row in output_rows), 1)
+        self.assertEqual(len(self.mod._find_selectable_part_rows(script_rows)), 1)
+        self.assertEqual(len(self.mod._find_selectable_part_rows(output_rows)), 1)
+        self.assertEqual(by_name["Log"]["lines"], ["  file1"])
 
     def test_info_sections_navigation_prompt_creation_and_start_step_focus(self):
         sdir = self.mod.start_session("s1")
@@ -113,16 +153,26 @@ class TestUiSections(RunBlockTestCase):
             frames = [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
             return res, frames
 
-        # Tab / Shift-Tab cycle with wrap-around, Enter expands, Esc returns to overview, y copies
-        res, frames = run(["tab", "backtab", "backtab", "enter", "back", "copy"])
+        # Tab no longer cycles sections; direct hotkeys expand, Tab toggles Parts <-> Full, Esc returns, y copies
+        res, frames = run(["tab", "output", "tab", "back", "log", "back", "enter", "back", "copy"])
         self.assertEqual(res["action"], "copy")
-        self.assertEqual(frames[0].count(f"{mark} Headers"), 1)
+        self.assertEqual(len(frames), 9)
+        for idx in (0, 1):
+            with self.subTest(frame=idx):
+                self.assertEqual(frames[idx].count(f"{mark} Headers"), 1)
+                self.assertEqual(frames[idx].count("Tab: section"), 0)
+                self.assertEqual(frames[idx].count("v(iew)"), 0)
         self.assertEqual(frames[0].count("p(rompt)"), 1)
-        self.assertEqual(frames[1].count(f"{mark} Reasoning"), 1)
-        self.assertEqual(frames[3].count(f"{mark} Output"), 1)
-        self.assertEqual(frames[4].count("Esc: overview"), 1)
-        self.assertEqual(frames[4].count("  hi"), 1)
-        self.assertEqual(frames[5].count("Tab: section"), 1)
+        self.assertEqual(frames[0].count("Enter/h/r/s/o/l: expand"), 1)
+        self.assertEqual(frames[2].count("(no operation timings)"), 1)
+        self.assertEqual(frames[2].count("Tab: full"), 1)
+        self.assertEqual(frames[3].count("  hi"), 1)
+        self.assertEqual(frames[3].count("Tab: parts"), 1)
+        self.assertEqual(frames[4].count(f"{mark} Output"), 1)
+        self.assertEqual(frames[5].count(f"{mark} Log"), 1)
+        self.assertEqual(frames[5].count("Esc: overview"), 1)
+        self.assertEqual(frames[6].count(f"{mark} Log"), 1)
+        self.assertEqual(frames[7].count("Esc: overview"), 1)
 
         # focus_section opens the expanded section directly
         res_focus, frames_focus = run(["back", "back"], focus_section="Reasoning")
@@ -137,12 +187,26 @@ class TestUiSections(RunBlockTestCase):
 
         with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_editor):
             res_p, frames_p = run(["prompt", "prompt", "back", "back"])
+        prompt_file = step_dir / self.mod.STEP_PROMPT_FILE
         self.assertTrue(res_p["edited"])
-        self.assertEqual((step_dir / self.mod.STEP_PROMPT_FILE).read_text(encoding="utf-8"), "what next?\n")
+        self.assertEqual(prompt_file.read_text(encoding="utf-8"), "what next?\n")
         self.assertEqual(frames_p[0].count("Prompt ("), 0)
         self.assertEqual(frames_p[1].count("Prompt ("), 1)
         self.assertEqual(frames_p[2].count(f"{mark} Prompt"), 1)
         self.assertEqual(frames_p[2].count("what next?"), 1)
+        self.assertEqual(frames_p[2].count("d(elete)"), 1)
+
+        # d inside the expanded Prompt asks for confirmation; Esc cancels, y deletes and drops the section
+        res_d, frames_d = run(["prompt", "delete", "esc", "delete", "copy", "back"])
+        self.assertEqual(res_d["action"], "back")
+        self.assertTrue(res_d["edited"])
+        self.assertFalse(prompt_file.exists())
+        self.assertEqual(frames_d[0].count("Prompt ("), 1)
+        self.assertEqual(frames_d[2].count("Delete prompt? [y/N]"), 1)
+        self.assertEqual(frames_d[3].count("Delete prompt? [y/N]"), 0)
+        self.assertEqual(frames_d[3].count("what next?"), 1)
+        self.assertEqual(frames_d[4].count("Delete prompt? [y/N]"), 1)
+        self.assertEqual(frames_d[5].count("Prompt ("), 0)
 
         # r on START STEP opens i(nfo) focused on Reasoning
         fake_stdout = io.StringIO()
@@ -164,7 +228,10 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(parse("y\n"), "copy")
         self.assertEqual(parse("h\n"), "headers")
         self.assertEqual(parse("r\n"), "reasoning")
-        self.assertEqual(parse("\x1b[Z\n"), "backtab")
+        self.assertEqual(parse("l\n"), "log")
+        self.assertEqual(parse("d\n"), "delete")
+        self.assertEqual(parse("v\n"), "back")
+        self.assertEqual(parse("\x1b[Z\n"), "back")
 
 
 class TestStepSectionNames(RunBlockTestCase):
@@ -172,8 +239,8 @@ class TestStepSectionNames(RunBlockTestCase):
         names = self.mod.step_section_names
         self.assertEqual(names("START STEP", False), ["Headers", "Reasoning", "Script"])
         self.assertEqual(names("START STEP", True), ["Headers", "Reasoning", "Script"])
-        self.assertEqual(names("START STEP", False, True), ["Headers", "Reasoning", "Script", "Output"])
-        self.assertEqual(names("START STEP", True, True), ["Headers", "Reasoning", "Script", "Output", "Prompt"])
+        self.assertEqual(names("START STEP", False, True), ["Headers", "Reasoning", "Script", "Output", "Log"])
+        self.assertEqual(names("START STEP", True, True), ["Headers", "Reasoning", "Script", "Output", "Log", "Prompt"])
 
 
 class TestHeaderTimestamps(RunBlockTestCase):

@@ -1638,7 +1638,7 @@ class TestUi(RunBlockTestCase):
             orig0 = sdir / "0.orig"
             orig0.write_text(str(res["full"]), encoding="utf-8")
 
-            # 1. START SESSION i(nfo) exposes unfiltered headers (Sandbox: off, Bundle-*), bright white Stats:, and v(iew)
+            # 1. START SESSION i(nfo) exposes unfiltered headers (Sandbox: off, Bundle-*), and bright white Stats:
             tty_stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
             tty_stream.isatty = lambda: True  # type: ignore[method-assign]
             saved_nc = os.environ.pop("NO_COLOR", None)
@@ -1666,11 +1666,8 @@ class TestUi(RunBlockTestCase):
             self.assertIn("\x1b[2mStats:", compact_box)
             self.assertNotIn("\x1b[97m", compact_box)
 
-            # 2. v(iew) in i(nfo) opens plain-text report (no ANSI) in editor
-            viewed_reports: list[str] = []
-
-            def capture_view(p: Path, _r, _w) -> None:
-                viewed_reports.append(p.read_text(encoding="utf-8"))
+            # 2. The legacy v(iew) plain-report dump is gone from i(nfo)
+            self.assertNotIn("v(iew)", frame0)
 
             class _KeepOpenStringIO(io.StringIO):
                 def close(self) -> None:
@@ -1678,20 +1675,6 @@ class TestUi(RunBlockTestCase):
 
             fake_stdout = io.StringIO()
             fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
-            tw_v = _KeepOpenStringIO()
-            tr_v = io.StringIO("i\nv\nq\nesc\n")
-            with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-                 unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
-                 unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["pbcopy"], f"pbcopy < {b0}")), \
-                 unittest.mock.patch.object(self.mod, "open_tty", return_value=(tw_v, tr_v)), \
-                 unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=capture_view), \
-                 unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
-                 unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-                self.mod.offer_clipboard_copy("s54/0", b0, title_kind="START SESSION", sdir=sdir)
-            self.assertEqual(len(viewed_reports), 1)
-            self.assertNotIn("\x1b[", viewed_reports[0])
-            self.assertRegex(viewed_reports[0], r"Sandbox:\s+off")
-            self.assertRegex(viewed_reports[0], r"Bundle-Command:\s+context role=work task=F54")
 
             # 3. END STEP omits Steps:, while i(nfo) shows the output breakdown table with TIME, (failed), and [total] rows
             step1 = sdir / "1"
@@ -1959,9 +1942,9 @@ class TestUi(RunBlockTestCase):
         common = dict(sdir=sdir, out_path=out, script_path=script, rc=0, op_timings=timings, allow_copy=True)
 
         buf = io.StringIO()
-        # s -> expand Script, tab -> cursor on op 1, down -> op 2, Enter -> open PART 2/3, n -> PART 3/3,
-        # back -> cursor, esc -> exit cursor, back -> overview, back -> exit info
-        keys = iter(["script", "tab", "down", "enter", "next_part", "back", "esc", "back", "back"])
+        # s -> expand Script with the Parts cursor on op 1, down -> op 2, Enter -> script slice PART 2/3,
+        # n -> PART 3/3, back -> cursor, tab -> full script, tab -> parts, back -> overview, back -> exit info
+        keys = iter(["script", "down", "enter", "next_part", "back", "tab", "tab", "back", "back"])
         with unittest.mock.patch.object(
             self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys)
         ), unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
@@ -1973,19 +1956,34 @@ class TestUi(RunBlockTestCase):
                 **common,
             )
         self.assertEqual(res["action"], "back")
-        shown = self.mod.ANSI_RE.sub("", buf.getvalue())
-        self.assertIn("Tab: parts", shown)
-        self.assertIn("Enter: open part", shown)
-        self.assertIn("Tab/Esc: exit parts", shown)
-        self.assertIn("PART 2/3 · s9/1", shown)
-        self.assertIn("Command: [python] 1 line", shown)
-        self.assertIn("Script-Range: lines 2-4 of", shown)
-        self.assertIn("Range: lines 2-4 of", shown)
-        self.assertIn("line2", shown)
-        self.assertIn("line4", shown)
-        self.assertNotIn("print(1)", shown)
-        self.assertIn("PART 3/3 · s9/1", shown)
-        self.assertIn("Range: (no output)", shown)
+        frames = [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
+        self.assertEqual(frames[1].count("Part 1/3"), 1)
+        self.assertEqual(frames[1].count("Enter: open part"), 1)
+        self.assertEqual(frames[1].count("Tab: full"), 1)
+        part2 = next(fr for fr in frames if "PART 2/3 · s9/1" in fr)
+        self.assertEqual(part2.count("Command: [python] 1 line"), 1)
+        self.assertEqual(part2.count("Script-Range: lines 2-4 of"), 1)
+        self.assertEqual(part2.count("Range: lines"), 1)
+        self.assertEqual(part2.count("print(1)"), 1)
+        self.assertEqual(sum("PART 3/3 · s9/1" in fr for fr in frames), 1)
+        full = [fr for fr in frames if "Tab: parts" in fr]
+        self.assertEqual(len(full), 1)
+        self.assertEqual(full[0].count("  print(1)"), 1)
+
+        # o -> expand Output with the Parts cursor, down -> op 2, Enter -> output slice PART 2/3
+        buf_out = io.StringIO()
+        keys_out = iter(["output", "down", "enter", "back", "back", "back"])
+        with unittest.mock.patch.object(
+            self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys_out)
+        ), unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
+            self.mod._show_info_fullscreen(
+                title_kind="END STEP", label="s9/1", tty_r=io.StringIO(), tty_w=buf_out, **common
+            )
+        frames_out = [self.mod.ANSI_RE.sub("", fr) for fr in buf_out.getvalue().split("\x1b[H")[1:]]
+        part2_out = next(fr for fr in frames_out if "PART 2/3 · s9/1" in fr)
+        self.assertEqual(part2_out.count("Range: lines 2-4 of"), 2)
+        self.assertEqual(part2_out.count("line2"), 1)
+        self.assertEqual(part2_out.count("print(1)"), 0)
 
         # Verify in-place out edit and script edit refresh share_pct, slice metrics, and operation viewer
         meta_path = step_dir / "meta.json"
@@ -2005,7 +2003,7 @@ class TestUi(RunBlockTestCase):
 
         buf_edit = io.StringIO()
         keys_edit = iter(
-            ["output", "edit", "script", "edit", "tab", "down", "enter", "meta", "back", "esc", "back", "back"]
+            ["output", "edit", "script", "edit", "down", "enter", "meta", "back", "back", "back"]
         )
         with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_edit_step),              unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys_edit)),              unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
             res_edit = self.mod._show_info_fullscreen(
@@ -2125,15 +2123,14 @@ class TestUi(RunBlockTestCase):
         self.assertLess(box.index("Reasoning ("), box.index("Script ("))
         self.assertEqual(box.count("Operations:"), 0)
 
-        report = self.mod._build_plain_info_report(
-            title_kind="START STEP",
-            label="s1/1",
-            sdir=sdir,
-            script_path=script_path,
-            summary=summary,
+        sections = self.mod.build_step_sections(
+            kind="START STEP", label="s1/1", cols=100, sdir=sdir, out_path=None, script_path=script_path,
+            rc=None, duration_s=None, op_timings=None, failed_step=None, summary=summary, findings=None,
+            note="", sandbox_mode=None, extra_lines=None, edited=None,
         )
-        self.assertIn("Reasoning:", report)
-        self.assertIn(reasoning_text, report)
+        self.assertEqual([s["name"] for s in sections], ["Headers", "Reasoning", "Script"])
+        reasoning_lines = next(s for s in sections if s["name"] == "Reasoning")["lines"]
+        self.assertIn(reasoning_text, " ".join(str(ln).strip() for ln in reasoning_lines))
 
     def test_step_cards_cap_width_and_render_phase_sections(self):
         sdir = self.mod.start_session("s1")

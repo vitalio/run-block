@@ -1,3 +1,22 @@
+# 🔎 [REVIEW] F116: Separate fullscreen Script/Output/Log sections, side-by-side split, default Parts cursor, and Prompt deletion — *Five fullscreen step sections (Headers, Reasoning, Script | Output, Log, Prompt) with blank separators, side-by-side Script | Output at >= 80 cols, direct h/r/s/o/l/p hotkeys, Parts-first Script/Output navigation with Tab full toggle, separate script vs output operation viewers, d-to-delete Prompt with confirmation; Tab cycling and v(iew) dump removed*
+
+- Depends on: F115
+Bump: `MINOR`
+Redesign the fullscreen step `i(nfo)` sections and navigation across `src/ui_sections.py`, `src/ui_info.py`, and `README.md`:
+  - **Five distinct fullscreen sections (`Headers`, `Reasoning`, `Script │ Output`, `Log`, `Prompt`) with visual spacing**:
+    - Add a blank separator line between sections in `render_sections_overview()` so the fullscreen overview is clean and uncramped.
+    - Separate `Script`, `Output`, and `Log`:
+      - `Script` (`s`) always displays the script operations breakdown (`_format_script_breakdown`) and opens the selected operation slice from `block.sh` (never `<step>/out`).
+      - `Output` (`o`) always displays the per-operation execution output breakdown (`_format_output_breakdown` from `op_timings`) and opens the selected operation output slice.
+      - `Log` (`l`) displays the raw terminal output stream (`<step>/out`, showing the trailing lines in overview mode and the full scrollable log when expanded via `l`).
+    - When both `Script` and `Output` are present and terminal width permits (`>= 80` cols), render `Script │ Output` side-by-side in overview mode (Norton Commander two-panel style).
+  - **Direct section hotkeys (`h`/`r`/`s`/`o`/`l`/`p`), default `Parts` cursor, and `Parts <-> Full` toggle**:
+    - Remove `Tab` / `Shift-Tab` cycling between sections and remove the legacy `v(iew)` temporary-file report dump; navigate sections directly via `h`, `r`, `s`, `o`, `l`, `p` (plus `Enter` and `Esc`).
+    - When expanding `Script` (`s`) or `Output` (`o`), activate `Parts` cursor navigation (`Up`/`Down` or `j`/`k`, `Enter` to inspect part) by default on entry, and provide a hotkey toggle between the `Parts` breakdown table and the full raw script/output text.
+  - **Fullscreen `Prompt` deletion with confirmation**:
+    - Inside the expanded fullscreen `Prompt` (`p`) section, bind `d` to delete `<step>/prompt.md` after an inline confirmation prompt (`Delete prompt? [y/N]`), refreshing the step view and removing the `Prompt` section when confirmed.
+  - Add unit tests in `tests/test_ui_sections.py` and `tests/test_ui.py` covering the 5-section layout, side-by-side `Script │ Output` rendering, separate `Script` vs `Output` operation viewers, default `Parts` cursor activation, `Tab`/`v` removal, and `Prompt` deletion confirmation, and sync fullscreen keybindings in `README.md`.
+
 # 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
 
 - Depends on: F102, F108
@@ -17,25 +36,6 @@
 - Depends on: F92, F93
 - Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py`.
 - Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in `src/ui.py` (`START STEP` / `END STEP`), and classified as mutating vs read-only in `src/safety.py` and `tests/test_runner.py` and `tests/test_safety.py`.
-
-# 🎯 [NEXT] F116: Separate fullscreen Script/Output/Log sections, side-by-side split, default Parts cursor, and Prompt deletion
-
-- Depends on: F115
-Bump: `MINOR`
-Redesign the fullscreen step `i(nfo)` sections and navigation across `src/ui_sections.py`, `src/ui_info.py`, and `README.md`:
-  - **Five distinct fullscreen sections (`Headers`, `Reasoning`, `Script │ Output`, `Log`, `Prompt`) with visual spacing**:
-    - Add a blank separator line between sections in `render_sections_overview()` so the fullscreen overview is clean and uncramped.
-    - Separate `Script`, `Output`, and `Log`:
-      - `Script` (`s`) always displays the script operations breakdown (`_format_script_breakdown`) and opens the selected operation slice from `block.sh` (never `<step>/out`).
-      - `Output` (`o`) always displays the per-operation execution output breakdown (`_format_output_breakdown` from `op_timings`) and opens the selected operation output slice.
-      - `Log` (`l`) displays the raw terminal output stream (`<step>/out`, showing the trailing lines in overview mode and the full scrollable log when expanded via `l`).
-    - When both `Script` and `Output` are present and terminal width permits (`>= 80` cols), render `Script │ Output` side-by-side in overview mode (Norton Commander two-panel style).
-  - **Direct section hotkeys (`h`/`r`/`s`/`o`/`l`/`p`), default `Parts` cursor, and `Parts <-> Full` toggle**:
-    - Remove `Tab` / `Shift-Tab` cycling between sections and remove the legacy `v(iew)` temporary-file report dump; navigate sections directly via `h`, `r`, `s`, `o`, `l`, `p` (plus `Enter` and `Esc`).
-    - When expanding `Script` (`s`) or `Output` (`o`), activate `Parts` cursor navigation (`Up`/`Down` or `j`/`k`, `Enter` to inspect part) by default on entry, and provide a hotkey toggle between the `Parts` breakdown table and the full raw script/output text.
-  - **Fullscreen `Prompt` deletion with confirmation**:
-    - Inside the expanded fullscreen `Prompt` (`p`) section, bind `d` to delete `<step>/prompt.md` after an inline confirmation prompt (`Delete prompt? [y/N]`), refreshing the step view and removing the `Prompt` section when confirmed.
-  - Add unit tests in `tests/test_ui_sections.py` and `tests/test_ui.py` covering the 5-section layout, side-by-side `Script │ Output` rendering, separate `Script` vs `Output` operation viewers, default `Parts` cursor activation, `Tab`/`v` removal, and `Prompt` deletion confirmation, and sync fullscreen keybindings in `README.md`.
 
 # 🎯 [NEXT] F113: Render terminal Markdown in Reasoning section on START STEP cards and fullscreen info
 
@@ -152,6 +152,10 @@ Connect the built-in API agent loop (`F103`) and token/cache telemetry to the un
 # ⚪ [NEW] F119: Mirror ui_pager and ui_viewers unit tests into dedicated test modules
 
 Problem: after the F115 split, tests for pager key parsing, scroll math, frame composition, and part/operation viewer screens still live in tests/test_ui.py, tests/test_bundle.py, and tests/test_ui_history.py instead of mirrored tests/test_ui_pager.py and tests/test_ui_viewers.py. Context: mirrored test layout rule. Impact: harder to locate and maintain component tests; large test files keep growing.
+
+# ⚪ [NEW] B21: Drop dead v(iew) aliases from inline card prompt parsers
+
+Problem: `src/ui_prompt.py` card key parsers still map `v`/`view` to a `view` action (lines ~124-165, ~360, ~433) that is now ignored (`if action in ("view", "edit"): continue`) after the fullscreen `v(iew)` report dump was removed. Context: legacy alias from the plain-report viewer. Impact: dead code paths and an undocumented no-op key on inline cards.
 
 # ⏸️ [HOLD] D9: Design machine-readable runner contract (--json step output and plan/execute handshake) — *Defer external machine-readable runner contract until an external client is needed; built-in API agent mode (D10) runs in-process*
 
