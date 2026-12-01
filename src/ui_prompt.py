@@ -108,7 +108,7 @@ class _SigwinchWatcher:
 
 
 def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
-    """Wait for a single key: returns 'copy', 'skip', 'view', 'edit', 'prompt', 'info', or 'resize'."""
+    """Wait for a single key: returns 'copy', 'skip', 'view', 'edit', 'prompt', 'info', 'resize', or a history key."""
     if flush:
         flush_tty_input(tty_r)
     if not HAS_PTY or termios is None or tty is None:
@@ -119,6 +119,8 @@ def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
             return "edit"
         if ans in ("p", "prompt"):
             return "prompt"
+        if ans in HISTORY_KEYS:
+            return HISTORY_KEYS[ans]
         if ans in ("v", "view"):
             return "view"
         return "skip" if ans in ("n", "no", "q", "quit", "esc", "\x1b") else "copy"
@@ -133,6 +135,8 @@ def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
             return "edit"
         if ans in ("p", "prompt"):
             return "prompt"
+        if ans in HISTORY_KEYS:
+            return HISTORY_KEYS[ans]
         return "view" if ans in ("v", "view") else ("skip" if ans in ("n", "no", "q", "quit", "esc", "\x1b") else "copy")
     try:
         tty.setraw(fd, termios.TCSANOW)
@@ -159,6 +163,8 @@ def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
                     return "prompt"
                 if ch in (b"v", b"V"):
                     return "view"
+                if ch.decode("latin1").lower() in HISTORY_KEYS:
+                    return HISTORY_KEYS[ch.decode("latin1").lower()]
                 if ch in (b"\r", b"\n", b"y", b"Y"):
                     return "copy"
                 if ch in (b"n", b"N", b"q", b"Q", b"\x03", b"\x04"):
@@ -167,7 +173,9 @@ def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
                     # Distinguish standalone Esc from multi-byte escape sequences (like arrow keys)
                     rlist, _, _ = select.select([fd], [], [], 0.05)
                     if rlist:
-                        os.read(fd, 32)
+                        seq_name = ESCAPE_KEY_NAMES.get(os.read(fd, 32))
+                        if seq_name in HISTORY_KEYS:
+                            return HISTORY_KEYS[seq_name]
                         continue
                     return "skip"
     finally:
@@ -435,7 +443,9 @@ def read_confirm_key(
                 if ch == b"\x1b":
                     rlist, _, _ = select.select([fd], [], [], 0.05)
                     if rlist:
-                        os.read(fd, 32)
+                        seq_name = ESCAPE_KEY_NAMES.get(os.read(fd, 32))
+                        if extra_keys and seq_name in extra_keys:
+                            return extra_keys[seq_name]
                         continue
                     return "no"
     finally:
@@ -537,6 +547,7 @@ def confirm_execution(
             info_extra_keys = {
                 "i": "info", "info": "info", "d": "info", "details": "info",
                 "h": "section:Headers", "r": "section:Reasoning", "s": "section:Script",
+                **HISTORY_KEYS,
             }
             if conflict is not None:
                 info_extra_keys["a"] = "append"
@@ -575,7 +586,7 @@ def confirm_execution(
                         tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
                         tty_w.flush()
                     continue
-                if action == "info" or action.startswith("section:"):
+                if action == "info" or action.startswith("section:") or action in HISTORY_NAV:
                     ce_sdir = _resolve_session_dir(label, script_path)
 
                     def _on_start_step_edit(_edited_path: Path) -> dict[str, object]:
@@ -607,6 +618,7 @@ def confirm_execution(
                     info_state = _show_info_fullscreen(
                         title_kind="START STEP",
                         focus_section=action.split(":", 1)[1] if ":" in action else None,
+                        history_start=action if action in HISTORY_NAV else None,
                         label=label,
                         sdir=ce_sdir,
                         script_path=script_path,
@@ -1019,9 +1031,10 @@ def offer_clipboard_copy(
                         tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
                         tty_w.flush()
                     continue
-                if action == "info":
+                if action == "info" or action in HISTORY_NAV:
                     info_state = _show_info_fullscreen(
                         title_kind=title_kind,
+                        history_start=action if action in HISTORY_NAV else None,
                         label=label,
                         tty_r=tty_r,
                         tty_w=tty_w,
