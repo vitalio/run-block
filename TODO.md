@@ -1,12 +1,3 @@
-# 🔎 [REVIEW] F115: Split src/ui_info.py pager, viewers, and step section loop into focused modules — *Split ui_info.py into ui_pager.py, ui_artifacts.py, ui_viewers.py, and moved the step section loop into ui_sections.py via an explicit InfoViewState; 167 tests pass*
-
-- Depends on: F109
-Bump: `PATCH`
-Perform a pure structural split of `src/ui_info.py` (~1743 lines) into focused modules under the ~1000-line guideline without changing runtime behavior:
-  - Extract low-level pager key parsing, raw TTY key reading, scroll math, and frame composition (`_parse_pager_line`, `_read_pager_key`, `_apply_pager_scroll`, `_compose_pager_frame`) into a dedicated pager module or clean boundary.
-  - Separate the `PART` / `BUNDLE` / operation viewer screens (`_build_part_screen`, `_build_operation_screen`, `_open_part_viewer`, `_open_operation_viewer`) from the step section loop (`_run_sections` / `src/ui_sections.py`) and artifact editor helpers (`_edit_artifact`, `_prompt_artifact`, `_open_meta`).
-  - Update `MODULE_ORDER` in `build.py`, rebuild `./run` (`python3 build.py && python3 build.py --check`), and verify the full unit test suite passes without regressions.
-
 # 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
 
 - Depends on: F102, F108
