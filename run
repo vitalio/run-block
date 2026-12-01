@@ -770,19 +770,15 @@ BUNDLE_HEADER_RE = re.compile(r"^([A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z0-9-]+)?):\s
 HIDDEN_SESSION_HEADER_KEYS = frozenset({
     "session",
     "next-block",
-    "block",
     "workdir",
-    "work-dir",
     "sandbox",
     "date",
 })
 
-FULLSCREEN_HIDDEN_HEADER_KEYS = frozenset({
-    "bundle-boundary",
-    "bundle-name",
-    "bundle-protocol",
-    "chat-lang",
-})
+BUNDLE_WORKDIR_HEADER = "bundle-workdir"
+BUNDLE_MOUNT_HEADER = "bundle-mount"
+SANDBOX_SECRET_REL_SUBPATHS = (".ssh", ".aws", ".gnupg", ".kube", ".config/gh", ".config/gcloud")
+SANDBOX_PROTECTED_NAMES = (".context.bundle", ".run-block.json")
 
 # Optional TIME column between ~TOK and KIND in breakdown table rows.
 TABLE_TIME_COL_PATTERN = r"(?:[^\s\[]\S*\s+)?"
@@ -1154,10 +1150,17 @@ def _resolve_existing_dir(raw: str) -> Path | None:
     return None
 
 
+def _workdir_from_header_map(headers: dict[str, str]) -> Path | None:
+    """Resolves Bundle-Workdir first, then the <session>/0 Workdir envelope header."""
+    for key in (BUNDLE_WORKDIR_HEADER, "workdir"):
+        resolved = _resolve_existing_dir(headers.get(key) or "")
+        if resolved is not None:
+            return resolved
+    return None
+
+
 def _session_bundle_workdir(session_dir: Path | None) -> Path | None:
-    headers = parse_bundle_headers(session_dir)
-    raw = headers.get("workdir") or headers.get("work-dir") or ""
-    return _resolve_existing_dir(raw)
+    return _workdir_from_header_map(parse_bundle_headers(session_dir))
 
 
 _SANDBOX_OFF_TOKENS = ("", "0", "off", "false", "no", "none", "disable", "disabled")
@@ -1187,6 +1190,53 @@ def get_work_dir(session_dir: Path | None = None) -> Path:
     if sess_wdir is not None:
         return sess_wdir
     return _git_toplevel_or_cwd()
+
+
+def _mount_rejected(p: Path, home: Path, wdir: Path | None, base: Path | None) -> bool:
+    if p == Path(p.anchor) or p == home or home.is_relative_to(p):
+        return True
+    if wdir is not None and wdir.is_relative_to(p):
+        return True
+    if base is not None and (p.is_relative_to(base) or base.is_relative_to(p)):
+        return True
+    if any(p.is_relative_to(home / rel) for rel in SANDBOX_SECRET_REL_SUBPATHS):
+        return True
+    if ".git" in p.parts:
+        return True
+    return p.name in SANDBOX_PROTECTED_NAMES
+
+
+def get_session_mounts(
+    session_dir: Path | None = None,
+    headers: list[tuple[str, str]] | None = None,
+) -> list[Path]:
+    """Returns validated writable sandbox mounts from the Bundle-Mount transport header."""
+    items = headers if headers is not None else parse_bundle_header_items(session_dir, include_transport=True)
+    hdr_map = {re.sub(r"\s+", "-", k.strip().lower()): v for k, v in items}
+    raw = hdr_map.get(BUNDLE_MOUNT_HEADER, "")
+    if not raw.strip():
+        return []
+    home = Path.home().resolve()
+    wdir = _workdir_from_header_map(hdr_map)
+    if wdir is None and session_dir is not None:
+        wdir = get_work_dir(session_dir).resolve()
+    base = session_dir.parent.resolve() if session_dir is not None else None
+    mounts: list[Path] = []
+    for part in raw.split(","):
+        val = part.strip()
+        if not val:
+            continue
+        try:
+            cand = Path(val).expanduser()
+            if not cand.exists():
+                continue
+            cand = cand.resolve()
+        except (OSError, RuntimeError):
+            continue
+        if cand in mounts or _mount_rejected(cand, home, wdir, base):
+            continue
+        mounts.append(cand)
+    return mounts
 
 
 def get_sandbox_mode(session_dir: Path | None = None, override: str | None = None) -> str:
@@ -2050,8 +2100,13 @@ def _analyze_python_ast(
     _visit(tree)
 
 
-def summarize_script_actions(script_text: str, work_dir: Path | None = None) -> dict[str, object]:
+def summarize_script_actions(
+    script_text: str,
+    work_dir: Path | None = None,
+    mounts: list[Path] | None = None,
+) -> dict[str, object]:
     wdir = work_dir if work_dir is not None else get_work_dir()
+    mount_paths = [m.resolve() for m in (mounts or [])]
     lines = script_text.splitlines()
     non_empty = [l for l in lines if l.strip()]
     writes: list[str] = []
@@ -2090,6 +2145,8 @@ def summarize_script_actions(script_text: str, work_dir: Path | None = None) -> 
             try:
                 exp = os.path.expanduser(cand.replace("$HOME", home_str))
                 res = (wdir / exp).resolve()
+                if any(res.is_relative_to(m) or m.is_relative_to(res) for m in mount_paths):
+                    return False
                 return res != w_res and res != w_parent
             except Exception:
                 return True
@@ -2437,6 +2494,7 @@ def summarize_script_actions(script_text: str, work_dir: Path | None = None) -> 
         "operation_steps": operation_steps,
         "cd_dirs": cd_dirs,
         "work_dir": str(wdir),
+        "mounts": [str(m) for m in mount_paths],
     }
 
 def _bash_compound_delta(line: str) -> tuple[int, int, bool]:
@@ -2797,9 +2855,10 @@ def analyze_script(
     work_dir: Path | None = None,
     label: str | None = None,
     check_syntax: bool = True,
+    mounts: list[Path] | None = None,
 ) -> dict[str, object]:
     wdir = (work_dir if work_dir is not None else get_work_dir()).resolve()
-    summary = summarize_script_actions(script_text, work_dir=wdir)
+    summary = summarize_script_actions(script_text, work_dir=wdir, mounts=mounts)
     findings = scan_script_risks(script_text)
     syntax_ok = True
     syntax_error: str | None = None
@@ -2810,6 +2869,7 @@ def analyze_script(
         "syntax_ok": syntax_ok,
         "syntax_error": syntax_error,
         "work_dir": str(wdir),
+        "mounts": list(summary.get("mounts") or []),
         "meta": summary.get("meta", ""),
         "rows": [list(r) for r in (summary.get("rows") or [])],
         "operations": [list(op) for op in (summary.get("operations") or [])],
@@ -3043,11 +3103,18 @@ def detect_sandbox_backend() -> str:
     return "env-only"
 
 
+def _sandbox_protected_subpaths(mount_dir: Path) -> list[Path]:
+    """Returns existing paths inside a writable mounted directory that stay read-only."""
+    candidates = (mount_dir / ".git" / "hooks", mount_dir / ".context.bundle")
+    return [p for p in candidates if p.exists()]
+
+
 def build_sandbox_exec(
     exec_cmd: list[str],
     work_dir: Path,
     base_dir: Path,
     sandbox_mode: str,
+    mounts: list[Path] | None = None,
 ) -> list[str]:
     norm = normalize_sandbox_mode(sandbox_mode)
     if norm == "off":
@@ -3058,7 +3125,8 @@ def build_sandbox_exec(
     wdir = work_dir.resolve()
     bdir = base_dir.resolve()
     home = Path.home().resolve()
-    secret_rel_subpaths = (".ssh", ".aws", ".gnupg", ".kube", ".config/gh", ".config/gcloud")
+    secret_paths = [home / rel for rel in SANDBOX_SECRET_REL_SUBPATHS]
+    mount_paths = list(mounts or [])
 
     if sys.platform.startswith("linux") and shutil.which("bwrap"):
         cmd: list[str] = [
@@ -3069,46 +3137,54 @@ def build_sandbox_exec(
             "--tmpfs", "/tmp",
             "--die-with-parent",
         ]
-        for rel in secret_rel_subpaths:
-            sp = home / rel
-            if sp.is_dir():
-                cmd.extend(["--tmpfs", str(sp)])
         if wdir.exists():
             cmd.extend(["--bind", str(wdir), str(wdir)])
             git_hooks = wdir / ".git" / "hooks"
             if git_hooks.is_dir():
                 cmd.extend(["--ro-bind", str(git_hooks), str(git_hooks)])
+        for mpath in mount_paths:
+            cmd.extend(["--bind", str(mpath), str(mpath)])
+            if mpath.is_dir():
+                for prot in _sandbox_protected_subpaths(mpath):
+                    cmd.extend(["--ro-bind", str(prot), str(prot)])
         if bdir.exists():
             cmd.extend(["--ro-bind", str(bdir), str(bdir)])
+        for sp in secret_paths:
+            if sp.is_dir():
+                cmd.extend(["--tmpfs", str(sp)])
         if norm == "nonet":
             cmd.append("--unshare-net")
         cmd.extend(["--", *exec_cmd])
         return cmd
 
     if sys.platform == "darwin" and Path("/usr/bin/sandbox-exec").is_file():
-        def _sbpl_subpath(p: Path | str) -> str:
+        def _sbpl(kind: str, p: Path | str) -> str:
             escaped = str(p).replace("\\", "\\\\").replace('"', '\\"')
-            return f'(subpath "{escaped}")'
+            return f'({kind} "{escaped}")'
 
         tmp_real = Path(tempfile.gettempdir()).resolve()
         rules = [
             "(version 1)",
             "(allow default)",
             '(deny file-write* (subpath "/"))',
-            f"(allow file-write* {_sbpl_subpath(tmp_real)})",
+            f"(allow file-write* {_sbpl('subpath', tmp_real)})",
             '(allow file-write* (subpath "/private/tmp"))',
             '(allow file-write* (subpath "/dev"))',
-            f"(allow file-write* {_sbpl_subpath(wdir)})",
-            f"(deny file-write* {_sbpl_subpath(bdir)})",
+            f"(allow file-write* {_sbpl('subpath', wdir)})",
         ]
-        git_hooks = wdir / ".git" / "hooks"
-        if git_hooks.exists():
-            rules.append(f"(deny file-write* {_sbpl_subpath(git_hooks)})")
-        for rel in secret_rel_subpaths:
-            sp = home / rel
+        for mpath in mount_paths:
+            kind = "subpath" if mpath.is_dir() else "literal"
+            rules.append(f"(allow file-write* {_sbpl(kind, mpath)})")
+        wdir_hooks = wdir / ".git" / "hooks"
+        protected = [wdir_hooks] if wdir_hooks.exists() else []
+        protected.extend(p for m in mount_paths if m.is_dir() for p in _sandbox_protected_subpaths(m))
+        for prot in protected:
+            rules.append(f"(deny file-write* {_sbpl('subpath', prot)})")
+        rules.append(f"(deny file-write* {_sbpl('subpath', bdir)})")
+        for sp in secret_paths:
             if sp.exists():
-                rules.append(f"(deny file-read* {_sbpl_subpath(sp)})")
-                rules.append(f"(deny file-write* {_sbpl_subpath(sp)})")
+                rules.append(f"(deny file-read* {_sbpl('subpath', sp)})")
+                rules.append(f"(deny file-write* {_sbpl('subpath', sp)})")
         if norm == "nonet":
             rules.append('(deny network* (remote ip))')
         profile = " ".join(rules)
@@ -4681,7 +4757,7 @@ def format_session_header_lines(
     sb_val = sandbox_mode if (sandbox_mode is not None and str(sandbox_mode)) else get_sandbox_mode(resolved_sdir)
     norm_sb = normalize_sandbox_mode(sb_val)
     if norm_sb and norm_sb != "off":
-        lines.append(f"Sandbox: {format_sandbox_header(sb_val)}")
+        lines.append(f"Sandbox: {format_sandbox_header(sb_val, len(get_session_mounts(resolved_sdir)))}")
 
     exposed_indices: set[int] = set()
     for raw_k, val in (hdr_items if include_session_headers else []):
@@ -5207,7 +5283,9 @@ def _info_operation_steps(
         return []
     try:
         text = script_path.read_text(encoding="utf-8", errors="replace")
-        plan = analyze_script(text, work_dir=get_work_dir(sdir), label=label or "", check_syntax=False)
+        plan = analyze_script(
+            text, work_dir=get_work_dir(sdir), label=label or "", check_syntax=False, mounts=get_session_mounts(sdir)
+        )
     except Exception:
         return []
     return [
@@ -5443,13 +5521,13 @@ def _format_info_header_lines(
     lines.append(wline)
 
     sb_val = sandbox_mode if (sandbox_mode is not None and str(sandbox_mode)) else get_sandbox_mode(resolved_sdir)
-    lines.append(f"Sandbox: {format_sandbox_header(sb_val)}")
+    lines.append(f"Sandbox: {format_sandbox_header(sb_val, len(get_session_mounts(resolved_sdir)))}")
 
     if hdr_map.get("date"):
         lines.append(f"Date: {hdr_map['date']}")
 
     for raw_k, val in hdr_items:
-        if raw_k.lower() in HIDDEN_SESSION_HEADER_KEYS or raw_k.lower() in FULLSCREEN_HIDDEN_HEADER_KEYS or not val:
+        if raw_k.lower() in HIDDEN_SESSION_HEADER_KEYS or not val:
             continue
         lines.append(f"{raw_k}: {val}")
 
@@ -5884,7 +5962,10 @@ def _collect_info_report(
             try:
                 orig_text = orig_script.read_text(encoding="utf-8", errors="replace")
                 w_eff = Path(wdir) if wdir else get_work_dir(resolved_sdir)
-                orig_plan = analyze_script(orig_text, work_dir=w_eff, label=label, check_syntax=False)
+                orig_plan = analyze_script(
+                    orig_text, work_dir=w_eff, label=label, check_syntax=False,
+                    mounts=get_session_mounts(resolved_sdir),
+                )
                 if body_sections:
                     body_sections.append("")
                 body_sections.extend(
@@ -7528,8 +7609,9 @@ def confirm_execution(
     approve_cmd, _ = get_setting("approve_cmd")
     wdir = Path(str(summary.get("work_dir"))) if summary and summary.get("work_dir") else get_work_dir()
     orig_sandbox = str(summary.get("sandbox") or "") if summary else ""
+    mounts = [Path(m) for m in (summary.get("mounts") or [])] if summary else []
     if approve_cmd and conflict is None:
-        plan_obj = analyze_script(script_text, work_dir=wdir, label=label, check_syntax=False)
+        plan_obj = analyze_script(script_text, work_dir=wdir, label=label, check_syntax=False, mounts=mounts)
         approve_decision, note = run_approve_cmd(approve_cmd, label, script_text, plan_obj, script_path=script_path)
         if approve_decision == "reject":
             return False, (note or "rejected by RUN_BLOCK_APPROVE_CMD")
@@ -7627,12 +7709,12 @@ def confirm_execution(
                             return {}
                         new_text = script_path.read_text(encoding="utf-8", errors="replace")
                         script_text = new_text
-                        summary = summarize_script_actions(script_text, work_dir=wdir)
+                        summary = summarize_script_actions(script_text, work_dir=wdir, mounts=mounts)
                         if orig_sandbox:
                             summary["sandbox"] = orig_sandbox
                         findings = scan_script_risks(script_text)
                         if approve_cmd:
-                            plan_obj = analyze_script(script_text, work_dir=wdir, label=label, check_syntax=False)
+                            plan_obj = analyze_script(script_text, work_dir=wdir, label=label, check_syntax=False, mounts=mounts)
                             approve_decision, note = run_approve_cmd(
                                 approve_cmd, label, script_text, plan_obj, script_path=script_path
                             )
@@ -10637,6 +10719,7 @@ def run_script(
     clean_reasoning = _persist_step_reasoning(step_dir, reasoning) or _resolve_step_reasoning(step_dir=step_dir) or None
     work_dir = get_work_dir(sdir)
     sandbox_mode = get_sandbox_mode(sdir, override=sandbox_override)
+    mounts = get_session_mounts(sdir)
     shell_bin, _ = get_setting("shell")
     script_text = script_path.read_text(encoding="utf-8")
     exec_cmd = [shell_bin, str(script_path)]
@@ -10660,7 +10743,7 @@ def run_script(
         return rc_syn
 
     aborted_marker = step_dir / "aborted"
-    summary_obj = summarize_script_actions(script_text, work_dir=work_dir)
+    summary_obj = summarize_script_actions(script_text, work_dir=work_dir, mounts=mounts)
     summary_obj["sandbox"] = sandbox_mode
     if clean_reasoning:
         summary_obj["reasoning"] = clean_reasoning
@@ -10711,7 +10794,7 @@ def run_script(
             )
             if rc_syn != 0:
                 return rc_syn
-            summary_obj = summarize_script_actions(script_text, work_dir=work_dir)
+            summary_obj = summarize_script_actions(script_text, work_dir=work_dir, mounts=mounts)
             summary_obj["sandbox"] = sandbox_mode
             if clean_reasoning:
                 summary_obj["reasoning"] = clean_reasoning
@@ -10800,7 +10883,9 @@ def run_script(
         },
         sandbox_mode,
     )
-    exec_cmd = build_sandbox_exec(exec_cmd, work_dir=work_dir, base_dir=ensure_base(), sandbox_mode=sandbox_mode)
+    exec_cmd = build_sandbox_exec(
+        exec_cmd, work_dir=work_dir, base_dir=ensure_base(), sandbox_mode=sandbox_mode, mounts=mounts
+    )
     exec_started = time.monotonic()
     try:
         if master_fd is not None and slave_fd is not None:
@@ -11125,7 +11210,7 @@ def _resolve_step_conflict(
         write_private(pending, payload, overwrite=True)
         summary: dict[str, object] | None = None
         if pending_name == "block.sh":
-            summary = summarize_script_actions(payload, work_dir=get_work_dir(sdir))
+            summary = summarize_script_actions(payload, work_dir=get_work_dir(sdir), mounts=get_session_mounts(sdir))
             summary["sandbox"] = get_sandbox_mode(sdir, override=sandbox_override)
             if reasoning:
                 summary["reasoning"] = reasoning
@@ -13377,7 +13462,7 @@ def _step_row_desc(sdir: Path, stem: str) -> str:
     script = step_d / "block.sh"
     if script.is_file():
         sh_text = script.read_text(encoding="utf-8", errors="replace")
-        summary = summarize_script_actions(sh_text, work_dir=get_work_dir(sdir))
+        summary = summarize_script_actions(sh_text, work_dir=get_work_dir(sdir), mounts=get_session_mounts(sdir))
         rows = summary.get("rows") or []
         return _clip_list_desc("; ".join(f"{k}: {v}" for k, v in rows[:2]) if rows else "")
     info = _step_outcome(sdir, stem)
@@ -13628,7 +13713,7 @@ def cmd_sandbox(argv: list[str]) -> int:
         sess_lbl = sdir.name if sdir is not None else "(no active session)"
         sys.stdout.write(
             f"Session: {sess_lbl}\n"
-            f"Sandbox: {format_sandbox_header(cur_mode)}\n"
+            f"Sandbox: {format_sandbox_header(cur_mode, len(get_session_mounts(sdir)))}\n"
             f"Backend: {backend}\n"
         )
         return 0
@@ -13637,12 +13722,12 @@ def cmd_sandbox(argv: list[str]) -> int:
         return 2
     if sdir is None:
         sdir = start_session(session_arg, sandbox_mode=mode_arg)
+        sb_header = format_sandbox_header(mode_arg)
     else:
         sdir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        set_session_bundle_header(sdir, "Sandbox", format_sandbox_header(mode_arg))
-    sys.stdout.write(
-        f"Updated {sdir.name}/0 -> Sandbox: {format_sandbox_header(mode_arg)} (backend: {backend})\n"
-    )
+        sb_header = format_sandbox_header(mode_arg, len(get_session_mounts(sdir)))
+        set_session_bundle_header(sdir, "Sandbox", sb_header)
+    sys.stdout.write(f"Updated {sdir.name}/0 -> Sandbox: {sb_header} (backend: {backend})\n")
     return 0
 
 
@@ -15450,12 +15535,13 @@ def request_model_turn(
     }
 
 
-def format_sandbox_header(mode: str) -> str:
+def format_sandbox_header(mode: str, mount_count: int = 0) -> str:
     norm = normalize_sandbox_mode(mode)
+    mounts = f"+{mount_count} mount{'s' if mount_count != 1 else ''}, " if mount_count > 0 else ""
     if norm == "strict":
-        return "strict (rw: Workdir, /tmp; secrets: hidden; net: on)"
+        return f"strict (rw: Workdir, {mounts}/tmp; secrets: hidden; net: on)"
     if norm == "nonet":
-        return "nonet (rw: Workdir, /tmp; secrets: hidden; net: off)"
+        return f"nonet (rw: Workdir, {mounts}/tmp; secrets: hidden; net: off)"
     if norm == "off":
         return "off"
     return norm
@@ -15488,10 +15574,10 @@ def format_start_bundle(
         hdr_wdir: Path | None = None
         if cwd_setting.lower() == "auto":
             hdr_map = {k.lower(): v for k, v in stdin_headers}
-            hdr_wdir = _resolve_existing_dir(hdr_map.get("workdir") or hdr_map.get("work-dir") or "")
+            hdr_wdir = _workdir_from_header_map(hdr_map)
         wdir = (hdr_wdir if hdr_wdir is not None else get_work_dir()).resolve()
     sb_mode = get_sandbox_mode(override=sandbox_mode)
-    sb_hdr = format_sandbox_header(sb_mode)
+    sb_hdr = format_sandbox_header(sb_mode, len(get_session_mounts(headers=stdin_headers)))
     dt_utc = now.astimezone(timezone.utc) if now is not None else datetime.now(timezone.utc)
     ts = dt_utc.strftime("%Y-%m-%d %H:%M UTC")
     bundle_header_lines = [

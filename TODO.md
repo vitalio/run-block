@@ -1,4 +1,4 @@
-# 🎯 [NEXT] F114: Support Bundle-Workdir and Bundle-Mount file/directory sandbox mounts in bwrap, Seatbelt, and safety checks
+# 🔎 [REVIEW] F114: Support Bundle-Workdir and Bundle-Mount file/directory sandbox mounts in bwrap, Seatbelt, and safety checks — *Bundle-Workdir resolution and validated Bundle-Mount file/directory mounts in bwrap, Seatbelt, and the safety analyzer*
 
 - Bump: `MINOR`
 - Support `Bundle-Workdir` and `Bundle-Mount` protocol headers for tool-agnostic file and directory sandbox mounts in `src/session_meta.py`, `src/bundle.py`, `src/runner.py`, `src/safety.py`, `src/ui_info.py`, and `AGENTS.md` per `todo-flow` ADR 0006:

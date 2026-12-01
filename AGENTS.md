@@ -71,6 +71,13 @@ rules are loaded via `.context.bundle`.
   offsets (never fragment text) in `bundle_plan`. Merge `-p`/`--prompt` and
   interactive `p(rompt)` notes only into a trailing root user `prompt` fragment
   (`chain: []`, `name: "Prompt"`), otherwise appending a new root `Prompt` part.
+- Sandbox mounts: resolve the session working directory from `Bundle-Workdir`
+  (falling back only to `Workdir` in `<session>/0`) and writable mounts only via
+  `get_session_mounts()`, which drops `/`, `$HOME`, ancestors of `Workdir` or
+  `$HOME`, the session base dir, secret subpaths, `.git` paths,
+  `.context.bundle`, and `.run-block.json`. `build_sandbox_exec()` binds mounts
+  after `Workdir` and before re-masking `.git/hooks`, `.context.bundle`, the
+  base dir (read-only), and secret subpaths (hidden), so later masks win.
 
 ## Verification
 

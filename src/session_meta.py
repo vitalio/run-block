@@ -62,19 +62,15 @@ BUNDLE_HEADER_RE = re.compile(r"^([A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z0-9-]+)?):\s
 HIDDEN_SESSION_HEADER_KEYS = frozenset({
     "session",
     "next-block",
-    "block",
     "workdir",
-    "work-dir",
     "sandbox",
     "date",
 })
 
-FULLSCREEN_HIDDEN_HEADER_KEYS = frozenset({
-    "bundle-boundary",
-    "bundle-name",
-    "bundle-protocol",
-    "chat-lang",
-})
+BUNDLE_WORKDIR_HEADER = "bundle-workdir"
+BUNDLE_MOUNT_HEADER = "bundle-mount"
+SANDBOX_SECRET_REL_SUBPATHS = (".ssh", ".aws", ".gnupg", ".kube", ".config/gh", ".config/gcloud")
+SANDBOX_PROTECTED_NAMES = (".context.bundle", ".run-block.json")
 
 # Optional TIME column between ~TOK and KIND in breakdown table rows.
 TABLE_TIME_COL_PATTERN = r"(?:[^\s\[]\S*\s+)?"
@@ -446,10 +442,17 @@ def _resolve_existing_dir(raw: str) -> Path | None:
     return None
 
 
+def _workdir_from_header_map(headers: dict[str, str]) -> Path | None:
+    """Resolves Bundle-Workdir first, then the <session>/0 Workdir envelope header."""
+    for key in (BUNDLE_WORKDIR_HEADER, "workdir"):
+        resolved = _resolve_existing_dir(headers.get(key) or "")
+        if resolved is not None:
+            return resolved
+    return None
+
+
 def _session_bundle_workdir(session_dir: Path | None) -> Path | None:
-    headers = parse_bundle_headers(session_dir)
-    raw = headers.get("workdir") or headers.get("work-dir") or ""
-    return _resolve_existing_dir(raw)
+    return _workdir_from_header_map(parse_bundle_headers(session_dir))
 
 
 _SANDBOX_OFF_TOKENS = ("", "0", "off", "false", "no", "none", "disable", "disabled")
@@ -479,6 +482,53 @@ def get_work_dir(session_dir: Path | None = None) -> Path:
     if sess_wdir is not None:
         return sess_wdir
     return _git_toplevel_or_cwd()
+
+
+def _mount_rejected(p: Path, home: Path, wdir: Path | None, base: Path | None) -> bool:
+    if p == Path(p.anchor) or p == home or home.is_relative_to(p):
+        return True
+    if wdir is not None and wdir.is_relative_to(p):
+        return True
+    if base is not None and (p.is_relative_to(base) or base.is_relative_to(p)):
+        return True
+    if any(p.is_relative_to(home / rel) for rel in SANDBOX_SECRET_REL_SUBPATHS):
+        return True
+    if ".git" in p.parts:
+        return True
+    return p.name in SANDBOX_PROTECTED_NAMES
+
+
+def get_session_mounts(
+    session_dir: Path | None = None,
+    headers: list[tuple[str, str]] | None = None,
+) -> list[Path]:
+    """Returns validated writable sandbox mounts from the Bundle-Mount transport header."""
+    items = headers if headers is not None else parse_bundle_header_items(session_dir, include_transport=True)
+    hdr_map = {re.sub(r"\s+", "-", k.strip().lower()): v for k, v in items}
+    raw = hdr_map.get(BUNDLE_MOUNT_HEADER, "")
+    if not raw.strip():
+        return []
+    home = Path.home().resolve()
+    wdir = _workdir_from_header_map(hdr_map)
+    if wdir is None and session_dir is not None:
+        wdir = get_work_dir(session_dir).resolve()
+    base = session_dir.parent.resolve() if session_dir is not None else None
+    mounts: list[Path] = []
+    for part in raw.split(","):
+        val = part.strip()
+        if not val:
+            continue
+        try:
+            cand = Path(val).expanduser()
+            if not cand.exists():
+                continue
+            cand = cand.resolve()
+        except (OSError, RuntimeError):
+            continue
+        if cand in mounts or _mount_rejected(cand, home, wdir, base):
+            continue
+        mounts.append(cand)
+    return mounts
 
 
 def get_sandbox_mode(session_dir: Path | None = None, override: str | None = None) -> str:
