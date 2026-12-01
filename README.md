@@ -200,6 +200,7 @@ lowercase `[y/n]` and require an explicit `y` or `n`.
 | `a` (`a(ppend)`) | `START STEP` conflict: run the block as the next free `<session>/<step>` at the session end and record a renumber notice in `out` |
 | `o` (`o(verwrite)`) | `START STEP` conflict: clear the existing step artifacts and run the block in its place |
 | `h` / `r` / `s` | `START STEP`: open `i(nfo)` with the `Headers`, `Reasoning`, or `Script` section expanded |
+| `[` / `]`, `{` / `}`, `b` | `START STEP` / `END STEP`: open the previous, next, first, or latest step of the session, or the session bundle `<session>/0`, in `i(nfo)`; `Esc` returns to the card |
 | `i` (`i(nfo)`) | Open the borderless alternate-screen fullscreen metadata and artifact inspector |
 
 ### Fullscreen `i(nfo)` Inspector Shortcuts
@@ -207,6 +208,7 @@ lowercase `[y/n]` and require an explicit `y` or `n`.
 | Key | Context | Action |
 | :--- | :--- | :--- |
 | `Up`/`Down`, `j`/`k`, `PgUp`/`PgDn` | All `i(nfo)` views | Scroll the fullscreen report vertically (the footer shows `Lines a-b/N` and the scroll hint only when the body overflows) |
+| `[` / `]` (`Left`/`Right`), `{` / `}` (`Home`/`End`), `b` | All `i(nfo)` views | Step backward/forward through `<session>/0 .. <session>/<latest>` (including `--fix` steps), jump to the session start or the latest step, or open the session bundle; `Esc` returns to the originating view (`g`/`G` scroll to the top/bottom) |
 | `Tab` (`Tab: parts`) | `START SESSION` `i(nfo)` | Toggle the row selection cursor across sequential numbered bundle rows `1..M` (`[bundle]` folders and leaf parts) |
 | `Tab` / `Shift-Tab` | Step `i(nfo)` overview (`START STEP`, `END STEP`, `SYNTAX ERROR`, `NOT RUN`) | Cycle the selected section (`Headers`, `Reasoning`, `Script`, `Output`, `Prompt`); the overview caps each section to ~1/3 of the terminal height with single-line rows and splits `Headers` into `Session Headers │ Step Headers` |
 | `Enter` / `h` `r` `s` `o` `p` | Step `i(nfo)` overview | Expand the selected (or named) section to fullscreen; `Esc` returns to the overview; on `END STEP` without a saved prompt, `p` creates `<step>/prompt.md` |
