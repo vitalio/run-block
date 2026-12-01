@@ -1,3 +1,18 @@
+# ✅ [DONE] F113: Render terminal Markdown in Reasoning section on START STEP cards and fullscreen info — *2026-12-01, verified terminal Markdown rendering in Reasoning across START STEP cards and fullscreen info views*
+
+- Depends on: F116
+- Bump: `MINOR`
+- Render Markdown formatting in the `Reasoning` section across `START STEP` cards and fullscreen `i(nfo)` views (`src/ui.py`, `src/ui_sections.py`, `src/ui_info.py`) while keeping raw Markdown untouched on disk in `<step>/plan.md` and `<step>/meta.json`:
+  - **Block-level Markdown & hanging indents (`_format_reasoning_lines`, `build_step_sections`):** Preserve leading indentation for nested lists instead of stripping all leading spaces (`ln.strip()`), and wrap lines via ANSI-aware `_wrap_box_line()` with hanging indents so continuation lines align cleanly under list item text and blockquotes:
+    - Headings (`#`..`######`): render with bold/accent ANSI styling.
+    - Unordered (`- `, `* `, `+ `) and ordered (`1. `) lists: render bullet markers (`•` in UTF-8 mode, `-` in ASCII fallback) and highlighted ordered markers with nested indentation and hanging-indent wrapping.
+    - Blockquotes (`> `): render with a dimmed vertical bar prefix (`│ ` in UTF-8, `| ` in ASCII) preserved across wrapped continuation lines.
+    - Horizontal rules (`---`, `***`): render a dimmed horizontal divider line fitted to the available column width.
+    - Fenced code blocks: if present in model reasoning, strip fence delimiter lines and render code lines indented and styled without breaking card or section layout.
+  - **Inline Markdown spans:** Style inline code spans (backtick-delimited identifiers, paths, and commands), `**bold**` / `__bold__`, `*italic*` / `_italic_` (without matching intraword `snake_case` underscores), and `[label](url)` links when color is enabled (`_use_color()`), degrading cleanly to readable plain text when `NO_COLOR` / `dumb` terminal mode is active.
+  - **Consistent card preview & `i(nfo)` rendering:** Use the Markdown formatter for `Reasoning (<stats>):` previews on `START STEP` cards (`src/ui.py`), in the multi-section `i(nfo)` overview, and in the expanded fullscreen `Reasoning` section (`src/ui_sections.py` / `src/ui_info.py`).
+- Add unit tests in `tests/test_ui.py` and `tests/test_ui_sections.py` covering headings, nested unordered/ordered lists with hanging-indent wrapping, blockquotes, inline code/bold/italic spans, `snake_case` preservation, and `NO_COLOR` plain-text fallback.
+
 # ✅ [DONE] F116: Separate fullscreen Script/Output/Log sections, side-by-side split, default Parts cursor, and Prompt deletion — *2026-12-01, Verified 5 fullscreen step sections (Headers, Reasoning, Script | Output, Log, Prompt) with blank separators, side-by-side Script | Output at >= 80 cols, direct h/r/s/o/l/p hotkeys, Parts-first Script/Output navigation with Tab full toggle, separate script vs output operation viewers, and confirmed d-to-delete Prompt; 168 tests pass*
 
 - Depends on: F115
