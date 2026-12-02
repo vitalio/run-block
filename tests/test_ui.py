@@ -1975,7 +1975,7 @@ class TestUi(RunBlockTestCase):
             note="", sandbox_mode=None, extra_lines=None, edited=None,
         )
         self.assertEqual(
-            [s["name"] for s in sections], ["Session Headers", "Step Headers", "Reasoning", "Script", "Output"]
+            [s["name"] for s in sections], ["Session Headers", "Step Headers", "Reasoning", "Script", "Output", "Log"]
         )
         reasoning_lines = next(s for s in sections if s["name"] == "Reasoning")["lines"]
         self.assertIn(reasoning_text, " ".join(str(ln).strip() for ln in reasoning_lines))

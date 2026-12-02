@@ -46,6 +46,35 @@ def _step_op_timings(
     return [x for x in ops_meta if isinstance(x, dict)] if isinstance(ops_meta, list) else []
 
 
+def step_part_lines(
+    label: str,
+    sdir: Path | None,
+    script: Path | None,
+    out_path: Path | None,
+    op_timings: list[dict[str, object]] | None,
+    part_no: int,
+    source: str,
+) -> tuple[str, list[str]]:
+    """Return (caption, lines) of operation part_no sliced from the step script or its captured output."""
+    if source == "output":
+        caption = f"Part {part_no} output"
+        timings = _step_op_timings(op_timings, script)
+        timing = timings[part_no - 1] if 1 <= part_no <= len(timings) else {}
+        start, end = timing.get("out_line_start"), timing.get("out_line_end")
+        if out_path is None or not isinstance(start, int) or not isinstance(end, int) or end < start:
+            return caption, ["(no output)"]
+        out_lines = ANSI_RE.sub("", _read_bytes(out_path).decode("utf-8", errors="replace")).splitlines()
+        return f"{caption} · lines {start}-{end}", out_lines[start - 1 : end]
+    caption = f"Part {part_no} input"
+    steps = _info_operation_steps(script, sdir, label)
+    if script is None or not 1 <= part_no <= len(steps):
+        return caption, ["(no script)"]
+    line_no = int(steps[part_no - 1].get("line") or 0)
+    end_no = int(steps[part_no - 1].get("end_line") or line_no)
+    script_lines = _read_bytes(script).decode("utf-8", errors="replace").splitlines()
+    return f"{caption} · lines {line_no}-{end_no}", script_lines[max(0, line_no - 1) : end_no]
+
+
 def _build_operation_screen(
     label: str,
     op_no: int,

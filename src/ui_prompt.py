@@ -722,10 +722,15 @@ def clipboard_command(out_path: Path) -> tuple[list[str], str] | None:
     return None
 
 
+def clipboard_payload(out_path: Path, *extra_paths: Path) -> bytes:
+    """Canonical clipboard bytes: the step output plus extra artifacts (prompt.md) joined by blank lines."""
+    chunks = [Path(p).read_bytes() for p in (out_path, *extra_paths)]
+    return chunks[0] if not extra_paths else b"\n\n".join(c.rstrip(b"\n") for c in chunks) + b"\n"
+
+
 def copy_file_to_clipboard(cmd: list[str], out_path: Path, *extra_paths: Path) -> bool:
     try:
-        chunks = [Path(p).read_bytes() for p in (out_path, *extra_paths)]
-        data = chunks[0] if not extra_paths else b"\n\n".join(c.rstrip(b"\n") for c in chunks) + b"\n"
+        data = clipboard_payload(out_path, *extra_paths)
         r = subprocess.run(
             cmd,
             input=data,
