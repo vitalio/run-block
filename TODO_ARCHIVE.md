@@ -1,3 +1,22 @@
+# ✅ [DONE] F120: Restore native mouse selection (?1007h wheel scroll), []{} history keys, Prompt-only inline editor, and clean part table columns — *2026-12-02, Verified in d997437: native mouse selection with ?1007h wheel scroll, []{}b-only history keys, Prompt-only inline editor, and LINES/CHARS/~TOKENS part tables without operation totals*
+
+- Bump: `MINOR`
+- Scope: input primitives, editor routing, and operation/part table formatting (`src/ui_pager.py`, `src/ui_history.py`, `src/ui_artifacts.py`, `src/ui_editor.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/ui_viewers.py`, `src/bundle_view.py`, `src/ui.py`, `docs/adr/0002-inline-editor-and-editor-handoff.md`, `AGENTS.md`).
+- **Native mouse text selection & terminal wheel scroll (`src/ui_pager.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/ui_editor.py`)**:
+  - Remove SGR mouse tracking (`\033[?1000h\033[?1002h\033[?1006h`, `_parse_sgr_mouse()`, `_mouse_event()`, `_overview_mouse()`, and mouse drag resizing) so standard terminal mouse text selection works natively.
+  - Enable Alternate Scroll Mode (`\033[?1007h` on alternate-screen entry and `\033[?1007l` on exit and inside `_ExternalEditorScreen`) so mouse wheel scrolling translates to `Up`/`Down` navigation within the active section.
+- **History navigation strictly on `[]{}` (`src/ui_history.py`, `src/ui_pager.py`)**:
+  - Remove `left`, `right`, `home`, and `end` from `HISTORY_KEYS` so history card switching uses only `[` / `]`, `{` / `}`, and `b` (bundle `0`), freeing arrow keys and `Home`/`End` for intra-step navigation.
+- **Built-in inline editor restricted to `Prompt` only (`src/ui_artifacts.py`, `src/ui_info.py`, `src/ui_sections.py`, `docs/adr/0002-inline-editor-and-editor-handoff.md`, `AGENTS.md`)**:
+  - Route `e` to the built-in inline editor (`run_inline_editor()`) strictly when editing `Prompt` (`prompt.md`, keeping `Ctrl-E`/`E` for external `$EDITOR`); route `e` and `E` on `Script`, `Output`/`Log`, bundle `0`, and `meta.json` directly to external `$EDITOR` via `_ExternalEditorScreen`.
+- **Operation/part table column order, `~TOKENS` header, and removal of `total` rows (`src/bundle_view.py`, `src/ui_viewers.py`, `src/ui_info.py`, `src/ui.py`)**:
+  - Remove top and bottom `total` rows from `Script` and `Output` operation part tables (`_collect_operation_rows()`), since totals are already displayed in the section headers; include total execution duration in the `Output (...)` section header.
+  - Align table column sequence with section header stats: `LINES`, `CHARS`, `~TOKENS` (unabbreviated), `TIME` (when timed), `KIND`, `SOURCE`.
+  - Strip the leading `~` from per-row token values in `_make_table_row()` while preserving `~` in the `~TOKENS` column header and section header summaries; update `_PART_ROW_NUM_RE` and `_TABLE_ROW_RE` accordingly.
+- Update unit tests in `tests/test_ui_pager.py`, `tests/test_ui_history.py`, `tests/test_ui_artifacts.py`, `tests/test_ui_viewers.py`, `tests/test_ui.py`, and `tests/test_bundle.py`.
+
+- Also remove the unused top-level `import subprocess` from `tests/test_bundle.py` (consolidating `B22`).
+
 # ❌ [CANCELED] B22: Remove unused subprocess import from tests/test_bundle.py — *2026-12-02, Consolidated into F120 (which already updates tests/test_bundle.py) to save a standalone session turn*
 
 tests/test_bundle.py imports subprocess at module level but no test uses it any more (found while extracting pager tests in F117). Impact: dead import noise in a large test module; no functional effect.
