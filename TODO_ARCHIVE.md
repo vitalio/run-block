@@ -1,3 +1,14 @@
+# ✅ [DONE] F118: Add in-place fullscreen script execution with live Script Output parts and Log streaming — *2026-12-02, verified in a648e7f: in-place fullscreen execution via _StepExecution(live=True), live Actions status/Interrupt, Script Output operation timings, Log tail streaming, and END STEP transition*
+
+- Depends on: F124
+- Bump: `MINOR`
+- Scope: in-place fullscreen `script executing` lifecycle without leaving the alternate screen (`src/runner.py`, `src/ui_sections.py`, `src/ui_info.py`, `src/ui_prompt.py`).
+- **Stay in fullscreen across `script review` -> `script executing` -> `step overview`**:
+  - When a step is approved from the fullscreen `Actions` dialogue in `START STEP` (or launched via `run -i` / fullscreen mode), execute the step inside the fullscreen TUI instead of dropping back to the normal terminal screen.
+  - Transition in place to `script executing`: show live execution status in `Actions`, populate `Script Output` operation parts live as `_StepStreamFilter` events complete, and stream child `stdout`/`stderr` output live into the `Log` panel below while keeping TUI resize and scroll responsive.
+  - Transition in place to `END STEP` (`step overview`) as soon as child execution finishes: refresh `Step Headers` (exit code and total duration), finalize `Script Output` operation timings, set `Log` to raw output view, and focus `Actions` with the `Copy to clipboard` / `Paste from clipboard` dialogue cursor ready on `Copy to clipboard`.
+- Add unit tests in `tests/test_runner.py`, `tests/test_ui_sections.py`, and `tests/test_ui.py`.
+
 # ✅ [DONE] F124: Add quest-dialogue Actions menu, compact START STEP prompt cleanup, in-TUI clipboard copy/paste with session check, and run -i — *2026-12-02, verified: Actions step dialogue (START STEP decisions, END STEP copy/paste/prompt/--done) with diagnostics, strict clipboard session validation and queued paste runs, compact START STEP prompt, and run -i*
 
 - Depends on: F122
