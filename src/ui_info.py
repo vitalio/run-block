@@ -793,6 +793,9 @@ def _show_info_view(
     allow_copy: bool = False,
     on_edit_callback=None,
     focus_section: str | None = None,
+    dialogue: str | None = None,
+    conflict: dict[str, object] | None = None,
+    choice: str | None = None,
 ) -> dict[str, object]:
     kind = title_kind.strip()
     scroll_top = 0
@@ -821,6 +824,10 @@ def _show_info_view(
         cur_findings=findings,
         cur_note=note,
         cur_edited=edited,
+        dialogue=dialogue,
+        conflict=conflict,
+        choice=choice,
+        status=[],
     )
 
     tty_w.write("\033[?1049h\033[?25l" + _ALT_SCROLL_ON)

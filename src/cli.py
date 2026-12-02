@@ -465,7 +465,11 @@ def main(argv: list[str] | None = None) -> int:
         return _run_with_headless_env(
             lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg)
         )
-    return _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg)
+    rc = _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg)
+    while (pasted := take_pasted_reply()) is not None:
+        rc = cmd_run_reply(pasted[0], reply_text=pasted[1], sandbox_override=sandbox_override)
+        _consume_open_info()
+    return rc
 
 
 def _run_with_headless_env(fn) -> int:
@@ -531,6 +535,14 @@ def _dispatch_cli(
                 done_session = tok
                 j += 1
         return cmd_done(done_session, note=done_note, auto_yes=auto_yes)
+
+    if args[0] in ("-i", "--info"):
+        info_usage = f"{prog} --info [session[/step]]"
+        if prompt_args:
+            _reject_prompt_for(args[0], info_usage)
+        if len(args) > 2 or (len(args) == 2 and args[1].startswith("-")):
+            raise SystemExit(f"{prog}: usage: {info_usage}")
+        return cmd_info_view(args[1] if len(args) == 2 else None)
 
     if args[0] == "--show":
         show_usage = f"{prog} --show [session[/step]] [--part N | --script | --out]"

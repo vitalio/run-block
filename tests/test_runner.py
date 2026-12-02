@@ -622,8 +622,8 @@ class TestRunner(RunBlockTestCase):
 
     def test_block_plan_edit_backup_recalc_and_syntax_error(self):
         # 1. START STEP prompt shows i(nfo), keeps d(etails) as alias
-        self.assertEqual(self.mod._safety_prompt_suffix(True), "[Y/n] · i(nfo) h(eaders) r(easoning) s(cript):")
-        self.assertEqual(self.mod._safety_prompt_suffix(False), "[y/n] · i(nfo) h(eaders) r(easoning) s(cript):")
+        self.assertEqual(self.mod._safety_prompt_suffix(True), "[Y/n] · i(nfo):")
+        self.assertEqual(self.mod._safety_prompt_suffix(False), "[y/n] · i(nfo):")
         self.assertEqual(
             self.mod._safety_prompt_suffix(
                 False, {"append_label": "s1/9", "allow_overwrite": True, "copy_path": "/x/out"}
@@ -696,8 +696,8 @@ class TestRunner(RunBlockTestCase):
         self.assertEqual(tty_out.count("╭─ START STEP "), 2)
         self.assertEqual(tty_out.count("START STEP · s1/1 · "), 6)
         self.assertIn("Original Plan (block.orig.sh):", tty_out)
-        self.assertIn("-> Execute this block? [Y/n] · i(nfo) h(eaders) r(easoning) s(cript):", tty_out)
-        self.assertIn("-> Execute this block? [y/n] · i(nfo) h(eaders) r(easoning) s(cript):", tty_out)
+        self.assertIn("-> Execute this block? [Y/n] · i(nfo):", tty_out)
+        self.assertIn("-> Execute this block? [y/n] · i(nfo):", tty_out)
         self.assertIn("Safety warnings (1):", tty_out)
         self.assertIn("[fs-destructive]", tty_out)
         self.assertIn("rm -rf /tmp/f51_danger_2", tty_out)

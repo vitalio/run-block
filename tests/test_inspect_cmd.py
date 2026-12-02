@@ -316,8 +316,7 @@ class TestInspectCmd(RunBlockTestCase):
         self._assert_ok(r_sess_out)
         self.assertIn("second_step", r_sess_out.stdout)
         for argv in (["--show", "s1/0", "--script"], ["--show", "s1/2", "--script", "--out"],
-                     ["--show", "s1/2", "--out", "--part", "1"], ["--show", "s1", "s2"],
-                     ["--info"], ["--info", "s1"]):
+                     ["--show", "s1/2", "--out", "--part", "1"], ["--show", "s1", "s2"]):
             with self.subTest(argv=argv):
                 self.assertNotEqual(self._run(argv).returncode, 0)
 

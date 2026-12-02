@@ -5,10 +5,12 @@ class InfoViewState:
         'kind', 'label', 'tty_r', 'tty_w', 'resolved_sdir', 'out_path', 'script_path',
         'edit_target', 'rc', 'duration_s', 'op_timings', 'failed_step', 'sandbox_mode',
         'extra_lines', 'allow_copy', 'on_edit_callback', 'any_edited', 'cur_summary',
-        'cur_findings', 'cur_note', 'cur_edited',
+        'cur_findings', 'cur_note', 'cur_edited', 'dialogue', 'conflict', 'choice', 'status',
     )
+    _OPTIONAL = {"dialogue": None, "conflict": None, "choice": None, "status": None}
 
     def __init__(self, **fields: object) -> None:
+        fields = {**self._OPTIONAL, **fields}
         missing = set(self.__slots__) - set(fields)
         unknown = set(fields) - set(self.__slots__)
         if missing or unknown:

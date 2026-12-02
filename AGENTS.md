@@ -93,6 +93,14 @@ rules are loaded via `.context.bundle`.
   `*.orig` backup via `_artifact_backup_path()` before the first disk write and
   drop it when the artifact ends unchanged
   (`docs/adr/0002-inline-editor-and-editor-handoff.md`).
+- Fullscreen step dialogue: `Actions` dialogue choices come only from an
+  explicit `dialogue` argument (`start` from `confirm_execution()`, `end` from
+  the `END STEP` card and `run -i`), never from history views. `START STEP`
+  choices return `{"action": "decision"}` to `confirm_execution()`; validated
+  pastes (`clipboard_reply_error()` in `src/reply.py`) are queued with
+  `queue_pasted_reply()` and run by the `main()` loop after the current step
+  (never recursively from the finished step), opening the next `START STEP`
+  directly in the dialogue.
 
 ## Verification
 
