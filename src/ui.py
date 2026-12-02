@@ -393,6 +393,7 @@ MAX_CARD_COLS = 100
 STEP_CARD_TITLES = ("START STEP", "END STEP")
 SECTION_PREVIEW_LINES = 6
 STEP_PROMPT_FILE = "prompt.md"
+STEP_REPLY_RAW_FILE = "reply.raw"
 
 
 def card_cols(term_cols: int | None = None) -> int:

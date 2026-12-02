@@ -25,6 +25,21 @@ _STEP_COLUMN_KEYS = frozenset({
 })
 
 SECTION_MIN_ROWS = 2
+LOG_PANEL = "Log"
+LOG_VIEWS = (
+    ("input", "Input", "(no script)"),
+    ("output", "Output", "(no output)"),
+    ("request", "Request", "(no model request recorded)"),
+    ("response", "Response", "(no model reply recorded)"),
+    ("thinking", "Thinking", "(no reasoning)"),
+)
+LOG_VIEW_ORDER = tuple(key for key, _, _ in LOG_VIEWS)
+LOG_VIEW_KEYS = {f"log_{idx}": key for idx, key in enumerate(LOG_VIEW_ORDER, 1)}
+LOG_VIEW_HINT = f"1-{len(LOG_VIEWS)} Left/Right: log view"
+LOG_VIEW_ACTION = (
+    f"1-{len(LOG_VIEWS)} Left/Right",
+    "switch the Log view: " + "/".join(title for _, title, _ in LOG_VIEWS),
+)
 
 
 class SectionLayout:
@@ -43,9 +58,11 @@ class SectionLayout:
 
 
 class PanelState:
-    """Step view focus: focused panel and column, per-panel scroll, shared part cursor, and fullscreen mode."""
+    """Step view focus: focused panel and column, per-panel scroll, shared part cursor, fullscreen and Log modes."""
 
-    __slots__ = ("focus", "subs", "scroll", "cursor", "parts", "fullscreen", "full_view")
+    __slots__ = (
+        "focus", "subs", "scroll", "cursor", "parts", "fullscreen", "full_view", "log_view", "log_part", "full_return",
+    )
 
     def __init__(self) -> None:
         self.focus = "Actions"
@@ -55,6 +72,9 @@ class PanelState:
         self.parts = 0
         self.fullscreen = None
         self.full_view = False
+        self.log_view: str | None = None
+        self.log_part = False
+        self.full_return: str | None = None
 
     def sub_index(self, panel: dict[str, object]) -> int:
         return max(0, min(len(panel["subs"]) - 1, self.subs.get(str(panel["name"]), 0)))
@@ -70,7 +90,7 @@ def step_section_names(kind: str, has_prompt: bool, has_out: bool = False) -> li
     prompt = ["Prompt"] if has_prompt else []
     head = list(HEADER_SECTIONS)
     if kind == "START STEP":
-        return [*head, "Reasoning", "Script", "Output", *(["Log", *prompt] if has_out else [])]
+        return [*head, "Reasoning", "Script", "Output", "Log", *(prompt if has_out else [])]
     if kind == "END STEP":
         return [*head, "Reasoning", "Script", "Output", "Log", *prompt]
     return [*head, "Script", "Output", "Log"]
@@ -320,6 +340,7 @@ def build_step_sections(
     sandbox_mode: str | None,
     extra_lines: list[str] | None,
     edited: bool | None,
+    log_view: str | None = None,
 ) -> list[dict[str, object]]:
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path)
     hdr_kv, body = _collect_info_report(
@@ -385,11 +406,127 @@ def build_step_sections(
             empty = ["  (no operation timings)"] if has_out else ["  (no output)"]
             sections.append(_section(name, out_bytes, breakdown or empty, out_edit, out_lines, duration_s=run_s))
         elif name == "Log":
-            sections.append(_section(name, out_bytes, out_lines, out_edit))
+            sections.append(log_view_section(
+                log_view or default_log_view(kind), label=label, sdir=resolved_sdir, step_dir=step_dir,
+                script=script, out_path=out_edit, out_text=out_text, reasoning=reasoning,
+            ))
         else:
             text = prompt_bytes.decode("utf-8", errors="replace")
             sections.append(_section(name, prompt_bytes, [f"  {ln}" for ln in text.splitlines()], prompt_path))
     return sections
+
+
+def default_log_view(kind: str) -> str:
+    return "input" if kind == "START STEP" else "output"
+
+
+def _chat_step_turn(sdir: Path | None, label: str) -> tuple[dict[str, object], int | None]:
+    """Locate the API assistant turn that proposed this step in <session>/chat.json."""
+    if sdir is None or "/" not in label or not chat_file_path(sdir).is_file():
+        return {}, None
+    chat = read_session_chat(sdir)
+    messages = chat.get("messages") if isinstance(chat, dict) else None
+    step = label.split("/", 1)[1]
+    if isinstance(messages, list):
+        for idx, msg in enumerate(messages):
+            if isinstance(msg, dict) and msg.get("role") == "assistant" and str(msg.get("step") or "") == step:
+                return chat, idx
+    return (chat if isinstance(chat, dict) else {}), None
+
+
+def model_request_text(sdir: Path | None, label: str) -> str:
+    """Exact payload behind this step: API messages before its turn, else the previous step's clipboard copy."""
+    chat, idx = _chat_step_turn(sdir, label)
+    if idx is not None:
+        payload = {"system": chat.get("system"), "messages": list(chat["messages"])[:idx]}
+        return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    if sdir is None:
+        return ""
+    labels = session_history_labels(sdir)
+    prior = labels[: labels.index(label)] if label in labels else labels
+    if not prior:
+        return ""
+    prev = prior[-1].split("/", 1)[1]
+    if prev == "0":
+        return _read_bytes(sdir / "0").decode("utf-8", errors="replace")
+    out = _step_dir(sdir, prev) / "out"
+    if not out.is_file():
+        return ""
+    target = resolve_clipboard_target(out, _read_bytes(out).decode("utf-8", errors="replace"))
+    prompt = _step_dir(sdir, prev) / STEP_PROMPT_FILE
+    extra = [prompt] if prompt.is_file() else []
+    return clipboard_payload(target, *extra).decode("utf-8", errors="replace")
+
+
+def model_response_text(sdir: Path | None, label: str, step_dir: Path | None) -> str:
+    raw = step_dir / STEP_REPLY_RAW_FILE if step_dir is not None else None
+    if raw is not None and raw.is_file():
+        return _read_bytes(raw).decode("utf-8", errors="replace")
+    chat, idx = _chat_step_turn(sdir, label)
+    return json.dumps(chat["messages"][idx], indent=2, ensure_ascii=False) + "\n" if idx is not None else ""
+
+
+def model_thinking_text(sdir: Path | None, label: str, reasoning: str) -> str:
+    chat, idx = _chat_step_turn(sdir, label)
+    thinking = chat["messages"][idx].get("thinking") if idx is not None else None
+    if isinstance(thinking, dict) and str(thinking.get("thinking") or "").strip():
+        return str(thinking["thinking"])
+    return reasoning
+
+
+def log_view_section(
+    mode: str,
+    *,
+    label: str,
+    sdir: Path | None,
+    step_dir: Path | None,
+    script: Path | None,
+    out_path: Path | None,
+    out_text: str,
+    reasoning: str,
+) -> dict[str, object]:
+    """Build the Log panel section for one raw view (input, output, request, response, thinking)."""
+    edit: Path | None = None
+    if mode == "input":
+        fix_py = step_dir / "fix.py" if step_dir is not None else None
+        src = fix_py if fix_py is not None and fix_py.is_file() else script
+        data = _read_bytes(src)
+        edit = script if src is script and script is not None and script.is_file() else None
+    elif mode == "output":
+        data = out_text.encode("utf-8")
+        edit = out_path
+    elif mode == "request":
+        data = model_request_text(sdir, label).encode("utf-8")
+    elif mode == "response":
+        data = model_response_text(sdir, label, step_dir).encode("utf-8")
+    else:
+        data = model_thinking_text(sdir, label, reasoning).encode("utf-8")
+    titles = {key: (title, empty) for key, title, empty in LOG_VIEWS}
+    title, empty = titles[mode]
+    if mode == "output" and out_path is not None:
+        empty = "(empty)"
+    lines = [f"  {ln}" for ln in data.decode("utf-8", errors="replace").splitlines()] or [f"  {empty}"]
+    section = _section(LOG_PANEL, data, lines, edit)
+    section["title"] = _section_label(f"Log · {title}", data).rstrip(":")
+    return section
+
+
+def part_log_section(view: InfoViewState, state: PanelState, script: Path | None) -> dict[str, object]:
+    """Log panel section showing the selected Script part of the focused column."""
+    source = "output" if state.subs.get(PARTS_PANEL, 0) == 1 else "script"
+    caption, lines = step_part_lines(
+        view.label, view.resolved_sdir, script, view.out_path, view.op_timings, state.cursor, source
+    )
+    edit = view.out_path if source == "output" else script
+    body = [f"  {ln}" for ln in lines] or ["  (empty)"]
+    return {"name": LOG_PANEL, "title": f"Log · {caption}", "lines": body, "edit": edit, "full": None}
+
+
+def _set_log_view(state: PanelState, mode: str) -> None:
+    """Switch Log to a raw view, leaving part view; Output starts at its tail."""
+    state.log_view = mode
+    state.log_part = False
+    state.scroll[LOG_PANEL] = 10**9 if mode == "output" else 0
 
 
 def _action_items(
@@ -411,7 +548,7 @@ def _action_items(
 
 
 def actions_section(items: list[tuple[str, str]]) -> dict[str, object]:
-    rows = [*items, ("+/-", "grow or shrink the focused panel")]
+    rows = [*items, LOG_VIEW_ACTION, ("+/-", "grow or shrink the focused panel")]
     width = max(display_width(hint) for hint, _ in rows)
     lines = [f"  {_key_text(hint + ' ' * (width - display_width(hint)))}  {desc}" for hint, desc in rows]
     return _section("Actions", b"", lines, None)
@@ -440,6 +577,7 @@ def _select_panel(state: PanelState, name: str, sub: int | None = None) -> None:
     if name == state.focus and sub is None:
         state.fullscreen = None if state.fullscreen == name or name not in FULLSCREEN_PANELS else name
     else:
+        state.full_return = state.fullscreen if name == LOG_PANEL and state.fullscreen == PARTS_PANEL else None
         state.focus = name
         if state.fullscreen is not None:
             state.fullscreen = name if name in FULLSCREEN_PANELS else None
@@ -466,6 +604,8 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
     first = True
     while True:
         cols, rows = _term_size()
+        if state.log_view is None:
+            _set_log_view(state, default_log_view(view.kind))
         script_now = _resolve_info_step_script(view.label, view.resolved_sdir, view.script_path, view.out_path)
         sections = build_step_sections(
             kind=view.kind,
@@ -484,7 +624,10 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             sandbox_mode=view.sandbox_mode,
             extra_lines=view.extra_lines,
             edited=view.cur_edited,
+            log_view=state.log_view,
         )
+        if state.log_part:
+            sections = [part_log_section(view, state, script_now) if s["name"] == LOG_PANEL else s for s in sections]
         panels = step_panels(sections)
         if focus is not None:
             _focus_from_section(state, panels, focus)
@@ -536,30 +679,43 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         tail.append(("Tab: parts" if state.full_view else "Tab: full") if has_full else f"Tab/{PANEL_HOTKEYS_HINT}: panel")
         if split_focus:
             tail.append("Left/Right: column")
+        if state.focus == LOG_PANEL and state.fullscreen is None:
+            tail.append(LOG_VIEW_HINT)
         if state.fullscreen is None:
             tail.append("Esc: back")
         else:
             tail.extend([*(hint for hint, _ in actions), "Esc: overview"])
         if confirm_delete:
             tail = ["Delete prompt? [y/N]"]
-        scroll = ov_scroll if state.fullscreen is None else _follow_row(
-            state.scroll.get(state.focus, 0), sel, max(1, rows - len(header) - 1), len(items)
-        )
+        frame_kw = {
+            "scroll_hint": "Up/Down j/k: select part" if parts_on else "Up/Down j/k PgUp/PgDn: scroll",
+            "position_label": f"Part {state.cursor}/{state.parts}" if parts_on else None,
+            "always_hint": parts_on,
+        }
+        split_h: int | None = None
+        if state.fullscreen == PARTS_PANEL and LOG_PANEL in by_name:
+            _, _, vp_probe = _compose_pager_frame(header, [], cols, rows, 0, tail, **frame_kw)
+            log_h = max(SECTION_MIN_ROWS, min(lay.cap_for(LOG_PANEL, rows), vp_probe // 2))
+            split_h = max(1, vp_probe - log_h - 1)
+            rule, top_rows, _ = render_panel(cur, cols, state, height=split_h, active=True, wrap=True)
+            header = [title_line, rule]
+            log_rule, log_rows, _ = render_panel(by_name[LOG_PANEL], cols, state, height=log_h, wrap=True)
+            items = [*top_rows, *[""] * (split_h - len(top_rows)), log_rule, *log_rows]
+            sel = None
+        if state.fullscreen is None:
+            scroll = ov_scroll
+        elif split_h is not None:
+            scroll = 0
+        else:
+            scroll = _follow_row(state.scroll.get(state.focus, 0), sel, max(1, rows - len(header) - 1), len(items))
         frame, scroll, vp_rows = _compose_pager_frame(
-            header,
-            items,
-            cols,
-            rows,
-            scroll,
-            tail,
-            scroll_hint="Up/Down j/k: select part" if parts_on else "Up/Down j/k PgUp/PgDn: scroll",
-            position_label=f"Part {state.cursor}/{state.parts}" if parts_on else None,
-            always_hint=parts_on,
-            search=search,
+            header, items, cols, rows, scroll, tail, **frame_kw, search=search
         )
         if state.fullscreen is None:
             ov_scroll = scroll
             height = lay.cap_for(state.focus, rows)
+        elif split_h is not None:
+            height = split_h
         else:
             state.scroll[state.focus] = scroll
             height = vp_rows
@@ -581,6 +737,11 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             return {"action": "history", "nav": key, "edited": view.any_edited}
         if parts_on and key in ("down", "up", "top", "bottom"):
             state.cursor = {"down": state.cursor + 1, "up": max(1, state.cursor - 1), "top": 1, "bottom": state.parts}[key]
+            state.scroll[LOG_PANEL] = 0
+            continue
+        if parts_on and key == "enter" and not state.log_part:
+            state.log_part = True
+            state.scroll[LOG_PANEL] = 0
             continue
         if parts_on and key == "enter":
             source = "output" if state.sub_index(cur) == 1 else "script"
@@ -588,6 +749,11 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             rej = _reject(view, cb)
             if rej:
                 return rej
+            continue
+        if key in LOG_VIEW_KEYS or (key in ("left", "right") and state.focus == LOG_PANEL):
+            idx = LOG_VIEW_ORDER.index(state.log_view) if state.log_view in LOG_VIEW_ORDER else 0
+            shift = 1 if key == "right" else -1
+            _set_log_view(state, LOG_VIEW_KEYS.get(key) or LOG_VIEW_ORDER[(idx + shift) % len(LOG_VIEW_ORDER)])
             continue
         if key in PANEL_KEYS or key == "output":
             name = PANEL_KEYS.get(key, PARTS_PANEL)
@@ -633,5 +799,9 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         elif key in ("back", "esc"):
             if state.fullscreen is None:
                 return {"action": "back", "edited": view.any_edited}
-            state.fullscreen = None
+            if state.fullscreen == LOG_PANEL and state.full_return in by_name:
+                state.focus = state.fullscreen = str(state.full_return)
+            else:
+                state.fullscreen = None
+            state.full_return = None
             state.full_view = False

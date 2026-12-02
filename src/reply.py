@@ -1140,6 +1140,7 @@ def cmd_run_reply(
                 sandbox_override=sandbox_override,
                 reply_transport="api_tool",
                 protocol_violations=violations,
+                reply_raw=reply_text,
             )
         inferred_step = str(next_free_step(sdir, min_step=1))
         return cmd_normal(
@@ -1149,6 +1150,7 @@ def cmd_run_reply(
             sandbox_override=sandbox_override,
             reply_transport="api_tool",
             protocol_violations=violations,
+            reply_raw=reply_text,
         )
 
     extracted = extract_reply_block(
@@ -1216,6 +1218,7 @@ def cmd_run_reply(
             reasoning=reasoning,
             reply_transport=reply_transport,
             protocol_violations=merged_violations,
+            reply_raw=reply_text,
         )
 
     renumbered_from: str | None = None
@@ -1241,4 +1244,5 @@ def cmd_run_reply(
         renumbered_from=renumbered_from,
         reply_transport=reply_transport,
         protocol_violations=merged_violations,
+        reply_raw=reply_text,
     )

@@ -328,6 +328,43 @@ class TestReply(RunBlockTestCase):
             (self.tmp / "s1" / "2_1" / "error").read_text(encoding="utf-8"),
         )
 
+    def test_run_reply_persists_verbatim_reply_raw_for_normal_and_fix_steps(self):
+        fence = chr(96) * 3
+        self.mod.start_session("s1")
+        reply1 = (
+            "Create the first marker.\n\n"
+            + fence + "bash\n"
+            "run s1/1 <<'RUN_BLOCK'\n"
+            "echo raw_one\n"
+            "RUN_BLOCK\n"
+            + fence + "\n"
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_run_reply("s1", reply1, auto_yes=True), 0)
+        raw1 = self.tmp / "s1" / "1" / self.mod.STEP_REPLY_RAW_FILE
+        self.assertEqual(raw1.read_bytes(), reply1.encode("utf-8"))
+
+        reply_fix = (
+            "Patch the marker.\n\n"
+            + fence + "bash\n"
+            "run --fix s1/1 <<'RUN_FIX'\n"
+            "old = 'echo raw_one'\n"
+            "new = 'echo raw_one_fixed'\n"
+            "assert text.count(old) == 1\n"
+            "text = text.replace(old, new, 1)\n"
+            "RUN_FIX\n"
+            + fence + "\n"
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_run_reply("s1", reply_fix, auto_yes=True), 0)
+        raw_fix = self.tmp / "s1" / "1_1" / self.mod.STEP_REPLY_RAW_FILE
+        self.assertEqual(raw_fix.read_bytes(), reply_fix.encode("utf-8"))
+
+        # Manual blocks are not model replies and leave no reply.raw behind
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_normal("s1/2", "echo manual\n", auto_yes=True), 0)
+        self.assertFalse((self.tmp / "s1" / "2" / self.mod.STEP_REPLY_RAW_FILE).exists())
+
     def test_run_reply_multi_session_resolution_override_unfenced_blocks_and_double_pass_heredocs(self):
         fence = chr(96) * 3
         # Create s1, s458 (with steps 1..6), and a newer s459 in the same Workdir

@@ -422,6 +422,7 @@ def cmd_fix(
     _allocated_step: str | None = None,
     reply_transport: str | None = None,
     protocol_violations: dict[str, object] | None = None,
+    reply_raw: str | None = None,
 ) -> int:
     if in_run_block():
         return _reject_nested_step_execution(f"--fix {ref}")
@@ -606,6 +607,7 @@ def cmd_fix(
             detail_lines = reason.splitlines() or [reason]
             new_step_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             _persist_step_reasoning(new_step_dir, reasoning)
+            _persist_step_reply_raw(new_step_dir, reply_raw)
             write_private(fix_path, fix_code, overwrite=True)
             write_private(out_path, line, overwrite=True)
             write_step_meta(
@@ -632,6 +634,7 @@ def cmd_fix(
                     renumbered_from=renumbered_from,
                     _allocated_step=new_step,
                     reply_transport=reply_transport,
+                    reply_raw=reply_raw,
                     protocol_violations=merged_violations,
                 )
             if prompted:
@@ -646,6 +649,7 @@ def cmd_fix(
     ext = chosen_script.suffix or _script_ext()
     new_step_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     _persist_step_reasoning(new_step_dir, reasoning)
+    _persist_step_reply_raw(new_step_dir, reply_raw)
     script_path = new_step_dir / f"block{ext}"
     write_private(fix_path, fix_code, overwrite=overwrite)
     write_private(script_path, chosen_new, overwrite=overwrite)
