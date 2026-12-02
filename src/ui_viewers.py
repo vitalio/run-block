@@ -63,6 +63,7 @@ def _build_operation_screen(
     out_path: Path | None = None,
     out_lines: list[str] | None = None,
     has_meta: bool = False,
+    search: PagerSearch | None = None,
 ) -> tuple[str, int, int]:
     tag = str(step.get("tag") or "exec")
     desc = str(step.get("desc") or "").strip()
@@ -113,6 +114,7 @@ def _build_operation_screen(
         title=f"PART {op_no}/{total} · {label} · {_shorten_home_path(shown_path)}",
         header_kv=hdr,
         footer_tail=[f for f in footer if f],
+        search=search,
     )
 
 
@@ -144,6 +146,7 @@ def _build_part_screen(
     header_kv: list[str] | None = None,
     footer_tail: list[str] | None = None,
     has_meta: bool = False,
+    search: PagerSearch | None = None,
 ) -> tuple[str, int, int]:
     title_col, border_col = _block_colors("START SESSION", has_exit=False)
     is_folder = folder_row is not None and folder_entries is not None and len(folder_entries) > 1
@@ -193,7 +196,7 @@ def _build_part_screen(
         if has_meta:
             tail.append("m(eta)")
         tail.append("Esc: back")
-    return _compose_pager_frame(header_rows, all_items, cols, rows, scroll_top, tail)
+    return _compose_pager_frame(header_rows, all_items, cols, rows, scroll_top, tail, search=search)
 
 
 def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, dict[str, object] | None]:
@@ -208,6 +211,7 @@ def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, di
     meta_file = _info_meta_path("START SESSION", view.resolved_sdir, None, view.out_path)
     row_no = max(1, min(total_rows, initial_row_no))
     part_scroll = 0
+    search = PagerSearch()
     while True:
         cur_row = numbered_rows[row_no - 1]
         p_indices = [int(i) for i in (cur_row.get("part_indices") or []) if isinstance(i, int) and i > 0]
@@ -255,11 +259,12 @@ def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, di
             folder_row=None if is_single else cur_row,
             folder_entries=None if is_single else folder_entries,
             has_meta=meta_file is not None,
+            search=search,
         )
         view.tty_w.write(frame)
         view.tty_w.flush()
         key = _read_pager_key(view.tty_r)
-        if key == "resize":
+        if key == "resize" or _handle_search_key(search, key, view.tty_r, view.tty_w):
             continue
         new_scroll = _apply_pager_scroll(key, part_scroll, vp_rows)
         if new_scroll is not None:
@@ -272,8 +277,8 @@ def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, di
             part_scroll = 0
         elif key == "meta":
             _open_meta(view, meta_file)
-        elif key == "edit" and view.edit_target is not None and view.edit_target.is_file():
-            return row_no, _edit_artifact(view, view.edit_target)
+        elif key in ("edit", "edit_external") and view.edit_target is not None and view.edit_target.is_file():
+            return row_no, _edit_for_key(view, view.edit_target, key)
         elif key in ("back", "esc", "tab"):
             return row_no, None
 
@@ -289,6 +294,7 @@ def _open_operation_viewer(
     meta_file = _info_meta_path(view.kind, view.resolved_sdir, script, view.out_path)
     op_no = initial_no
     op_scroll = 0
+    search = PagerSearch()
     while True:
         steps = _info_operation_steps(script, view.resolved_sdir, view.label)
         try:
@@ -353,11 +359,12 @@ def _open_operation_viewer(
             out_path=view.out_path if use_out else None,
             out_lines=out_lines,
             has_meta=meta_file is not None,
+            search=search,
         )
         view.tty_w.write(frame)
         view.tty_w.flush()
         key = _read_pager_key(view.tty_r)
-        if key == "resize":
+        if key == "resize" or _handle_search_key(search, key, view.tty_r, view.tty_w):
             continue
         new_scroll = _apply_pager_scroll(key, op_scroll, vp_rows)
         if new_scroll is not None:
@@ -370,9 +377,10 @@ def _open_operation_viewer(
             op_scroll = 0
         elif key == "meta":
             _open_meta(view, meta_file)
-        elif key in ("edit", "output", "script"):
-            target = view.out_path if (use_out and key in ("edit", "output") and view.out_path is not None) else script
-            cb_edit = _edit_artifact(view, target)
+        elif key in ("edit", "edit_external", "output", "script"):
+            to_out = use_out and key in ("edit", "edit_external", "output") and view.out_path is not None
+            target = view.out_path if to_out and view.out_path is not None else script
+            cb_edit = _edit_for_key(view, target, key)
             op_scroll = 0
             if cb_edit and cb_edit.get("reject_msg"):
                 return op_no, cb_edit

@@ -25,6 +25,7 @@ MODULE_ORDER = [
     "ui.py",
     "ui_markdown.py",
     "ui_pager.py",
+    "ui_editor.py",
     "ui_info.py",
     "ui_artifacts.py",
     "ui_viewers.py",

@@ -8,6 +8,7 @@ if __doc__ is None:
 
 import ast
 import difflib
+import hashlib
 import json
 import math
 import os
@@ -103,7 +104,7 @@ HELP_ENV = (
     ("RUN_BLOCK_CACHE=auto|system|off", "Prompt cache breakpoint mode for API sessions"),
     ("RUN_BLOCK_CWD=auto|cwd|PATH", "Working directory (auto prefers piped/session Workdir, project root, or $PWD)"),
     ("RUN_BLOCK_PAGER=cat|inherit", "Non-interactive pager for child steps (PAGER, GIT_PAGER, GH_PAGER, MANPAGER, ...; inherit/off keeps parent env)"),
-    ("VISUAL / EDITOR", "Editor/viewer for e(dit), s(cript), o(utput), and m(eta) inside i(nfo) (keeps *.orig backups)"),
+    ("VISUAL / EDITOR", "External editor for E / Ctrl-E, p(rompt), m(eta), and bundle e(dit) inside i(nfo) (keeps *.orig backups)"),
 )
 
 
@@ -5184,6 +5185,8 @@ def _parse_pager_line(line: str) -> str:
         return "headers"
     if ans in ("r", "reasoning"):
         return "reasoning"
+    if raw == "E":
+        return "edit_external"
     if ans in ("e", "edit"):
         return "edit"
     if ans in ("p", "prompt"):
@@ -5198,10 +5201,14 @@ def _parse_pager_line(line: str) -> str:
         return "delete"
     if ans in ("m", "meta"):
         return "meta"
-    if ans == "n":
-        return "next_part"
     if raw == "N":
         return "prev_part"
+    if ans == "n":
+        return "next_part"
+    if ans in ("/", "search"):
+        return "search"
+    if raw in _RESIZE_KEYS:
+        return _RESIZE_KEYS[raw]
     if ans in ("", "enter"):
         return "enter"
     if ans in ("y", "yes", "copy"):
@@ -5211,18 +5218,91 @@ def _parse_pager_line(line: str) -> str:
     return "back"
 
 
+_MOUSE_ON = "\033[?1000h\033[?1002h\033[?1006h"
+_MOUSE_OFF = "\033[?1006l\033[?1002l\033[?1000l"
+_WHEEL_STEP = 3
+_RESIZE_KEYS = {"+": "grow", "-": "shrink", "<": "split_left", ">": "split_right"}
+_SGR_MOUSE_RE = re.compile(rb"\[<(\d+);(\d+);(\d+)([Mm])")
+
+
+def _parse_sgr_mouse(seq: bytes) -> tuple[str, int, int] | None:
+    m = _SGR_MOUSE_RE.match(seq)
+    if not m:
+        return None
+    code, x, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    base = code & ~(4 | 8 | 16)
+    if base & 64:
+        return ("wheel_down" if base & 1 else "wheel_up"), x, y
+    if m.group(4) == b"m":
+        return "release", x, y
+    if base & 3:
+        return None
+    return ("drag" if base & 32 else "press"), x, y
+
+
+def _mouse_event(key: str) -> tuple[str, int, int] | None:
+    if not key.startswith("mouse:"):
+        return None
+    _, kind, x, y = key.split(":")
+    return kind, int(x), int(y)
+
+
+class _RawTty:
+    """Switch a TTY reader into raw mode for a with-block; yields None without a usable TTY."""
+
+    __slots__ = ("_tty_r", "_fd", "_attrs")
+
+    def __init__(self, tty_r) -> None:
+        self._tty_r = tty_r
+        self._fd = None
+        self._attrs = None
+
+    def __enter__(self) -> int | None:
+        if not HAS_PTY or termios is None or tty is None:
+            return None
+        try:
+            fd = self._tty_r.fileno()
+            attrs = termios.tcgetattr(fd)
+        except Exception:
+            return None
+        try:
+            tty.setraw(fd, termios.TCSANOW)
+        except Exception:
+            termios.tcsetattr(fd, termios.TCSADRAIN, attrs)
+            raise
+        self._fd, self._attrs = fd, attrs
+        return fd
+
+    def __exit__(self, *exc_info) -> None:
+        if self._fd is None:
+            return
+        try:
+            termios.tcsetattr(self._fd, termios.TCSADRAIN, self._attrs)
+        except Exception:
+            pass
+        self._fd = None
+
+    def suspend(self) -> None:
+        if self._fd is not None:
+            try:
+                termios.tcsetattr(self._fd, termios.TCSADRAIN, self._attrs)
+            except Exception:
+                pass
+
+    def resume(self) -> None:
+        if self._fd is not None:
+            try:
+                tty.setraw(self._fd, termios.TCSANOW)
+            except Exception:
+                pass
+
+
 def _read_pager_key(tty_r, *, flush: bool = False) -> str:
     if flush:
         flush_tty_input(tty_r)
-    if not HAS_PTY or termios is None or tty is None:
-        return _parse_pager_line(tty_r.readline())
-    try:
-        fd = tty_r.fileno()
-        old_attrs = termios.tcgetattr(fd)
-    except Exception:
-        return _parse_pager_line(tty_r.readline())
-    try:
-        tty.setraw(fd, termios.TCSANOW)
+    with _RawTty(tty_r) as fd:
+        if fd is None:
+            return _parse_pager_line(tty_r.readline())
         with _SigwinchWatcher() as win_fd:
             while True:
                 if win_fd is not None:
@@ -5266,8 +5346,10 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                     return "headers"
                 if ch in (b"r", b"R"):
                     return "reasoning"
-                if ch in (b"e", b"E"):
+                if ch == b"e":
                     return "edit"
+                if ch == b"E":
+                    return "edit_external"
                 if ch in (b"p", b"P"):
                     return "prompt"
                 if ch in (b"s", b"S"):
@@ -5280,6 +5362,10 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                     return "delete"
                 if ch in (b"m", b"M"):
                     return "meta"
+                if ch == b"/":
+                    return "search"
+                if ch.decode("latin1") in _RESIZE_KEYS:
+                    return _RESIZE_KEYS[ch.decode("latin1")]
                 if ch == b"n":
                     return "next_part"
                 if ch == b"N":
@@ -5291,6 +5377,14 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                     if not rlist:
                         return "esc"
                     seq = os.read(fd, 32)
+                    if seq.startswith(b"[<"):
+                        mouse = _parse_sgr_mouse(seq)
+                        if mouse is None:
+                            continue
+                        kind, mx, my = mouse
+                        if kind in ("wheel_up", "wheel_down"):
+                            return kind
+                        return f"mouse:{kind}:{mx}:{my}"
                     if seq in (b"[A", b"OA"):
                         return "up"
                     if seq in (b"[B", b"OB"):
@@ -5301,11 +5395,6 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                         return "pgdn"
                     if ESCAPE_KEY_NAMES.get(seq) in HISTORY_KEYS:
                         return HISTORY_KEYS[ESCAPE_KEY_NAMES[seq]]
-    finally:
-        try:
-            termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
-        except Exception:
-            pass
 
 
 def _apply_pager_scroll(key: str, scroll_top: int, viewport_rows: int) -> int | None:
@@ -5321,11 +5410,118 @@ def _apply_pager_scroll(key: str, scroll_top: int, viewport_rows: int) -> int | 
         return scroll_top + max(1, viewport_rows // 2)
     if key == "half_up":
         return max(0, scroll_top - max(1, viewport_rows // 2))
+    if key == "wheel_down":
+        return scroll_top + _WHEEL_STEP
+    if key == "wheel_up":
+        return max(0, scroll_top - _WHEEL_STEP)
     if key == "top":
         return 0
     if key == "bottom":
         return 10**9
     return None
+
+
+_SEARCH_MATCH_STYLE = "\x1b[7m"
+_SEARCH_CURRENT_STYLE = "\x1b[30;43m"
+
+
+class PagerSearch:
+    """Pager search state: active query, current match index, and a pending n/N jump (+1/-1)."""
+
+    __slots__ = ("query", "index", "pending")
+
+    def __init__(self) -> None:
+        self.query = ""
+        self.index = None
+        self.pending = 0
+
+
+def _search_matches(items: list[str], query: str) -> list[tuple[int, int, int]]:
+    if not query:
+        return []
+    flags = 0 if any(ch.isupper() for ch in query) else re.IGNORECASE
+    pattern = re.compile(re.escape(query), flags)
+    found: list[tuple[int, int, int]] = []
+    for row, line in enumerate(items):
+        plain = ANSI_RE.sub("", line) if "\x1b" in line else line
+        found.extend((row, m.start(), m.end()) for m in pattern.finditer(plain))
+    return found
+
+
+def _resolve_search_jump(
+    matches: list[tuple[int, int, int]], index: int | None, pending: int, scroll_top: int, viewport_rows: int
+) -> tuple[int | None, int]:
+    if not matches:
+        return None, scroll_top
+    if index is None or index >= len(matches):
+        if pending == 0:
+            return None, scroll_top
+        if pending > 0:
+            index = next((i for i, m in enumerate(matches) if m[0] >= scroll_top), 0)
+        else:
+            bottom = scroll_top + viewport_rows - 1
+            index = next((i for i in range(len(matches) - 1, -1, -1) if matches[i][0] <= bottom), len(matches) - 1)
+    elif pending:
+        index = (index + (1 if pending > 0 else -1)) % len(matches)
+    row = matches[index][0]
+    if row < scroll_top or row >= scroll_top + viewport_rows:
+        scroll_top = max(0, row - viewport_rows // 3)
+    return index, scroll_top
+
+
+def _highlight_line_spans(line: str, spans: list[tuple[int, int, str]]) -> str:
+    if not spans:
+        return line
+    style_at = {start: style for start, _, style in spans}
+    end_at = {end for _, end, _ in spans}
+    out: list[str] = []
+    active = ""
+    cur_style = ""
+    plain_i = 0
+    pos = 0
+    while pos < len(line):
+        m = ANSI_RE.match(line, pos)
+        if m:
+            tok = m.group(0)
+            out.append(tok)
+            if tok.endswith("m"):
+                active = "" if tok in ("\x1b[0m", "\x1b[m") else active + tok
+                if cur_style:
+                    out.append(cur_style)
+            pos = m.end()
+            continue
+        if cur_style and plain_i in end_at:
+            out.append(_ANSI_RESET + active)
+            cur_style = ""
+        if plain_i in style_at:
+            cur_style = style_at[plain_i]
+            out.append(cur_style)
+        out.append(line[pos])
+        pos += 1
+        plain_i += 1
+    if cur_style:
+        out.append(_ANSI_RESET + active)
+    return "".join(out)
+
+
+def _highlight_search_rows(
+    lines: list[str], offset: int, matches: list[tuple[int, int, int]], current: int | None
+) -> list[str]:
+    by_row: dict[int, list[tuple[int, int, str]]] = {}
+    last = offset + len(lines)
+    for idx, (row, start, end) in enumerate(matches):
+        if offset <= row < last:
+            style = _SEARCH_CURRENT_STYLE if idx == current else _SEARCH_MATCH_STYLE
+            by_row.setdefault(row, []).append((start, end, style))
+    return [_highlight_line_spans(ln, by_row.get(offset + i, [])) for i, ln in enumerate(lines)]
+
+
+def _search_footer_parts(search: PagerSearch, total: int) -> list[str]:
+    if total == 0:
+        return [f"/{search.query}: no matches"]
+    if search.index is None:
+        return [f"/{search.query}: {total} matches", "n/N: match"]
+    return [f"/{search.query} {search.index + 1}/{total}", "n/N: match"]
 
 
 def _compose_pager_frame(
@@ -5339,11 +5535,21 @@ def _compose_pager_frame(
     scroll_hint: str = "Up/Down j/k PgUp/PgDn: scroll",
     position_label: str | None = None,
     always_hint: bool = False,
+    search: PagerSearch | None = None,
 ) -> tuple[str, int, int]:
     viewport_rows = max(1, rows - len(header_rows) - 1)
     max_scroll = max(0, len(all_items) - viewport_rows)
+    matches: list[tuple[int, int, int]] = []
+    if search is not None and search.query:
+        matches = _search_matches(all_items, search.query)
+        search.index, scroll_top = _resolve_search_jump(
+            matches, search.index, search.pending, scroll_top, viewport_rows
+        )
+        search.pending = 0
     clamped_scroll = max(0, min(scroll_top, max_scroll))
     visible = list(all_items[clamped_scroll : clamped_scroll + viewport_rows])
+    if matches and search is not None and _use_color():
+        visible = _highlight_search_rows(visible, clamped_scroll, matches, search.index)
     while len(visible) < viewport_rows:
         visible.append("")
 
@@ -5354,8 +5560,12 @@ def _compose_pager_frame(
         footer_parts.append(position_label)
     elif overflow:
         footer_parts.append(f"Lines {clamped_scroll + 1}-{min(total_items, clamped_scroll + viewport_rows)}/{total_items}")
+    if search is not None and search.query:
+        footer_parts.extend(_search_footer_parts(search, len(matches)))
     if overflow or always_hint:
         footer_parts.append(scroll_hint)
+        if search is not None and not search.query:
+            footer_parts.append("/: search")
     footer_parts.extend(footer_tail)
     footer_raw = " " + " · ".join(footer_parts)
     footer_txt = _truncate_display_width(footer_raw, cols) if display_width(footer_raw) > cols else footer_raw
@@ -5367,6 +5577,529 @@ def _compose_pager_frame(
     frame_lines = [*header_rows, *visible, footer_bar]
     frame = "\033[H" + "\r\n".join(f"{ln}\033[K" for ln in frame_lines)
     return frame, clamped_scroll, viewport_rows
+
+
+def _read_utf8_char(fd: int, first: bytes) -> str:
+    lead = first[0]
+    if lead < 0x80:
+        return first.decode("ascii")
+    need = 2 if lead >> 5 == 0b110 else 3 if lead >> 4 == 0b1110 else 4 if lead >> 3 == 0b11110 else 0
+    data = first
+    while 0 < len(data) < need:
+        chunk = os.read(fd, need - len(data))
+        if not chunk:
+            break
+        data += chunk
+    return data.decode("utf-8", errors="ignore")
+
+
+def _read_text_key(fd: int) -> str:
+    ch = os.read(fd, 1)
+    if not ch or ch == b"\x03":
+        return "esc"
+    if ch in (b"\r", b"\n"):
+        return "enter"
+    if ch in (b"\x7f", b"\x08"):
+        return "backspace"
+    if ch == b"\x15":
+        return "kill"
+    if ch == b"\x1b":
+        rlist, _, _ = select.select([fd], [], [], 0.05)
+        if not rlist:
+            return "esc"
+        os.read(fd, 32)
+        return ""
+    if ch[0] < 0x20:
+        return ""
+    return _read_utf8_char(fd, ch)
+
+
+def _apply_query_key(buf: str, key: str) -> tuple[str, str | None]:
+    if key == "enter":
+        return buf, "accept"
+    if key == "esc":
+        return buf, "cancel"
+    if key == "backspace":
+        return buf[:-1], None
+    if key == "kill":
+        return "", None
+    if len(key) == 1 and key.isprintable():
+        return buf + key, None
+    return buf, None
+
+
+def _draw_search_prompt(tty_w, buf: str, cols: int, rows: int) -> None:
+    text = "/" + buf
+    while len(text) > 1 and display_width(text) > cols - 1:
+        text = "/" + text[2:]
+    tty_w.write(f"\033[{rows};1H\033[2K{text}")
+    tty_w.flush()
+
+
+def _prompt_search_query(tty_r, tty_w, initial: str = "") -> str | None:
+    cols, rows = _term_size()
+    buf = ""
+    with _RawTty(tty_r) as fd:
+        if fd is None:
+            _draw_search_prompt(tty_w, buf, cols, rows)
+            line = tty_r.readline()
+            if not line:
+                return None
+            return line.rstrip("\r\n") or initial
+        tty_w.write("\033[?25h")
+        try:
+            while True:
+                _draw_search_prompt(tty_w, buf, cols, rows)
+                buf, outcome = _apply_query_key(buf, _read_text_key(fd))
+                if outcome == "accept":
+                    return buf or initial
+                if outcome == "cancel":
+                    return None
+        finally:
+            tty_w.write("\033[?25l")
+            tty_w.flush()
+
+
+def _handle_search_key(search: PagerSearch | None, key: str, tty_r, tty_w) -> bool:
+    if search is None:
+        return False
+    if key == "search":
+        query = _prompt_search_query(tty_r, tty_w, search.query)
+        if query:
+            search.query, search.index, search.pending = query, None, 1
+        return True
+    if search.query and key in ("next_part", "prev_part"):
+        search.pending = 1 if key == "next_part" else -1
+        return True
+    if search.query and key == "esc":
+        search.query, search.index, search.pending = "", None, 0
+        return True
+    return False
+
+
+# Explicit 1;1H keeps the bare ESC[H frame-start marker unique to pager and editor frames.
+_EDITOR_HANDOFF_ENTER = _MOUSE_OFF + "\033[2J\033[1;1H\033[?25h"
+_EDITOR_HANDOFF_EXIT = "\033[?1049h\033[2J\033[?25l" + _MOUSE_ON
+_LINE_ARG_EDITORS = frozenset({"vi", "vim", "nvim", "view", "nano", "emacs"})
+_EDITOR_TAB_STOP = 8
+_EDITOR_TICK_S = 1.0
+_EDITOR_MOVE_KEYS = frozenset({"up", "down", "left", "right", "home", "end", "pgup", "pgdn"})
+_EDITOR_CTRL_KEYS = {
+    b"\x13": "save",
+    b"\x05": "external",
+    b"\x0b": "kill",
+    b"\x01": "home",
+    b"\x03": "esc",
+    b"\r": "enter",
+    b"\n": "enter",
+    b"\x7f": "backspace",
+    b"\x08": "backspace",
+    b"\t": "\t",
+}
+_EDITOR_ESC_KEYS = {
+    b"[A": "up", b"OA": "up", b"[B": "down", b"OB": "down",
+    b"[C": "right", b"OC": "right", b"[D": "left", b"OD": "left",
+    b"[H": "home", b"OH": "home", b"[1~": "home", b"[7~": "home",
+    b"[F": "end", b"OF": "end", b"[4~": "end", b"[8~": "end",
+    b"[3~": "delete", b"[5~": "pgup", b"[6~": "pgdn",
+}
+
+
+class _ExternalEditorScreen:
+    """Hand the alternate screen to an external editor and reclaim it afterwards."""
+
+    __slots__ = ("_tty_w",)
+
+    def __init__(self, tty_w) -> None:
+        self._tty_w = tty_w
+
+    def __enter__(self) -> None:
+        self._tty_w.write(_EDITOR_HANDOFF_ENTER)
+        self._tty_w.flush()
+
+    def __exit__(self, *exc_info) -> None:
+        self._tty_w.write(_EDITOR_HANDOFF_EXIT)
+        self._tty_w.flush()
+
+
+def _editor_command_with_line(cmd: list[str], line: int | None) -> list[str]:
+    if line and cmd and Path(cmd[0]).name in _LINE_ARG_EDITORS:
+        return [*cmd, f"+{line}"]
+    return list(cmd)
+
+
+def _file_fingerprint(path: Path) -> tuple[int, int, str] | None:
+    try:
+        st = path.stat()
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size, digest
+
+
+def _disk_change(path: Path, baseline: tuple[int, int, str] | None) -> tuple[bool, tuple[int, int, str] | None]:
+    try:
+        st = path.stat()
+    except OSError:
+        return baseline is not None, None
+    if baseline is not None and (st.st_mtime_ns, st.st_size) == baseline[:2]:
+        return False, baseline
+    fp = _file_fingerprint(path)
+    if fp is None:
+        return baseline is not None, None
+    return baseline is None or fp[2] != baseline[2], fp
+
+
+def _read_editor_text(path: Path) -> str:
+    try:
+        return path.read_bytes().decode("utf-8", errors="surrogateescape")
+    except OSError:
+        return ""
+
+
+class EditorBuffer:
+    """In-memory multiline text buffer with a character-indexed cursor."""
+
+    __slots__ = ("lines", "row", "col", "dirty", "trailing_newline")
+
+    def __init__(self, text: str) -> None:
+        self.lines = [""]
+        self.row = 0
+        self.col = 0
+        self.dirty = False
+        self.trailing_newline = False
+        self.load(text)
+
+    def load(self, text: str, *, keep_cursor: bool = False) -> None:
+        self.trailing_newline = text.endswith("\n") or text == ""
+        self.lines = (text[:-1] if text.endswith("\n") else text).split("\n")
+        if keep_cursor:
+            self.row = min(self.row, len(self.lines) - 1)
+            self.col = min(self.col, len(self.lines[self.row]))
+        else:
+            self.row = self.col = 0
+        self.dirty = False
+
+    def text(self) -> str:
+        body = "\n".join(self.lines)
+        return body + "\n" if self.trailing_newline and body else body
+
+    def insert(self, text: str) -> None:
+        for idx, part in enumerate(text.split("\n")):
+            if idx:
+                line = self.lines[self.row]
+                self.lines[self.row] = line[: self.col]
+                self.lines.insert(self.row + 1, line[self.col :])
+                self.row += 1
+                self.col = 0
+            line = self.lines[self.row]
+            self.lines[self.row] = line[: self.col] + part + line[self.col :]
+            self.col += len(part)
+        self.dirty = True
+
+    def backspace(self) -> None:
+        if self.col > 0:
+            line = self.lines[self.row]
+            self.lines[self.row] = line[: self.col - 1] + line[self.col :]
+            self.col -= 1
+        elif self.row > 0:
+            prev = self.lines[self.row - 1]
+            self.lines[self.row - 1] = prev + self.lines.pop(self.row)
+            self.row -= 1
+            self.col = len(prev)
+        else:
+            return
+        self.dirty = True
+
+    def delete(self) -> None:
+        line = self.lines[self.row]
+        if self.col < len(line):
+            self.lines[self.row] = line[: self.col] + line[self.col + 1 :]
+        elif self.row + 1 < len(self.lines):
+            self.lines[self.row] = line + self.lines.pop(self.row + 1)
+        else:
+            return
+        self.dirty = True
+
+    def kill(self) -> None:
+        line = self.lines[self.row]
+        if self.col < len(line):
+            self.lines[self.row] = line[: self.col]
+            self.dirty = True
+        else:
+            self.delete()
+
+    def move(self, key: str, page: int = 10) -> None:
+        line_len = len(self.lines[self.row])
+        if key == "left":
+            if self.col > 0:
+                self.col -= 1
+            elif self.row > 0:
+                self.row -= 1
+                self.col = len(self.lines[self.row])
+        elif key == "right":
+            if self.col < line_len:
+                self.col += 1
+            elif self.row + 1 < len(self.lines):
+                self.row += 1
+                self.col = 0
+        elif key in ("up", "down", "pgup", "pgdn"):
+            delta = {"up": -1, "down": 1, "pgup": -max(1, page), "pgdn": max(1, page)}[key]
+            self.row = max(0, min(len(self.lines) - 1, self.row + delta))
+            self.col = min(self.col, len(self.lines[self.row]))
+        elif key == "home":
+            self.col = 0
+        elif key == "end":
+            self.col = line_len
+
+
+def _editor_cells(line: str) -> list[tuple[str, int]]:
+    cells: list[tuple[str, int]] = []
+    x = 0
+    for ch in line:
+        if ch == "\t":
+            width = _EDITOR_TAB_STOP - x % _EDITOR_TAB_STOP
+            glyph = " " * width
+        elif "\udc80" <= ch <= "\udcff":
+            glyph, width = "?", 1
+        elif ord(ch) < 0x20 or ch == "\x7f":
+            glyph, width = "^" + chr((ord(ch) + 64) % 128), 2
+        else:
+            glyph, width = ch, char_width(ch)
+        cells.append((glyph, width))
+        x += width
+    return cells
+
+
+def _editor_slice(cells: list[tuple[str, int]], left: int, width: int) -> str:
+    out: list[str] = []
+    x = 0
+    right = left + width
+    for glyph, w in cells:
+        if w == 0:
+            if left <= x < right:
+                out.append(glyph)
+        elif x >= left and x + w <= right:
+            out.append(glyph)
+        elif x < left < x + w:
+            out.append(" " * min(x + w - left, width))
+        x += w
+        if x >= right:
+            break
+    return "".join(out)
+
+
+class InlineEditor:
+    """Built-in editor session: buffer edits, saves, disk-change detection, and external-editor handoff."""
+
+    __slots__ = (
+        "path", "title", "buf", "baseline", "acked", "status", "prompt",
+        "top", "left", "page_rows", "before_write", "backed_up", "saved",
+    )
+
+    def __init__(self, path: Path, title: str, before_write=None) -> None:
+        self.path = path
+        self.title = title
+        self.buf = EditorBuffer(_read_editor_text(path))
+        self.baseline = _file_fingerprint(path)
+        self.acked = None
+        self.status = ""
+        self.prompt = None
+        self.top = 0
+        self.left = 0
+        self.page_rows = 10
+        self.before_write = before_write
+        self.backed_up = False
+        self.saved = False
+
+    def _ensure_backup(self) -> None:
+        if callable(self.before_write) and not self.backed_up:
+            self.before_write()
+            self.backed_up = True
+
+    def _write(self) -> None:
+        self._ensure_backup()
+        self.path.write_bytes(self.buf.text().encode("utf-8", errors="surrogateescape"))
+        self.baseline = _file_fingerprint(self.path)
+        self.acked = None
+        self.buf.dirty = False
+        self.saved = True
+
+    def _reload(self) -> None:
+        self.buf.load(_read_editor_text(self.path), keep_cursor=True)
+        self.baseline = _file_fingerprint(self.path)
+        self.acked = None
+
+    def _check_disk(self) -> bool:
+        changed, fp = _disk_change(self.path, self.baseline)
+        if not changed:
+            if fp is not None:
+                self.baseline = fp
+            return False
+        if self.acked == (fp,):
+            return False
+        if not self.buf.dirty:
+            self._reload()
+            self.status = "Reloaded: file changed on disk"
+            return False
+        self.prompt = "conflict"
+        return True
+
+    def _resolve_conflict(self, key: str) -> None:
+        if key in ("o", "O"):
+            self.prompt = None
+            self._write()
+            self.status = "Overwrote external changes"
+        elif key in ("r", "R"):
+            self.prompt = None
+            self._reload()
+            self.status = "Reloaded from disk"
+        elif key == "esc":
+            self.prompt = None
+            self.acked = (_file_fingerprint(self.path),)
+            self.status = "Kept buffer; Ctrl-S overwrites the file on disk"
+
+    def handle(self, key: str, handoff=None) -> bool:
+        if key == "eof":
+            return True
+        if self.prompt == "discard":
+            self.prompt = None
+            return key in ("y", "Y")
+        if self.prompt == "conflict":
+            self._resolve_conflict(key)
+            return False
+        self.status = ""
+        if self._check_disk():
+            return False
+        buf = self.buf
+        if key == "esc":
+            if not buf.dirty:
+                return True
+            self.prompt = "discard"
+        elif key == "save":
+            if buf.dirty:
+                self._write()
+                self.status = "Saved"
+            else:
+                self.status = "No changes"
+        elif key == "external":
+            if handoff is not None:
+                if buf.dirty:
+                    self._write()
+                else:
+                    self._ensure_backup()
+                handoff(self.path, buf.row + 1)
+                self._reload()
+                self.status = "Reloaded after external editor"
+        elif key in _EDITOR_MOVE_KEYS:
+            buf.move(key, self.page_rows)
+        elif key == "enter":
+            buf.insert("\n")
+        elif key == "backspace":
+            buf.backspace()
+        elif key == "delete":
+            buf.delete()
+        elif key == "kill":
+            buf.kill()
+        elif len(key) == 1 and (key.isprintable() or key == "\t"):
+            buf.insert(key)
+        return False
+
+
+def _editor_footer(ed: InlineEditor) -> str:
+    if ed.prompt == "conflict":
+        return " File changed on disk: o(verwrite) · r(eload) · Esc: keep editing"
+    if ed.prompt == "discard":
+        return " Discard unsaved changes? [y/N]"
+    parts = [f"Ln {ed.buf.row + 1}/{len(ed.buf.lines)} Col {ed.buf.col + 1}"]
+    if ed.status:
+        parts.append(ed.status)
+    parts.extend(["Ctrl-S: save", "Esc: close", "Ctrl-E: external editor"])
+    return " " + " · ".join(parts)
+
+
+def _render_editor_frame(ed: InlineEditor, cols: int, rows: int) -> str:
+    buf = ed.buf
+    body_rows = max(1, rows - 2)
+    ed.page_rows = body_rows
+    if buf.row < ed.top:
+        ed.top = buf.row
+    elif buf.row >= ed.top + body_rows:
+        ed.top = buf.row - body_rows + 1
+    cur_x = sum(w for _, w in _editor_cells(buf.lines[buf.row])[: buf.col])
+    if cur_x < ed.left:
+        ed.left = cur_x
+    elif cur_x >= ed.left + cols:
+        ed.left = cur_x - cols + 1
+    title = ed.title + (" [+]" if buf.dirty else "")
+    title = _truncate_display_width(title, cols) if display_width(title) > cols else title
+    color = _use_color()
+    body = [_editor_slice(_editor_cells(ln), ed.left, cols) for ln in buf.lines[ed.top : ed.top + body_rows]]
+    body.extend([""] * (body_rows - len(body)))
+    foot = _editor_footer(ed)
+    foot = _truncate_display_width(foot, cols) if display_width(foot) > cols else foot
+    frame_lines = [
+        f"{_HIGHLIGHT_COLOR}{title}{_ANSI_RESET}" if color else title,
+        *body,
+        f"\x1b[7m{foot.ljust(cols)}\x1b[0m" if color else foot,
+    ]
+    cursor = f"\033[{buf.row - ed.top + 2};{cur_x - ed.left + 1}H\033[?25h"
+    return "\033[H" + "\r\n".join(f"{ln}\033[K" for ln in frame_lines) + cursor
+
+
+def _read_editor_key(fd: int, win_fd: int | None = None, timeout: float = _EDITOR_TICK_S) -> str:
+    watch = [fd] if win_fd is None else [fd, win_fd]
+    try:
+        rlist, _, _ = select.select(watch, [], [], timeout)
+    except (InterruptedError, OSError):
+        return "tick"
+    if not rlist:
+        return "tick"
+    if win_fd is not None and win_fd in rlist:
+        _drain_and_debounce_sigwinch(win_fd)
+        return "resize"
+    ch = os.read(fd, 1)
+    if not ch:
+        return "eof"
+    if ch in _EDITOR_CTRL_KEYS:
+        return _EDITOR_CTRL_KEYS[ch]
+    if ch == b"\x1b":
+        rlist, _, _ = select.select([fd], [], [], 0.05)
+        if not rlist:
+            return "esc"
+        return _EDITOR_ESC_KEYS.get(os.read(fd, 32), "")
+    if ch[0] < 0x20:
+        return ""
+    return _read_utf8_char(fd, ch)
+
+
+def run_inline_editor(path: Path, tty_r, tty_w, *, title: str, before_write=None) -> bool | None:
+    """Edit path in place on the alternate screen; returns None when no raw TTY is available."""
+    raw = _RawTty(tty_r)
+    with raw as fd:
+        if fd is None:
+            return None
+        ed = InlineEditor(path, title, before_write)
+
+        def handoff(target: Path, line: int) -> None:
+            raw.suspend()
+            try:
+                with _ExternalEditorScreen(tty_w):
+                    open_script_in_editor(target, tty_r, tty_w, line=line)
+            finally:
+                raw.resume()
+
+        try:
+            with _SigwinchWatcher() as win_fd:
+                while True:
+                    cols, rows = _term_size()
+                    tty_w.write(_render_editor_frame(ed, cols, rows))
+                    tty_w.flush()
+                    if ed.handle(_read_editor_key(fd, win_fd), handoff):
+                        return ed.saved
+        finally:
+            tty_w.write("\033[?25l")
+            tty_w.flush()
 
 
 _STEP_INFO_KINDS = ("START STEP", "END STEP", "SYNTAX ERROR", "NOT RUN")
@@ -6040,6 +6773,8 @@ def _build_info_screen(
     edited: bool | None = None,
     allow_copy: bool = False,
     part_cursor: int | None = None,
+    search: PagerSearch | None = None,
+    layout: dict[str, object] | None = None,
 ) -> tuple[str, int, int]:
     kind = title_kind.strip()
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path or edit_target)
@@ -6128,6 +6863,9 @@ def _build_info_screen(
             footer_tail.append("Enter: copy")
         footer_tail.extend([HISTORY_HINT, "Esc: back"])
 
+    if layout is not None:
+        layout["selectable"] = selectable
+        layout["header_rows"] = len(header_rows)
     viewport_rows = max(1, rows - len(header_rows) - 1)
     if selected_row_idx is not None:
         if selected_row_idx < scroll_top:
@@ -6145,6 +6883,7 @@ def _build_info_screen(
         scroll_hint=scroll_hint,
         position_label=f"Part {part_cursor}/{len(selectable)}" if selected_row_idx is not None else None,
         always_hint=selected_row_idx is not None,
+        search=search,
     )
 
 
@@ -6175,6 +6914,8 @@ def _show_info_view(
     kind = title_kind.strip()
     scroll_top = 0
     part_cursor: int | None = None
+    search = PagerSearch()
+    layout: dict[str, object] = {}
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path or edit_target)
     view = InfoViewState(
         kind=kind,
@@ -6200,7 +6941,7 @@ def _show_info_view(
         cur_edited=edited,
     )
 
-    tty_w.write("\033[?1049h\033[?25l")
+    tty_w.write("\033[?1049h\033[?25l" + _MOUSE_ON)
     tty_w.flush()
     try:
         if kind in _STEP_INFO_KINDS:
@@ -6239,15 +6980,26 @@ def _show_info_view(
                 edited=view.cur_edited,
                 allow_copy=allow_copy,
                 part_cursor=part_cursor,
+                search=search,
+                layout=layout,
             )
             tty_w.write(frame)
             tty_w.flush()
             key = _read_pager_key(tty_r, flush=first_read)
             first_read = False
-            if key == "resize":
+            if key == "resize" or _handle_search_key(search, key, tty_r, tty_w):
                 continue
             if key == "enter":
                 key = "copy"
+            mouse = _mouse_event(key)
+            if mouse is not None:
+                hit = None
+                if mouse[0] == "press":
+                    idx = scroll_top + mouse[2] - 1 - int(layout.get("header_rows") or 0)
+                    hit = next((pno for pno, r_idx in layout.get("selectable") or [] if r_idx == idx), None)
+                if hit is None:
+                    continue
+                part_cursor, key = hit, "copy"
             if key in HISTORY_NAV:
                 return {"action": "history", "nav": key, "edited": view.any_edited}
             if part_cursor is not None:
@@ -6277,8 +7029,8 @@ def _show_info_view(
             new_scroll = _apply_pager_scroll(key, scroll_top, viewport_rows)
             if new_scroll is not None:
                 scroll_top = new_scroll
-            elif key == "edit" and edit_target is not None and edit_target.is_file():
-                cb = _edit_artifact(view, edit_target)
+            elif key in ("edit", "edit_external") and edit_target is not None and edit_target.is_file():
+                cb = _edit_for_key(view, edit_target, key)
                 if cb and cb.get("reject_msg"):
                     return {"action": "reject", "edited": view.any_edited, "reject_msg": cb["reject_msg"]}
             elif key == "prompt" and allow_copy and edit_target is not None and edit_target.is_file():
@@ -6286,11 +7038,11 @@ def _show_info_view(
                 if cb and cb.get("reject_msg"):
                     return {"action": "reject", "edited": view.any_edited, "reject_msg": cb["reject_msg"]}
             elif key == "script" and has_script and resolved_script is not None:
-                cb = _edit_artifact(view, resolved_script)
+                cb = _edit_artifact_inline(view, resolved_script)
                 if cb and cb.get("reject_msg"):
                     return {"action": "reject", "edited": view.any_edited, "reject_msg": cb["reject_msg"]}
             elif key == "output" and has_output and out_path is not None:
-                _edit_artifact(view, out_path)
+                _edit_artifact_inline(view, out_path)
             elif key == "meta":
                 _open_meta(view, _info_meta_path(kind, resolved_sdir, resolved_script, out_path))
             elif key == "copy" and allow_copy:
@@ -6298,7 +7050,7 @@ def _show_info_view(
             elif key in ("back", "esc"):
                 return {"action": "back", "edited": view.any_edited}
     finally:
-        tty_w.write("\033[?25h\033[?1049l")
+        tty_w.write(_MOUSE_OFF + "\033[?25h\033[?1049l")
         tty_w.flush()
 
 
@@ -6344,6 +7096,12 @@ def _apply_edit_callbacks(view: InfoViewState, target: Path) -> dict[str, object
     return None
 
 
+def _artifact_backup_path(target: Path) -> Path:
+    if target.name.startswith("block.") and not target.name.startswith("block.orig."):
+        return _orig_backup_path(target)
+    return _orig_file_backup_path(target)
+
+
 def _edit_artifact(view: InfoViewState, target: Path) -> dict[str, object] | None:
     if not target.is_file():
         return None
@@ -6351,10 +7109,7 @@ def _edit_artifact(view: InfoViewState, target: Path) -> dict[str, object] | Non
         before_clean_bytes: bytes | None = target.read_bytes()
     except OSError:
         before_clean_bytes = None
-    if target.name.startswith("block.") and not target.name.startswith("block.orig."):
-        orig_p = _orig_backup_path(target)
-    else:
-        orig_p = _orig_file_backup_path(target)
+    orig_p = _artifact_backup_path(target)
     raw_bundle = (view.resolved_sdir / "0.raw") if (view.kind == "START SESSION" and view.resolved_sdir is not None and target.name == "0") else None
     raw_stage_bytes: bytes | None = None
     if raw_bundle is not None and raw_bundle.is_file():
@@ -6367,13 +7122,8 @@ def _edit_artifact(view: InfoViewState, target: Path) -> dict[str, object] | Non
         if raw_stage_bytes is not None:
             edit_path = Path(stage_dir) / target.name
             edit_path.write_bytes(raw_stage_bytes)
-        view.tty_w.write("\033[?25h\033[?1049l")
-        view.tty_w.flush()
-        try:
+        with _ExternalEditorScreen(view.tty_w):
             open_script_in_editor(edit_path, view.tty_r, view.tty_w)
-        finally:
-            view.tty_w.write("\033[?1049h\033[?25l")
-            view.tty_w.flush()
         try:
             after_edit_bytes: bytes | None = edit_path.read_bytes() if edit_path.is_file() else None
         except OSError:
@@ -6397,30 +7147,57 @@ def _edit_artifact(view: InfoViewState, target: Path) -> dict[str, object] | Non
 def _prompt_artifact(view: InfoViewState, target: Path) -> dict[str, object] | None:
     if not target.is_file():
         return None
-    view.tty_w.write("\033[?25h\033[?1049l")
-    view.tty_w.flush()
-    try:
+    with _ExternalEditorScreen(view.tty_w):
         if view.kind == "END STEP":
             changed = edit_step_prompt(target, view.tty_r, view.tty_w)
         else:
             note_txt = _prompt_append_text(view.tty_r, view.tty_w)
             changed = append_note_to_file(target, note_txt, as_prompt=(view.kind == "START SESSION"))
-    finally:
-        view.tty_w.write("\033[?1049h\033[?25l")
-        view.tty_w.flush()
     return _apply_edit_callbacks(view, target) if changed else None
 
 
 def _open_meta(view: InfoViewState, target: Path | None) -> None:
     if target is None or not target.is_file():
         return
-    view.tty_w.write("\033[?25h\033[?1049l")
-    view.tty_w.flush()
-    try:
+    with _ExternalEditorScreen(view.tty_w):
         open_script_in_editor(target, view.tty_r, view.tty_w)
-    finally:
-        view.tty_w.write("\033[?1049h\033[?25l")
-        view.tty_w.flush()
+
+
+def _edit_artifact_inline(view: InfoViewState, target: Path) -> dict[str, object] | None:
+    if not target.is_file():
+        return None
+    if view.kind == "START SESSION" and target.name == "0":
+        return _edit_artifact(view, target)
+    try:
+        before = target.read_bytes()
+    except OSError:
+        return _edit_artifact(view, target)
+    orig_p = _artifact_backup_path(target)
+    created: list[bool] = []
+
+    def before_write() -> None:
+        if not created and not orig_p.exists():
+            _write_orig_backup_once(orig_p, before)
+            created.append(True)
+
+    title = f"EDIT · {view.label} · {_shorten_home_path(target)}"
+    if run_inline_editor(target, view.tty_r, view.tty_w, title=title, before_write=before_write) is None:
+        return _edit_artifact(view, target)
+    try:
+        after: bytes | None = target.read_bytes()
+    except OSError:
+        after = None
+    if after is None or after == before:
+        if created:
+            orig_p.unlink(missing_ok=True)
+        return None
+    return _apply_edit_callbacks(view, target)
+
+
+def _edit_for_key(view: InfoViewState, target: Path, key: str) -> dict[str, object] | None:
+    if key == "edit_external":
+        return _edit_artifact(view, target)
+    return _edit_artifact_inline(view, target)
 
 
 def _info_table_rows(sdir: Path | None, bundle_path: Path | None) -> tuple[dict[str, object] | None, list[dict[str, object]]]:
@@ -6488,6 +7265,7 @@ def _build_operation_screen(
     out_path: Path | None = None,
     out_lines: list[str] | None = None,
     has_meta: bool = False,
+    search: PagerSearch | None = None,
 ) -> tuple[str, int, int]:
     tag = str(step.get("tag") or "exec")
     desc = str(step.get("desc") or "").strip()
@@ -6538,6 +7316,7 @@ def _build_operation_screen(
         title=f"PART {op_no}/{total} · {label} · {_shorten_home_path(shown_path)}",
         header_kv=hdr,
         footer_tail=[f for f in footer if f],
+        search=search,
     )
 
 
@@ -6569,6 +7348,7 @@ def _build_part_screen(
     header_kv: list[str] | None = None,
     footer_tail: list[str] | None = None,
     has_meta: bool = False,
+    search: PagerSearch | None = None,
 ) -> tuple[str, int, int]:
     title_col, border_col = _block_colors("START SESSION", has_exit=False)
     is_folder = folder_row is not None and folder_entries is not None and len(folder_entries) > 1
@@ -6618,7 +7398,7 @@ def _build_part_screen(
         if has_meta:
             tail.append("m(eta)")
         tail.append("Esc: back")
-    return _compose_pager_frame(header_rows, all_items, cols, rows, scroll_top, tail)
+    return _compose_pager_frame(header_rows, all_items, cols, rows, scroll_top, tail, search=search)
 
 
 def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, dict[str, object] | None]:
@@ -6633,6 +7413,7 @@ def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, di
     meta_file = _info_meta_path("START SESSION", view.resolved_sdir, None, view.out_path)
     row_no = max(1, min(total_rows, initial_row_no))
     part_scroll = 0
+    search = PagerSearch()
     while True:
         cur_row = numbered_rows[row_no - 1]
         p_indices = [int(i) for i in (cur_row.get("part_indices") or []) if isinstance(i, int) and i > 0]
@@ -6680,11 +7461,12 @@ def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, di
             folder_row=None if is_single else cur_row,
             folder_entries=None if is_single else folder_entries,
             has_meta=meta_file is not None,
+            search=search,
         )
         view.tty_w.write(frame)
         view.tty_w.flush()
         key = _read_pager_key(view.tty_r)
-        if key == "resize":
+        if key == "resize" or _handle_search_key(search, key, view.tty_r, view.tty_w):
             continue
         new_scroll = _apply_pager_scroll(key, part_scroll, vp_rows)
         if new_scroll is not None:
@@ -6697,8 +7479,8 @@ def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, di
             part_scroll = 0
         elif key == "meta":
             _open_meta(view, meta_file)
-        elif key == "edit" and view.edit_target is not None and view.edit_target.is_file():
-            return row_no, _edit_artifact(view, view.edit_target)
+        elif key in ("edit", "edit_external") and view.edit_target is not None and view.edit_target.is_file():
+            return row_no, _edit_for_key(view, view.edit_target, key)
         elif key in ("back", "esc", "tab"):
             return row_no, None
 
@@ -6714,6 +7496,7 @@ def _open_operation_viewer(
     meta_file = _info_meta_path(view.kind, view.resolved_sdir, script, view.out_path)
     op_no = initial_no
     op_scroll = 0
+    search = PagerSearch()
     while True:
         steps = _info_operation_steps(script, view.resolved_sdir, view.label)
         try:
@@ -6778,11 +7561,12 @@ def _open_operation_viewer(
             out_path=view.out_path if use_out else None,
             out_lines=out_lines,
             has_meta=meta_file is not None,
+            search=search,
         )
         view.tty_w.write(frame)
         view.tty_w.flush()
         key = _read_pager_key(view.tty_r)
-        if key == "resize":
+        if key == "resize" or _handle_search_key(search, key, view.tty_r, view.tty_w):
             continue
         new_scroll = _apply_pager_scroll(key, op_scroll, vp_rows)
         if new_scroll is not None:
@@ -6795,9 +7579,10 @@ def _open_operation_viewer(
             op_scroll = 0
         elif key == "meta":
             _open_meta(view, meta_file)
-        elif key in ("edit", "output", "script"):
-            target = view.out_path if (use_out and key in ("edit", "output") and view.out_path is not None) else script
-            cb_edit = _edit_artifact(view, target)
+        elif key in ("edit", "edit_external", "output", "script"):
+            to_out = use_out and key in ("edit", "edit_external", "output") and view.out_path is not None
+            target = view.out_path if to_out and view.out_path is not None else script
+            cb_edit = _edit_for_key(view, target, key)
             op_scroll = 0
             if cb_edit and cb_edit.get("reject_msg"):
                 return op_no, cb_edit
@@ -6823,6 +7608,40 @@ _STEP_COLUMN_KEYS = frozenset({
     "step", "started", "stats", "workdir", "renumbered", "exit", "error", "fix", "script", "script-orig",
     "output", "output-orig", "meta",
 })
+
+SECTION_MIN_ROWS = 2
+SPLIT_MIN_PCT = 20
+SPLIT_MAX_PCT = 80
+SPLIT_STEP_PCT = 5
+
+
+class SectionLayout:
+    """Overview pane geometry: per-section row caps, the Script │ Output split, and an active mouse drag."""
+
+    __slots__ = ("caps", "split_pct", "drag")
+
+    def __init__(self) -> None:
+        self.caps = {}
+        self.split_pct = 50
+        self.drag = None
+
+    def cap_for(self, name: str, rows: int) -> int:
+        return self.caps.get(name, max(3, rows // SECTION_OVERVIEW_ROW_DIVISOR))
+
+    def set_cap(self, name: str, cap: int, rows: int) -> None:
+        self.caps[name] = max(SECTION_MIN_ROWS, min(max(SECTION_MIN_ROWS, rows - 2), cap))
+
+    def move_split(self, delta: int) -> None:
+        self.split_pct = max(SPLIT_MIN_PCT, min(SPLIT_MAX_PCT, self.split_pct + delta))
+
+    def split_from_x(self, x: int, cols: int) -> None:
+        self.split_pct = max(SPLIT_MIN_PCT, min(SPLIT_MAX_PCT, round(100 * x / max(1, cols))))
+
+
+def _split_widths(cols: int, split_pct: int = 50) -> tuple[int, int]:
+    sep_w = display_width(" │ " if _supports_utf8() else " | ")
+    left_w = max(1, (cols - sep_w) * split_pct // 100)
+    return left_w, max(1, cols - sep_w - left_w)
 
 
 def step_section_names(kind: str, has_prompt: bool, has_out: bool = False) -> list[str]:
@@ -6933,11 +7752,17 @@ def _panel_cell(line: str, width: int) -> str:
 
 
 def render_split_panels(
-    left: dict[str, object], right: dict[str, object], cols: int, cap: int, *, selected: int | None
+    left: dict[str, object],
+    right: dict[str, object],
+    cols: int,
+    cap: int,
+    *,
+    selected: int | None,
+    right_cap: int | None = None,
+    split_pct: int = 50,
 ) -> list[str]:
     sep = " │ " if _supports_utf8() else " | "
-    left_w = (cols - display_width(sep)) // 2
-    right_w = cols - display_width(sep) - left_w
+    left_w, right_w = _split_widths(cols, split_pct)
     sep_txt = f"{_BORDER_COLOR}{sep}{_ANSI_RESET}" if _use_color() else sep
     out = [
         section_rule(str(left["title"]), left_w, selected=selected == 0)
@@ -6945,7 +7770,7 @@ def render_split_panels(
         + section_rule(str(right["title"]), right_w, selected=selected == 1)
     ]
     l_lines = _cap_section_lines(left, cap)
-    r_lines = _cap_section_lines(right, cap)
+    r_lines = _cap_section_lines(right, cap if right_cap is None else right_cap)
     for idx in range(max(len(l_lines), len(r_lines), 1)):
         l_cell = _panel_cell(l_lines[idx] if idx < len(l_lines) else "", left_w)
         r_cell = _panel_cell(r_lines[idx] if idx < len(r_lines) else "", right_w).rstrip()
@@ -6954,9 +7779,9 @@ def render_split_panels(
 
 
 def render_sections_overview(
-    sections: list[dict[str, object]], selected: int, cols: int, rows: int
+    sections: list[dict[str, object]], selected: int, cols: int, rows: int, layout: SectionLayout | None = None
 ) -> tuple[list[str], list[int]]:
-    cap = max(3, rows // SECTION_OVERVIEW_ROW_DIVISOR)
+    lay = layout if layout is not None else SectionLayout()
     split = cols >= SPLIT_PANEL_MIN_COLS
     items: list[str] = []
     starts: list[int] = [0] * len(sections)
@@ -6969,14 +7794,84 @@ def render_sections_overview(
         if split and pair:
             starts[idx] = starts[idx + 1] = len(items)
             sel = selected - idx if selected in (idx, idx + 1) else None
-            items.extend(render_split_panels(sec, sections[idx + 1], cols, cap, selected=sel))
+            items.extend(
+                render_split_panels(
+                    sec,
+                    sections[idx + 1],
+                    cols,
+                    lay.cap_for(str(sec["name"]), rows),
+                    selected=sel,
+                    right_cap=lay.cap_for(str(sections[idx + 1]["name"]), rows),
+                    split_pct=lay.split_pct,
+                )
+            )
             idx += 2
             continue
         starts[idx] = len(items)
         items.append(section_rule(str(sec["title"]), cols, selected=idx == selected))
-        items.extend(_single_row(ln, cols) for ln in _cap_section_lines(sec, cap))
+        items.extend(_single_row(ln, cols) for ln in _cap_section_lines(sec, lay.cap_for(str(sec["name"]), rows)))
         idx += 1
     return items, starts
+
+
+def _overview_hit(starts: list[int], idx: int, x: int, cols: int, split_pct: int) -> tuple[int, bool] | None:
+    if idx < 0:
+        return None
+    cand = [k for k, start in enumerate(starts) if start <= idx]
+    if not cand:
+        return None
+    k = cand[-1]
+    if k > 0 and starts[k - 1] == starts[k] and x <= _split_widths(cols, split_pct)[0] + 1:
+        k -= 1
+    return k, idx == starts[k]
+
+
+def _overview_mouse(
+    lay: SectionLayout,
+    event: tuple[str, int, int],
+    starts: list[int],
+    names: list[str],
+    ov_scroll: int,
+    cols: int,
+    rows: int,
+) -> tuple[str, int] | None:
+    kind, x, y = event
+    if kind == "press":
+        hit = _overview_hit(starts, ov_scroll + y - 2, x, cols, lay.split_pct) if 1 < y < rows else None
+        lay.drag = {"kind": "click", "hit": hit, "moved": False, "y0": y}
+        if hit is None:
+            return None
+        k, on_rule = hit
+        paired = any(j != k and starts[j] == starts[k] for j in range(len(starts)))
+        left_w = _split_widths(cols, lay.split_pct)[0]
+        if paired and left_w < x <= left_w + 3:
+            lay.drag["kind"] = "split"
+        elif on_rule:
+            above = [j for j, start in enumerate(starts) if start < starts[k]]
+            if above:
+                band = [j for j in above if starts[j] == starts[above[-1]]]
+                lay.drag["kind"] = "height"
+                lay.drag["caps0"] = {j: lay.cap_for(names[j], rows) for j in band}
+        return None
+    drag = lay.drag
+    if drag is None:
+        return None
+    if kind == "drag":
+        if drag["kind"] == "split":
+            lay.split_from_x(x, cols)
+            drag["moved"] = True
+        elif drag["kind"] == "height" and y != drag["y0"]:
+            for j, cap0 in drag["caps0"].items():
+                lay.set_cap(names[j], cap0 + y - drag["y0"], rows)
+            drag["moved"] = True
+        return None
+    if kind == "release":
+        lay.drag = None
+        if drag["moved"] or drag["hit"] is None:
+            return None
+        k, on_rule = drag["hit"]
+        return ("expand" if on_rule else "select"), k
+    return None
 
 
 def expand_section_lines(section: dict[str, object], cols: int) -> list[str]:
@@ -7103,6 +7998,9 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
     full_view = False
     confirm_delete = False
     first = True
+    search = PagerSearch()
+    lay = SectionLayout()
+    starts: list[int] = []
     while True:
         cols, rows = _term_size()
         script_now = _resolve_info_step_script(view.label, view.resolved_sdir, view.script_path, view.out_path)
@@ -7151,7 +8049,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         cur_name: str | None = None
         has_full = False
         if expanded is None:
-            items, _ = render_sections_overview(sections, selected, cols, rows)
+            items, starts = render_sections_overview(sections, selected, cols, rows, lay)
             hot = "/".join(k[0] for k, v in SECTION_HOTKEYS.items() if v in names)
             tail.append(f"Enter/{hot}: expand")
             if view.edit_target is not None and view.edit_target.is_file():
@@ -7160,7 +8058,9 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                 if view.allow_copy and "Prompt" not in names:
                     tail.append("p(rompt)")
             tail.extend([*_common_tail(view, meta_file), "Esc: back"])
-            frame, ov_scroll, vp_rows = _compose_pager_frame([title_line], items, cols, rows, ov_scroll, tail)
+            frame, ov_scroll, vp_rows = _compose_pager_frame(
+                [title_line], items, cols, rows, ov_scroll, tail, search=search
+            )
         else:
             sec = sections[expanded]
             cur_name = str(sec["name"])
@@ -7204,6 +8104,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                 scroll_hint="Up/Down j/k: select part" if op_cursor is not None else "Up/Down j/k PgUp/PgDn: scroll",
                 position_label=f"Part {op_cursor}/{len(selectable)}" if op_cursor is not None else None,
                 always_hint=op_cursor is not None,
+                search=search,
             )
         view.tty_w.write(frame)
         view.tty_w.flush()
@@ -7217,6 +8118,30 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                 edit_path.unlink(missing_ok=True)
                 view.any_edited = True
                 expanded = op_cursor = None
+            continue
+        if _handle_search_key(search, key, view.tty_r, view.tty_w):
+            continue
+        mouse = _mouse_event(key)
+        if mouse is not None:
+            key = ""
+            if expanded is None:
+                act = _overview_mouse(lay, mouse, starts, names, ov_scroll, cols, rows)
+                if act is not None:
+                    selected = act[1]
+                    key = "enter" if act[0] == "expand" else ""
+            elif op_cursor is not None and mouse[0] == "press":
+                idx = sec_scroll + mouse[2] - 3
+                hit = next((n for n, (_, r_idx) in enumerate(selectable, 1) if r_idx == idx), None)
+                if hit is not None:
+                    op_cursor, key = hit, "enter"
+            if not key:
+                continue
+        if expanded is None and key in ("grow", "shrink"):
+            name = names[selected]
+            lay.set_cap(name, lay.cap_for(name, rows) + (1 if key == "grow" else -1), rows)
+            continue
+        if expanded is None and key in ("split_left", "split_right"):
+            lay.move_split(-SPLIT_STEP_PCT if key == "split_left" else SPLIT_STEP_PCT)
             continue
         if op_cursor is not None:
             if key in ("down", "up", "top", "bottom"):
@@ -7261,8 +8186,8 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                 ov_scroll = new_scroll
             else:
                 sec_scroll = new_scroll
-        elif key == "edit" and edit_path is not None:
-            rej = _reject(view, _edit_artifact(view, edit_path))
+        elif key in ("edit", "edit_external") and edit_path is not None:
+            rej = _reject(view, _edit_for_key(view, edit_path, key))
             if rej:
                 return rej
         elif key == "meta":
@@ -7716,8 +8641,8 @@ def resolve_editor_command() -> list[str]:
     return ["vi"]
 
 
-def open_script_in_editor(script_path: Path, tty_r, tty_w) -> None:
-    cmd = resolve_editor_command() + [str(script_path)]
+def open_script_in_editor(script_path: Path, tty_r, tty_w, *, line: int | None = None) -> None:
+    cmd = _editor_command_with_line(resolve_editor_command(), line) + [str(script_path)]
     try:
         subprocess.run(cmd, stdin=tty_r, stdout=tty_w, stderr=tty_w, check=False)
     except Exception as exc:
