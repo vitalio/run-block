@@ -169,19 +169,19 @@ class TestUiPager(RunBlockTestCase):
                 os.write(w_fd, data)
                 self.assertEqual(self.mod._read_text_key(r_fd), want)
 
-    def test_prompt_search_query_line_mode(self):
+    def test_prompt_footer_input_line_mode(self):
         with unittest.mock.patch.object(self.mod, "_term_size", return_value=(80, 24)):
             out = io.StringIO()
-            self.assertEqual(self.mod._prompt_search_query(io.StringIO("needle\n"), out), "needle")
+            self.assertEqual(self.mod._prompt_footer_input(io.StringIO("needle\n"), out), "needle")
             self.assertEqual(out.getvalue().count("\x1b[24;1H\x1b[2K/"), 1)
-            self.assertEqual(self.mod._prompt_search_query(io.StringIO("\n"), io.StringIO(), "old"), "old")
-            self.assertIsNone(self.mod._prompt_search_query(io.StringIO(""), io.StringIO()))
+            self.assertEqual(self.mod._prompt_footer_input(io.StringIO("\n"), io.StringIO(), "old"), "old")
+            self.assertIsNone(self.mod._prompt_footer_input(io.StringIO(""), io.StringIO()))
 
     def test_handle_search_key_consumes_only_search_keys(self):
         search = self.mod.PagerSearch()
         tty = io.StringIO()
         handle = self.mod._handle_search_key
-        with unittest.mock.patch.object(self.mod, "_prompt_search_query", side_effect=["q1", None, ""]):
+        with unittest.mock.patch.object(self.mod, "_prompt_footer_input", side_effect=["q1", None, ""]):
             self.assertFalse(handle(search, "next_part", tty, tty))
             self.assertFalse(handle(search, "esc", tty, tty))
             self.assertTrue(handle(search, "search", tty, tty))

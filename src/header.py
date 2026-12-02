@@ -61,6 +61,7 @@ HELP_SESSION_COMMANDS = (
 )
 
 HELP_INSPECT_COMMANDS = (
+    ("-i | --info [session[/step]]", "Open the fullscreen step view (default: latest step of the latest session)"),
     ("--list | -l [session]", "List sessions/blocks: last step, next free step ([DONE] = completed)"),
     ("--list --filter TEXT", "List only sessions whose name or headers contain TEXT"),
     ("--show [session[/step]]", "Show session info (<session>), <session>/0 bundle, or block script, output, and backups"),

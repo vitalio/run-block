@@ -962,6 +962,22 @@ def extract_reply_block(
     }
 
 
+def clipboard_reply_error(reply_text: str, session: str) -> str | None:
+    """Return why a pasted reply cannot run in <session>, or None when it holds a runnable block for it."""
+    if not reply_text.strip():
+        return "Clipboard is empty"
+    extracted = extract_reply_block(reply_text, default_session=session, allow_fenced_fallback=True)
+    if not extracted.get("ok"):
+        return str(extracted.get("error") or "no executable block found in clipboard")
+    block_session = extracted.get("session")
+    if block_session is not None and str(block_session) != session:
+        return f"Clipboard block belongs to session {block_session} (expected {session})"
+    payload, split_err, _ = _reassemble_split_payload_with_meta(str(extracted.get("payload") or ""))
+    if split_err:
+        return split_err
+    return None if payload.strip() else "extracted block is empty"
+
+
 def normalize_api_tool_script(
     script: str,
     *,

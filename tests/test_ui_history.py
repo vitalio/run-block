@@ -118,7 +118,7 @@ class TestUiHistory(RunBlockTestCase):
             approved, _ = self.mod.confirm_execution("s1/2", "echo two\n", summary=summary, script_path=sdir / "2" / "block.sh")
         self.assertFalse(approved)
         self.assertEqual(mock_info.call_args[1]["history_start"], "hist_first")
-        self.assertIsNone(mock_info.call_args[1]["focus_section"])
+        self.assertNotIn("focus_section", mock_info.call_args[1])
 
 
 if __name__ == "__main__":

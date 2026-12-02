@@ -59,8 +59,10 @@ def _parse_pager_line(line: str) -> str:
         return _RESIZE_KEYS[raw]
     if ans in ("", "enter"):
         return "enter"
-    if ans in ("y", "yes", "copy"):
+    if ans in ("y", "yes", "c", "copy"):
         return "copy"
+    if ans in ("v", "paste"):
+        return "paste"
     if ans in ("esc", "\x1b"):
         return "esc"
     return "back"
@@ -189,8 +191,10 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                     return "bottom"
                 if ch in (b"\r", b"\n"):
                     return "enter"
-                if ch in (b"y", b"Y"):
+                if ch in (b"y", b"Y", b"c", b"C"):
                     return "copy"
+                if ch in (b"v", b"V"):
+                    return "paste"
                 if ch in (b"a", b"A"):
                     return "actions"
                 if ch in (b"h", b"H"):
@@ -461,20 +465,20 @@ def _apply_query_key(buf: str, key: str) -> tuple[str, str | None]:
     return buf, None
 
 
-def _draw_search_prompt(tty_w, buf: str, cols: int, rows: int) -> None:
-    text = "/" + buf
-    while len(text) > 1 and display_width(text) > cols - 1:
-        text = "/" + text[2:]
-    tty_w.write(f"\033[{rows};1H\033[2K{text}")
+def _draw_footer_input(tty_w, buf: str, cols: int, rows: int, prefix: str) -> None:
+    while buf and display_width(prefix + buf) > cols - 1:
+        buf = buf[1:]
+    tty_w.write(f"\033[{rows};1H\033[2K{prefix}{buf}")
     tty_w.flush()
 
 
-def _prompt_search_query(tty_r, tty_w, initial: str = "") -> str | None:
+def _prompt_footer_input(tty_r, tty_w, initial: str = "", *, prefix: str = "/") -> str | None:
+    """Read one line in the footer row after prefix: Enter returns it (or initial when empty), Esc returns None."""
     cols, rows = _term_size()
     buf = ""
     with _RawTty(tty_r) as fd:
         if fd is None:
-            _draw_search_prompt(tty_w, buf, cols, rows)
+            _draw_footer_input(tty_w, buf, cols, rows, prefix)
             line = tty_r.readline()
             if not line:
                 return None
@@ -482,7 +486,7 @@ def _prompt_search_query(tty_r, tty_w, initial: str = "") -> str | None:
         tty_w.write("\033[?25h")
         try:
             while True:
-                _draw_search_prompt(tty_w, buf, cols, rows)
+                _draw_footer_input(tty_w, buf, cols, rows, prefix)
                 buf, outcome = _apply_query_key(buf, _read_text_key(fd))
                 if outcome == "accept":
                     return buf or initial
@@ -497,7 +501,7 @@ def _handle_search_key(search: PagerSearch | None, key: str, tty_r, tty_w) -> bo
     if search is None:
         return False
     if key == "search":
-        query = _prompt_search_query(tty_r, tty_w, search.query)
+        query = _prompt_footer_input(tty_r, tty_w, search.query)
         if query:
             search.query, search.index, search.pending = query, None, 1
         return True

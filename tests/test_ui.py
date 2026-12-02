@@ -318,7 +318,7 @@ class TestUi(RunBlockTestCase):
                 self.assertNotIn("\x1b[2m          ", box_wrap)
                 self.assertIn("\x1b[1;31mSafety warnings (1):\x1b[0m", box_warn)
                 self.assertIn("\x1b[1;31m[fs-destructive]\x1b[0m", box_warn)
-                self.assertIn("\x1b[1;93m-> Execute this block? [y/n] · i(nfo) h(eaders) r(easoning) s(cript):\x1b[0m", box_warn)
+                self.assertIn("\x1b[1;93m-> Execute this block? [y/n] · i(nfo):\x1b[0m", box_warn)
                 self.assertNotIn("\x1b[1;31m-> Execute this block?", box_warn)
 
                 # 3. PLAN with differing Workdir (highlighted) and no safety warnings (prompt uncolored)
@@ -329,7 +329,7 @@ class TestUi(RunBlockTestCase):
                     "s1/3", [], default_yes=True, summary=sum_clean
                 )
                 self.assertIn(f"\x1b[2mWorkdir:\x1b[0m \x1b[1;33m{other_dir}\x1b[0m", box_clean)
-                self.assertIn("-> Execute this block? [Y/n] · i(nfo) h(eaders) r(easoning) s(cript):", box_clean)
+                self.assertIn("-> Execute this block? [Y/n] · i(nfo):", box_clean)
                 self.assertNotIn("\x1b[1;31m-> Execute this block?", box_clean)
                 self.assertNotIn("\x1b[1;93m-> Execute this block?", box_clean)
         finally:
@@ -544,7 +544,7 @@ class TestUi(RunBlockTestCase):
         try:
             with unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream),                  unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((90, 24))):
                 pref_warn = self.mod._safety_prompt_prefix(False, True, "\x1b[93m")
-                self.assertIn(self.mod._PROMPT_WARN_COLOR + "-> Execute this block? [y/n] · i(nfo) h(eaders) r(easoning) s(cript):", pref_warn)
+                self.assertIn(self.mod._PROMPT_WARN_COLOR + "-> Execute this block? [y/n] · i(nfo):", pref_warn)
                 self.assertNotIn(self.mod._WARN_COLOR + "-> Execute this block?", pref_warn)
 
                 pref_clean = self.mod._safety_prompt_prefix(True, False, "\x1b[93m")
@@ -1067,7 +1067,7 @@ class TestUi(RunBlockTestCase):
             self.assertLessEqual(self.mod.display_width(cont), 38)
 
         pr_wrapped = self.mod._wrap_box_line(
-            "-> Execute this block? [a(ppend)/o(verwrite)/n] · i(nfo) h(eaders) r(easoning) s(cript):",
+            "-> Execute this block? [a(ppend)/o(verwrite)/n] · i(nfo):",
             44,
         )
         self.assertGreater(len(pr_wrapped), 1)
@@ -1246,7 +1246,7 @@ class TestUi(RunBlockTestCase):
                     col_wrap_box, _, col_wrap_off = self.mod._render_block(
                         "START STEP",
                         ["Step: s58/1", "Workdir: /tmp/f58_proj"],
-                        prompt_line="\x1b[1;93m-> Execute this block? [y/n] · i(nfo) h(eaders) r(easoning) s(cript):\x1b[0m",
+                        prompt_line="\x1b[1;93m-> Execute this block? [y/n] · i(nfo):\x1b[0m",
                         term_cols=36,
                     )
                     _assert_box_fits(col_wrap_box, 36, "COLOR_PROMPT@36")
@@ -2168,6 +2168,68 @@ class TestInfoSessionHeaders(RunBlockTestCase):
         self.assertIn(f"Bundle-Mount: {mnt}", lines)
         self.assertIn("Sandbox: strict (rw: Workdir, +1 mount, /tmp; secrets: hidden; net: on)", lines)
         self.assertEqual(sum(1 for ln in lines if ln.startswith("Workdir:")), 1)
+
+    def test_start_step_dialogue_decision_and_pasted_reply_queue(self):
+        sdir = self.mod.start_session("s1")
+        block = sdir / "1" / "block.sh"
+        block.parent.mkdir(parents=True)
+        block.write_text("echo hi\n", encoding="utf-8")
+        summary = self.mod.summarize_script_actions("echo hi\n")
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+
+        def confirm(tty_input, result, **kw):
+            with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+                 unittest.mock.patch.object(self.mod, "open_tty", return_value=(io.StringIO(), io.StringIO(tty_input))), \
+                 unittest.mock.patch.object(self.mod, "_show_info_fullscreen", return_value=result) as mock_info, \
+                 unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 30))), \
+                 unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+                decision = self.mod.confirm_execution("s1/1", "echo hi\n", summary=summary, script_path=block, **kw)
+            return decision, mock_info
+
+        # 1. i opens the START STEP dialogue; its decision is applied like the card key
+        decision, mock_info = confirm("i\n", {"action": "decision", "decision": "yes"})
+        self.assertEqual(decision, (True, ""))
+        kw = mock_info.call_args[1]
+        self.assertEqual((kw["dialogue"], kw["conflict"], kw["choice"]), ("start", None, "yes"))
+        self.assertEqual(confirm("i\n", {"action": "decision", "decision": "no"})[0], (False, "USER_ABORTED"))
+        conflict = {"reason": "s1/1 already exists", "append_label": "s1/2", "allow_overwrite": True, "copy_path": None}
+        decision, mock_info = confirm("i\n", {"action": "decision", "decision": "append"}, conflict=conflict)
+        self.assertEqual(decision, (True, "append"))
+        self.assertIsNone(mock_info.call_args[1]["choice"])
+
+        # 2. A taken paste opens the next START STEP directly in the dialogue exactly once
+        self.assertEqual(self.mod.apply_dialogue_exit({"action": "paste", "session": "s1", "reply": "R"}),
+                         "✓ Pasted the next s1 block from clipboard.")
+        self.assertEqual(self.mod.apply_dialogue_exit({"action": "done", "session": "s1"}),
+                         "✓ Session s1 marked completed (--done).")
+        self.assertEqual(self.mod.take_pasted_reply(), ("s1", "R"))
+        self.assertIsNone(self.mod.take_pasted_reply())
+        decision, mock_info = confirm("", {"action": "decision", "decision": "yes"})
+        self.assertEqual(decision, (True, ""))
+        mock_info.assert_called_once()
+        decision, mock_info = confirm("", {"action": "decision", "decision": "no"})
+        self.assertEqual(decision, (True, ""))
+        mock_info.assert_not_called()
+
+        # 3. main() runs queued pastes after the dispatched step, in order, without recursion
+        calls = []
+
+        def fake_dispatch(*_a, **_k):
+            self.mod.queue_pasted_reply("s1", "R1")
+            return 0
+
+        def fake_reply(session, reply_text=None, **kw):
+            calls.append((session, reply_text))
+            if reply_text == "R1":
+                self.mod.queue_pasted_reply("s1", "R2")
+            return 5
+
+        with unittest.mock.patch.object(self.mod, "_dispatch_cli", side_effect=fake_dispatch), \
+             unittest.mock.patch.object(self.mod, "cmd_run_reply", side_effect=fake_reply):
+            self.assertEqual(self.mod.main(["s1/1"]), 5)
+        self.assertEqual(calls, [("s1", "R1"), ("s1", "R2")])
+        self.assertFalse(self.mod._consume_open_info())
 
 
 if __name__ == "__main__":

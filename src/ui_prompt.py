@@ -108,21 +108,17 @@ class _SigwinchWatcher:
 
 
 def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
-    """Wait for a single key: returns 'copy', 'skip', 'view', 'edit', 'prompt', 'info', 'resize', or a history key."""
+    """Wait for a single key: returns 'copy', 'skip', 'prompt', 'info', 'resize', or a history key."""
     if flush:
         flush_tty_input(tty_r)
     if not HAS_PTY or termios is None or tty is None:
         ans = tty_r.readline().strip().lower()
         if ans in ("i", "info", "inspect", "d", "details"):
             return "info"
-        if ans in ("e", "edit"):
-            return "edit"
         if ans in ("p", "prompt"):
             return "prompt"
         if ans in HISTORY_KEYS:
             return HISTORY_KEYS[ans]
-        if ans in ("v", "view"):
-            return "view"
         return "skip" if ans in ("n", "no", "q", "quit", "esc", "\x1b") else "copy"
     try:
         fd = tty_r.fileno()
@@ -131,13 +127,11 @@ def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
         ans = tty_r.readline().strip().lower()
         if ans in ("i", "info", "inspect", "d", "details"):
             return "info"
-        if ans in ("e", "edit"):
-            return "edit"
         if ans in ("p", "prompt"):
             return "prompt"
         if ans in HISTORY_KEYS:
             return HISTORY_KEYS[ans]
-        return "view" if ans in ("v", "view") else ("skip" if ans in ("n", "no", "q", "quit", "esc", "\x1b") else "copy")
+        return "skip" if ans in ("n", "no", "q", "quit", "esc", "\x1b") else "copy"
     try:
         tty.setraw(fd, termios.TCSANOW)
         with _SigwinchWatcher() as win_fd:
@@ -157,12 +151,8 @@ def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
                     return "skip"
                 if ch in (b"i", b"I", b"d", b"D"):
                     return "info"
-                if ch in (b"e", b"E"):
-                    return "edit"
                 if ch in (b"p", b"P"):
                     return "prompt"
-                if ch in (b"v", b"V"):
-                    return "view"
                 if ch.decode("latin1").lower() in HISTORY_KEYS:
                     return HISTORY_KEYS[ch.decode("latin1").lower()]
                 if ch in (b"\r", b"\n", b"y", b"Y"):
@@ -353,10 +343,6 @@ def _parse_confirm_line(
     ans = raw_ans.lower()
     if extra_keys and ans in extra_keys:
         return extra_keys[ans]
-    if ans in ("e", "edit"):
-        return "edit"
-    if ans in ("v", "view"):
-        return "view"
     if allow_yes and ans in ("y", "yes"):
         return "yes"
     if default_yes and ans == "":
@@ -378,7 +364,7 @@ def read_confirm_key(
     allow_yes: bool = True,
     flush: bool = True,
 ) -> str:
-    """Reads a single key: returns 'yes', 'no', 'view', 'resize', or an extra_keys action."""
+    """Reads a single key: returns 'yes', 'no', 'resize', or an extra_keys action."""
     if flush:
         flush_tty_input(tty_r)
     if not HAS_PTY or termios is None or tty is None:
@@ -425,10 +411,6 @@ def read_confirm_key(
                 ch_low = ch_str.lower()
                 if extra_keys and ch_low in extra_keys:
                     return extra_keys[ch_low]
-                if ch in (b"e", b"E"):
-                    return "edit"
-                if ch in (b"v", b"V"):
-                    return "view"
                 if allow_yes and ch in (b"y", b"Y"):
                     return "yes"
                 if ch in (b"\r", b"\n"):
@@ -544,7 +526,6 @@ def confirm_execution(
             choice = ""
             info_extra_keys = {
                 "i": "info", "info": "info", "d": "info", "details": "info",
-                **({} if conflict is not None else START_STEP_SECTION_KEYS),
                 **HISTORY_KEYS,
             }
             if conflict is not None:
@@ -553,15 +534,19 @@ def confirm_execution(
                     info_extra_keys["c"] = "copy"
                 if conflict.get("allow_overwrite"):
                     info_extra_keys["o"] = "overwrite"
+            open_info = _consume_open_info()
             while True:
-                action = read_confirm_key(
-                    tty_r,
-                    default_yes=(default_yes and conflict is None) or copy_out is not None,
-                    default_no=False,
-                    extra_keys=info_extra_keys,
-                    allow_yes=conflict is None,
-                    flush=first_read,
-                )
+                if open_info:
+                    action, open_info = "info", False
+                else:
+                    action = read_confirm_key(
+                        tty_r,
+                        default_yes=(default_yes and conflict is None) or copy_out is not None,
+                        default_no=False,
+                        extra_keys=info_extra_keys,
+                        allow_yes=conflict is None,
+                        flush=first_read,
+                    )
                 first_read = False
                 if action == "resize":
                     new_cols, new_rows = _term_size()
@@ -586,7 +571,7 @@ def confirm_execution(
                         tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
                         tty_w.flush()
                     continue
-                if action == "info" or action.startswith("section:") or action in HISTORY_NAV:
+                if action == "info" or action in HISTORY_NAV:
                     ce_sdir = _resolve_session_dir(label, script_path)
 
                     def _on_start_step_edit(_edited_path: Path) -> dict[str, object]:
@@ -617,8 +602,10 @@ def confirm_execution(
 
                     info_state = _show_info_fullscreen(
                         title_kind="START STEP",
-                        focus_section=action.split(":", 1)[1] if ":" in action else None,
                         history_start=action if action in HISTORY_NAV else None,
+                        dialogue="start",
+                        conflict=conflict,
+                        choice=None if conflict is not None else ("yes" if default_yes else "no"),
                         label=label,
                         sdir=ce_sdir,
                         script_path=script_path,
@@ -661,7 +648,9 @@ def confirm_execution(
                         move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
                         tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
                         tty_w.flush()
-                    continue
+                    if info_state.get("action") != "decision":
+                        continue
+                    action = str(info_state["decision"])
                 if action in ("append", "overwrite", "copy"):
                     approved = True
                     choice = action
@@ -834,7 +823,36 @@ def _copied_status(copy_target: Path, extra: tuple[Path, ...]) -> str:
     return f"✓ Copied {copy_target}{suffix} to clipboard."
 
 
-START_STEP_SECTION_KEYS = {"h": "section:Headers", "r": "section:Reasoning", "s": "section:Script"}
+_PASTE_STATE: dict[str, object] = {"replies": [], "open_info": False}
+
+
+def queue_pasted_reply(session: str, reply_text: str) -> None:
+    """Queue a validated clipboard reply; the CLI runs it after the current step finishes."""
+    _PASTE_STATE["replies"].append((session, reply_text))
+
+
+def take_pasted_reply() -> tuple[str, str] | None:
+    """Pop the next queued reply and open its START STEP directly in the fullscreen dialogue."""
+    replies = _PASTE_STATE["replies"]
+    if not replies:
+        return None
+    _PASTE_STATE["open_info"] = True
+    return replies.pop(0)
+
+
+def _consume_open_info() -> bool:
+    opened = bool(_PASTE_STATE["open_info"])
+    _PASTE_STATE["open_info"] = False
+    return opened
+
+
+def apply_dialogue_exit(state: dict[str, object]) -> str:
+    """Queue a pasted reply (or acknowledge --done) from an END STEP dialogue result and return its status line."""
+    session = str(state.get("session") or "")
+    if state.get("action") == "paste":
+        queue_pasted_reply(session, str(state.get("reply") or ""))
+        return f"✓ Pasted the next {session} block from clipboard."
+    return f"✓ Session {session} marked completed (--done)."
 
 
 def _existing_step_info(out_path: Path | None) -> dict[str, object]:
@@ -1036,6 +1054,7 @@ def offer_clipboard_copy(
                 tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
                 tty_w.flush()
 
+            exit_state: dict[str, object] = {}
             first_read = True
             while True:
                 action = read_clipboard_key(tty_r, flush=first_read)
@@ -1071,6 +1090,7 @@ def offer_clipboard_copy(
                     info_state = _show_info_fullscreen(
                         title_kind=title_kind,
                         history_start=action if action in HISTORY_NAV else None,
+                        dialogue="end" if is_end_box else None,
                         label=label,
                         tty_r=tty_r,
                         tty_w=tty_w,
@@ -1087,6 +1107,10 @@ def offer_clipboard_copy(
                         allow_copy=True,
                         on_edit_callback=_on_clip_edit,
                     )
+                    if info_state.get("action") in ("paste", "done"):
+                        exit_state = info_state
+                        status_line = apply_dialogue_exit(info_state)
+                        break
                     if info_state.get("action") == "copy":
                         action = "copy"
                     else:
@@ -1126,8 +1150,6 @@ def offer_clipboard_copy(
                             _on_clip_edit(edit_target)
                     _redraw_box()
                     continue
-                if action in ("view", "edit"):
-                    continue
                 if action == "copy":
                     copy_extra = _step_prompt_extra(edit_target) if is_end_box else ()
                     if copy_file_to_clipboard(cmd, copy_target, *copy_extra):
@@ -1140,6 +1162,8 @@ def offer_clipboard_copy(
             prefixed_status = _prefix_block_line(status_line, border_color=border_col)
             tty_w.write(f"\r\033[K{prefixed_status}\n\r\033[K{bottom}\n")
             tty_w.flush()
+        if exit_state.get("action") == "done" and resolved_sdir is not None:
+            render_end_session_card(resolved_sdir)
     except OSError:
         sys.stdout.write(f"[{label}] clipboard: {cmd_str}\n")
         sys.stdout.flush()

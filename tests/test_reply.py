@@ -921,6 +921,20 @@ class TestReply(RunBlockTestCase):
         notes2, _ = self.mod.format_protocol_reminder_lines("s5/2", protocol_violations=res2)
         self.assertEqual([n for n in notes2 if "WARNING" in n], [])
 
+    def test_clipboard_reply_error_validates_session_and_block(self):
+        fence = chr(96) * 3
+
+        def reply(sess: str) -> str:
+            return f"Next.\n\n{fence}bash\nrun {sess}/2 <<'RUN_BLOCK'\necho two\nRUN_BLOCK\n{fence}\n"
+
+        self.assertIsNone(self.mod.clipboard_reply_error(reply("s1"), "s1"))
+        self.assertEqual(
+            self.mod.clipboard_reply_error(reply("s9"), "s1"), "Clipboard block belongs to session s9 (expected s1)"
+        )
+        self.assertEqual(self.mod.clipboard_reply_error("  \n", "s1"), "Clipboard is empty")
+        self.assertIn("no executable", self.mod.clipboard_reply_error("just prose", "s1"))
+        self.assertIn("captured step output", self.mod.clipboard_reply_error("[s1/1] START\nhi\n[s1/1] END (1ms)\n", "s1"))
+
 
 if __name__ == "__main__":
     unittest.main()
