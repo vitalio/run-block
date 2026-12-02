@@ -148,23 +148,29 @@ class _RawTty:
                 pass
 
 
-def _read_pager_key(tty_r, *, flush: bool = False) -> str:
+def _read_pager_key(tty_r, *, flush: bool = False, wake_fd: int | None = None, timeout: float | None = None) -> str:
+    """Read one pager key; "resize" on SIGWINCH, "wake" when wake_fd is readable, "tick" when timeout elapses."""
     if flush:
         flush_tty_input(tty_r)
     with _RawTty(tty_r) as fd:
         if fd is None:
             return _parse_pager_line(tty_r.readline())
         with _SigwinchWatcher() as win_fd:
+            waits = [x for x in (fd, win_fd, wake_fd) if x is not None]
             while True:
-                if win_fd is not None:
+                if len(waits) > 1 or timeout is not None:
                     try:
-                        rlist, _, _ = select.select([fd, win_fd], [], [])
+                        rlist, _, _ = select.select(waits, [], [], timeout)
                     except (InterruptedError, OSError):
                         continue
-                    if win_fd in rlist:
+                    if win_fd is not None and win_fd in rlist:
                         _drain_and_debounce_sigwinch(win_fd)
                         return "resize"
                     if fd not in rlist:
+                        if wake_fd is not None and wake_fd in rlist:
+                            return "wake"
+                        if not rlist:
+                            return "tick"
                         continue
                 ch = os.read(fd, 1)
                 if not ch:

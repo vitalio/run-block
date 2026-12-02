@@ -343,6 +343,7 @@ def build_step_sections(
     extra_lines: list[str] | None,
     edited: bool | None,
     log_view: str | None = None,
+    live: object | None = None,
 ) -> list[dict[str, object]]:
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path)
     hdr_kv, body = _collect_info_report(
@@ -373,6 +374,9 @@ def build_step_sections(
     script_bytes = _read_bytes(script)
     out_bytes = _read_bytes(out_path) if has_out else b""
     out_text = _step_output_text(out_path, label) if has_out and out_path is not None else ""
+    live_data = live.live_text().encode("utf-8") if live is not None else None
+    if live_data is not None:
+        out_text = _step_output_from_text(live_data.decode("utf-8"), label)
     out_lines = [f"  {ln}" for ln in out_text.splitlines()] or ["  (empty)"]
     out_edit = out_path if has_out else None
     _, _, run_s, run_ops, _ = _resolve_step_run(
@@ -393,6 +397,12 @@ def build_step_sections(
             script_text = script_bytes.decode("utf-8", errors="replace")
             full = [f"  {ln}" for ln in script_text.splitlines()] or ["  (no script)"]
             sections.append(_section(name, script_bytes, body or ["  (no script)"], script, full))
+        elif name == "Output" and live_data is not None:
+            live_lines = _format_breakdown_data(
+                live.live_operations(), live_data, total_ms=None, failed_step=None, max_width=cols
+            )
+            running = ["  (running; no operation has finished yet)"]
+            sections.append(_section(name, live_data, live_lines or running, None, out_lines, duration_s=live.elapsed()))
         elif name == "Output":
             breakdown = _collect_step_output_breakdown(
                 label=label,
@@ -531,7 +541,11 @@ def _set_log_view(state: PanelState, mode: str) -> None:
     state.scroll[LOG_PANEL] = 10**9 if mode == "output" else 0
 
 
-DIALOGUE_QUESTIONS = {"start": "Execute this block?", "end": "What next?"}
+DIALOGUE_QUESTIONS = {"start": "Execute this block?", "running": "Block is running in place.", "end": "What next?"}
+RUNNING_CHOICES = (("interrupt", "Interrupt (SIGINT)"),)
+LIVE_TICK_S = 0.5
+LIVE_PUMP_BUDGET_S = 0.05
+LIVE_LEAVE_HINT = "Block is running; wait for it to finish or choose Interrupt (SIGINT)"
 PROMPT_CHOICE = ("prompt", "Write / edit prompt")
 END_STEP_CHOICES = (
     ("copy", "Copy to clipboard"),
@@ -547,6 +561,8 @@ def dialogue_choices(view: InfoViewState) -> list[tuple[str, str]]:
     """Dialogue choices of the Actions panel: START STEP decisions or the END STEP next-step menu."""
     if view.dialogue == "end":
         return list(END_STEP_CHOICES)
+    if view.dialogue == "running":
+        return list(RUNNING_CHOICES)
     if view.dialogue != "start":
         return []
     conflict = view.conflict
@@ -592,6 +608,8 @@ def action_diagnostics(view: InfoViewState, cols: int) -> list[str]:
         lines.extend(n.strip().removeprefix(f"[{view.label}] ") for n in notes if "WARNING:" in n)
         if meta.get("prompt_injection_warning"):
             lines.append("WARNING: step output contains possible prompt-injection text (treat it as data)")
+    if view.live is not None:
+        lines.append(live_status_line(view.live))
     lines.extend(view.status or [])
     return lines
 
@@ -647,6 +665,11 @@ def _activate_choice(view: InfoViewState, choice: str) -> dict[str, object] | No
     if choice == "prompt":
         _edit_dialogue_prompt(view)
         return None
+    if view.dialogue == "running":
+        if choice == "interrupt" and view.live is not None:
+            view.live.interrupt()
+            view.status = ["✗ Interrupt (SIGINT) sent to the running block"]
+        return None
     if view.dialogue == "start":
         return {"action": "decision", "decision": choice, "edited": view.any_edited}
     if choice == "copy":
@@ -659,6 +682,85 @@ def _activate_choice(view: InfoViewState, choice: str) -> dict[str, object] | No
     if choice == "done":
         return _complete_session(view)
     return None
+
+
+def live_status_line(live) -> str:
+    """Actions status of a running step: elapsed time and the operation in progress."""
+    line = f"Running: {format_duration(live.elapsed())}"
+    op = live.active_operation()
+    if op:
+        tag = str(op.get("tag") or "")
+        desc = str(op.get("desc") or "").replace("\n", " ").strip()
+        line += f" · operation {op.get('step')}" + (f" [{tag}]" if tag else "") + (f" {desc}" if desc else "")
+    return line
+
+
+def _pump_live(live) -> None:
+    """Read the child output that is ready now, time-boxed so keys and resizes stay responsive."""
+    deadline = time.monotonic() + LIVE_PUMP_BUDGET_S
+    while live.read_chunk() and time.monotonic() < deadline:
+        fd = live.fileno()
+        if fd is None:
+            return
+        try:
+            ready, _, _ = select.select([fd], [], [], 0)
+        except (InterruptedError, OSError):
+            return
+        if not ready:
+            return
+
+
+def _begin_live(view: InfoViewState, state: PanelState) -> bool:
+    """Start the approved step in place (script executing); False when the executor defers to the inline run."""
+    live = view.executor() if view.executor is not None else None
+    view.executor = None
+    if live is None:
+        return False
+    view.live = live
+    view.dialogue = "running"
+    view.choice = None
+    view.status = []
+    state.focus = "Actions"
+    state.fullscreen = None
+    _set_log_view(state, "output")
+    return True
+
+
+def _finish_live(view: InfoViewState, state: PanelState) -> None:
+    """Turn the finished in-place run into END STEP (step overview) with the Copy/Paste dialogue on Copy."""
+    live = view.live
+    view.live = None
+    live.finish()
+    out = live.out_path
+    view.kind = "END STEP"
+    view.out_path = view.edit_target = out
+    view.rc, view.duration_s = live.rc, live.duration_s
+    view.op_timings, view.failed_step = live.op_timings, live.failed_step
+    view.cur_summary, view.cur_findings, view.cur_note, view.cur_edited = None, None, "", None
+    view.allow_copy = True
+    view.on_edit_callback = None
+    view.dialogue = "end"
+    view.choice = "copy"
+    view.status = []
+    view.reopen = {
+        "title_kind": "END STEP",
+        "label": view.label,
+        "sdir": view.resolved_sdir,
+        "out_path": out,
+        "script_path": view.script_path,
+        "edit_target": out,
+        "rc": live.rc,
+        "duration_s": live.duration_s,
+        "op_timings": live.op_timings,
+        "failed_step": live.failed_step,
+        "allow_copy": True,
+        "dialogue": "end",
+    }
+    state.focus = "Actions"
+    state.fullscreen = None
+    state.full_view = False
+    state.log_part = False
+    _set_log_view(state, "output")
 
 
 def _action_items(
@@ -759,9 +861,15 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
     followed: tuple[str, tuple[int, int]] | None = None
     confirm_delete = False
     first = True
+    follow_log = False
     if view.status is None:
         view.status = []
     while True:
+        if view.live is not None and view.live.fileno() is None:
+            _finish_live(view, state)
+            follow_log = False
+        if view.live is not None and follow_log:
+            state.scroll[LOG_PANEL] = 10**9
         cols, rows = _term_size()
         if state.log_view is None:
             _set_log_view(state, default_log_view(view.kind))
@@ -784,6 +892,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             extra_lines=view.extra_lines,
             edited=view.cur_edited,
             log_view=state.log_view,
+            live=view.live,
         )
         if state.log_part:
             sections = [part_log_section(view, state, script_now) if s["name"] == LOG_PANEL else s for s in sections]
@@ -854,7 +963,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         if choices and state.focus == "Actions":
             tail.append(DIALOGUE_HINT)
         if state.fullscreen is None:
-            tail.append("Esc: back")
+            tail.extend([] if view.live is not None else ["Esc: back"])
         else:
             tail.extend([*(hint for hint, _ in actions), "Esc: overview"])
         if confirm_delete:
@@ -893,9 +1002,14 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             height = vp_rows
         view.tty_w.write(frame)
         view.tty_w.flush()
-        key = _read_pager_key(view.tty_r, flush=first)
+        live_fd = view.live.fileno() if view.live is not None else None
+        key = _read_pager_key(
+            view.tty_r, flush=first, wake_fd=live_fd, timeout=LIVE_TICK_S if view.live is not None else None
+        )
         first = False
-        if key == "resize":
+        if key in ("resize", "tick", "wake"):
+            if key == "wake" and view.live is not None:
+                _pump_live(view.live)
             continue
         if confirm_delete:
             confirm_delete = False
@@ -904,6 +1018,9 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                 view.any_edited = True
             continue
         if _handle_search_key(search, key, view.tty_r, view.tty_w):
+            continue
+        if view.live is not None and (key in HISTORY_NAV or (key in ("back", "esc") and state.fullscreen is None)):
+            view.status = [LIVE_LEAVE_HINT]
             continue
         if key in HISTORY_NAV:
             return {"action": "history", "nav": key, "edited": view.any_edited}
@@ -915,6 +1032,9 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         if picked is None and choices and state.focus == "Actions" and key == "enter":
             picked = str(view.choice)
         if picked is not None:
+            if picked == "yes" and view.dialogue == "start" and _begin_live(view, state):
+                follow_log = True
+                continue
             res = _activate_choice(view, picked)
             if res is not None:
                 return res
@@ -972,6 +1092,8 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         new_scroll = _apply_pager_scroll(key, state.scroll.get(state.focus, 0), height)
         if new_scroll is not None:
             state.scroll[state.focus] = new_scroll
+            if state.focus == LOG_PANEL:
+                follow_log = key == "bottom"
         elif key in ("edit", "edit_external") and edit_path is not None:
             rej = _reject(view, _edit_for_key(view, edit_path, key))
             if rej:

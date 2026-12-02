@@ -264,15 +264,39 @@ def _format_output_breakdown(
         data = out_path.read_bytes()
     except OSError:
         data = b""
+    is_out_edited = _is_file_edited(out_path, _orig_file_backup_path(out_path)) if out_edited is None else out_edited
+    return _format_breakdown_data(
+        op_timings,
+        data,
+        total_ms=total_ms,
+        failed_step=failed_step,
+        max_width=max_width,
+        step_ops=step_ops,
+        out_edited=is_out_edited,
+        script_edited=script_edited,
+    )
+
+
+def _format_breakdown_data(
+    op_timings: list[dict[str, object]],
+    data: bytes,
+    *,
+    total_ms: int | None,
+    failed_step: int | None,
+    max_width: int,
+    step_ops: list[dict[str, object]] | None = None,
+    out_edited: bool = False,
+    script_edited: bool = False,
+) -> list[str]:
+    """Operation table for captured output bytes (a saved <step>/out or the live output of a running step)."""
     out_lines = data.decode("utf-8", "replace").splitlines()
     total = _total_stats_entry(data)
-    is_out_edited = _is_file_edited(out_path, _orig_file_backup_path(out_path)) if out_edited is None else out_edited
     ops = _refresh_output_operations(
         op_timings,
         out_lines,
         int(total.get("chars") or 0),
         step_ops=step_ops,
-        out_edited=is_out_edited,
+        out_edited=out_edited,
         script_edited=script_edited,
     )
     total["duration_ms"] = (
@@ -796,6 +820,7 @@ def _show_info_view(
     dialogue: str | None = None,
     conflict: dict[str, object] | None = None,
     choice: str | None = None,
+    executor=None,
 ) -> dict[str, object]:
     kind = title_kind.strip()
     scroll_top = 0
@@ -828,13 +853,15 @@ def _show_info_view(
         conflict=conflict,
         choice=choice,
         status=[],
+        executor=executor,
     )
 
     tty_w.write("\033[?1049h\033[?25l" + _ALT_SCROLL_ON)
     tty_w.flush()
     try:
         if kind in _STEP_INFO_KINDS:
-            return _run_sections(view, focus_section)
+            res = _run_sections(view, focus_section)
+            return {**res, "reopen": view.reopen} if view.reopen is not None else res
         first_read = True
         while True:
             cols, rows = _term_size()

@@ -2232,5 +2232,41 @@ class TestInfoSessionHeaders(RunBlockTestCase):
         self.assertFalse(self.mod._consume_open_info())
 
 
+class TestConfirmExecutionInPlace(RunBlockTestCase):
+    """confirm_execution forwards the in-place executor and reports a run finished in fullscreen."""
+
+    def test_confirm_execution_reports_in_place_run_from_fullscreen(self):
+        sdir = self.mod.start_session("s1")
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        script = step_dir / "block.sh"
+        script.write_text("echo hi\n", encoding="utf-8")
+
+        class _KeepOpenStringIO(io.StringIO):
+            def close(self) -> None:
+                pass
+
+        tty_w = _KeepOpenStringIO()
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        executor = object()
+        seen = {}
+
+        def fake_fullscreen(**kwargs):
+            seen.update(kwargs)
+            return {"action": "back", "edited": False, "reopen": {"rc": 0}}
+
+        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO(""))), \
+             unittest.mock.patch.object(self.mod, "_consume_open_info", return_value=True), \
+             unittest.mock.patch.object(self.mod, "_show_info_fullscreen", side_effect=fake_fullscreen), \
+             unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
+             unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+            approved, _ = self.mod.confirm_execution("s1/1", "echo hi\n", script_path=script, executor=executor)
+        self.assertTrue(approved)
+        self.assertIs(seen["executor"], executor)
+        self.assertEqual(tty_w.getvalue().count("Executed s1/1 in place (exit 0)."), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

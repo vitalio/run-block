@@ -722,7 +722,7 @@ class TestRunner(RunBlockTestCase):
         bad_out_p = step2 / "out"
         bad_script_p.write_text("echo ok\n", encoding="utf-8")
 
-        def inject_syntax_error(_label, _txt, summary=None, script_path=None, auto_yes=False):
+        def inject_syntax_error(_label, _txt, summary=None, script_path=None, auto_yes=False, **_kwargs):
             script_path.write_text("if true; then\n", encoding="utf-8")
             return True, ""
 
@@ -1431,6 +1431,113 @@ class TestRunnerSandboxMounts(RunBlockTestCase):
         self.assertEqual(captured["mounts"], [mnt])
         self.assertEqual(captured["sandbox_mode"], "strict")
         self.assertEqual(confirm.call_args.kwargs["summary"]["mounts"], [str(mnt)])
+
+
+class TestStepExecution(RunBlockTestCase):
+    """_StepExecution: live (in-place) buffering, interruption, progress timings, and run_script handoff."""
+
+    def _step(self, script_text):
+        sdir = self.mod.start_session("s1")
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        script = step_dir / "block.sh"
+        script.write_text(script_text, encoding="utf-8")
+        return script, step_dir / "out"
+
+    def _execution(self, script, out):
+        text = script.read_text(encoding="utf-8")
+        summary = self.mod.summarize_script_actions(text, work_dir=self.tmp, mounts=[])
+        return self.mod._StepExecution(
+            "s1/1", script, out, text, summary,
+            work_dir=self.tmp, sandbox_mode="off", mounts=[], shell_bin="bash", live=True,
+        )
+
+    def test_live_execution_buffers_output_without_stdout_echo_and_persists_results(self):
+        script, out = self._step("echo alpha\necho beta >&2\n")
+        exe = self._execution(script, out)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            try:
+                exe.start()
+                while exe.read_chunk():
+                    pass
+                self.assertIsNone(exe.fileno())
+                self.assertEqual(exe.live_text().count("alpha"), 1)
+                rc = exe.finish()
+            finally:
+                exe.close()
+        self.assertEqual(rc, 0)
+        self.assertEqual(buf.getvalue(), "")
+        saved = out.read_text(encoding="utf-8")
+        self.assertEqual(saved.count("beta"), 1)
+        self.assertEqual(saved.count("[s1/1] END ("), 1)
+        self.assertEqual(self.mod.read_step_meta(out.parent)["exit_code"], 0)
+
+    def test_live_interrupt_stops_the_detached_child(self):
+        script, out = self._step("sleep 30\necho never\n")
+        exe = self._execution(script, out)
+        try:
+            exe.start()
+            exe.interrupt()
+            rc = exe.finish()
+        finally:
+            exe.close()
+        self.assertNotEqual(rc, 0)
+        self.assertLess(exe.duration_s, 30)
+        self.assertEqual(out.read_text(encoding="utf-8").count("never"), 0)
+
+    def test_live_operations_complete_as_progress_markers_arrive(self):
+        script, out = self._step("echo a\n")
+        exe = self._execution(script, out)
+        ticks = iter([0.0, 0.25])
+        steps = {
+            1: {"step": 1, "tag": "exec", "desc": "first", "line": 1},
+            2: {"step": 2, "tag": "exec", "desc": "second", "line": 2},
+        }
+        exe.progress = self.mod._ProgressLineFilter(steps, 2, clock=lambda: next(ticks), is_tty=False)
+        exe.feed("__RB_STEP__:1\none\n")
+        self.assertEqual(exe.active_operation()["desc"], "first")
+        self.assertEqual(exe.live_operations(), [])
+        exe.feed("__RB_STEP__:2\ntwo\n")
+        self.assertEqual([(op["step"], op["duration_ms"]) for op in exe.live_operations()], [(1, 250)])
+        self.assertEqual(exe.active_operation()["desc"], "second")
+        self.assertEqual(exe.live_text().count("__RB_STEP__"), 0)
+
+    def test_run_script_in_place_run_skips_inline_end_card(self):
+        script, out = self._step("echo inplace\n")
+
+        def fake_confirm(_label, _text, **kwargs):
+            live = kwargs["executor"]()
+            while live.read_chunk():
+                pass
+            live.finish()
+            return True, ""
+
+        buf = io.StringIO()
+        with unittest.mock.patch.object(self.mod, "confirm_execution", side_effect=fake_confirm), \
+             unittest.mock.patch.object(self.mod, "offer_clipboard_copy") as offer, \
+             contextlib.redirect_stdout(buf):
+            rc = self.mod.run_script("s1/1", script, out, auto_yes=False)
+        self.assertEqual(rc, 0)
+        offer.assert_not_called()
+        self.assertEqual(buf.getvalue().count("END STEP"), 0)
+        self.assertEqual(out.read_text(encoding="utf-8").count("inplace"), 1)
+
+    def test_run_script_runs_inline_when_executor_defers_an_edited_script(self):
+        script, out = self._step("echo original\n")
+
+        def fake_confirm(_label, _text, **kwargs):
+            script.write_text("echo edited\n", encoding="utf-8")
+            self.assertIsNone(kwargs["executor"]())
+            return True, ""
+
+        with unittest.mock.patch.object(self.mod, "confirm_execution", side_effect=fake_confirm), \
+             contextlib.redirect_stdout(io.StringIO()):
+            rc = self.mod.run_script("s1/1", script, out, auto_yes=False)
+        self.assertEqual(rc, 0)
+        saved = out.read_text(encoding="utf-8")
+        self.assertEqual(saved.count("edited"), 1)
+        self.assertEqual(saved.count("original"), 0)
 
 
 if __name__ == "__main__":
