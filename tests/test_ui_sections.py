@@ -262,7 +262,7 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(frames_d[4].count("Delete prompt? [y/N]"), 1)
         self.assertEqual(frames_d[5].count("── Prompt ("), 0)
 
-        # r on START STEP opens i(nfo) focused on Reasoning
+        # h/r/s are not START STEP card keys: r is ignored and n aborts without opening i(nfo)
         fake_stdout = io.StringIO()
         fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
         summary = self.mod.summarize_script_actions("echo hi\n")
@@ -273,7 +273,129 @@ class TestUiSections(RunBlockTestCase):
              unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
             approved, _ = self.mod.confirm_execution("s1/1", "echo hi\n", summary=summary, script_path=block)
         self.assertFalse(approved)
-        self.assertEqual(mock_info.call_args[1]["focus_section"], "Reasoning")
+        mock_info.assert_not_called()
+
+    def _dialogue_step(self):
+        sdir = self.mod.start_session("s1")
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        block = step_dir / "block.sh"
+        block.write_text("echo hi\n", encoding="utf-8")
+        return sdir, step_dir, block
+
+    def _run_dialogue(self, keys, **kw):
+        it = iter(keys)
+        buf = io.StringIO()
+        with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(it)), \
+             unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True), \
+             unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 60)):
+            res = self.mod._show_info_fullscreen(tty_r=io.StringIO(), tty_w=buf, **kw)
+        return res, [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
+
+    def test_actions_dialogue_start_step_decisions(self):
+        sdir, step_dir, block = self._dialogue_step()
+        base = {"title_kind": "START STEP", "label": "s1/1", "sdir": sdir, "script_path": block,
+                "edit_target": block, "dialogue": "start"}
+        self.assertEqual(self.mod._parse_pager_line("v\n"), "paste")
+        self.assertEqual(self.mod._parse_pager_line("c\n"), "copy")
+
+        # 1. Clean blocks default to Execute; Down/Enter picks Skip; y executes directly
+        res, frames = self._run_dialogue(["down", "enter"], **base)
+        self.assertEqual(res["decision"], "no")
+        for text in ("Execute this block?", "› Execute block", "Skip / abort", "Write / edit prompt", "Up/Down Enter: choose"):
+            with self.subTest(text=text):
+                self.assertEqual(frames[0].count(text), 1)
+        self.assertEqual(frames[1].count("› Skip / abort"), 1)
+        self.assertEqual(self._run_dialogue(["copy"], **base)[0]["decision"], "yes")
+
+        # 2. Safety warnings default to Skip and are listed above the menu
+        finding = {"category": "fs-destructive", "snippet": "rm -rf /tmp/x"}
+        res, frames = self._run_dialogue(["enter"], findings=[finding], **base)
+        self.assertEqual(res["decision"], "no")
+        self.assertEqual(frames[0].count("Safety [fs-destructive]: rm -rf /tmp/x"), 1)
+
+        # 3. Conflicts offer Copy / Append / Overwrite / Cancel (Copy only when out exists)
+        conflict = {"reason": "s1/1 already exists", "append_label": "s1/2", "allow_overwrite": True,
+                    "copy_path": str(step_dir / "out")}
+        res, frames = self._run_dialogue(["enter"], conflict=conflict, **base)
+        self.assertEqual(res["decision"], "copy")
+        for text in ("Conflict: s1/1 already exists", "› Copy existing result", "Append as s1/2", "Overwrite step", "Cancel"):
+            with self.subTest(text=text):
+                self.assertEqual(frames[0].count(text), 1)
+        no_copy = {**conflict, "copy_path": None, "allow_overwrite": False}
+        res, frames = self._run_dialogue(["up", "enter"], conflict=no_copy, **base)
+        self.assertEqual(res["decision"], "append")
+        self.assertEqual(frames[0].count("Overwrite step"), 0)
+
+        # 4. Write / edit prompt creates <step>/prompt.md without leaving the view
+        def stub_editor(p, _r, _w):
+            p.write_text("plan next\n", encoding="utf-8")
+
+        with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_editor):
+            res, _ = self._run_dialogue(["up", "enter", "esc"], **base)
+        self.assertEqual((res["action"], res["edited"]), ("back", True))
+        self.assertEqual((step_dir / self.mod.STEP_PROMPT_FILE).read_text(encoding="utf-8"), "plan next\n")
+
+        # 5. History views of START STEP present no dialogue
+        _, frames = self._run_dialogue(["esc"], **{k: v for k, v in base.items() if k != "dialogue"})
+        self.assertEqual(frames[0].count("Execute this block?"), 0)
+
+    def test_actions_dialogue_end_step_copy_paste_and_done(self):
+        sdir, step_dir, _ = self._dialogue_step()
+        out = step_dir / "out"
+        out.write_text("[s1/1] START\nhi\n[s1/1] END (1ms)\n", encoding="utf-8")
+        fence = chr(96) * 3
+
+        def reply(sess: str) -> str:
+            return f"Next.\n\n{fence}bash\nrun {sess}/2 <<'RUN_BLOCK'\necho two\nRUN_BLOCK\n{fence}\n"
+
+        base = {"title_kind": "END STEP", "label": "s1/1", "sdir": sdir, "out_path": out, "edit_target": out,
+                "rc": 0, "allow_copy": True, "dialogue": "end"}
+        clips = iter([reply("s9"), "just prose", reply("s1")])
+        with unittest.mock.patch.object(self.mod, "copy_step_result", return_value="✓ Copied out to clipboard.") as mock_copy, \
+             unittest.mock.patch.object(self.mod, "clipboard_read_command", return_value=["cat"]), \
+             unittest.mock.patch.object(self.mod, "read_clipboard_text", side_effect=lambda: next(clips)):
+            res, frames = self._run_dialogue(["down", "up", "enter", "enter", "enter", "enter"], **base)
+
+        # 1. Copy runs in place and advances to Paste; invalid pastes stay on the step with the error
+        self.assertEqual(res, {"action": "paste", "reply": reply("s1"), "session": "s1", "edited": False})
+        mock_copy.assert_called_once_with(out)
+        self.assertEqual(len(frames), 6)
+        self.assertEqual(frames[0].count("› Copy to clipboard"), 1)
+        self.assertEqual(frames[0].count("What next?"), 1)
+        self.assertEqual(frames[0].count("y: copy"), 0)
+        self.assertEqual(frames[1].count("› Paste from clipboard"), 1)
+        self.assertEqual(frames[3].count("✓ Copied out to clipboard."), 1)
+        self.assertEqual(frames[3].count("› Paste from clipboard"), 1)
+        self.assertEqual(frames[4].count("✗ Clipboard block belongs to session s9 (expected s1)"), 1)
+        self.assertEqual(frames[5].count("✗ no executable"), 1)
+        self.assertEqual(frames[5].count("› Paste from clipboard"), 1)
+
+        # 2. A missing clipboard utility is reported in place
+        with unittest.mock.patch.object(self.mod, "clipboard_read_command", return_value=None):
+            res, frames = self._run_dialogue(["paste", "esc"], **base)
+        self.assertEqual(res["action"], "back")
+        self.assertEqual(frames[1].count("✗ No clipboard utility found"), 1)
+
+        # 3. Failed steps list the exit summary in Actions
+        res, frames = self._run_dialogue(["esc"], **{**base, "rc": 3})
+        self.assertEqual(frames[0].count("Exit: 3"), 1)
+
+        # 4. Complete session asks for an optional note (Esc cancels) and marks the session completed once
+        with unittest.mock.patch.object(self.mod, "_prompt_footer_input", return_value=None) as mock_note:
+            res, frames = self._run_dialogue(["up", "enter", "esc"], **base)
+        self.assertEqual(res["action"], "back")
+        self.assertEqual(mock_note.call_args[1]["prefix"], self.mod.DONE_NOTE_PROMPT)
+        self.assertEqual(frames[2].count("✗ Session completion canceled"), 1)
+        self.assertFalse(self.mod.is_session_completed(sdir))
+        with unittest.mock.patch.object(self.mod, "_prompt_footer_input", return_value="  shipped  "):
+            res, _ = self._run_dialogue(["up", "enter"], **base)
+        self.assertEqual(res, {"action": "done", "session": "s1", "edited": False})
+        self.assertTrue(self.mod.is_session_completed(sdir))
+        self.assertEqual(self.mod.read_session_meta(sdir).get("completed_note"), "shipped")
+        res, frames = self._run_dialogue(["up", "enter", "esc"], **base)
+        self.assertEqual(res["action"], "back")
+        self.assertEqual(frames[2].count("✓ Session s1 is already completed"), 1)
 
     def _log_session(self):
         sdir = self.mod.start_session("s1")
@@ -357,7 +479,7 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(parse("l\n"), "log")
         self.assertEqual(parse("3\n"), "log_3")
         self.assertEqual(parse("d\n"), "delete")
-        self.assertEqual(parse("v\n"), "back")
+        self.assertEqual(parse("v\n"), "paste")
         self.assertEqual(parse("\x1b[Z\n"), "shift_tab")
         self.assertEqual(parse("a\n"), "actions")
 
@@ -372,7 +494,7 @@ class TestUiSections(RunBlockTestCase):
         keys = iter(["search", "next_part", "esc", "esc"])
         buf = io.StringIO()
         with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys)), \
-             unittest.mock.patch.object(self.mod, "_prompt_search_query", return_value="hello"), \
+             unittest.mock.patch.object(self.mod, "_prompt_footer_input", return_value="hello"), \
              unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
             res = self.mod._show_info_view(
                 title_kind="END STEP", label="s1/1", tty_r=io.StringIO(), tty_w=buf,

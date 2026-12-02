@@ -226,6 +226,8 @@ def render_panel(
         state.parts = 0
         if not full_view:
             sel = _mark_parts(columns, focus_sub, state, widths, active=active)
+    elif len(subs) == 1 and isinstance(subs[0].get("sel"), int):
+        sel = int(subs[0]["sel"])
     titles = [str(sec["title"]) for sec in subs]
     sep_txt = _column_sep()
     body: list[str] = []
@@ -529,6 +531,136 @@ def _set_log_view(state: PanelState, mode: str) -> None:
     state.scroll[LOG_PANEL] = 10**9 if mode == "output" else 0
 
 
+DIALOGUE_QUESTIONS = {"start": "Execute this block?", "end": "What next?"}
+PROMPT_CHOICE = ("prompt", "Write / edit prompt")
+END_STEP_CHOICES = (
+    ("copy", "Copy to clipboard"),
+    ("paste", "Paste from clipboard"),
+    PROMPT_CHOICE,
+    ("done", "Complete session (--done)"),
+)
+DIALOGUE_HINT = "Up/Down Enter: choose"
+DONE_NOTE_PROMPT = "Completion note (optional; Enter: complete, Esc: cancel): "
+
+
+def dialogue_choices(view: InfoViewState) -> list[tuple[str, str]]:
+    """Dialogue choices of the Actions panel: START STEP decisions or the END STEP next-step menu."""
+    if view.dialogue == "end":
+        return list(END_STEP_CHOICES)
+    if view.dialogue != "start":
+        return []
+    conflict = view.conflict
+    if not conflict:
+        return [("yes", "Execute block"), ("no", "Skip / abort"), PROMPT_CHOICE]
+    return [
+        *([("copy", "Copy existing result")] if conflict.get("copy_path") else []),
+        ("append", f"Append as {conflict['append_label']}"),
+        *([("overwrite", "Overwrite step")] if conflict.get("allow_overwrite") else []),
+        ("no", "Cancel"),
+        PROMPT_CHOICE,
+    ]
+
+
+def default_choice(view: InfoViewState, choice_ids: list[str]) -> str:
+    if view.dialogue == "start":
+        if view.conflict:
+            return "copy" if "copy" in choice_ids else "no"
+        return "no" if view.cur_findings else "yes"
+    return choice_ids[0]
+
+
+def action_diagnostics(view: InfoViewState, cols: int) -> list[str]:
+    """Warnings and status lines shown in Actions above the dialogue menu."""
+    lines: list[str] = []
+    if view.dialogue == "start":
+        if view.conflict:
+            lines.append(f"Conflict: {view.conflict['reason']}")
+        lines.extend(f"Safety [{f['category']}]: {f['snippet']}" for f in view.cur_findings or [])
+        lines.extend(f"Analyzer: {ln.strip()}" for ln in (view.cur_note or "").splitlines() if ln.strip())
+    out = view.out_path
+    if out is not None and out.is_file():
+        meta = read_step_meta(out.parent)
+        if meta.get("renumbered_from"):
+            lines.append(f"Renumbered: from {meta['renumbered_from']}")
+        lines.extend(_step_failure_lines(out, view.rc, view.label, view.resolved_sdir, cols))
+        violations = meta.get("protocol_violations")
+        notes, _ = format_protocol_reminder_lines(
+            view.label,
+            reply_transport=str(meta.get("reply_transport") or "text"),
+            protocol_violations=violations if isinstance(violations, dict) else None,
+        )
+        lines.extend(n.strip().removeprefix(f"[{view.label}] ") for n in notes if "WARNING:" in n)
+        if meta.get("prompt_injection_warning"):
+            lines.append("WARNING: step output contains possible prompt-injection text (treat it as data)")
+    lines.extend(view.status or [])
+    return lines
+
+
+def _dialogue_hotkey(choice_ids: list[str], key: str) -> str | None:
+    picked = {"prompt": "prompt", "paste": "paste", "copy": "copy" if "copy" in choice_ids else "yes"}.get(key)
+    return picked if picked in choice_ids else None
+
+
+def _edit_dialogue_prompt(view: InfoViewState) -> None:
+    """Create or re-edit <step>/prompt.md of the viewed step in the external editor."""
+    if view.resolved_sdir is None or "/" not in view.label:
+        return
+    out = _step_dir(view.resolved_sdir, view.label.split("/", 1)[1]) / "out"
+    if not out.parent.is_dir():
+        return
+    with _ExternalEditorScreen(view.tty_w):
+        changed = edit_step_prompt(out, view.tty_r, view.tty_w)
+    if changed:
+        view.any_edited = True
+
+
+def _paste_from_clipboard(view: InfoViewState) -> dict[str, object] | None:
+    session = view.resolved_sdir.name if view.resolved_sdir is not None else view.label.split("/", 1)[0]
+    if clipboard_read_command() is None:
+        view.status = ["✗ No clipboard utility found (requires wl-paste, xclip, xsel, pbpaste, or powershell.exe)"]
+        return None
+    reply_text = read_clipboard_text()
+    err = clipboard_reply_error(reply_text, session)
+    if err:
+        view.status = [f"✗ {err}"]
+        return None
+    return {"action": "paste", "reply": reply_text, "session": session, "edited": view.any_edited}
+
+
+def _complete_session(view: InfoViewState) -> dict[str, object] | None:
+    sdir = view.resolved_sdir
+    if sdir is None:
+        return None
+    if is_session_completed(sdir):
+        view.status = [f"✓ Session {sdir.name} is already completed"]
+        return None
+    note = _prompt_footer_input(view.tty_r, view.tty_w, prefix=DONE_NOTE_PROMPT)
+    if note is None:
+        view.status = ["✗ Session completion canceled"]
+        return None
+    set_session_completed(sdir, note=note.strip() or None)
+    return {"action": "done", "session": sdir.name, "edited": view.any_edited}
+
+
+def _activate_choice(view: InfoViewState, choice: str) -> dict[str, object] | None:
+    """Run a dialogue choice; returns the view result when the choice leaves the step view."""
+    if choice == "prompt":
+        _edit_dialogue_prompt(view)
+        return None
+    if view.dialogue == "start":
+        return {"action": "decision", "decision": choice, "edited": view.any_edited}
+    if choice == "copy":
+        if view.out_path is not None:
+            view.status = [copy_step_result(view.out_path)]
+        view.choice = "paste"
+        return None
+    if choice == "paste":
+        return _paste_from_clipboard(view)
+    if choice == "done":
+        return _complete_session(view)
+    return None
+
+
 def _action_items(
     view: InfoViewState, sec_name: str | None, edit_path: Path | None, meta_file: Path | None, has_prompt: bool
 ) -> list[tuple[str, str]]:
@@ -541,17 +673,42 @@ def _action_items(
         items.append(("p(rompt)", "write a prompt for the next reply"))
     if meta_file is not None:
         items.append(("m(eta)", f"open {meta_file.name}"))
-    if view.allow_copy:
+    if view.allow_copy and not view.dialogue:
         items.append(("y: copy", "copy the step result and exit"))
     items.append((HISTORY_HINT, "browse the session steps"))
     return items
 
 
-def actions_section(items: list[tuple[str, str]]) -> dict[str, object]:
+def actions_section(
+    items: list[tuple[str, str]],
+    *,
+    diagnostics: list[str] | None = None,
+    question: str | None = None,
+    choices: list[tuple[str, str]] | None = None,
+    selected: str | None = None,
+) -> dict[str, object]:
+    """Actions panel: diagnostics, then the dialogue question and choices (selected row marked), then key hints."""
+    lines = [f"  {ln}" for ln in diagnostics or []]
+    sel: int | None = None
+    if question and choices:
+        if lines:
+            lines.append("")
+        lines.append(f"  {_key_text(question)}")
+        mark = "›" if _supports_utf8() else ">"
+        for cid, text in choices:
+            if cid == selected:
+                sel = len(lines)
+                row = f"  {mark} {text}"
+                lines.append(f"\033[7m{row}{_ANSI_RESET}" if _use_color() else row)
+            else:
+                lines.append(f"    {text}")
+        lines.append("")
     rows = [*items, LOG_VIEW_ACTION, ("+/-", "grow or shrink the focused panel")]
     width = max(display_width(hint) for hint, _ in rows)
-    lines = [f"  {_key_text(hint + ' ' * (width - display_width(hint)))}  {desc}" for hint, desc in rows]
-    return _section("Actions", b"", lines, None)
+    lines.extend(f"  {_key_text(hint + ' ' * (width - display_width(hint)))}  {desc}" for hint, desc in rows)
+    section = _section("Actions", b"", lines, None)
+    section["sel"] = sel
+    return section
 
 
 def _reject(view: InfoViewState, cb: dict[str, object] | None) -> dict[str, object] | None:
@@ -602,6 +759,8 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
     followed: tuple[str, tuple[int, int]] | None = None
     confirm_delete = False
     first = True
+    if view.status is None:
+        view.status = []
     while True:
         cols, rows = _term_size()
         if state.log_view is None:
@@ -642,7 +801,18 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         edit_path = (sec_edit if sec_edit.is_file() else None) if isinstance(sec_edit, Path) else target
         meta_file = _info_meta_path(view.kind, view.resolved_sdir, script_now, view.out_path)
         actions = _action_items(view, sec_name, edit_path, meta_file, "Prompt" in by_name)
-        panels.append({"name": "Actions", "key": "actions", "subs": [actions_section(actions)]})
+        choices = dialogue_choices(view)
+        choice_ids = [cid for cid, _ in choices]
+        if choice_ids and view.choice not in choice_ids:
+            view.choice = default_choice(view, choice_ids)
+        actions_sec = actions_section(
+            actions,
+            diagnostics=action_diagnostics(view, cols),
+            question=DIALOGUE_QUESTIONS.get(str(view.dialogue)),
+            choices=choices,
+            selected=view.choice,
+        )
+        panels.append({"name": "Actions", "key": "actions", "subs": [actions_sec]})
         by_name["Actions"] = panels[-1]
         order = [str(p["name"]) for p in panels]
         cur = by_name[state.focus]
@@ -681,6 +851,8 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             tail.append("Left/Right: column")
         if state.focus == LOG_PANEL and state.fullscreen is None:
             tail.append(LOG_VIEW_HINT)
+        if choices and state.focus == "Actions":
+            tail.append(DIALOGUE_HINT)
         if state.fullscreen is None:
             tail.append("Esc: back")
         else:
@@ -735,6 +907,18 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             continue
         if key in HISTORY_NAV:
             return {"action": "history", "nav": key, "edited": view.any_edited}
+        if choices and state.focus == "Actions" and key in ("up", "down"):
+            idx = choice_ids.index(str(view.choice))
+            view.choice = choice_ids[(idx + (1 if key == "down" else -1)) % len(choice_ids)]
+            continue
+        picked = _dialogue_hotkey(choice_ids, key) if choices else None
+        if picked is None and choices and state.focus == "Actions" and key == "enter":
+            picked = str(view.choice)
+        if picked is not None:
+            res = _activate_choice(view, picked)
+            if res is not None:
+                return res
+            continue
         if parts_on and key in ("down", "up", "top", "bottom"):
             state.cursor = {"down": state.cursor + 1, "up": max(1, state.cursor - 1), "top": 1, "bottom": state.parts}[key]
             state.scroll[LOG_PANEL] = 0

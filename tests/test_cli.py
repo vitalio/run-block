@@ -127,7 +127,6 @@ class TestCli(RunBlockTestCase):
             with self.subTest(flag=flag):
                 self.assertIn(flag, r.stdout)
         for removed in (
-            "--info",
             "--check-update",
             "--no-sandbox",
             "--self-update",
@@ -766,14 +765,13 @@ class TestCli(RunBlockTestCase):
                 self.assertIn("cannot start a new session from inside a running block", r_start_nested.stderr)
         self.assertFalse((self.tmp / "s2").exists())
 
-        # 4. Removed aliases (--bundle, --rerun, --self-update, --no-sandbox, --info, --check-update) are rejected
+        # 4. Removed aliases (--bundle, --rerun, --self-update, --no-sandbox, --check-update) are rejected
         for removed_argv in (
             ["--bundle"],
             ["--rerun", "s1/1"],
             ["--self-update"],
             ["--no-sandbox", "s1/1"],
             ["--start", "--no-sandbox"],
-            ["--info", "s1"],
             ["--check-update"],
         ):
             with self.subTest(removed_argv=removed_argv):
@@ -864,6 +862,79 @@ class TestCli(RunBlockTestCase):
         self._assert_ok(r_sh_purge)
         self.assertFalse((bin_dir / "run").exists())
         self.assertFalse(state_dir.exists())
+
+    def test_info_opens_fullscreen_step_view(self):
+        sdir = self.mod.start_session("s1")
+        (sdir / "0").write_text("BUNDLE\n", encoding="utf-8")
+        step = sdir / "1"
+        step.mkdir()
+        (step / "block.sh").write_text("echo hi\n", encoding="utf-8")
+        out = step / "out"
+        out.write_text("[s1/1] START\nhi\n[s1/1] END (1ms)\n", encoding="utf-8")
+        tty_in = io.StringIO()
+        tty_in.isatty = lambda: True  # type: ignore[method-assign]
+        tty_out = io.StringIO()
+        tty_out.isatty = lambda: True  # type: ignore[method-assign]
+
+        def open_view(ref, result):
+            with unittest.mock.patch.object(self.mod.sys, "stdin", tty_in), \
+                 unittest.mock.patch.object(self.mod.sys, "stdout", tty_out), \
+                 unittest.mock.patch.object(self.mod, "open_tty", return_value=(io.StringIO(), io.StringIO())), \
+                 unittest.mock.patch.object(self.mod, "_show_info_fullscreen", return_value=result) as mock_info, \
+                 unittest.mock.patch.object(self.mod, "render_end_session_card") as mock_end:
+                rc = self.mod.cmd_info_view(ref)
+            return rc, mock_info.call_args[1], mock_end
+
+        # 1. Default ref opens the latest END STEP of the latest session in the step dialogue
+        rc, kw, mock_end = open_view(None, {"action": "back"})
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            (kw["title_kind"], kw["label"], kw["out_path"], kw["allow_copy"], kw["dialogue"]),
+            ("END STEP", "s1/1", out, True, "end"),
+        )
+        mock_end.assert_not_called()
+        self.assertEqual(tty_out.getvalue(), "")
+
+        # 2. A pasted reply is queued for the main loop; --done renders the END SESSION card
+        open_view("s1/1", {"action": "paste", "session": "s1", "reply": "R"})
+        self.assertEqual(self.mod.take_pasted_reply(), ("s1", "R"))
+        self.assertTrue(self.mod._consume_open_info())
+        self.assertEqual(tty_out.getvalue().count("✓ Pasted the next s1 block from clipboard."), 1)
+        _, _, mock_end = open_view("s1/1", {"action": "done", "session": "s1"})
+        mock_end.assert_called_once_with(sdir)
+
+        # 3. The bundle opens START SESSION without a dialogue; a bare session selects its latest step
+        rc, kw, _ = open_view("s1/0", {"action": "back"})
+        self.assertEqual(
+            (rc, kw["title_kind"], kw["label"], kw["allow_copy"], kw["dialogue"]), (0, "START SESSION", "s1/0", False, None)
+        )
+        _, kw, _ = open_view("s1", {"action": "back"})
+        self.assertEqual(kw["label"], "s1/1")
+
+        # 4. Unknown sessions, unknown steps, and malformed refs exit before opening the terminal
+        for ref, err in (("nope", "session 'nope' not found"), ("s1/9", "step s1/9 not found"), ("s1/x", "invalid reference")):
+            with self.subTest(ref=ref):
+                with self.assertRaises(SystemExit) as ctx:
+                    self.mod.cmd_info_view(ref)
+                self.assertIn(err, str(ctx.exception.code))
+
+        # 5. Without a TTY or inside a running block the view exits 2 without opening the terminal
+        for env in ({}, {"IN_RUN_BLOCK": "1"}):
+            err_buf = io.StringIO()
+            with self.subTest(env=env), unittest.mock.patch.dict(os.environ, env), \
+                 unittest.mock.patch.object(self.mod.sys, "stdin", io.StringIO()), \
+                 unittest.mock.patch.object(self.mod.sys, "stdout", io.StringIO()), \
+                 unittest.mock.patch.object(self.mod, "open_tty") as mock_tty, \
+                 contextlib.redirect_stderr(err_buf):
+                self.assertEqual(self.mod.cmd_info_view("s1/1"), 2)
+                mock_tty.assert_not_called()
+                self.assertEqual(err_buf.getvalue().count("--info"), 1)
+
+        # 6. --help lists the entrypoint; extra or option arguments are rejected
+        self.assertIn("-i | --info [session[/step]]", self._run(["--help"]).stdout)
+        for argv in (["-i", "s1", "s1/1"], ["--info", "-x"], ["--info", "-p", "note"]):
+            with self.subTest(argv=argv):
+                self.assertNotEqual(self._run(argv).returncode, 0)
 
 
 if __name__ == "__main__":

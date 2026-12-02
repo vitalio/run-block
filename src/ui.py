@@ -988,6 +988,23 @@ def _format_end_fix_status(label: str, resolved_sdir: Path | None) -> str:
     return f"{prog_name()} --fix {label} ({used}/{max_attempts} failed attempts)"
 
 
+def _step_failure_lines(
+    err_src: Path, rc: int | None, label: str | None, sdir: Path | None, max_width: int | None
+) -> list[str]:
+    """Exit code, last error line, and --fix attempt status of a failed step (empty on success)."""
+    if rc is None or rc == 0:
+        return []
+    lines = [f"Exit: {rc}"]
+    last_err = _extract_last_error_line(err_src, label=label, max_width=max_width)
+    if last_err:
+        lines.append(f"Error: {last_err}")
+    if label:
+        fix_status = _format_end_fix_status(label, sdir)
+        if fix_status:
+            lines.append(f"Fix: {fix_status}")
+    return lines
+
+
 def _build_start_bundle_parts(
     sdir: Path | None,
     bundle_path: Path,
@@ -1136,15 +1153,7 @@ def _build_end_step_lines(
     lines = format_session_header_lines(
         label=label, sdir=sdir, clamp_width=width, include_session_headers=False, align=False
     )
-    if rc is not None and rc != 0:
-        lines.append(f"Exit: {rc}")
-        last_err = _extract_last_error_line(err_src, label=label, max_width=width)
-        if last_err:
-            lines.append(f"Error: {last_err}")
-        if label:
-            fix_status = _format_end_fix_status(label, sdir)
-            if fix_status:
-                lines.append(f"Fix: {fix_status}")
+    lines.extend(_step_failure_lines(err_src, rc, label, sdir, width))
     out_bytes = _read_bytes(out_path)
     prompt_bytes = _read_bytes(step_prompt_path(err_src))
     stats_ln = _phase_stats_line(out_bytes + prompt_bytes, duration_str, edited)
@@ -1212,15 +1221,7 @@ def build_box_body_lines(
         detail_lines = list(extra_lines)
     else:
         detail_lines = []
-        if rc is not None and rc != 0:
-            detail_lines.append(f"Exit: {rc}")
-            last_err = _extract_last_error_line(err_src, label=label, max_width=max_width)
-            if last_err:
-                detail_lines.append(f"Error: {last_err}")
-            if label:
-                fix_status = _format_end_fix_status(label, resolved_sdir)
-                if fix_status:
-                    detail_lines.append(f"Fix: {fix_status}")
+        detail_lines.extend(_step_failure_lines(err_src, rc, label, resolved_sdir, max_width))
         detail_lines.append(f"Output: {out_path}")
     if not any(line.startswith("Stats:") for line in detail_lines):
         stats_parts: list[str] = []
@@ -1611,8 +1612,7 @@ def format_session_header_lines(
     return wrapped
 
 
-START_STEP_VIEW_KEYS = "i(nfo) h(eaders) r(easoning) s(cript)"
-CONFLICT_VIEW_KEYS = "i(nfo)"
+START_STEP_VIEW_KEYS = "i(nfo)"
 
 
 def _safety_prompt_suffix(default_yes: bool, conflict: dict[str, object] | None = None) -> str:
@@ -1623,7 +1623,7 @@ def _safety_prompt_suffix(default_yes: bool, conflict: dict[str, object] | None 
             *(["o(verwrite)"] if conflict.get("allow_overwrite") else []),
             "n",
         ]
-        return f"[{'/'.join(choices)}] · {CONFLICT_VIEW_KEYS}:"
+        return f"[{'/'.join(choices)}] · {START_STEP_VIEW_KEYS}:"
     return f"[{'Y' if default_yes else 'y'}/n] · {START_STEP_VIEW_KEYS}:"
 
 

@@ -300,6 +300,55 @@ def cmd_info(session: str | None = None) -> int:
     return 0
 
 
+def cmd_info_view(ref: str | None = None) -> int:
+    """Open the fullscreen step view for <session>[/<step>] (default: latest step of the latest session)."""
+    prog = prog_name()
+    if in_run_block():
+        sys.stderr.write(f"{prog}: cannot open --info from inside a running block\n")
+        return 2
+    base = ensure_base()
+    m = re.fullmatch(r"([A-Za-z0-9._-]+)(?:/(\d+(?:_\d+)?))?", ref) if ref is not None else None
+    if ref is not None and m is None:
+        raise SystemExit(f"{prog}: invalid reference {ref!r} (usage: {prog} --info [session[/step]])")
+    if m is not None:
+        sdir = base / m.group(1)
+        if not sdir.is_dir():
+            raise SystemExit(f"{prog}: session {m.group(1)!r} not found in {base}")
+    else:
+        found = _find_latest_session_dir()
+        if found is None:
+            raise SystemExit(f"{prog}: no sessions found in {base}")
+        sdir = found
+    labels = session_history_labels(sdir)
+    if not labels:
+        raise SystemExit(f"{prog}: no saved steps found in session {sdir.name}")
+    label = f"{sdir.name}/{m.group(2)}" if m is not None and m.group(2) else labels[-1]
+    if label not in labels:
+        raise SystemExit(f"{prog}: step {label} not found in {sdir}")
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        sys.stderr.write(f"{prog}: --info requires an interactive terminal\n")
+        return 2
+    kwargs = history_view_kwargs(sdir, label)
+    out_path = kwargs.get("out_path")
+    has_out = kwargs["title_kind"] == "END STEP" and isinstance(out_path, Path)
+    if has_out:
+        kwargs.update(_existing_step_info(out_path))
+    try:
+        tty_w, tty_r = open_tty()
+    except OSError as exc:
+        sys.stderr.write(f"{prog}: cannot open terminal: {exc}\n")
+        return 2
+    with tty_w, tty_r:
+        state = _show_info_fullscreen(
+            tty_r=tty_r, tty_w=tty_w, allow_copy=has_out, dialogue="end" if has_out else None, **kwargs
+        )
+    if state.get("action") in ("paste", "done"):
+        sys.stdout.write(apply_dialogue_exit(state) + "\n")
+        if state.get("action") == "done":
+            render_end_session_card(sdir)
+    return 0
+
+
 def _find_latest_session() -> str:
     sdir = _find_latest_session_dir()
     if sdir is None:

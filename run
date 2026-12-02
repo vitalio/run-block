@@ -61,6 +61,7 @@ HELP_SESSION_COMMANDS = (
 )
 
 HELP_INSPECT_COMMANDS = (
+    ("-i | --info [session[/step]]", "Open the fullscreen step view (default: latest step of the latest session)"),
     ("--list | -l [session]", "List sessions/blocks: last step, next free step ([DONE] = completed)"),
     ("--list --filter TEXT", "List only sessions whose name or headers contain TEXT"),
     ("--show [session[/step]]", "Show session info (<session>), <session>/0 bundle, or block script, output, and backups"),
@@ -4185,6 +4186,23 @@ def _format_end_fix_status(label: str, resolved_sdir: Path | None) -> str:
     return f"{prog_name()} --fix {label} ({used}/{max_attempts} failed attempts)"
 
 
+def _step_failure_lines(
+    err_src: Path, rc: int | None, label: str | None, sdir: Path | None, max_width: int | None
+) -> list[str]:
+    """Exit code, last error line, and --fix attempt status of a failed step (empty on success)."""
+    if rc is None or rc == 0:
+        return []
+    lines = [f"Exit: {rc}"]
+    last_err = _extract_last_error_line(err_src, label=label, max_width=max_width)
+    if last_err:
+        lines.append(f"Error: {last_err}")
+    if label:
+        fix_status = _format_end_fix_status(label, sdir)
+        if fix_status:
+            lines.append(f"Fix: {fix_status}")
+    return lines
+
+
 def _build_start_bundle_parts(
     sdir: Path | None,
     bundle_path: Path,
@@ -4333,15 +4351,7 @@ def _build_end_step_lines(
     lines = format_session_header_lines(
         label=label, sdir=sdir, clamp_width=width, include_session_headers=False, align=False
     )
-    if rc is not None and rc != 0:
-        lines.append(f"Exit: {rc}")
-        last_err = _extract_last_error_line(err_src, label=label, max_width=width)
-        if last_err:
-            lines.append(f"Error: {last_err}")
-        if label:
-            fix_status = _format_end_fix_status(label, sdir)
-            if fix_status:
-                lines.append(f"Fix: {fix_status}")
+    lines.extend(_step_failure_lines(err_src, rc, label, sdir, width))
     out_bytes = _read_bytes(out_path)
     prompt_bytes = _read_bytes(step_prompt_path(err_src))
     stats_ln = _phase_stats_line(out_bytes + prompt_bytes, duration_str, edited)
@@ -4409,15 +4419,7 @@ def build_box_body_lines(
         detail_lines = list(extra_lines)
     else:
         detail_lines = []
-        if rc is not None and rc != 0:
-            detail_lines.append(f"Exit: {rc}")
-            last_err = _extract_last_error_line(err_src, label=label, max_width=max_width)
-            if last_err:
-                detail_lines.append(f"Error: {last_err}")
-            if label:
-                fix_status = _format_end_fix_status(label, resolved_sdir)
-                if fix_status:
-                    detail_lines.append(f"Fix: {fix_status}")
+        detail_lines.extend(_step_failure_lines(err_src, rc, label, resolved_sdir, max_width))
         detail_lines.append(f"Output: {out_path}")
     if not any(line.startswith("Stats:") for line in detail_lines):
         stats_parts: list[str] = []
@@ -4808,8 +4810,7 @@ def format_session_header_lines(
     return wrapped
 
 
-START_STEP_VIEW_KEYS = "i(nfo) h(eaders) r(easoning) s(cript)"
-CONFLICT_VIEW_KEYS = "i(nfo)"
+START_STEP_VIEW_KEYS = "i(nfo)"
 
 
 def _safety_prompt_suffix(default_yes: bool, conflict: dict[str, object] | None = None) -> str:
@@ -4820,7 +4821,7 @@ def _safety_prompt_suffix(default_yes: bool, conflict: dict[str, object] | None 
             *(["o(verwrite)"] if conflict.get("allow_overwrite") else []),
             "n",
         ]
-        return f"[{'/'.join(choices)}] · {CONFLICT_VIEW_KEYS}:"
+        return f"[{'/'.join(choices)}] · {START_STEP_VIEW_KEYS}:"
     return f"[{'Y' if default_yes else 'y'}/n] · {START_STEP_VIEW_KEYS}:"
 
 
@@ -5223,8 +5224,10 @@ def _parse_pager_line(line: str) -> str:
         return _RESIZE_KEYS[raw]
     if ans in ("", "enter"):
         return "enter"
-    if ans in ("y", "yes", "copy"):
+    if ans in ("y", "yes", "c", "copy"):
         return "copy"
+    if ans in ("v", "paste"):
+        return "paste"
     if ans in ("esc", "\x1b"):
         return "esc"
     return "back"
@@ -5353,8 +5356,10 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                     return "bottom"
                 if ch in (b"\r", b"\n"):
                     return "enter"
-                if ch in (b"y", b"Y"):
+                if ch in (b"y", b"Y", b"c", b"C"):
                     return "copy"
+                if ch in (b"v", b"V"):
+                    return "paste"
                 if ch in (b"a", b"A"):
                     return "actions"
                 if ch in (b"h", b"H"):
@@ -5625,20 +5630,20 @@ def _apply_query_key(buf: str, key: str) -> tuple[str, str | None]:
     return buf, None
 
 
-def _draw_search_prompt(tty_w, buf: str, cols: int, rows: int) -> None:
-    text = "/" + buf
-    while len(text) > 1 and display_width(text) > cols - 1:
-        text = "/" + text[2:]
-    tty_w.write(f"\033[{rows};1H\033[2K{text}")
+def _draw_footer_input(tty_w, buf: str, cols: int, rows: int, prefix: str) -> None:
+    while buf and display_width(prefix + buf) > cols - 1:
+        buf = buf[1:]
+    tty_w.write(f"\033[{rows};1H\033[2K{prefix}{buf}")
     tty_w.flush()
 
 
-def _prompt_search_query(tty_r, tty_w, initial: str = "") -> str | None:
+def _prompt_footer_input(tty_r, tty_w, initial: str = "", *, prefix: str = "/") -> str | None:
+    """Read one line in the footer row after prefix: Enter returns it (or initial when empty), Esc returns None."""
     cols, rows = _term_size()
     buf = ""
     with _RawTty(tty_r) as fd:
         if fd is None:
-            _draw_search_prompt(tty_w, buf, cols, rows)
+            _draw_footer_input(tty_w, buf, cols, rows, prefix)
             line = tty_r.readline()
             if not line:
                 return None
@@ -5646,7 +5651,7 @@ def _prompt_search_query(tty_r, tty_w, initial: str = "") -> str | None:
         tty_w.write("\033[?25h")
         try:
             while True:
-                _draw_search_prompt(tty_w, buf, cols, rows)
+                _draw_footer_input(tty_w, buf, cols, rows, prefix)
                 buf, outcome = _apply_query_key(buf, _read_text_key(fd))
                 if outcome == "accept":
                     return buf or initial
@@ -5661,7 +5666,7 @@ def _handle_search_key(search: PagerSearch | None, key: str, tty_r, tty_w) -> bo
     if search is None:
         return False
     if key == "search":
-        query = _prompt_search_query(tty_r, tty_w, search.query)
+        query = _prompt_footer_input(tty_r, tty_w, search.query)
         if query:
             search.query, search.index, search.pending = query, None, 1
         return True
@@ -6894,6 +6899,9 @@ def _show_info_view(
     allow_copy: bool = False,
     on_edit_callback=None,
     focus_section: str | None = None,
+    dialogue: str | None = None,
+    conflict: dict[str, object] | None = None,
+    choice: str | None = None,
 ) -> dict[str, object]:
     kind = title_kind.strip()
     scroll_top = 0
@@ -6922,6 +6930,10 @@ def _show_info_view(
         cur_findings=findings,
         cur_note=note,
         cur_edited=edited,
+        dialogue=dialogue,
+        conflict=conflict,
+        choice=choice,
+        status=[],
     )
 
     tty_w.write("\033[?1049h\033[?25l" + _ALT_SCROLL_ON)
@@ -7034,10 +7046,12 @@ class InfoViewState:
         'kind', 'label', 'tty_r', 'tty_w', 'resolved_sdir', 'out_path', 'script_path',
         'edit_target', 'rc', 'duration_s', 'op_timings', 'failed_step', 'sandbox_mode',
         'extra_lines', 'allow_copy', 'on_edit_callback', 'any_edited', 'cur_summary',
-        'cur_findings', 'cur_note', 'cur_edited',
+        'cur_findings', 'cur_note', 'cur_edited', 'dialogue', 'conflict', 'choice', 'status',
     )
+    _OPTIONAL = {"dialogue": None, "conflict": None, "choice": None, "status": None}
 
     def __init__(self, **fields: object) -> None:
+        fields = {**self._OPTIONAL, **fields}
         missing = set(self.__slots__) - set(fields)
         unknown = set(fields) - set(self.__slots__)
         if missing or unknown:
@@ -7819,6 +7833,8 @@ def render_panel(
         state.parts = 0
         if not full_view:
             sel = _mark_parts(columns, focus_sub, state, widths, active=active)
+    elif len(subs) == 1 and isinstance(subs[0].get("sel"), int):
+        sel = int(subs[0]["sel"])
     titles = [str(sec["title"]) for sec in subs]
     sep_txt = _column_sep()
     body: list[str] = []
@@ -8122,6 +8138,136 @@ def _set_log_view(state: PanelState, mode: str) -> None:
     state.scroll[LOG_PANEL] = 10**9 if mode == "output" else 0
 
 
+DIALOGUE_QUESTIONS = {"start": "Execute this block?", "end": "What next?"}
+PROMPT_CHOICE = ("prompt", "Write / edit prompt")
+END_STEP_CHOICES = (
+    ("copy", "Copy to clipboard"),
+    ("paste", "Paste from clipboard"),
+    PROMPT_CHOICE,
+    ("done", "Complete session (--done)"),
+)
+DIALOGUE_HINT = "Up/Down Enter: choose"
+DONE_NOTE_PROMPT = "Completion note (optional; Enter: complete, Esc: cancel): "
+
+
+def dialogue_choices(view: InfoViewState) -> list[tuple[str, str]]:
+    """Dialogue choices of the Actions panel: START STEP decisions or the END STEP next-step menu."""
+    if view.dialogue == "end":
+        return list(END_STEP_CHOICES)
+    if view.dialogue != "start":
+        return []
+    conflict = view.conflict
+    if not conflict:
+        return [("yes", "Execute block"), ("no", "Skip / abort"), PROMPT_CHOICE]
+    return [
+        *([("copy", "Copy existing result")] if conflict.get("copy_path") else []),
+        ("append", f"Append as {conflict['append_label']}"),
+        *([("overwrite", "Overwrite step")] if conflict.get("allow_overwrite") else []),
+        ("no", "Cancel"),
+        PROMPT_CHOICE,
+    ]
+
+
+def default_choice(view: InfoViewState, choice_ids: list[str]) -> str:
+    if view.dialogue == "start":
+        if view.conflict:
+            return "copy" if "copy" in choice_ids else "no"
+        return "no" if view.cur_findings else "yes"
+    return choice_ids[0]
+
+
+def action_diagnostics(view: InfoViewState, cols: int) -> list[str]:
+    """Warnings and status lines shown in Actions above the dialogue menu."""
+    lines: list[str] = []
+    if view.dialogue == "start":
+        if view.conflict:
+            lines.append(f"Conflict: {view.conflict['reason']}")
+        lines.extend(f"Safety [{f['category']}]: {f['snippet']}" for f in view.cur_findings or [])
+        lines.extend(f"Analyzer: {ln.strip()}" for ln in (view.cur_note or "").splitlines() if ln.strip())
+    out = view.out_path
+    if out is not None and out.is_file():
+        meta = read_step_meta(out.parent)
+        if meta.get("renumbered_from"):
+            lines.append(f"Renumbered: from {meta['renumbered_from']}")
+        lines.extend(_step_failure_lines(out, view.rc, view.label, view.resolved_sdir, cols))
+        violations = meta.get("protocol_violations")
+        notes, _ = format_protocol_reminder_lines(
+            view.label,
+            reply_transport=str(meta.get("reply_transport") or "text"),
+            protocol_violations=violations if isinstance(violations, dict) else None,
+        )
+        lines.extend(n.strip().removeprefix(f"[{view.label}] ") for n in notes if "WARNING:" in n)
+        if meta.get("prompt_injection_warning"):
+            lines.append("WARNING: step output contains possible prompt-injection text (treat it as data)")
+    lines.extend(view.status or [])
+    return lines
+
+
+def _dialogue_hotkey(choice_ids: list[str], key: str) -> str | None:
+    picked = {"prompt": "prompt", "paste": "paste", "copy": "copy" if "copy" in choice_ids else "yes"}.get(key)
+    return picked if picked in choice_ids else None
+
+
+def _edit_dialogue_prompt(view: InfoViewState) -> None:
+    """Create or re-edit <step>/prompt.md of the viewed step in the external editor."""
+    if view.resolved_sdir is None or "/" not in view.label:
+        return
+    out = _step_dir(view.resolved_sdir, view.label.split("/", 1)[1]) / "out"
+    if not out.parent.is_dir():
+        return
+    with _ExternalEditorScreen(view.tty_w):
+        changed = edit_step_prompt(out, view.tty_r, view.tty_w)
+    if changed:
+        view.any_edited = True
+
+
+def _paste_from_clipboard(view: InfoViewState) -> dict[str, object] | None:
+    session = view.resolved_sdir.name if view.resolved_sdir is not None else view.label.split("/", 1)[0]
+    if clipboard_read_command() is None:
+        view.status = ["✗ No clipboard utility found (requires wl-paste, xclip, xsel, pbpaste, or powershell.exe)"]
+        return None
+    reply_text = read_clipboard_text()
+    err = clipboard_reply_error(reply_text, session)
+    if err:
+        view.status = [f"✗ {err}"]
+        return None
+    return {"action": "paste", "reply": reply_text, "session": session, "edited": view.any_edited}
+
+
+def _complete_session(view: InfoViewState) -> dict[str, object] | None:
+    sdir = view.resolved_sdir
+    if sdir is None:
+        return None
+    if is_session_completed(sdir):
+        view.status = [f"✓ Session {sdir.name} is already completed"]
+        return None
+    note = _prompt_footer_input(view.tty_r, view.tty_w, prefix=DONE_NOTE_PROMPT)
+    if note is None:
+        view.status = ["✗ Session completion canceled"]
+        return None
+    set_session_completed(sdir, note=note.strip() or None)
+    return {"action": "done", "session": sdir.name, "edited": view.any_edited}
+
+
+def _activate_choice(view: InfoViewState, choice: str) -> dict[str, object] | None:
+    """Run a dialogue choice; returns the view result when the choice leaves the step view."""
+    if choice == "prompt":
+        _edit_dialogue_prompt(view)
+        return None
+    if view.dialogue == "start":
+        return {"action": "decision", "decision": choice, "edited": view.any_edited}
+    if choice == "copy":
+        if view.out_path is not None:
+            view.status = [copy_step_result(view.out_path)]
+        view.choice = "paste"
+        return None
+    if choice == "paste":
+        return _paste_from_clipboard(view)
+    if choice == "done":
+        return _complete_session(view)
+    return None
+
+
 def _action_items(
     view: InfoViewState, sec_name: str | None, edit_path: Path | None, meta_file: Path | None, has_prompt: bool
 ) -> list[tuple[str, str]]:
@@ -8134,17 +8280,42 @@ def _action_items(
         items.append(("p(rompt)", "write a prompt for the next reply"))
     if meta_file is not None:
         items.append(("m(eta)", f"open {meta_file.name}"))
-    if view.allow_copy:
+    if view.allow_copy and not view.dialogue:
         items.append(("y: copy", "copy the step result and exit"))
     items.append((HISTORY_HINT, "browse the session steps"))
     return items
 
 
-def actions_section(items: list[tuple[str, str]]) -> dict[str, object]:
+def actions_section(
+    items: list[tuple[str, str]],
+    *,
+    diagnostics: list[str] | None = None,
+    question: str | None = None,
+    choices: list[tuple[str, str]] | None = None,
+    selected: str | None = None,
+) -> dict[str, object]:
+    """Actions panel: diagnostics, then the dialogue question and choices (selected row marked), then key hints."""
+    lines = [f"  {ln}" for ln in diagnostics or []]
+    sel: int | None = None
+    if question and choices:
+        if lines:
+            lines.append("")
+        lines.append(f"  {_key_text(question)}")
+        mark = "›" if _supports_utf8() else ">"
+        for cid, text in choices:
+            if cid == selected:
+                sel = len(lines)
+                row = f"  {mark} {text}"
+                lines.append(f"\033[7m{row}{_ANSI_RESET}" if _use_color() else row)
+            else:
+                lines.append(f"    {text}")
+        lines.append("")
     rows = [*items, LOG_VIEW_ACTION, ("+/-", "grow or shrink the focused panel")]
     width = max(display_width(hint) for hint, _ in rows)
-    lines = [f"  {_key_text(hint + ' ' * (width - display_width(hint)))}  {desc}" for hint, desc in rows]
-    return _section("Actions", b"", lines, None)
+    lines.extend(f"  {_key_text(hint + ' ' * (width - display_width(hint)))}  {desc}" for hint, desc in rows)
+    section = _section("Actions", b"", lines, None)
+    section["sel"] = sel
+    return section
 
 
 def _reject(view: InfoViewState, cb: dict[str, object] | None) -> dict[str, object] | None:
@@ -8195,6 +8366,8 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
     followed: tuple[str, tuple[int, int]] | None = None
     confirm_delete = False
     first = True
+    if view.status is None:
+        view.status = []
     while True:
         cols, rows = _term_size()
         if state.log_view is None:
@@ -8235,7 +8408,18 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         edit_path = (sec_edit if sec_edit.is_file() else None) if isinstance(sec_edit, Path) else target
         meta_file = _info_meta_path(view.kind, view.resolved_sdir, script_now, view.out_path)
         actions = _action_items(view, sec_name, edit_path, meta_file, "Prompt" in by_name)
-        panels.append({"name": "Actions", "key": "actions", "subs": [actions_section(actions)]})
+        choices = dialogue_choices(view)
+        choice_ids = [cid for cid, _ in choices]
+        if choice_ids and view.choice not in choice_ids:
+            view.choice = default_choice(view, choice_ids)
+        actions_sec = actions_section(
+            actions,
+            diagnostics=action_diagnostics(view, cols),
+            question=DIALOGUE_QUESTIONS.get(str(view.dialogue)),
+            choices=choices,
+            selected=view.choice,
+        )
+        panels.append({"name": "Actions", "key": "actions", "subs": [actions_sec]})
         by_name["Actions"] = panels[-1]
         order = [str(p["name"]) for p in panels]
         cur = by_name[state.focus]
@@ -8274,6 +8458,8 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             tail.append("Left/Right: column")
         if state.focus == LOG_PANEL and state.fullscreen is None:
             tail.append(LOG_VIEW_HINT)
+        if choices and state.focus == "Actions":
+            tail.append(DIALOGUE_HINT)
         if state.fullscreen is None:
             tail.append("Esc: back")
         else:
@@ -8328,6 +8514,18 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             continue
         if key in HISTORY_NAV:
             return {"action": "history", "nav": key, "edited": view.any_edited}
+        if choices and state.focus == "Actions" and key in ("up", "down"):
+            idx = choice_ids.index(str(view.choice))
+            view.choice = choice_ids[(idx + (1 if key == "down" else -1)) % len(choice_ids)]
+            continue
+        picked = _dialogue_hotkey(choice_ids, key) if choices else None
+        if picked is None and choices and state.focus == "Actions" and key == "enter":
+            picked = str(view.choice)
+        if picked is not None:
+            res = _activate_choice(view, picked)
+            if res is not None:
+                return res
+            continue
         if parts_on and key in ("down", "up", "top", "bottom"):
             state.cursor = {"down": state.cursor + 1, "up": max(1, state.cursor - 1), "top": 1, "bottom": state.parts}[key]
             state.scroll[LOG_PANEL] = 0
@@ -8602,21 +8800,17 @@ class _SigwinchWatcher:
 
 
 def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
-    """Wait for a single key: returns 'copy', 'skip', 'view', 'edit', 'prompt', 'info', 'resize', or a history key."""
+    """Wait for a single key: returns 'copy', 'skip', 'prompt', 'info', 'resize', or a history key."""
     if flush:
         flush_tty_input(tty_r)
     if not HAS_PTY or termios is None or tty is None:
         ans = tty_r.readline().strip().lower()
         if ans in ("i", "info", "inspect", "d", "details"):
             return "info"
-        if ans in ("e", "edit"):
-            return "edit"
         if ans in ("p", "prompt"):
             return "prompt"
         if ans in HISTORY_KEYS:
             return HISTORY_KEYS[ans]
-        if ans in ("v", "view"):
-            return "view"
         return "skip" if ans in ("n", "no", "q", "quit", "esc", "\x1b") else "copy"
     try:
         fd = tty_r.fileno()
@@ -8625,13 +8819,11 @@ def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
         ans = tty_r.readline().strip().lower()
         if ans in ("i", "info", "inspect", "d", "details"):
             return "info"
-        if ans in ("e", "edit"):
-            return "edit"
         if ans in ("p", "prompt"):
             return "prompt"
         if ans in HISTORY_KEYS:
             return HISTORY_KEYS[ans]
-        return "view" if ans in ("v", "view") else ("skip" if ans in ("n", "no", "q", "quit", "esc", "\x1b") else "copy")
+        return "skip" if ans in ("n", "no", "q", "quit", "esc", "\x1b") else "copy"
     try:
         tty.setraw(fd, termios.TCSANOW)
         with _SigwinchWatcher() as win_fd:
@@ -8651,12 +8843,8 @@ def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
                     return "skip"
                 if ch in (b"i", b"I", b"d", b"D"):
                     return "info"
-                if ch in (b"e", b"E"):
-                    return "edit"
                 if ch in (b"p", b"P"):
                     return "prompt"
-                if ch in (b"v", b"V"):
-                    return "view"
                 if ch.decode("latin1").lower() in HISTORY_KEYS:
                     return HISTORY_KEYS[ch.decode("latin1").lower()]
                 if ch in (b"\r", b"\n", b"y", b"Y"):
@@ -8847,10 +9035,6 @@ def _parse_confirm_line(
     ans = raw_ans.lower()
     if extra_keys and ans in extra_keys:
         return extra_keys[ans]
-    if ans in ("e", "edit"):
-        return "edit"
-    if ans in ("v", "view"):
-        return "view"
     if allow_yes and ans in ("y", "yes"):
         return "yes"
     if default_yes and ans == "":
@@ -8872,7 +9056,7 @@ def read_confirm_key(
     allow_yes: bool = True,
     flush: bool = True,
 ) -> str:
-    """Reads a single key: returns 'yes', 'no', 'view', 'resize', or an extra_keys action."""
+    """Reads a single key: returns 'yes', 'no', 'resize', or an extra_keys action."""
     if flush:
         flush_tty_input(tty_r)
     if not HAS_PTY or termios is None or tty is None:
@@ -8919,10 +9103,6 @@ def read_confirm_key(
                 ch_low = ch_str.lower()
                 if extra_keys and ch_low in extra_keys:
                     return extra_keys[ch_low]
-                if ch in (b"e", b"E"):
-                    return "edit"
-                if ch in (b"v", b"V"):
-                    return "view"
                 if allow_yes and ch in (b"y", b"Y"):
                     return "yes"
                 if ch in (b"\r", b"\n"):
@@ -9038,7 +9218,6 @@ def confirm_execution(
             choice = ""
             info_extra_keys = {
                 "i": "info", "info": "info", "d": "info", "details": "info",
-                **({} if conflict is not None else START_STEP_SECTION_KEYS),
                 **HISTORY_KEYS,
             }
             if conflict is not None:
@@ -9047,15 +9226,19 @@ def confirm_execution(
                     info_extra_keys["c"] = "copy"
                 if conflict.get("allow_overwrite"):
                     info_extra_keys["o"] = "overwrite"
+            open_info = _consume_open_info()
             while True:
-                action = read_confirm_key(
-                    tty_r,
-                    default_yes=(default_yes and conflict is None) or copy_out is not None,
-                    default_no=False,
-                    extra_keys=info_extra_keys,
-                    allow_yes=conflict is None,
-                    flush=first_read,
-                )
+                if open_info:
+                    action, open_info = "info", False
+                else:
+                    action = read_confirm_key(
+                        tty_r,
+                        default_yes=(default_yes and conflict is None) or copy_out is not None,
+                        default_no=False,
+                        extra_keys=info_extra_keys,
+                        allow_yes=conflict is None,
+                        flush=first_read,
+                    )
                 first_read = False
                 if action == "resize":
                     new_cols, new_rows = _term_size()
@@ -9080,7 +9263,7 @@ def confirm_execution(
                         tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
                         tty_w.flush()
                     continue
-                if action == "info" or action.startswith("section:") or action in HISTORY_NAV:
+                if action == "info" or action in HISTORY_NAV:
                     ce_sdir = _resolve_session_dir(label, script_path)
 
                     def _on_start_step_edit(_edited_path: Path) -> dict[str, object]:
@@ -9111,8 +9294,10 @@ def confirm_execution(
 
                     info_state = _show_info_fullscreen(
                         title_kind="START STEP",
-                        focus_section=action.split(":", 1)[1] if ":" in action else None,
                         history_start=action if action in HISTORY_NAV else None,
+                        dialogue="start",
+                        conflict=conflict,
+                        choice=None if conflict is not None else ("yes" if default_yes else "no"),
                         label=label,
                         sdir=ce_sdir,
                         script_path=script_path,
@@ -9155,7 +9340,9 @@ def confirm_execution(
                         move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
                         tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
                         tty_w.flush()
-                    continue
+                    if info_state.get("action") != "decision":
+                        continue
+                    action = str(info_state["decision"])
                 if action in ("append", "overwrite", "copy"):
                     approved = True
                     choice = action
@@ -9328,7 +9515,36 @@ def _copied_status(copy_target: Path, extra: tuple[Path, ...]) -> str:
     return f"✓ Copied {copy_target}{suffix} to clipboard."
 
 
-START_STEP_SECTION_KEYS = {"h": "section:Headers", "r": "section:Reasoning", "s": "section:Script"}
+_PASTE_STATE: dict[str, object] = {"replies": [], "open_info": False}
+
+
+def queue_pasted_reply(session: str, reply_text: str) -> None:
+    """Queue a validated clipboard reply; the CLI runs it after the current step finishes."""
+    _PASTE_STATE["replies"].append((session, reply_text))
+
+
+def take_pasted_reply() -> tuple[str, str] | None:
+    """Pop the next queued reply and open its START STEP directly in the fullscreen dialogue."""
+    replies = _PASTE_STATE["replies"]
+    if not replies:
+        return None
+    _PASTE_STATE["open_info"] = True
+    return replies.pop(0)
+
+
+def _consume_open_info() -> bool:
+    opened = bool(_PASTE_STATE["open_info"])
+    _PASTE_STATE["open_info"] = False
+    return opened
+
+
+def apply_dialogue_exit(state: dict[str, object]) -> str:
+    """Queue a pasted reply (or acknowledge --done) from an END STEP dialogue result and return its status line."""
+    session = str(state.get("session") or "")
+    if state.get("action") == "paste":
+        queue_pasted_reply(session, str(state.get("reply") or ""))
+        return f"✓ Pasted the next {session} block from clipboard."
+    return f"✓ Session {session} marked completed (--done)."
 
 
 def _existing_step_info(out_path: Path | None) -> dict[str, object]:
@@ -9530,6 +9746,7 @@ def offer_clipboard_copy(
                 tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
                 tty_w.flush()
 
+            exit_state: dict[str, object] = {}
             first_read = True
             while True:
                 action = read_clipboard_key(tty_r, flush=first_read)
@@ -9565,6 +9782,7 @@ def offer_clipboard_copy(
                     info_state = _show_info_fullscreen(
                         title_kind=title_kind,
                         history_start=action if action in HISTORY_NAV else None,
+                        dialogue="end" if is_end_box else None,
                         label=label,
                         tty_r=tty_r,
                         tty_w=tty_w,
@@ -9581,6 +9799,10 @@ def offer_clipboard_copy(
                         allow_copy=True,
                         on_edit_callback=_on_clip_edit,
                     )
+                    if info_state.get("action") in ("paste", "done"):
+                        exit_state = info_state
+                        status_line = apply_dialogue_exit(info_state)
+                        break
                     if info_state.get("action") == "copy":
                         action = "copy"
                     else:
@@ -9620,8 +9842,6 @@ def offer_clipboard_copy(
                             _on_clip_edit(edit_target)
                     _redraw_box()
                     continue
-                if action in ("view", "edit"):
-                    continue
                 if action == "copy":
                     copy_extra = _step_prompt_extra(edit_target) if is_end_box else ()
                     if copy_file_to_clipboard(cmd, copy_target, *copy_extra):
@@ -9634,6 +9854,8 @@ def offer_clipboard_copy(
             prefixed_status = _prefix_block_line(status_line, border_color=border_col)
             tty_w.write(f"\r\033[K{prefixed_status}\n\r\033[K{bottom}\n")
             tty_w.flush()
+        if exit_state.get("action") == "done" and resolved_sdir is not None:
+            render_end_session_card(resolved_sdir)
     except OSError:
         sys.stdout.write(f"[{label}] clipboard: {cmd_str}\n")
         sys.stdout.flush()
@@ -13706,6 +13928,22 @@ def extract_reply_block(
     }
 
 
+def clipboard_reply_error(reply_text: str, session: str) -> str | None:
+    """Return why a pasted reply cannot run in <session>, or None when it holds a runnable block for it."""
+    if not reply_text.strip():
+        return "Clipboard is empty"
+    extracted = extract_reply_block(reply_text, default_session=session, allow_fenced_fallback=True)
+    if not extracted.get("ok"):
+        return str(extracted.get("error") or "no executable block found in clipboard")
+    block_session = extracted.get("session")
+    if block_session is not None and str(block_session) != session:
+        return f"Clipboard block belongs to session {block_session} (expected {session})"
+    payload, split_err, _ = _reassemble_split_payload_with_meta(str(extracted.get("payload") or ""))
+    if split_err:
+        return split_err
+    return None if payload.strip() else "extracted block is empty"
+
+
 def normalize_api_tool_script(
     script: str,
     *,
@@ -14971,6 +15209,55 @@ def cmd_info(session: str | None = None) -> int:
     lines.append("Blocks:")
     sys.stdout.write("".join(f"{ln}\n" for ln in lines))
     _write_block_rows(sdir)
+    return 0
+
+
+def cmd_info_view(ref: str | None = None) -> int:
+    """Open the fullscreen step view for <session>[/<step>] (default: latest step of the latest session)."""
+    prog = prog_name()
+    if in_run_block():
+        sys.stderr.write(f"{prog}: cannot open --info from inside a running block\n")
+        return 2
+    base = ensure_base()
+    m = re.fullmatch(r"([A-Za-z0-9._-]+)(?:/(\d+(?:_\d+)?))?", ref) if ref is not None else None
+    if ref is not None and m is None:
+        raise SystemExit(f"{prog}: invalid reference {ref!r} (usage: {prog} --info [session[/step]])")
+    if m is not None:
+        sdir = base / m.group(1)
+        if not sdir.is_dir():
+            raise SystemExit(f"{prog}: session {m.group(1)!r} not found in {base}")
+    else:
+        found = _find_latest_session_dir()
+        if found is None:
+            raise SystemExit(f"{prog}: no sessions found in {base}")
+        sdir = found
+    labels = session_history_labels(sdir)
+    if not labels:
+        raise SystemExit(f"{prog}: no saved steps found in session {sdir.name}")
+    label = f"{sdir.name}/{m.group(2)}" if m is not None and m.group(2) else labels[-1]
+    if label not in labels:
+        raise SystemExit(f"{prog}: step {label} not found in {sdir}")
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        sys.stderr.write(f"{prog}: --info requires an interactive terminal\n")
+        return 2
+    kwargs = history_view_kwargs(sdir, label)
+    out_path = kwargs.get("out_path")
+    has_out = kwargs["title_kind"] == "END STEP" and isinstance(out_path, Path)
+    if has_out:
+        kwargs.update(_existing_step_info(out_path))
+    try:
+        tty_w, tty_r = open_tty()
+    except OSError as exc:
+        sys.stderr.write(f"{prog}: cannot open terminal: {exc}\n")
+        return 2
+    with tty_w, tty_r:
+        state = _show_info_fullscreen(
+            tty_r=tty_r, tty_w=tty_w, allow_copy=has_out, dialogue="end" if has_out else None, **kwargs
+        )
+    if state.get("action") in ("paste", "done"):
+        sys.stdout.write(apply_dialogue_exit(state) + "\n")
+        if state.get("action") == "done":
+            render_end_session_card(sdir)
     return 0
 
 
@@ -17686,7 +17973,11 @@ def main(argv: list[str] | None = None) -> int:
         return _run_with_headless_env(
             lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg)
         )
-    return _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg)
+    rc = _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg)
+    while (pasted := take_pasted_reply()) is not None:
+        rc = cmd_run_reply(pasted[0], reply_text=pasted[1], sandbox_override=sandbox_override)
+        _consume_open_info()
+    return rc
 
 
 def _run_with_headless_env(fn) -> int:
@@ -17752,6 +18043,14 @@ def _dispatch_cli(
                 done_session = tok
                 j += 1
         return cmd_done(done_session, note=done_note, auto_yes=auto_yes)
+
+    if args[0] in ("-i", "--info"):
+        info_usage = f"{prog} --info [session[/step]]"
+        if prompt_args:
+            _reject_prompt_for(args[0], info_usage)
+        if len(args) > 2 or (len(args) == 2 and args[1].startswith("-")):
+            raise SystemExit(f"{prog}: usage: {info_usage}")
+        return cmd_info_view(args[1] if len(args) == 2 else None)
 
     if args[0] == "--show":
         show_usage = f"{prog} --show [session[/step]] [--part N | --script | --out]"
