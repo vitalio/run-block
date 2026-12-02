@@ -1,3 +1,21 @@
+# 🔎 [REVIEW] F121: Restructure step view into 6 fixed-height horizontal panels with 50/50 Headers and Script (Input | Output) splits — *Step view restructured into six focusable fixed-height panels with 50/50 Headers and Script (Input | Output) splits, fullscreen toggles, and a synchronized part cursor*
+
+- Depends on: F120
+- Bump: `MINOR`
+- Scope: panel layout, focus/fullscreen keyboard navigation, and synchronized `Script` (`Input │ Output`) part cursor (`src/ui_sections.py`, `src/ui_pager.py`, `src/ui_info.py`).
+- **6 horizontal panels with fixed maximum height and intra-panel scrolling (`src/ui_sections.py`)**:
+  - Organize step fullscreen view into 6 horizontal panels top-to-bottom: `Headers`, `Reasoning`, `Script`, `Log`, `Prompt`, `Actions` (with `Actions` focused by default on step entry, hotkey `a`).
+  - Enforce a fixed maximum row height for each panel in overview mode; scroll overflowing content inside the focused panel via `Up`/`Down` (and mouse wheel via `?1007h`).
+  - Render the active panel/subpanel header (`section_rule()`) in bold only (`\033[1m`) without changing rule color, replacing `─` with `━`, or adding `▶ `.
+- **Panel focus switching & panel fullscreen toggle (`src/ui_sections.py`, `src/ui_pager.py`)**:
+  - `Tab` (and `Shift-Tab`) cycles focus across the horizontal panels.
+  - Pressing a panel hotkey (`h`, `r`, `s`, `l`, `p`, `a`) focuses that panel; pressing the hotkey of the already-focused panel toggles fullscreen mode for that panel (when supported), and `Esc` exits panel fullscreen back to the previous view mode.
+- **Strictly 50/50 `Headers` (`Session Headers │ Step Headers`) and `Script` (`Input │ Output`) subpanels (`src/ui_sections.py`)**:
+  - Split `Headers` strictly 50/50 (`_split_widths(cols, 50)`) with a vertical rule (` │ `) into `Session Headers` and `Step Headers`; `Left`/`Right` arrows switch active subpanel focus between them.
+  - Unify `Script` and `Output` into a single `Script` panel split strictly 50/50 (` │ `) into `Input` (left) and `Output` (right, showing total execution duration in the `Output` header); `Left`/`Right` arrows switch focus between `Input` and `Output`.
+  - Synchronize `Up`/`Down` part selection across `Input` and `Output` (defaulting to part #1): highlight the selected part in the focused subpanel and apply a subtle dim highlight (`\033[2;7m` or dim marker) to the matching part row in the adjacent subpanel while scrolling both subpanels together.
+- Add and update unit tests in `tests/test_ui_sections.py`.
+
 # 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
 
 - Depends on: F102, F108
@@ -17,24 +35,6 @@
 - Depends on: F92, F93
 - Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py`.
 - Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in `src/ui.py` (`START STEP` / `END STEP`), and classified as mutating vs read-only in `src/safety.py` and `tests/test_runner.py` and `tests/test_safety.py`.
-
-# 🎯 [NEXT] F121: Restructure step view into 6 fixed-height horizontal panels with 50/50 Headers and Script (Input | Output) splits
-
-- Depends on: F120
-- Bump: `MINOR`
-- Scope: panel layout, focus/fullscreen keyboard navigation, and synchronized `Script` (`Input │ Output`) part cursor (`src/ui_sections.py`, `src/ui_pager.py`, `src/ui_info.py`).
-- **6 horizontal panels with fixed maximum height and intra-panel scrolling (`src/ui_sections.py`)**:
-  - Organize step fullscreen view into 6 horizontal panels top-to-bottom: `Headers`, `Reasoning`, `Script`, `Log`, `Prompt`, `Actions` (with `Actions` focused by default on step entry, hotkey `a`).
-  - Enforce a fixed maximum row height for each panel in overview mode; scroll overflowing content inside the focused panel via `Up`/`Down` (and mouse wheel via `?1007h`).
-  - Render the active panel/subpanel header (`section_rule()`) in bold only (`\033[1m`) without changing rule color, replacing `─` with `━`, or adding `▶ `.
-- **Panel focus switching & panel fullscreen toggle (`src/ui_sections.py`, `src/ui_pager.py`)**:
-  - `Tab` (and `Shift-Tab`) cycles focus across the horizontal panels.
-  - Pressing a panel hotkey (`h`, `r`, `s`, `l`, `p`, `a`) focuses that panel; pressing the hotkey of the already-focused panel toggles fullscreen mode for that panel (when supported), and `Esc` exits panel fullscreen back to the previous view mode.
-- **Strictly 50/50 `Headers` (`Session Headers │ Step Headers`) and `Script` (`Input │ Output`) subpanels (`src/ui_sections.py`)**:
-  - Split `Headers` strictly 50/50 (`_split_widths(cols, 50)`) with a vertical rule (` │ `) into `Session Headers` and `Step Headers`; `Left`/`Right` arrows switch active subpanel focus between them.
-  - Unify `Script` and `Output` into a single `Script` panel split strictly 50/50 (` │ `) into `Input` (left) and `Output` (right, showing total execution duration in the `Output` header); `Left`/`Right` arrows switch focus between `Input` and `Output`.
-  - Synchronize `Up`/`Down` part selection across `Input` and `Output` (defaulting to part #1): highlight the selected part in the focused subpanel and apply a subtle dim highlight (`\033[2;7m` or dim marker) to the matching part row in the adjacent subpanel while scrolling both subpanels together.
-- Add and update unit tests in `tests/test_ui_sections.py`.
 
 # 🎯 [NEXT] F122: Add multi-mode Log panel (part view, raw input/output, model request/response with reply.raw) and Script+Log split fullscreen
 

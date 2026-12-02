@@ -29,8 +29,11 @@ class TestUiPager(RunBlockTestCase):
             ("search\n", "search"),
             ("+\n", "grow"),
             ("-\n", "shrink"),
-            ("<\n", "split_left"),
-            (">\n", "split_right"),
+            ("a\n", "actions"),
+            ("left\n", "left"),
+            ("right\n", "right"),
+            ("\x1b[Z\n", "shift_tab"),
+            ("<\n", "back"),
             ("bogus\n", "back"),
         )
         for raw, key in cases:
@@ -210,14 +213,14 @@ class TestUiPager(RunBlockTestCase):
             os.close(r_fd)
             os.close(w_fd)
         keys = self.mod._PAGER_ESC_KEYS
-        got = [keys.get(s) for s in (b"[A", b"OB", b"[H", b"[4~", b"[D", b"[C")]
-        self.assertEqual(got, ["up", "down", "top", "bottom", None, None])
+        got = [keys.get(s) for s in (b"[A", b"OB", b"[H", b"[4~", b"[D", b"[C", b"[Z")]
+        self.assertEqual(got, ["up", "down", "top", "bottom", "left", "right", "shift_tab"])
         self.assertFalse(hasattr(self.mod, "_parse_sgr_mouse"))
 
     def test_line_mode_home_end_scroll_instead_of_history(self):
         parse = self.mod._parse_pager_line
         got = [parse(k) for k in ("home\n", "end\n", "left\n", "[\n")]
-        self.assertEqual(got, ["top", "bottom", "back", "hist_prev"])
+        self.assertEqual(got, ["top", "bottom", "left", "hist_prev"])
 
 
 if __name__ == "__main__":

@@ -675,9 +675,9 @@ class TestRunner(RunBlockTestCase):
         fake_stdout = io.StringIO()
         fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
         tty_w = _KeepOpenStringIO()
-        # Press 'i' to open i(nfo), 'e' twice to edit (creating block.orig.sh once), 's' to expand
-        # the Script section, 'q' twice to return to START STEP (now [y/n]), then 'y' to approve.
-        tty_r = io.StringIO("i\ne\ne\ns\nq\nq\ny\n")
+        # Press 'i' to open i(nfo), 'e' twice to edit (creating block.orig.sh once), 's' twice to focus and fullscreen
+        # the Script panel, 'q' twice to return to START STEP (now [y/n]), then 'y' to approve.
+        tty_r = io.StringIO("i\ne\ne\ns\ns\nq\nq\ny\n")
         with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
              unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, tty_r)), \
              unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=fake_editor), \
@@ -694,7 +694,7 @@ class TestRunner(RunBlockTestCase):
 
         tty_out = tty_w.getvalue()
         self.assertEqual(tty_out.count("╭─ START STEP "), 2)
-        self.assertEqual(tty_out.count("START STEP · s1/1 · "), 5)
+        self.assertEqual(tty_out.count("START STEP · s1/1 · "), 6)
         self.assertIn("Original Plan (block.orig.sh):", tty_out)
         self.assertIn("-> Execute this block? [Y/n] · i(nfo) h(eaders) r(easoning) s(cript):", tty_out)
         self.assertIn("-> Execute this block? [y/n] · i(nfo) h(eaders) r(easoning) s(cript):", tty_out)
@@ -705,7 +705,7 @@ class TestRunner(RunBlockTestCase):
 
         self.assertIn("block.sh (edited)", tty_out)
         self.assertNotIn("Original Plan (block.orig.sh):\n  Script:", tty_out.replace("\r", ""))
-        self.assertIn("Script (3 lines · 54 chars", tty_out)
+        self.assertIn("Input (3 lines · 54 chars", tty_out)
         self.assertIn("Stats: 3 lines · 54 chars", tty_out)
 
         # --show notes the original backup
@@ -751,7 +751,7 @@ class TestRunner(RunBlockTestCase):
             self.assertIn("-> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:", end_box)
             self.assertIn("Error: noisy stderr line", end_box)
 
-        # 2. Inside END STEP i(nfo), e(dit) creates out.orig and e(dit) in the expanded Output section preserves it;
+        # 2. Inside END STEP i(nfo), e(dit) creates out.orig and e(dit) in the fullscreen Output column preserves it;
         #    recomputes stats_line(), re-extracts Error: from edited out,
         #    refreshes resolve_clipboard_target(), and redraws END STEP with (edited)
         attach_file = self.tmp / "attached_report.txt"
@@ -773,7 +773,7 @@ class TestRunner(RunBlockTestCase):
         fake_stdout = io.StringIO()
         fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
         tty_w = _KeepOpenStringIO()
-        tty_r = io.StringIO("i\ne\no\ne\nq\nq\n\n")
+        tty_r = io.StringIO("i\ne\no\ns\ne\nq\nq\n\n")
         with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
              unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
              unittest.mock.patch.object(self.mod, "clipboard_command", side_effect=lambda p: (["pbcopy"], f"pbcopy < {p}")), \
@@ -792,7 +792,7 @@ class TestRunner(RunBlockTestCase):
 
         tty_out = tty_w.getvalue()
         self.assertEqual(tty_out.count("╭─ END STEP "), 2)
-        self.assertEqual(tty_out.count("END STEP · s1/1 · "), 5)
+        self.assertEqual(tty_out.count("END STEP · s1/1 · "), 6)
         self.assertIn("Error: noisy stderr line", tty_out)
         self.assertIn("cleaned failure reason", tty_out)
         self.assertIn("Error: updated final error", tty_out)
