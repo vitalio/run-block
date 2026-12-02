@@ -1,3 +1,32 @@
+# 🔎 [REVIEW] F117: Add in-TUI pager search, minimalist inline text editor with $EDITOR handoff, and SGR mouse/pane resize — *Pager search (/, n/N), built-in inline editor with Ctrl-E/E external handoff and disk-change detection, SGR mouse with pane resizing, mirrored pager/viewer/editor/artifact tests, ADR 0002*
+
+- Depends on: F113
+Bump: `MINOR`
+Add interactive search, a minimalist built-in text editor (`src/ui_editor.py`), and SGR mouse/pane resizing to the fullscreen TUI (`src/ui_info.py`, `src/ui_pager.py`, `src/ui_viewers.py`, `src/ui_sections.py`, `src/ui_editor.py`, `build.py`):
+  - **In-TUI search (`/`, `n`, `N`)**:
+    - Support `/` in fullscreen overview and expanded section/part/log views to enter a search query in the footer bar, highlight matching spans with ANSI styling, and jump forward/backward between matches with `n` / `N`.
+  - **Minimalist built-in text editor with seamless `$EDITOR` handoff (`src/ui_editor.py`)**:
+    - Provide a lightweight stdlib in-TUI multiline editor (`e`) for `Prompt`, `Script`, and `Output` supporting cursor movement, UTF-8 text insertion/deletion, line editing, save (`Ctrl-S`), and cancel (`Esc`) without leaving the alternate screen.
+    - Bind a dedicated hotkey (`E` / `Ctrl-E`) inside the built-in editor to open the external `$EDITOR`: flush any in-memory buffer edits before spawning `$EDITOR`, reload the file back into the in-TUI editor upon `$EDITOR` exit, and detect concurrent external disk changes via `mtime`/`sha256` (auto-reloading when clean, or prompting `[o(verwrite)/r(eload)/Esc]` when dirty).
+  - **SGR mouse tracking & resizable panes**:
+    - Enable SGR mouse tracking (`\033[?1000h\033[?1002h\033[?1006h`) while preserving full keyboard-only operation: click section headers or `Part` rows to focus/open, scroll panes with the mouse wheel, and resize section heights or the `Script │ Output` split via mouse drag or keyboard resize hotkeys (`+`/`-`).
+  - **Mirrored `ui_pager` and `ui_viewers` unit test modules (`tests/test_ui_pager.py`, `tests/test_ui_viewers.py`)**:
+    - Extract existing unit tests for `src/ui_pager.py` (`_parse_pager_line`, `_read_pager_key`, `_apply_pager_scroll`, `_compose_pager_frame`) and `src/ui_viewers.py` (`_info_table_rows`, `_find_selectable_part_rows`, `_build_part_screen`, `_build_operation_screen`, `_open_part_viewer`, `_open_operation_viewer`) from `tests/test_ui.py` and `tests/test_bundle.py` into mirrored `tests/test_ui_pager.py` and `tests/test_ui_viewers.py`.
+    - Add unit tests across `tests/test_ui_pager.py`, `tests/test_ui_viewers.py`, and `tests/test_ui_sections.py` covering search highlighting/navigation, in-TUI editor buffer operations and external `$EDITOR` reload/conflict handling, and SGR mouse event parsing.
+
+- Agreed decisions:
+  - Keys: `e` opens the built-in editor; `E` in pager/section views opens the
+    external editor directly; inside the built-in editor only `Ctrl-E` hands
+    off (plain `E` inserts text). `n`/`N` jump between matches while a search
+    query is active, otherwise keep next/prev part.
+  - The START SESSION bundle `0` (staged via `0.raw`) stays on the external
+    editor; the built-in editor covers `Prompt`, `Script`, and `Output`.
+  - Seamless handoff: stay on the alternate screen, disable mouse tracking and
+    raw mode around the child editor, pass `+<line>` to vi/vim/nvim/nano,
+    re-enter the alternate screen and redraw on exit.
+  - Rejected: embedding vim through in-pane PTY terminal emulation or
+    `nvim --embed` (record in `docs/adr/0002-inline-editor-and-editor-handoff.md`).
+
 # 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
 
 - Depends on: F102, F108
@@ -17,22 +46,6 @@
 - Depends on: F92, F93
 - Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py`.
 - Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in `src/ui.py` (`START STEP` / `END STEP`), and classified as mutating vs read-only in `src/safety.py` and `tests/test_runner.py` and `tests/test_safety.py`.
-
-# 🎯 [NEXT] F117: Add in-TUI pager search, minimalist inline text editor with $EDITOR handoff, and SGR mouse/pane resize
-
-- Depends on: F113
-Bump: `MINOR`
-Add interactive search, a minimalist built-in text editor (`src/ui_editor.py`), and SGR mouse/pane resizing to the fullscreen TUI (`src/ui_info.py`, `src/ui_pager.py`, `src/ui_viewers.py`, `src/ui_sections.py`, `src/ui_editor.py`, `build.py`):
-  - **In-TUI search (`/`, `n`, `N`)**:
-    - Support `/` in fullscreen overview and expanded section/part/log views to enter a search query in the footer bar, highlight matching spans with ANSI styling, and jump forward/backward between matches with `n` / `N`.
-  - **Minimalist built-in text editor with seamless `$EDITOR` handoff (`src/ui_editor.py`)**:
-    - Provide a lightweight stdlib in-TUI multiline editor (`e`) for `Prompt`, `Script`, and `Output` supporting cursor movement, UTF-8 text insertion/deletion, line editing, save (`Ctrl-S`), and cancel (`Esc`) without leaving the alternate screen.
-    - Bind a dedicated hotkey (`E` / `Ctrl-E`) inside the built-in editor to open the external `$EDITOR`: flush any in-memory buffer edits before spawning `$EDITOR`, reload the file back into the in-TUI editor upon `$EDITOR` exit, and detect concurrent external disk changes via `mtime`/`sha256` (auto-reloading when clean, or prompting `[o(verwrite)/r(eload)/Esc]` when dirty).
-  - **SGR mouse tracking & resizable panes**:
-    - Enable SGR mouse tracking (`\033[?1000h\033[?1002h\033[?1006h`) while preserving full keyboard-only operation: click section headers or `Part` rows to focus/open, scroll panes with the mouse wheel, and resize section heights or the `Script │ Output` split via mouse drag or keyboard resize hotkeys (`+`/`-`).
-  - **Mirrored `ui_pager` and `ui_viewers` unit test modules (`tests/test_ui_pager.py`, `tests/test_ui_viewers.py`)**:
-    - Extract existing unit tests for `src/ui_pager.py` (`_parse_pager_line`, `_read_pager_key`, `_apply_pager_scroll`, `_compose_pager_frame`) and `src/ui_viewers.py` (`_info_table_rows`, `_find_selectable_part_rows`, `_build_part_screen`, `_build_operation_screen`, `_open_part_viewer`, `_open_operation_viewer`) from `tests/test_ui.py` and `tests/test_bundle.py` into mirrored `tests/test_ui_pager.py` and `tests/test_ui_viewers.py`.
-    - Add unit tests across `tests/test_ui_pager.py`, `tests/test_ui_viewers.py`, and `tests/test_ui_sections.py` covering search highlighting/navigation, in-TUI editor buffer operations and external `$EDITOR` reload/conflict handling, and SGR mouse event parsing.
 
 # 🎯 [NEXT] F118: Unify fullscreen STEP lifecycle (review -> live executing -> overview) and in-TUI clipboard paste (run -rc)
 
@@ -118,6 +131,10 @@ Connect the built-in API agent loop (`F103`) and token/cache telemetry to the un
   - **Provider token & cache telemetry**:
     - Display provider token usage, cache hit percentage, and remaining Anthropic cache TTL in `Stats:` across `END STEP`, `END SESSION`, and fullscreen `Step Headers` while keeping fast offline `count_tokens()` estimation for pre-flight steps.
   - Document `--profile` / `-P`, `--continue`, `--autopilot`, `--step`, and fullscreen TUI controls in `src/header.py` (`--help`), `agents/run.md`, and `README.md`, and add unit tests in `tests/test_ui.py` and `tests/test_cli.py`.
+
+# ⚪ [NEW] B22: Remove unused subprocess import from tests/test_bundle.py
+
+tests/test_bundle.py imports subprocess at module level but no test uses it any more (found while extracting pager tests in F117). Impact: dead import noise in a large test module; no functional effect.
 
 # ⏸️ [HOLD] D9: Design machine-readable runner contract (--json step output and plan/execute handshake) — *Defer external machine-readable runner contract until an external client is needed; built-in API agent mode (D10) runs in-process*
 

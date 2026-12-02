@@ -40,6 +40,12 @@ def _apply_edit_callbacks(view: InfoViewState, target: Path) -> dict[str, object
     return None
 
 
+def _artifact_backup_path(target: Path) -> Path:
+    if target.name.startswith("block.") and not target.name.startswith("block.orig."):
+        return _orig_backup_path(target)
+    return _orig_file_backup_path(target)
+
+
 def _edit_artifact(view: InfoViewState, target: Path) -> dict[str, object] | None:
     if not target.is_file():
         return None
@@ -47,10 +53,7 @@ def _edit_artifact(view: InfoViewState, target: Path) -> dict[str, object] | Non
         before_clean_bytes: bytes | None = target.read_bytes()
     except OSError:
         before_clean_bytes = None
-    if target.name.startswith("block.") and not target.name.startswith("block.orig."):
-        orig_p = _orig_backup_path(target)
-    else:
-        orig_p = _orig_file_backup_path(target)
+    orig_p = _artifact_backup_path(target)
     raw_bundle = (view.resolved_sdir / "0.raw") if (view.kind == "START SESSION" and view.resolved_sdir is not None and target.name == "0") else None
     raw_stage_bytes: bytes | None = None
     if raw_bundle is not None and raw_bundle.is_file():
@@ -63,13 +66,8 @@ def _edit_artifact(view: InfoViewState, target: Path) -> dict[str, object] | Non
         if raw_stage_bytes is not None:
             edit_path = Path(stage_dir) / target.name
             edit_path.write_bytes(raw_stage_bytes)
-        view.tty_w.write("\033[?25h\033[?1049l")
-        view.tty_w.flush()
-        try:
+        with _ExternalEditorScreen(view.tty_w):
             open_script_in_editor(edit_path, view.tty_r, view.tty_w)
-        finally:
-            view.tty_w.write("\033[?1049h\033[?25l")
-            view.tty_w.flush()
         try:
             after_edit_bytes: bytes | None = edit_path.read_bytes() if edit_path.is_file() else None
         except OSError:
@@ -93,27 +91,54 @@ def _edit_artifact(view: InfoViewState, target: Path) -> dict[str, object] | Non
 def _prompt_artifact(view: InfoViewState, target: Path) -> dict[str, object] | None:
     if not target.is_file():
         return None
-    view.tty_w.write("\033[?25h\033[?1049l")
-    view.tty_w.flush()
-    try:
+    with _ExternalEditorScreen(view.tty_w):
         if view.kind == "END STEP":
             changed = edit_step_prompt(target, view.tty_r, view.tty_w)
         else:
             note_txt = _prompt_append_text(view.tty_r, view.tty_w)
             changed = append_note_to_file(target, note_txt, as_prompt=(view.kind == "START SESSION"))
-    finally:
-        view.tty_w.write("\033[?1049h\033[?25l")
-        view.tty_w.flush()
     return _apply_edit_callbacks(view, target) if changed else None
 
 
 def _open_meta(view: InfoViewState, target: Path | None) -> None:
     if target is None or not target.is_file():
         return
-    view.tty_w.write("\033[?25h\033[?1049l")
-    view.tty_w.flush()
-    try:
+    with _ExternalEditorScreen(view.tty_w):
         open_script_in_editor(target, view.tty_r, view.tty_w)
-    finally:
-        view.tty_w.write("\033[?1049h\033[?25l")
-        view.tty_w.flush()
+
+
+def _edit_artifact_inline(view: InfoViewState, target: Path) -> dict[str, object] | None:
+    if not target.is_file():
+        return None
+    if view.kind == "START SESSION" and target.name == "0":
+        return _edit_artifact(view, target)
+    try:
+        before = target.read_bytes()
+    except OSError:
+        return _edit_artifact(view, target)
+    orig_p = _artifact_backup_path(target)
+    created: list[bool] = []
+
+    def before_write() -> None:
+        if not created and not orig_p.exists():
+            _write_orig_backup_once(orig_p, before)
+            created.append(True)
+
+    title = f"EDIT · {view.label} · {_shorten_home_path(target)}"
+    if run_inline_editor(target, view.tty_r, view.tty_w, title=title, before_write=before_write) is None:
+        return _edit_artifact(view, target)
+    try:
+        after: bytes | None = target.read_bytes()
+    except OSError:
+        after = None
+    if after is None or after == before:
+        if created:
+            orig_p.unlink(missing_ok=True)
+        return None
+    return _apply_edit_callbacks(view, target)
+
+
+def _edit_for_key(view: InfoViewState, target: Path, key: str) -> dict[str, object] | None:
+    if key == "edit_external":
+        return _edit_artifact(view, target)
+    return _edit_artifact_inline(view, target)

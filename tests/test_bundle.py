@@ -1722,19 +1722,6 @@ class TestBundle(RunBlockTestCase):
             f"<!-- bundle:{nonce}:end -->\n"
         )
 
-        # Pager key parsing for Tab and p(rompt)
-        self.assertEqual(self.mod._parse_pager_line("\t\n"), "tab")
-        self.assertEqual(self.mod._parse_pager_line("tab\n"), "tab")
-        self.assertEqual(self.mod._parse_pager_line("p\n"), "prompt")
-        self.assertEqual(self.mod._parse_pager_line("prompt\n"), "prompt")
-
-        # Shared scroll helper
-        self.assertEqual(self.mod._apply_pager_scroll("down", 3, 10), 4)
-        self.assertEqual(self.mod._apply_pager_scroll("up", 0, 10), 0)
-        self.assertEqual(self.mod._apply_pager_scroll("pgdn", 0, 10), 9)
-        self.assertEqual(self.mod._apply_pager_scroll("top", 7, 10), 0)
-        self.assertIsNone(self.mod._apply_pager_scroll("edit", 0, 10))
-
         with tempfile.TemporaryDirectory() as td:
             sdir = Path(td) / "s1"
             sdir.mkdir()

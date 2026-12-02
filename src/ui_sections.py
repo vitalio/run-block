@@ -17,6 +17,40 @@ _STEP_COLUMN_KEYS = frozenset({
     "output", "output-orig", "meta",
 })
 
+SECTION_MIN_ROWS = 2
+SPLIT_MIN_PCT = 20
+SPLIT_MAX_PCT = 80
+SPLIT_STEP_PCT = 5
+
+
+class SectionLayout:
+    """Overview pane geometry: per-section row caps, the Script │ Output split, and an active mouse drag."""
+
+    __slots__ = ("caps", "split_pct", "drag")
+
+    def __init__(self) -> None:
+        self.caps = {}
+        self.split_pct = 50
+        self.drag = None
+
+    def cap_for(self, name: str, rows: int) -> int:
+        return self.caps.get(name, max(3, rows // SECTION_OVERVIEW_ROW_DIVISOR))
+
+    def set_cap(self, name: str, cap: int, rows: int) -> None:
+        self.caps[name] = max(SECTION_MIN_ROWS, min(max(SECTION_MIN_ROWS, rows - 2), cap))
+
+    def move_split(self, delta: int) -> None:
+        self.split_pct = max(SPLIT_MIN_PCT, min(SPLIT_MAX_PCT, self.split_pct + delta))
+
+    def split_from_x(self, x: int, cols: int) -> None:
+        self.split_pct = max(SPLIT_MIN_PCT, min(SPLIT_MAX_PCT, round(100 * x / max(1, cols))))
+
+
+def _split_widths(cols: int, split_pct: int = 50) -> tuple[int, int]:
+    sep_w = display_width(" │ " if _supports_utf8() else " | ")
+    left_w = max(1, (cols - sep_w) * split_pct // 100)
+    return left_w, max(1, cols - sep_w - left_w)
+
 
 def step_section_names(kind: str, has_prompt: bool, has_out: bool = False) -> list[str]:
     prompt = ["Prompt"] if has_prompt else []
@@ -126,11 +160,17 @@ def _panel_cell(line: str, width: int) -> str:
 
 
 def render_split_panels(
-    left: dict[str, object], right: dict[str, object], cols: int, cap: int, *, selected: int | None
+    left: dict[str, object],
+    right: dict[str, object],
+    cols: int,
+    cap: int,
+    *,
+    selected: int | None,
+    right_cap: int | None = None,
+    split_pct: int = 50,
 ) -> list[str]:
     sep = " │ " if _supports_utf8() else " | "
-    left_w = (cols - display_width(sep)) // 2
-    right_w = cols - display_width(sep) - left_w
+    left_w, right_w = _split_widths(cols, split_pct)
     sep_txt = f"{_BORDER_COLOR}{sep}{_ANSI_RESET}" if _use_color() else sep
     out = [
         section_rule(str(left["title"]), left_w, selected=selected == 0)
@@ -138,7 +178,7 @@ def render_split_panels(
         + section_rule(str(right["title"]), right_w, selected=selected == 1)
     ]
     l_lines = _cap_section_lines(left, cap)
-    r_lines = _cap_section_lines(right, cap)
+    r_lines = _cap_section_lines(right, cap if right_cap is None else right_cap)
     for idx in range(max(len(l_lines), len(r_lines), 1)):
         l_cell = _panel_cell(l_lines[idx] if idx < len(l_lines) else "", left_w)
         r_cell = _panel_cell(r_lines[idx] if idx < len(r_lines) else "", right_w).rstrip()
@@ -147,9 +187,9 @@ def render_split_panels(
 
 
 def render_sections_overview(
-    sections: list[dict[str, object]], selected: int, cols: int, rows: int
+    sections: list[dict[str, object]], selected: int, cols: int, rows: int, layout: SectionLayout | None = None
 ) -> tuple[list[str], list[int]]:
-    cap = max(3, rows // SECTION_OVERVIEW_ROW_DIVISOR)
+    lay = layout if layout is not None else SectionLayout()
     split = cols >= SPLIT_PANEL_MIN_COLS
     items: list[str] = []
     starts: list[int] = [0] * len(sections)
@@ -162,14 +202,84 @@ def render_sections_overview(
         if split and pair:
             starts[idx] = starts[idx + 1] = len(items)
             sel = selected - idx if selected in (idx, idx + 1) else None
-            items.extend(render_split_panels(sec, sections[idx + 1], cols, cap, selected=sel))
+            items.extend(
+                render_split_panels(
+                    sec,
+                    sections[idx + 1],
+                    cols,
+                    lay.cap_for(str(sec["name"]), rows),
+                    selected=sel,
+                    right_cap=lay.cap_for(str(sections[idx + 1]["name"]), rows),
+                    split_pct=lay.split_pct,
+                )
+            )
             idx += 2
             continue
         starts[idx] = len(items)
         items.append(section_rule(str(sec["title"]), cols, selected=idx == selected))
-        items.extend(_single_row(ln, cols) for ln in _cap_section_lines(sec, cap))
+        items.extend(_single_row(ln, cols) for ln in _cap_section_lines(sec, lay.cap_for(str(sec["name"]), rows)))
         idx += 1
     return items, starts
+
+
+def _overview_hit(starts: list[int], idx: int, x: int, cols: int, split_pct: int) -> tuple[int, bool] | None:
+    if idx < 0:
+        return None
+    cand = [k for k, start in enumerate(starts) if start <= idx]
+    if not cand:
+        return None
+    k = cand[-1]
+    if k > 0 and starts[k - 1] == starts[k] and x <= _split_widths(cols, split_pct)[0] + 1:
+        k -= 1
+    return k, idx == starts[k]
+
+
+def _overview_mouse(
+    lay: SectionLayout,
+    event: tuple[str, int, int],
+    starts: list[int],
+    names: list[str],
+    ov_scroll: int,
+    cols: int,
+    rows: int,
+) -> tuple[str, int] | None:
+    kind, x, y = event
+    if kind == "press":
+        hit = _overview_hit(starts, ov_scroll + y - 2, x, cols, lay.split_pct) if 1 < y < rows else None
+        lay.drag = {"kind": "click", "hit": hit, "moved": False, "y0": y}
+        if hit is None:
+            return None
+        k, on_rule = hit
+        paired = any(j != k and starts[j] == starts[k] for j in range(len(starts)))
+        left_w = _split_widths(cols, lay.split_pct)[0]
+        if paired and left_w < x <= left_w + 3:
+            lay.drag["kind"] = "split"
+        elif on_rule:
+            above = [j for j, start in enumerate(starts) if start < starts[k]]
+            if above:
+                band = [j for j in above if starts[j] == starts[above[-1]]]
+                lay.drag["kind"] = "height"
+                lay.drag["caps0"] = {j: lay.cap_for(names[j], rows) for j in band}
+        return None
+    drag = lay.drag
+    if drag is None:
+        return None
+    if kind == "drag":
+        if drag["kind"] == "split":
+            lay.split_from_x(x, cols)
+            drag["moved"] = True
+        elif drag["kind"] == "height" and y != drag["y0"]:
+            for j, cap0 in drag["caps0"].items():
+                lay.set_cap(names[j], cap0 + y - drag["y0"], rows)
+            drag["moved"] = True
+        return None
+    if kind == "release":
+        lay.drag = None
+        if drag["moved"] or drag["hit"] is None:
+            return None
+        k, on_rule = drag["hit"]
+        return ("expand" if on_rule else "select"), k
+    return None
 
 
 def expand_section_lines(section: dict[str, object], cols: int) -> list[str]:
@@ -296,6 +406,9 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
     full_view = False
     confirm_delete = False
     first = True
+    search = PagerSearch()
+    lay = SectionLayout()
+    starts: list[int] = []
     while True:
         cols, rows = _term_size()
         script_now = _resolve_info_step_script(view.label, view.resolved_sdir, view.script_path, view.out_path)
@@ -344,7 +457,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         cur_name: str | None = None
         has_full = False
         if expanded is None:
-            items, _ = render_sections_overview(sections, selected, cols, rows)
+            items, starts = render_sections_overview(sections, selected, cols, rows, lay)
             hot = "/".join(k[0] for k, v in SECTION_HOTKEYS.items() if v in names)
             tail.append(f"Enter/{hot}: expand")
             if view.edit_target is not None and view.edit_target.is_file():
@@ -353,7 +466,9 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                 if view.allow_copy and "Prompt" not in names:
                     tail.append("p(rompt)")
             tail.extend([*_common_tail(view, meta_file), "Esc: back"])
-            frame, ov_scroll, vp_rows = _compose_pager_frame([title_line], items, cols, rows, ov_scroll, tail)
+            frame, ov_scroll, vp_rows = _compose_pager_frame(
+                [title_line], items, cols, rows, ov_scroll, tail, search=search
+            )
         else:
             sec = sections[expanded]
             cur_name = str(sec["name"])
@@ -397,6 +512,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                 scroll_hint="Up/Down j/k: select part" if op_cursor is not None else "Up/Down j/k PgUp/PgDn: scroll",
                 position_label=f"Part {op_cursor}/{len(selectable)}" if op_cursor is not None else None,
                 always_hint=op_cursor is not None,
+                search=search,
             )
         view.tty_w.write(frame)
         view.tty_w.flush()
@@ -410,6 +526,30 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                 edit_path.unlink(missing_ok=True)
                 view.any_edited = True
                 expanded = op_cursor = None
+            continue
+        if _handle_search_key(search, key, view.tty_r, view.tty_w):
+            continue
+        mouse = _mouse_event(key)
+        if mouse is not None:
+            key = ""
+            if expanded is None:
+                act = _overview_mouse(lay, mouse, starts, names, ov_scroll, cols, rows)
+                if act is not None:
+                    selected = act[1]
+                    key = "enter" if act[0] == "expand" else ""
+            elif op_cursor is not None and mouse[0] == "press":
+                idx = sec_scroll + mouse[2] - 3
+                hit = next((n for n, (_, r_idx) in enumerate(selectable, 1) if r_idx == idx), None)
+                if hit is not None:
+                    op_cursor, key = hit, "enter"
+            if not key:
+                continue
+        if expanded is None and key in ("grow", "shrink"):
+            name = names[selected]
+            lay.set_cap(name, lay.cap_for(name, rows) + (1 if key == "grow" else -1), rows)
+            continue
+        if expanded is None and key in ("split_left", "split_right"):
+            lay.move_split(-SPLIT_STEP_PCT if key == "split_left" else SPLIT_STEP_PCT)
             continue
         if op_cursor is not None:
             if key in ("down", "up", "top", "bottom"):
@@ -454,8 +594,8 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                 ov_scroll = new_scroll
             else:
                 sec_scroll = new_scroll
-        elif key == "edit" and edit_path is not None:
-            rej = _reject(view, _edit_artifact(view, edit_path))
+        elif key in ("edit", "edit_external") and edit_path is not None:
+            rej = _reject(view, _edit_for_key(view, edit_path, key))
             if rej:
                 return rej
         elif key == "meta":
