@@ -697,6 +697,14 @@ def _persist_step_reasoning(step_dir: Path, reasoning: str | None) -> str | None
     return clean
 
 
+def _persist_step_reply_raw(step_dir: Path, reply_raw: str | None) -> None:
+    """Save the incoming model reply verbatim to <step>/reply.raw (no-op for manual blocks)."""
+    if reply_raw is None:
+        return
+    step_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    write_private(step_dir / STEP_REPLY_RAW_FILE, reply_raw, overwrite=True)
+
+
 def run_script(
     label: str,
     script_path: Path,
@@ -1149,7 +1157,8 @@ def _merge_protocol_violation_dicts(
 
 
 _STEP_RESET_FILES = (
-    "out", "meta.json", "error", "aborted", "block.orig.sh", "fix.orig.py", "out.orig", STEP_PROMPT_FILE,
+    "out", "meta.json", "error", "aborted", "block.orig.sh", "fix.orig.py", "out.orig",
+    STEP_PROMPT_FILE, STEP_REPLY_RAW_FILE,
 )
 
 
@@ -1231,6 +1240,7 @@ def cmd_normal(
     renumbered_from: str | None = None,
     reply_transport: str | None = None,
     protocol_violations: dict[str, object] | None = None,
+    reply_raw: str | None = None,
 ) -> int:
     if in_run_block():
         return _reject_nested_step_execution(f"block {ref}")
@@ -1299,6 +1309,7 @@ def cmd_normal(
     )
     step_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     _persist_step_reasoning(step_dir, reasoning)
+    _persist_step_reply_raw(step_dir, reply_raw)
     write_private(script_path, payload, overwrite=overwrite)
     return run_script(
         label,

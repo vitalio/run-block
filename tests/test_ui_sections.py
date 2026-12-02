@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import unittest
@@ -42,7 +43,7 @@ class TestUiSections(RunBlockTestCase):
     def test_section_names_per_card_kind(self):
         names = self.mod.step_section_names
         head = ["Session Headers", "Step Headers"]
-        self.assertEqual(names("START STEP", True), [*head, "Reasoning", "Script", "Output"])
+        self.assertEqual(names("START STEP", True), [*head, "Reasoning", "Script", "Output", "Log"])
         self.assertEqual(names("END STEP", False), [*head, "Reasoning", "Script", "Output", "Log"])
         self.assertEqual(names("END STEP", True), [*head, "Reasoning", "Script", "Output", "Log", "Prompt"])
         self.assertEqual(names("NOT RUN", True), [*head, "Script", "Output", "Log"])
@@ -158,7 +159,7 @@ class TestUiSections(RunBlockTestCase):
         self.assertIsNone(by_name["Reasoning"]["edit"])
         self.assertTrue(str(by_name["Output"]["title"]).startswith("Output ("))
         self.assertTrue(str(by_name["Script"]["title"]).startswith("Input ("))
-        self.assertTrue(str(by_name["Log"]["title"]).startswith("Log ("))
+        self.assertTrue(str(by_name["Log"]["title"]).startswith("Log · Output ("))
 
     def test_script_and_output_sections_show_distinct_operation_tables(self):
         sdir = self.mod.start_session("s1")
@@ -210,7 +211,7 @@ class TestUiSections(RunBlockTestCase):
         res, frames = run(["log", "log", "esc", "headers", "tab", "shift_tab", "actions", "actions", "copy"])
         self.assertEqual(res["action"], "copy")
         self.assertEqual(len(frames), 9)
-        for title in ("Session Headers", "Step Headers", "Reasoning (", "Input (", "Output (", "Log (", "Actions"):
+        for title in ("Session Headers", "Step Headers", "Reasoning (", "Input (", "Output (", "Log · Output (", "Actions"):
             with self.subTest(title=title):
                 self.assertEqual(frames[0].count(f"── {title}"), 1)
         self.assertEqual(frames[0].count("p(rompt)"), 1)
@@ -218,7 +219,7 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(frames[0].count("Enter: fullscreen"), 0)
         self.assertEqual(frames[1].count("Enter: fullscreen"), 1)
         self.assertEqual(frames[2].count("Esc: overview"), 1)
-        self.assertEqual(frames[2].count("── Log ("), 1)
+        self.assertEqual(frames[2].count("── Log · Output ("), 1)
         self.assertEqual(frames[2].count("── Actions"), 0)
         self.assertEqual(frames[3].count("Esc: back"), 1)
         self.assertEqual([frames[i].count("Left/Right: column") for i in (4, 5, 6)], [1, 0, 1])
@@ -274,6 +275,78 @@ class TestUiSections(RunBlockTestCase):
         self.assertFalse(approved)
         self.assertEqual(mock_info.call_args[1]["focus_section"], "Reasoning")
 
+    def _log_session(self):
+        sdir = self.mod.start_session("s1")
+        (sdir / "0").write_text("BUNDLE-CONTEXT\n", encoding="utf-8")
+        one = sdir / "1"
+        one.mkdir(parents=True)
+        (one / "block.sh").write_text("echo hi\n", encoding="utf-8")
+        (one / "out").write_text("[s1/1] START\nhi\n[s1/1] END (1ms)\n", encoding="utf-8")
+        (one / self.mod.STEP_PROMPT_FILE).write_text("next please\n", encoding="utf-8")
+        two = sdir / "2"
+        two.mkdir(parents=True)
+        (two / "block.sh").write_text("git status -sb\nls -la\n", encoding="utf-8")
+        out2 = two / "out"
+        out2.write_text("[s1/2] START\ntwo\n[s1/2] END (1ms)\n", encoding="utf-8")
+        (two / "plan.md").write_text("Think two.\n", encoding="utf-8")
+        (two / self.mod.STEP_REPLY_RAW_FILE).write_text("RAW-REPLY-2\n", encoding="utf-8")
+        return sdir, out2
+
+    def test_log_view_texts_resolve_request_response_and_thinking(self):
+        sdir, _ = self._log_session()
+        self.assertEqual(self.mod.model_request_text(sdir, "s1/1"), "BUNDLE-CONTEXT\n")
+        self.assertEqual(
+            self.mod.model_request_text(sdir, "s1/2"), "[s1/1] START\nhi\n[s1/1] END (1ms)\n\nnext please\n"
+        )
+        self.assertEqual(self.mod.model_response_text(sdir, "s1/2", sdir / "2"), "RAW-REPLY-2\n")
+        self.assertEqual(self.mod.model_response_text(sdir, "s1/1", sdir / "1"), "")
+        self.assertEqual(self.mod.model_thinking_text(sdir, "s1/2", "Think two."), "Think two.")
+        self.assertEqual(self.mod.default_log_view("START STEP"), "input")
+        self.assertEqual(self.mod.default_log_view("END STEP"), "output")
+
+        # API sessions: request = messages before the step's assistant turn, response/thinking from that turn
+        chat = {
+            "system": "SYS",
+            "messages": [
+                {"role": "user", "content": "U0"},
+                {"role": "assistant", "step": "1", "content": "A1", "thinking": {"thinking": "T1"}},
+            ],
+        }
+        self.mod.chat_file_path(sdir).write_text(json.dumps(chat), encoding="utf-8")
+        req1 = self.mod.model_request_text(sdir, "s1/1")
+        self.assertEqual((req1.count("U0"), req1.count("A1"), req1.count("SYS")), (1, 0, 1))
+        self.assertEqual(self.mod.model_response_text(sdir, "s1/1", sdir / "1").count("A1"), 1)
+        self.assertEqual(self.mod.model_thinking_text(sdir, "s1/1", "plan"), "T1")
+        self.assertEqual(self.mod.model_response_text(sdir, "s1/2", sdir / "2"), "RAW-REPLY-2\n")
+
+    def test_log_panel_views_part_enter_and_script_log_split(self):
+        sdir, out2 = self._log_session()
+        keys = ["log_3", "log", "right", "right", "right", "script", "enter", "script", "log", "esc", "esc", "back"]
+        it = iter(keys)
+        buf = io.StringIO()
+        with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(it)), \
+             unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True), \
+             unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 60)):
+            res = self.mod._show_info_fullscreen(
+                title_kind="END STEP", label="s1/2", tty_r=io.StringIO(), tty_w=buf,
+                sdir=sdir, out_path=out2, edit_target=out2, rc=0, allow_copy=True,
+            )
+        frames = [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
+        self.assertEqual(res["action"], "back")
+        self.assertEqual(len(frames), len(keys))
+        expect = {0: "Output (", 1: "Request (", 3: "Response (", 4: "Thinking (", 5: "Input (", 7: "Part 1 input"}
+        for idx, title in expect.items():
+            with self.subTest(frame=idx):
+                self.assertEqual(frames[idx].count(f"── Log · {title}"), 1)
+        self.assertEqual(frames[1].count("next please"), 1)
+        self.assertEqual([frames[i].count(self.mod.LOG_VIEW_HINT) for i in (1, 2)], [0, 1])
+        self.assertEqual(frames[3].count("RAW-REPLY-2"), 1)
+        # fullscreen Script keeps the part Log at the bottom; l expands Log, Esc returns to Script, then overview
+        self.assertEqual([frames[i].count("── Log · Part 1 input") for i in (8, 9, 10)], [1, 1, 1])
+        self.assertEqual([frames[i].count("── Input") for i in (8, 9, 10)], [1, 0, 1])
+        self.assertEqual([frames[i].count("Esc: overview") for i in (9, 11)], [1, 0])
+        self.assertEqual(frames[11].count("── Actions"), 1)
+
     def test_pager_keys_split_enter_copy_and_section_hotkeys(self):
         parse = self.mod._parse_pager_line
         self.assertEqual(parse("\n"), "enter")
@@ -282,6 +355,7 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(parse("h\n"), "headers")
         self.assertEqual(parse("r\n"), "reasoning")
         self.assertEqual(parse("l\n"), "log")
+        self.assertEqual(parse("3\n"), "log_3")
         self.assertEqual(parse("d\n"), "delete")
         self.assertEqual(parse("v\n"), "back")
         self.assertEqual(parse("\x1b[Z\n"), "shift_tab")
@@ -379,7 +453,7 @@ class TestUiSections(RunBlockTestCase):
         with unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True), \
              unittest.mock.patch.object(self.mod, "_use_color", return_value=False):
             sdir, script, out = self._step_session()
-            it = iter(["script", "down", "enter", "back", "back", "back"])
+            it = iter(["script", "down", "enter", "enter", "back", "back", "back"])
             buf = io.StringIO()
             with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(it)), \
                  unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 60)):
@@ -400,8 +474,8 @@ class TestStepSectionNames(RunBlockTestCase):
     def test_start_step_adds_existing_output_sections(self):
         names = self.mod.step_section_names
         base = ["Session Headers", "Step Headers", "Reasoning", "Script", "Output"]
-        self.assertEqual(names("START STEP", False), base)
-        self.assertEqual(names("START STEP", True), base)
+        self.assertEqual(names("START STEP", False), [*base, "Log"])
+        self.assertEqual(names("START STEP", True), [*base, "Log"])
         self.assertEqual(names("START STEP", False, True), [*base, "Log"])
         self.assertEqual(names("START STEP", True, True), [*base, "Log", "Prompt"])
 

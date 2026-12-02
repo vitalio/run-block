@@ -1,3 +1,24 @@
+# 🔎 [REVIEW] F122: Add multi-mode Log panel (part view, raw input/output, model request/response with reply.raw) and Script+Log split fullscreen — *Log panel gains Input/Output/Request/Response/Thinking views (1-5, Left/Right), Enter shows Script parts in Log, fullscreen Script keeps Log below with l/Esc round-trip; model replies persisted verbatim to <step>/reply.raw*
+
+- Depends on: F121
+- Bump: `MINOR`
+- Scope: `Log` panel display modes, `<step>/reply.raw` persistence, and `Script` fullscreen bottom `Log` split (`src/ui_sections.py`, `src/ui_viewers.py`, `src/reply.py`, `src/runner.py`).
+- **Persist exact model replies (`<session>/<step>/reply.raw` in `src/reply.py`, `src/runner.py`)**:
+  - Save the raw incoming model reply text verbatim to `<session>/<step>/reply.raw` whenever a step is created via `run -r`, `run -rc`, or an API assistant turn.
+- **Multi-mode `Log` panel & part inspection (`src/ui_sections.py`, `src/ui_viewers.py`)**:
+  - Pressing `Enter` on a selected part in `Script` (`Input` or `Output`) opens that part's content directly inside the `Log` panel.
+  - When `Script` is expanded to panel-fullscreen mode (`s`), keep the `Log` panel visible at the bottom of the screen so part contents can be read immediately while browsing parts; pressing `l` expands `Log` itself to full screen, and pressing `Esc` from fullscreen `Log` restores the previous mode (fullscreen `Script` or step overview).
+  - Support 7 display views in `Log`:
+    1. selected `script input part` content
+    2. selected `script output part` content
+    3. raw `Script input log` (`block.sh` / `fix.py`) — default in `START STEP`
+    4. raw `Script output log` (cleaned `<step>/out`) — default in `END STEP`
+    5. `Model request` — exact payload to be sent / sent to the model (`<session>/0` or `<step>/out` + `prompt.md` including protocol/security reminders, or API request messages)
+    6. `Model response` — exact raw reply received from the model (`<step>/reply.raw`)
+    7. `Model thinking / reasoning` — full model reasoning (`plan.md` / thinking stream).
+  - Allow explicit switching between raw `Log` views (`Input` / `Output` / `Request` / `Response` / `Thinking`) via `Left`/`Right` arrows when `Log` is focused as well as dedicated hotkeys, exiting part-view mode when switching to a raw view.
+- Add unit tests in `tests/test_reply.py`, `tests/test_ui_sections.py`, and `tests/test_ui_viewers.py`.
+
 # 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
 
 - Depends on: F102, F108
@@ -18,70 +39,56 @@
 - Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py`.
 - Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in `src/ui.py` (`START STEP` / `END STEP`), and classified as mutating vs read-only in `src/safety.py` and `tests/test_runner.py` and `tests/test_safety.py`.
 
-# 🎯 [NEXT] F122: Add multi-mode Log panel (part view, raw input/output, model request/response with reply.raw) and Script+Log split fullscreen
-
-- Depends on: F121
-- Bump: `MINOR`
-- Scope: `Log` panel display modes, `<step>/reply.raw` persistence, and `Script` fullscreen bottom `Log` split (`src/ui_sections.py`, `src/ui_viewers.py`, `src/reply.py`, `src/runner.py`).
-- **Persist exact model replies (`<session>/<step>/reply.raw` in `src/reply.py`, `src/runner.py`)**:
-  - Save the raw incoming model reply text verbatim to `<session>/<step>/reply.raw` whenever a step is created via `run -r`, `run -rc`, or an API assistant turn.
-- **Multi-mode `Log` panel & part inspection (`src/ui_sections.py`, `src/ui_viewers.py`)**:
-  - Pressing `Enter` on a selected part in `Script` (`Input` or `Output`) opens that part's content directly inside the `Log` panel.
-  - When `Script` is expanded to panel-fullscreen mode (`s`), keep the `Log` panel visible at the bottom of the screen so part contents can be read immediately while browsing parts; pressing `l` expands `Log` itself to full screen, and pressing `Esc` from fullscreen `Log` restores the previous mode (fullscreen `Script` or step overview).
-  - Support 6 display views in `Log`:
-    1. selected `script input part` content
-    2. selected `script output part` content
-    3. raw `Script input log` (`block.sh` / `fix.py`) — default in `START STEP`
-    4. raw `Script output log` (cleaned `<step>/out`) — default in `END STEP`
-    5. `Model request` — exact payload to be sent / sent to the model (`<session>/0` or `<step>/out` + `prompt.md` including protocol/security reminders, or API request messages)
-    6. `Model response` — exact raw reply received from the model (`<step>/reply.raw`).
-  - Allow explicit switching between raw `Log` views (`Input` / `Output` / `Request` / `Response`) via `Left`/`Right` arrows when `Log` is focused as well as dedicated hotkeys, exiting part-view mode when switching to a raw view.
-- Add unit tests in `tests/test_reply.py`, `tests/test_ui_sections.py`, and `tests/test_ui_viewers.py`.
-
-# 🎯 [NEXT] F118: Unify self-sufficient fullscreen STEP lifecycle (Actions panel, live execution, clipboard paste, session done, and run -i)
+# 🎯 [NEXT] F124: Add quest-dialogue Actions menu, compact START STEP prompt cleanup, in-TUI clipboard copy/paste with session check, and run -i
 
 - Depends on: F122
 - Bump: `MINOR`
-- Make the fullscreen TUI completely self-sufficient across the entire session and step lifecycle (`script review` -> `script executing` -> `step overview`), driven by the bottom `Actions` panel and accessible for any session via `run -i [session[/step]]` (`src/ui_sections.py`, `src/ui_info.py`, `src/ui_prompt.py`, `src/runner.py`, `src/reply.py`, `src/cli.py`, `src/header.py`):
-  - **`Actions` panel (default active panel, hotkey `a`) & step diagnostics**:
-    - Place the `Actions` panel at the bottom of the fullscreen view and focus it by default when opening a step.
-    - Render step warnings, diagnostics, and remarks (pre-execution safety warnings, step conflicts, analyzer notes, post-execution exit/error summary, fix attempt status, protocol violation warnings, renumbered notes, and prompt-injection warnings) concisely inside `Actions` above the interactive action prompt.
-  - **Unified fullscreen `STEP` execution lifecycle without leaving fullscreen**:
-    - `script review` (`START STEP`): inspect panels, add/edit/delete `Prompt`, and approve (`Enter`/`y`, or resolve conflicts via `c(opy)`/`a(ppend)`/`o(verwrite)`) or reject (`n`) script execution directly from the `Actions` panel without exiting fullscreen.
-    - `script executing`: transition in place on approval; populate `Script Output` parts live as operations complete while streaming child output into the `Log` panel below.
-    - `step overview` (`END STEP`): transition in place when execution finishes, updating `Step Headers`, `Script Output` (with total duration), `Log` (defaulting to raw output), and `Actions`.
-  - **In-TUI clipboard copy/paste & session completion**:
-    - Copy step output (`+ prompt.md`) to the clipboard (`Enter`/`y`/`c` in `Actions`) with an inline status confirmation while remaining in fullscreen mode.
-    - Paste the next model reply from the system clipboard (`v`, equivalent to `run -rc`): materialize the new step (and `<step>/reply.raw`) and transition the fullscreen TUI directly into `script review` on the new step (or show the conflict prompt in `Actions` if the step number conflicts).
-    - Provide a session completion action in fullscreen mode (equivalent to `run --done [-m "<note>"]`, with optional inline completion note prompt) to mark the active session completed directly from the TUI.
-  - **Direct CLI fullscreen entrypoint (`run -i` / `run --info`) & legacy key cleanup**:
-    - Add `run -i [session[/step]]` / `run --info [session[/step]]` in `src/cli.py` and `src/header.py` to open the fullscreen TUI for any existing session or step (defaulting to the latest step of the latest session) while preserving `i(nfo)` entry from inline cards.
-    - Drop dead `v`/`view` and `e`/`edit` mappings from `read_clipboard_key()`, `_parse_confirm_line()`, and `read_confirm_key()` in `src/ui_prompt.py`.
-  - Add unit tests in `tests/test_ui_sections.py`, `tests/test_ui.py`, `tests/test_runner.py`, `tests/test_reply.py`, and `tests/test_cli.py`.
+- Scope: interactive quest-dialogue `Actions` panel, compact `START STEP` prompt cleanup, in-TUI clipboard copy -> paste flow with strict session validation, fullscreen session completion, and `run -i` entrypoint (`src/ui.py`, `src/ui_sections.py`, `src/ui_info.py`, `src/ui_prompt.py`, `src/reply.py`, `src/inspect_cmd.py`, `src/cli.py`, `src/header.py`).
+- **Compact `START STEP` card prompt cleanup (`src/ui.py`, `src/ui_prompt.py`)**:
+  - Remove `h(eaders) r(easoning) s(cript)` (`START_STEP_VIEW_KEYS` in `src/ui.py` and `START_STEP_SECTION_KEYS` in `src/ui_prompt.py`) from the compact `START STEP` card prompt, keeping only `i(nfo)` and the primary answer options (`-> Execute this block? [Y/n] · i(nfo):` / `[y/n] · i(nfo):` or `[C(opy)/a(ppend)/o(verwrite)/n] · i(nfo):` on conflict).
+  - Drop dead `v`/`view` and `e`/`edit` mappings from `read_clipboard_key()`, `_parse_confirm_line()`, and `read_confirm_key()` in `src/ui_prompt.py`.
+  - Keep compact card behavior unchanged in normal inline mode.
+- **Quest-dialogue `Actions` panel (default active panel, hotkey `a`) & step diagnostics (`src/ui_sections.py`, `src/ui_info.py`, `src/ui_prompt.py`)**:
+  - Place the `Actions` panel at the bottom of the fullscreen view and focus it by default when opening a step (`PanelState.focus = "Actions"`).
+  - Render step warnings, diagnostics, and status messages (pre-execution safety warnings, step conflicts, analyzer notes, post-execution exit/error summary, fix attempt status, protocol violation warnings, renumbered notes, prompt-injection warnings, and clipboard copy/paste feedback) concisely inside `Actions` above the interactive dialogue menu.
+  - Present the current step question and a selectable list of dialogue choices in `Actions` (`_action_items()`, `actions_section()`, `_run_sections()`) navigated with `Up`/`Down` arrows (`j`/`k`) and activated with `Enter` (in addition to direct hotkeys), while keeping auxiliary panel/artifact actions (`p(rompt)`, `e(dit)`/`E`, `m(eta)`, `[ ] { } b: history`, `+/-`):
+    - In `START STEP` (`script review`): mirror the card question (`Execute this block?`) and choices without `i(nfo)` (`Execute block` selected by default when no safety warnings exist, `Skip / abort`, or conflict choices `Copy existing result` / `Append as <step>` / `Overwrite step` / `Cancel`, plus `Write / edit prompt`), returning the chosen decision from fullscreen TUI to `confirm_execution()`.
+    - In `END STEP` (`step overview`): present dialogue choices:
+      1. `Copy to clipboard` (selected by default)
+      2. `Paste from clipboard`
+      3. `Write / edit prompt`
+      4. `Complete session (--done)`
+- **In-TUI clipboard copy -> paste dialogue flow & strict session validation (`src/ui_sections.py`, `src/reply.py`)**:
+  - Selecting `Copy to clipboard` (`Enter` when highlighted, or `y`/`c`) copies the step output (`+ prompt.md`) to the system clipboard in place without exiting fullscreen mode, displays the copy confirmation status inside `Actions`, and automatically advances the `Actions` dialogue cursor to `Paste from clipboard` so the next `Enter` press triggers clipboard paste.
+  - Selecting `Paste from clipboard` (`Enter` when highlighted, or hotkey `v`) reads and validates the clipboard reply without leaving fullscreen:
+    - If the clipboard block explicitly targets another session (`extracted_sess` != current `<session>` and not `None`), is empty, contains a non-reply artifact, or lacks a valid runnable `run` / `--fix` block, remain on the current step, redraw `Actions` with the error message (for example, `✗ Clipboard block belongs to session s810 (expected s811)` or the extraction error), and re-present the `Copy to clipboard` / `Paste from clipboard` dialogue choices.
+    - If the clipboard contains a valid block for the current session, materialize the new step (and `<step>/reply.raw`) and transition the fullscreen TUI into `START STEP` on the new step (or show the conflict choices in `Actions` if the step number conflicts).
+  - Selecting `Complete session (--done)` marks the active session completed directly from the TUI (with optional inline completion note prompt).
+- **Direct CLI fullscreen entrypoint (`run -i` / `run --info` in `src/inspect_cmd.py`, `src/cli.py`, `src/header.py`)**:
+  - Add `run -i [session[/step]]` / `run --info [session[/step]]` to open the fullscreen TUI for any existing session or step (defaulting to the latest step of the latest session) while preserving `i(nfo)` entry from inline cards.
+- Add unit tests in `tests/test_ui_sections.py`, `tests/test_ui.py`, `tests/test_reply.py`, and `tests/test_cli.py`.
 
-# 🎯 [NEXT] F123: Add session archiving to run --clean (with --purge for deletion) and auto-archiving on session completion
+# 🎯 [NEXT] F118: Add in-place fullscreen script execution with live Script Output parts and Log streaming
 
-- Depends on: F118
+- Depends on: F124
 - Bump: `MINOR`
-- Scope: session archiving, `--clean` / `--purge`, and auto-archive on completion (`src/inspect_cmd.py`, `src/session_meta.py`, `src/config.py`, `src/cli.py`, `src/header.py`, `README.md`).
-- **Archive-by-default in `run --clean` with explicit `--purge` for deletion**:
-  - Update `run --clean [--keep N | --older-than DAYS | --max-size MB | --all] [--purge] [--yes] [session...]` so that by default it packs target session directories into `<base_dir>/archive/<session>.tar.gz` and removes the unpacked directory from active `<base_dir>/`, while `--purge` permanently deletes target sessions (and/or matching archives).
-- **Auto-archiving on session completion (`--done` and fullscreen TUI completion)**:
-  - Automatically archive completed sessions upon `run --done` (or fullscreen TUI session completion), controlled by `auto_archive` / `RUN_BLOCK_AUTO_ARCHIVE`.
-- **Archive listing & transparent restoration**:
-  - Surface archived sessions in `run --list` (or `run --list --archive`) and transparently unpack/read archived sessions when accessed via `run -i <session>`, `run --show <session>`, or `run --retry <session>`.
-- Add unit tests in `tests/test_inspect_cmd.py` and `tests/test_cli.py`.
+- Scope: in-place fullscreen `script executing` lifecycle without leaving the alternate screen (`src/runner.py`, `src/ui_sections.py`, `src/ui_info.py`, `src/ui_prompt.py`).
+- **Stay in fullscreen across `script review` -> `script executing` -> `step overview`**:
+  - When a step is approved from the fullscreen `Actions` dialogue in `START STEP` (or launched via `run -i` / fullscreen mode), execute the step inside the fullscreen TUI instead of dropping back to the normal terminal screen.
+  - Transition in place to `script executing`: show live execution status in `Actions`, populate `Script Output` operation parts live as `_StepStreamFilter` events complete, and stream child `stdout`/`stderr` output live into the `Log` panel below while keeping TUI resize and scroll responsive.
+  - Transition in place to `END STEP` (`step overview`) as soon as child execution finishes: refresh `Step Headers` (exit code and total duration), finalize `Script Output` operation timings, set `Log` to raw output view, and focus `Actions` with the `Copy to clipboard` / `Paste from clipboard` dialogue cursor ready on `Copy to clipboard`.
+- Add unit tests in `tests/test_runner.py`, `tests/test_ui_sections.py`, and `tests/test_ui.py`.
 
 # 🎯 [NEXT] B20: Fix buffered SSE streaming, OpenAI cached prompt token double-counting, and AI gateway/Vertex endpoint & header support
 
 - Depends on: F102
-- Depends on: F123
+- Depends on: F118
 - Bump: `PATCH`
-- Fix `F102` review findings and cloud/enterprise AI gateway compatibility in `src/agent.py` and `src/config.py`:
-  - **Incremental SSE streaming (`iter_sse_events`, `_open_sse_request`, `stream_anthropic_messages`, `stream_openai_chat`):** Yield `(event_name, data_str)` tuples incrementally as lines arrive from the HTTP response stream inside the `with` context instead of buffering the entire response into a `list` before returning from `_open_sse_request()`, so `on_text` callbacks fire live during streaming.
+- Fix `F102` review findings, add incremental `on_thinking` streaming callbacks, and add cloud/enterprise AI gateway compatibility in `src/agent.py` and `src/config.py`:
+  - **Incremental SSE streaming & `on_thinking` callback (`iter_sse_events`, `_open_sse_request`, `stream_anthropic_messages`, `stream_openai_chat`, `request_model_turn`):** Yield `(event_name, data_str)` tuples incrementally as lines arrive from the HTTP response stream inside the `with` context instead of buffering the entire response into a `list` before returning from `_open_sse_request()`, so `on_text` and `on_thinking` (for Anthropic `thinking_delta` / initial `thinking` and OpenAI `reasoning_content` / `reasoning` deltas) callbacks fire live during streaming.
   - **Accurate total input context tokens across Anthropic and OpenAI-compatible providers (`normalize_usage_dict`, `_accumulate_usage`, `_reported_prompt_tokens`, `append_assistant_turn`):** Account for provider semantics where Anthropic `input_tokens` excludes `cache_read_input_tokens + cache_creation_input_tokens` whereas OpenAI-compatible `prompt_tokens` already includes `cached_tokens` (copied to `cache_read_input_tokens`), avoiding double-counting cached tokens when checking `RUN_BLOCK_COMPACT_TOKENS` and recording `last_input_tokens`.
   - **Cloud & enterprise AI gateway compatibility (`resolve_provider_endpoint`, profile `headers` / `auth_header`):** Recognize `/openapi` (e.g. GCP Vertex AI `.../endpoints/openapi`) alongside `/v1` and `/openai` in `resolve_provider_endpoint()` so it appends `/chat/completions` rather than `/v1/chat/completions`, and support optional profile `headers` (dict of custom HTTP headers) and `auth_header` (`"bearer"` or `"x-api-key"`) so Anthropic/OpenAI enterprise gateways (such as `claude-appgw`, LiteLLM, Cloudflare, Portkey, or Vertex proxies) can authenticate with either `x-api-key` or `Authorization: Bearer`.
-- Add unit tests in `tests/test_agent.py` verifying incremental `on_text` emission before stream completion, OpenAI vs Anthropic compaction threshold token accounting, `/endpoints/openapi` URL resolution, and custom gateway headers.
+- Add unit tests in `tests/test_agent.py` verifying incremental `on_text` and `on_thinking` emission before stream completion, OpenAI vs Anthropic compaction threshold token accounting, `/endpoints/openapi` URL resolution, and custom gateway headers.
 
 # 🎯 [NEXT] D6: Design session execution policies and post-step revert guards
 
@@ -131,15 +138,30 @@
 # 🎯 [NEXT] F88: Integrate interactive TUI API agent loop, live awaiting_reply SSE streaming, and provider cache stats
 
 - Depends on: F103
-Bump: `MINOR`
-Connect the built-in API agent loop (`F103`) and token/cache telemetry to the unified fullscreen TUI control center (`F118`) and normal-mode cards (`src/ui.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/ui_prompt.py`, `src/cli.py`, `src/header.py`, `README.md`) per `docs/adr/0001-built-in-api-agent-mode.md`:
-  - **API send & live `awaiting reply` streaming in fullscreen TUI and cards**:
-    - When a model profile is active, bind the primary send action (`Enter`/`y`) in `START SESSION` and `step overview` / `END STEP` to send the bundle or `[<session>/<step>]` result (`+ prompt.md`) to the model profile (`Send to model (<profile>)? [Y/n/a(uto)/c(opy)]`), while preserving `c(opy)` for clipboard mode.
-    - Automatically transition the step to `awaiting reply` upon sending to the API, streaming incremental SSE model reasoning and tool-call progress (`B20`) live into the `Reasoning` section in fullscreen TUI (or terminal in card mode) until the next proposed block transitions the view into `script review` on step `<k+1>`.
-    - When the model replies with prose only (`outcome: "awaiting_reply"`), present `[r(eply)/d(one)/q(uit)/i(nfo)]` so the user can answer via `Prompt` (`r`), confirm session completion (`d`, promoting the model summary to `completed_note`), or exit (`q`).
+- Bump: `MINOR`
+- Connect the built-in API agent loop (`F103`) and token/cache telemetry to the unified fullscreen TUI control center (`F118`) and normal-mode cards (`src/ui.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/ui_prompt.py`, `src/cli.py`, `src/header.py`, `README.md`) per `docs/adr/0001-built-in-api-agent-mode.md`:
+  - **Global `Clipboard` / `API` mode & model profile switcher in TUI**:
+    - Provide an in-TUI global mode switcher to toggle between `Clipboard` mode and `API` mode and select the active model profile for the session.
+  - **API send & live `awaiting reply` streaming in fullscreen `Actions` dialogue and cards**:
+    - When `API` mode (or a model profile) is active, present `Send to API (<profile>)` as the primary dialogue choice (`Enter`/`y`) in the fullscreen `Actions` menu (and `Send to model (<profile>)? [Y/n/a(uto)/c(opy)]` in inline cards) across `START SESSION` and `step overview` / `END STEP`, while keeping `Copy to clipboard` available in the dialogue list.
+    - Upon selecting `Send to API`, display the live request/streaming progress inside `Actions`; as soon as the model response stream begins, open the new step view in fullscreen TUI and stream incoming reasoning live into the `Reasoning` panel while streaming model `thinking` (when present) into the `Log` panel (`Model thinking / reasoning` view from `F122`), transitioning `Actions` to the `Execute this block?` dialogue once the tool call / runnable block arrives.
+    - When the model replies with prose only (`outcome: "awaiting_reply"`), present dialogue choices in `Actions` (`Reply via prompt`, `Complete session (--done)`, `Copy to clipboard`, `Quit`) and `[r(eply)/d(one)/q(uit)/i(nfo)]` in inline cards.
   - **Provider token & cache telemetry**:
     - Display provider token usage, cache hit percentage, and remaining Anthropic cache TTL in `Stats:` across `END STEP`, `END SESSION`, and fullscreen `Step Headers` while keeping fast offline `count_tokens()` estimation for pre-flight steps.
   - Document `--profile` / `-P`, `--continue`, `--autopilot`, `--step`, and fullscreen TUI controls in `src/header.py` (`--help`), `agents/run.md`, and `README.md`, and add unit tests in `tests/test_ui.py` and `tests/test_cli.py`.
+
+# 🎯 [NEXT] F123: Add session archiving to run --clean (with --purge for deletion) and auto-archiving on session completion
+
+- Depends on: F88
+- Bump: `MINOR`
+- Scope: session archiving, `--clean` / `--purge`, and auto-archive on completion (`src/inspect_cmd.py`, `src/session_meta.py`, `src/config.py`, `src/cli.py`, `src/header.py`, `README.md`).
+- **Archive-by-default in `run --clean` with explicit `--purge` for deletion**:
+  - Update `run --clean [--keep N | --older-than DAYS | --max-size MB | --all] [--purge] [--yes] [session...]` so that by default it packs target session directories (including `<step>/reply.raw` and `<session>/chat.json`) into `<base_dir>/archive/<session>.tar.gz` and removes the unpacked directory from active `<base_dir>/`, while `--purge` permanently deletes target sessions (and/or matching archives).
+- **Auto-archiving on session completion (`--done` and fullscreen TUI completion)**:
+  - Automatically archive completed sessions upon `run --done` (or fullscreen TUI session completion), controlled by `auto_archive` / `RUN_BLOCK_AUTO_ARCHIVE`.
+- **Archive listing & transparent restoration**:
+  - Surface archived sessions in `run --list` (or `run --list --archive`) and transparently unpack/read archived sessions when accessed via `run -i <session>`, `run --show <session>`, or `run --retry <session>`.
+- Add unit tests in `tests/test_inspect_cmd.py` and `tests/test_cli.py`.
 
 # ⏸️ [HOLD] D9: Design machine-readable runner contract (--json step output and plan/execute handshake) — *Defer external machine-readable runner contract until an external client is needed; built-in API agent mode (D10) runs in-process*
 

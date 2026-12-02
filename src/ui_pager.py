@@ -43,6 +43,8 @@ def _parse_pager_line(line: str) -> str:
         return "output"
     if ans in ("l", "log"):
         return "log"
+    if ans in ("1", "2", "3", "4", "5"):
+        return f"log_{ans}"
     if ans in ("d", "delete"):
         return "delete"
     if ans in ("m", "meta"):
@@ -207,6 +209,8 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                     return "output"
                 if ch in (b"l", b"L"):
                     return "log"
+                if ch in (b"1", b"2", b"3", b"4", b"5"):
+                    return "log_" + ch.decode("ascii")
                 if ch in (b"d", b"D"):
                     return "delete"
                 if ch in (b"m", b"M"):

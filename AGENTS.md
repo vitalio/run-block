@@ -61,6 +61,11 @@ rules are loaded via `.context.bundle`.
   `<step>/out`, while human/CLI status labels render `ok (<duration>)`,
   `exit <rc> (<duration>)`, `syntax-error (exit <rc>)`, `not-run`, `aborted`, or
   `saved`.
+- Verbatim model replies & `Log` views: `cmd_run_reply()` passes the untouched
+  `run -r` / `-rc` / API reply to `cmd_normal()` / `cmd_fix()`, which persist it
+  as `<step>/reply.raw` (reset with the step artifacts, never written for manual
+  blocks). The step view `Log` `Request` view reuses `clipboard_payload()`
+  (`src/ui_prompt.py`) so it matches the copied bytes exactly.
 - Bundle Input Protocol: keep `Bundle-*` transport headers (`Bundle-Name`,
   `Bundle-Command`, `Bundle-Protocol`, `Bundle-Boundary`) in
   `<session>/meta.json` only, forwarding non-transport preamble headers into
