@@ -468,6 +468,7 @@ def confirm_execution(
     auto_yes: bool = False,
     reasoning: str | None = None,
     conflict: dict[str, object] | None = None,
+    executor=None,
 ) -> tuple[bool, str]:
     if in_run_block():
         return True, ""
@@ -604,6 +605,7 @@ def confirm_execution(
                         title_kind="START STEP",
                         history_start=action if action in HISTORY_NAV else None,
                         dialogue="start",
+                        executor=executor if conflict is None else None,
                         conflict=conflict,
                         choice=None if conflict is not None else ("yes" if default_yes else "no"),
                         label=label,
@@ -627,6 +629,13 @@ def confirm_execution(
                         tty_w.write(f"\r\033[K{prefixed_rej}\n\r\033[K{bottom}\n")
                         tty_w.flush()
                         return False, reject_msg
+                    if info_state.get("reopen"):
+                        prefixed_ran = _prefix_block_line(_in_place_status(label, info_state), border_color=border_col)
+                        tty_w.write(f"\r\033[K{prefixed_ran}\n\r\033[K{bottom}\n")
+                        tty_w.flush()
+                        if info_state.get("action") == "done" and ce_sdir is not None:
+                            render_end_session_card(ce_sdir)
+                        return True, note
                     new_cols, new_rows = _term_size()
                     if info_state.get("edited") or (new_cols, new_rows) != (prev_cols, prev_rows):
                         up_rows = _box_rows_above_prompt(box, new_cols)
@@ -853,6 +862,16 @@ def apply_dialogue_exit(state: dict[str, object]) -> str:
         queue_pasted_reply(session, str(state.get("reply") or ""))
         return f"✓ Pasted the next {session} block from clipboard."
     return f"✓ Session {session} marked completed (--done)."
+
+
+def _in_place_status(label: str, state: dict[str, object]) -> str:
+    """Inline status line after a step executed in place inside the fullscreen view."""
+    if state.get("action") in ("paste", "done"):
+        return apply_dialogue_exit(state)
+    reopen = state.get("reopen")
+    rc = reopen.get("rc") if isinstance(reopen, dict) else None
+    mark = "✓" if rc == 0 else "✗"
+    return f"{mark} Executed {label} in place (exit {rc})."
 
 
 def _existing_step_info(out_path: Path | None) -> dict[str, object]:

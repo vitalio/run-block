@@ -1,3 +1,14 @@
+# 🔎 [REVIEW] F118: Add in-place fullscreen script execution with live Script Output parts and Log streaming — *In-place fullscreen execution: live Actions status, Script Output parts, Log streaming, END STEP transition*
+
+- Depends on: F124
+- Bump: `MINOR`
+- Scope: in-place fullscreen `script executing` lifecycle without leaving the alternate screen (`src/runner.py`, `src/ui_sections.py`, `src/ui_info.py`, `src/ui_prompt.py`).
+- **Stay in fullscreen across `script review` -> `script executing` -> `step overview`**:
+  - When a step is approved from the fullscreen `Actions` dialogue in `START STEP` (or launched via `run -i` / fullscreen mode), execute the step inside the fullscreen TUI instead of dropping back to the normal terminal screen.
+  - Transition in place to `script executing`: show live execution status in `Actions`, populate `Script Output` operation parts live as `_StepStreamFilter` events complete, and stream child `stdout`/`stderr` output live into the `Log` panel below while keeping TUI resize and scroll responsive.
+  - Transition in place to `END STEP` (`step overview`) as soon as child execution finishes: refresh `Step Headers` (exit code and total duration), finalize `Script Output` operation timings, set `Log` to raw output view, and focus `Actions` with the `Copy to clipboard` / `Paste from clipboard` dialogue cursor ready on `Copy to clipboard`.
+- Add unit tests in `tests/test_runner.py`, `tests/test_ui_sections.py`, and `tests/test_ui.py`.
+
 # 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
 
 - Depends on: F102, F108
@@ -17,17 +28,6 @@
 - Depends on: F92, F93
 - Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py`.
 - Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in `src/ui.py` (`START STEP` / `END STEP`), and classified as mutating vs read-only in `src/safety.py` and `tests/test_runner.py` and `tests/test_safety.py`.
-
-# 🎯 [NEXT] F118: Add in-place fullscreen script execution with live Script Output parts and Log streaming
-
-- Depends on: F124
-- Bump: `MINOR`
-- Scope: in-place fullscreen `script executing` lifecycle without leaving the alternate screen (`src/runner.py`, `src/ui_sections.py`, `src/ui_info.py`, `src/ui_prompt.py`).
-- **Stay in fullscreen across `script review` -> `script executing` -> `step overview`**:
-  - When a step is approved from the fullscreen `Actions` dialogue in `START STEP` (or launched via `run -i` / fullscreen mode), execute the step inside the fullscreen TUI instead of dropping back to the normal terminal screen.
-  - Transition in place to `script executing`: show live execution status in `Actions`, populate `Script Output` operation parts live as `_StepStreamFilter` events complete, and stream child `stdout`/`stderr` output live into the `Log` panel below while keeping TUI resize and scroll responsive.
-  - Transition in place to `END STEP` (`step overview`) as soon as child execution finishes: refresh `Step Headers` (exit code and total duration), finalize `Script Output` operation timings, set `Log` to raw output view, and focus `Actions` with the `Copy to clipboard` / `Paste from clipboard` dialogue cursor ready on `Copy to clipboard`.
-- Add unit tests in `tests/test_runner.py`, `tests/test_ui_sections.py`, and `tests/test_ui.py`.
 
 # 🎯 [NEXT] B20: Fix buffered SSE streaming, OpenAI cached prompt token double-counting, and AI gateway/Vertex endpoint & header support
 
