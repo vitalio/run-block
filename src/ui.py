@@ -292,9 +292,11 @@ def _colorize_bundle_lines(lines: list[str]) -> list[str]:
     out: list[str] = []
     tree_re = re.compile(r"^((?:│  |\|  |   )*(?:├─ |└─ |\|- |`- ))(.*)$")
     tab_re = re.compile(
-        r"^(\s*)(\d+\s)?(\s*\S+%\s+\S+\s+\d+\s+~\S+\s+" + TABLE_TIME_COL_PATTERN + r")(\[([a-z0-9_-]+)\])(\s+)(.*)$"
+        r"^(\s*)(\d+\s)?(\s*\S+%\s+\d+\s+\S+\s+\S+\s+" + TABLE_TIME_COL_PATTERN + r")(\[([a-z0-9_-]+)\])(\s+)(.*)$"
     )
-    hdr_re = re.compile(r"^(\s{2})((?:#\s+|\s+)%\s+CHARS\s+LINES\s+~TOK\s+(?:TIME\s+)?KIND\s+SOURCE)\s*$")
+    hdr_re = re.compile(
+        r"^(\s{2})((?:#\s+|\s+)%\s+LINES\s+CHARS\s+" + re.escape(TABLE_TOKENS_HEADER) + r"\s+(?:TIME\s+)?KIND\s+SOURCE)\s*$"
+    )
     heavy_colors = {"warn": _WARN_COLOR, "accent": _HIGHLIGHT_COLOR}
     fn_heavy = globals().get("bundle_row_heavy_level")
     for line in lines:

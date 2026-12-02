@@ -1,28 +1,12 @@
 HISTORY_KEYS = {
     "[": "hist_prev",
-    "left": "hist_prev",
     "]": "hist_next",
-    "right": "hist_next",
     "{": "hist_first",
-    "home": "hist_first",
     "}": "hist_last",
-    "end": "hist_last",
     "b": "hist_bundle",
     "bundle": "hist_bundle",
 }
 HISTORY_NAV = frozenset(HISTORY_KEYS.values())
-ESCAPE_KEY_NAMES = {
-    b"[D": "left",
-    b"OD": "left",
-    b"[C": "right",
-    b"OC": "right",
-    b"[H": "home",
-    b"[1~": "home",
-    b"OH": "home",
-    b"[F": "end",
-    b"[4~": "end",
-    b"OF": "end",
-}
 HISTORY_HINT = "[ ] { } b: history"
 
 

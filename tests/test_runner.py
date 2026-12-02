@@ -703,7 +703,7 @@ class TestRunner(RunBlockTestCase):
         self.assertIn("rm -rf /tmp/f51_danger_2", tty_out)
         self.assertIn("(edited)", tty_out)
 
-        self.assertIn("2 operations (edited)", tty_out)
+        self.assertIn("block.sh (edited)", tty_out)
         self.assertNotIn("Original Plan (block.orig.sh):\n  Script:", tty_out.replace("\r", ""))
         self.assertIn("Script (3 lines · 54 chars", tty_out)
         self.assertIn("Stats: 3 lines · 54 chars", tty_out)

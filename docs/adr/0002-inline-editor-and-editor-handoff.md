@@ -16,9 +16,11 @@ screen flashed between the main and alternate buffers, and users with
 
 1. Built-in minimal editor (`src/ui_editor.py`): `EditorBuffer` (pure text
    buffer), `InlineEditor` (save, cancel, disk-change detection, handoff), and a
-   stdlib raw-TTY key reader. `e` opens it for `Script`, `Output`, `Log`, and
-   `Prompt` artifacts. The `START SESSION` bundle `0` stays on the external
-   editor because it is staged through `0.raw` with boundary markers.
+   stdlib raw-TTY key reader. `e` opens it only for `Prompt`
+   (`prompt.md`). `e` and `E` on `Script`, `Output` / `Log`, the
+   `START SESSION` bundle `0` (staged through `0.raw` with boundary markers),
+   and `meta.json` go straight to the external editor, where scripts and logs
+   get full editing features.
 2. Seamless external handoff: `E` in pager views and `Ctrl-E` inside the
    built-in editor (plain `E` must stay typeable). Pending edits are flushed,
    `+<line>` is passed to `vi`, `vim`, `nvim`, `view`, `nano`, and `emacs`, and
@@ -34,6 +36,10 @@ screen flashed between the main and alternate buffers, and users with
 4. Backups: built-in writes use the same `*.orig` selection as the external
    path (`_artifact_backup_path()`), created before the first write and removed
    when the artifact ends unchanged.
+5. Native mouse: fullscreen views request no mouse tracking, so terminal text
+   selection keeps working, and enable Alternate Scroll Mode (`?1007h`) so the
+   wheel arrives as `Up` / `Down`; `_ExternalEditorScreen` disables it around
+   the child editor and re-enables it afterwards.
 
 ## Rejected Alternatives
 
@@ -44,6 +50,9 @@ screen flashed between the main and alternate buffers, and users with
 - `nvim --embed`: the msgpack-RPC UI protocol needs a stdlib msgpack codec and
   a grid renderer, adds a hard neovim dependency, and plain vim has no external
   UI protocol.
+- SGR mouse tracking (`?1000h` / `?1002h` / `?1006h`) with click-to-open and
+  drag resizing: it captured the mouse and broke native text selection;
+  keyboard resizing (`+` / `-`, `<` / `>`) covers the same need.
 - Vi-style modal keys in the built-in editor: a partial vi subset sets wrong
   expectations; heavier editing goes to the real editor via `Ctrl-E`.
 
@@ -51,7 +60,7 @@ screen flashed between the main and alternate buffers, and users with
 
 - Quick edits stay inside the TUI; the real editor opens at the cursor line.
 - Terminal-mode switches around child editors live in one place, so later
-  modes (such as mouse tracking) are toggled consistently.
+  modes (such as Alternate Scroll Mode) are toggled consistently.
 - The built-in editor is deliberately minimal: no undo, search, or syntax
   highlighting.
 - Without a raw TTY (pipes, tests) `e` falls back to the external editor path.
