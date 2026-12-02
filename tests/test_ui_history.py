@@ -88,7 +88,8 @@ class TestUiHistory(RunBlockTestCase):
         self.assertEqual(self.mod.read_clipboard_key(io.StringIO("[\n")), "hist_prev")
         self.assertEqual(self.mod.read_clipboard_key(io.StringIO("b\n")), "hist_bundle")
         self.assertEqual(self.mod._parse_pager_line("}\n"), "hist_last")
-        self.assertEqual(self.mod._parse_pager_line("home\n"), "hist_first")
+        self.assertEqual(self.mod._parse_pager_line("{\n"), "hist_first")
+        self.assertFalse({"left", "right", "home", "end"} & set(self.mod.HISTORY_KEYS))
         self.assertEqual(self.mod._parse_pager_line("b\n"), "hist_bundle")
 
         keys = iter(["hist_next", "back"])

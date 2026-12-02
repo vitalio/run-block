@@ -79,12 +79,14 @@ rules are loaded via `.context.bundle`.
   after `Workdir` and before re-masking `.git/hooks`, `.context.bundle`, the
   base dir (read-only), and secret subpaths (hidden), so later masks win.
 - External editor handoff: every external editor launch from the fullscreen
-  TUI (`E`, built-in editor `Ctrl-E`, `p(rompt)`, `m(eta)`, bundle `e(dit)`)
-  runs inside `_ExternalEditorScreen` (`src/ui_editor.py`), the single owner of
-  terminal-mode switches around the child editor (cursor, alternate screen, and
-  the SGR mouse tracking that `_show_info_view()` enables); built-in editor
-  writes create the `*.orig` backup via `_artifact_backup_path()` before the
-  first disk write and drop it when the artifact ends unchanged
+  TUI (`E`, built-in editor `Ctrl-E`, `p(rompt)`, `m(eta)`, non-`Prompt`
+  `e(dit)`) runs inside `_ExternalEditorScreen` (`src/ui_editor.py`), the
+  single owner of terminal-mode switches around the child editor (cursor,
+  alternate screen, and the Alternate Scroll Mode `?1007h` that
+  `_show_info_view()` enables, with no mouse tracking); `e` opens the built-in
+  editor only for `Prompt` (`prompt.md`); built-in editor writes create the
+  `*.orig` backup via `_artifact_backup_path()` before the first disk write and
+  drop it when the artifact ends unchanged
   (`docs/adr/0002-inline-editor-and-editor-handoff.md`).
 
 ## Verification

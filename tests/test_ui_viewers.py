@@ -104,7 +104,7 @@ class TestUiViewers(RunBlockTestCase):
         self.assertTrue(res_edit["edited"])
         self.assertEqual(opened_meta, [meta_path])
         shown_edit = self.mod.ANSI_RE.sub("", buf_edit.getvalue())
-        self.assertIn("3 operations (edited)", shown_edit)
+        self.assertIn("/out (edited)", shown_edit)
         self.assertIn("ls -la src", shown_edit)
         self.assertIn("Script-Range: lines 2-5 of", shown_edit)
         self.assertIn("line2_expanded_output_text", shown_edit)

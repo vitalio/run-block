@@ -1,6 +1,6 @@
 # Explicit 1;1H keeps the bare ESC[H frame-start marker unique to pager and editor frames.
-_EDITOR_HANDOFF_ENTER = _MOUSE_OFF + "\033[2J\033[1;1H\033[?25h"
-_EDITOR_HANDOFF_EXIT = "\033[?1049h\033[2J\033[?25l" + _MOUSE_ON
+_EDITOR_HANDOFF_ENTER = _ALT_SCROLL_OFF + "\033[2J\033[1;1H\033[?25h"
+_EDITOR_HANDOFF_EXIT = "\033[?1049h\033[2J\033[?25l" + _ALT_SCROLL_ON
 _LINE_ARG_EDITORS = frozenset({"vi", "vim", "nvim", "view", "nano", "emacs"})
 _EDITOR_TAB_STOP = 8
 _EDITOR_TICK_S = 1.0
@@ -388,7 +388,7 @@ def _read_editor_key(fd: int, win_fd: int | None = None, timeout: float = _EDITO
         rlist, _, _ = select.select([fd], [], [], 0.05)
         if not rlist:
             return "esc"
-        return _EDITOR_ESC_KEYS.get(os.read(fd, 32), "")
+        return _EDITOR_ESC_KEYS.get(_read_escape_seq(fd), "")
     if ch[0] < 0x20:
         return ""
     return _read_utf8_char(fd, ch)

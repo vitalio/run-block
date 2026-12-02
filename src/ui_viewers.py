@@ -17,7 +17,7 @@ def _info_part_total(sdir: Path | None, bundle_path: Path | None) -> int:
 
 
 _PART_ROW_NUM_RE = re.compile(
-    r"^\s*(\d+)\s+\d+(?:\.\d+)?%\s+\S+\s+\d+\s+~\S+\s+" + TABLE_TIME_COL_PATTERN + r"\[[a-z0-9_-]+\]"
+    r"^\s*(\d+)\s+\d+(?:\.\d+)?%\s+\d+\s+\S+\s+\S+\s+" + TABLE_TIME_COL_PATTERN + r"\[[a-z0-9_-]+\]"
 )
 
 

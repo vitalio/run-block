@@ -72,7 +72,8 @@ BUNDLE_MOUNT_HEADER = "bundle-mount"
 SANDBOX_SECRET_REL_SUBPATHS = (".ssh", ".aws", ".gnupg", ".kube", ".config/gh", ".config/gcloud")
 SANDBOX_PROTECTED_NAMES = (".context.bundle", ".run-block.json")
 
-# Optional TIME column between ~TOK and KIND in breakdown table rows.
+# Token column header and optional TIME column (between ~TOKENS and KIND) in breakdown tables.
+TABLE_TOKENS_HEADER = "~TOKENS"
 TABLE_TIME_COL_PATTERN = r"(?:[^\s\[]\S*\s+)?"
 
 

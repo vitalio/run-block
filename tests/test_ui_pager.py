@@ -52,8 +52,6 @@ class TestUiPager(RunBlockTestCase):
             ("half_up", 3, 10, 0),
             ("top", 7, 10, 0),
             ("bottom", 0, 10, 10**9),
-            ("wheel_down", 0, 10, 3),
-            ("wheel_up", 2, 10, 0),
         )
         for key, top, vp, want in cases:
             with self.subTest(key=key, top=top, vp=vp):
@@ -198,25 +196,28 @@ class TestUiPager(RunBlockTestCase):
         self.assertEqual((search.query, search.index, search.pending), ("", None, 0))
         self.assertFalse(handle(None, "search", tty, tty))
 
-    def test_parse_sgr_mouse_events(self):
-        cases = (
-            (b"[<0;10;5M", ("press", 10, 5)),
-            (b"[<32;11;6M", ("drag", 11, 6)),
-            (b"[<0;11;6m", ("release", 11, 6)),
-            (b"[<64;1;1M", ("wheel_up", 1, 1)),
-            (b"[<65;1;1M", ("wheel_down", 1, 1)),
-            (b"[<69;1;1M", ("wheel_down", 1, 1)),
-            (b"[<4;2;3M", ("press", 2, 3)),
-            (b"[<2;3;4M", None),
-            (b"[<1;3;4M", None),
-            (b"[A", None),
-            (b"[<0;10;5M[<32;11;6M", ("press", 10, 5)),
-        )
-        for seq, want in cases:
-            with self.subTest(seq=seq):
-                self.assertEqual(self.mod._parse_sgr_mouse(seq), want)
-        self.assertEqual(self.mod._mouse_event("mouse:press:3:4"), ("press", 3, 4))
-        self.assertIsNone(self.mod._mouse_event("down"))
+    def test_escape_sequences_read_one_key_at_a_time(self):
+        r_fd, w_fd = os.pipe()
+        try:
+            os.write(w_fd, b"[A\x1b[BOH[4~x")
+            self.assertEqual(self.mod._read_escape_seq(r_fd), b"[A")
+            self.assertEqual(os.read(r_fd, 1), b"\x1b")
+            self.assertEqual(self.mod._read_escape_seq(r_fd), b"[B")
+            self.assertEqual(self.mod._read_escape_seq(r_fd), b"OH")
+            self.assertEqual(self.mod._read_escape_seq(r_fd), b"[4~")
+            self.assertEqual(self.mod._read_escape_seq(r_fd), b"x")
+        finally:
+            os.close(r_fd)
+            os.close(w_fd)
+        keys = self.mod._PAGER_ESC_KEYS
+        got = [keys.get(s) for s in (b"[A", b"OB", b"[H", b"[4~", b"[D", b"[C")]
+        self.assertEqual(got, ["up", "down", "top", "bottom", None, None])
+        self.assertFalse(hasattr(self.mod, "_parse_sgr_mouse"))
+
+    def test_line_mode_home_end_scroll_instead_of_history(self):
+        parse = self.mod._parse_pager_line
+        got = [parse(k) for k in ("home\n", "end\n", "left\n", "[\n")]
+        self.assertEqual(got, ["top", "bottom", "back", "hist_prev"])
 
 
 if __name__ == "__main__":

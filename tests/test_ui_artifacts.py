@@ -78,17 +78,26 @@ class TestUiArtifacts(RunBlockTestCase):
         self.assertTrue(out.getvalue().startswith(self.mod._EDITOR_HANDOFF_ENTER))
         self.assertEqual(out.getvalue().count("\033[?1049l"), 0)
 
-    def test_session_bundle_and_external_key_use_external_editor(self):
+    def test_edit_key_opens_builtin_editor_only_for_prompt(self):
         bundle = self.tmp / "0"
         bundle.write_text("bundle\n", encoding="utf-8")
-        opened = []
-        view = self._view(kind="START SESSION", label="s1/0")
-        with unittest.mock.patch.object(self.mod, "run_inline_editor", side_effect=AssertionError("inline")), \
+        script = self._script()
+        out = script.parent / "out"
+        out.write_text("log\n", encoding="utf-8")
+        meta = script.parent / "meta.json"
+        meta.write_text("{}\n", encoding="utf-8")
+        prompt = script.parent / "prompt.md"
+        prompt.write_text("note\n", encoding="utf-8")
+        opened, inline = [], []
+        with unittest.mock.patch.object(self.mod, "run_inline_editor", side_effect=lambda p, *_a, **_k: inline.append(p) or False), \
              unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=lambda p, _r, _w: opened.append(p)):
-            self.assertIsNone(self.mod._edit_artifact_inline(view, bundle))
-            script = self._script()
-            self.assertIsNone(self.mod._edit_for_key(self._view(), script, "edit_external"))
-        self.assertEqual(opened, [bundle, script])
+            self.assertIsNone(self.mod._edit_for_key(self._view(kind="START SESSION", label="s1/0"), bundle, "edit"))
+            for target in (script, out, meta):
+                self.assertIsNone(self.mod._edit_for_key(self._view(), target, "edit"))
+            self.assertIsNone(self.mod._edit_for_key(self._view(), prompt, "edit_external"))
+            self.assertIsNone(self.mod._edit_for_key(self._view(), prompt, "edit"))
+        self.assertEqual(opened, [bundle, script, out, meta, prompt])
+        self.assertEqual(inline, [prompt])
 
 
 if __name__ == "__main__":
