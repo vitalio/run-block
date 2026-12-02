@@ -1,3 +1,24 @@
+# ✅ [DONE] F122: Add multi-mode Log panel (part view, raw input/output, model request/response with reply.raw) and Script+Log split fullscreen — *2026-12-02, verified: multi-mode Log panel (Input/Output/Request/Response/Thinking + Script part preview), Script+Log split fullscreen with l/Esc round-trip, and verbatim <step>/reply.raw persistence*
+
+- Depends on: F121
+- Bump: `MINOR`
+- Scope: `Log` panel display modes, `<step>/reply.raw` persistence, and `Script` fullscreen bottom `Log` split (`src/ui_sections.py`, `src/ui_viewers.py`, `src/reply.py`, `src/runner.py`).
+- **Persist exact model replies (`<session>/<step>/reply.raw` in `src/reply.py`, `src/runner.py`)**:
+  - Save the raw incoming model reply text verbatim to `<session>/<step>/reply.raw` whenever a step is created via `run -r`, `run -rc`, or an API assistant turn.
+- **Multi-mode `Log` panel & part inspection (`src/ui_sections.py`, `src/ui_viewers.py`)**:
+  - Pressing `Enter` on a selected part in `Script` (`Input` or `Output`) opens that part's content directly inside the `Log` panel.
+  - When `Script` is expanded to panel-fullscreen mode (`s`), keep the `Log` panel visible at the bottom of the screen so part contents can be read immediately while browsing parts; pressing `l` expands `Log` itself to full screen, and pressing `Esc` from fullscreen `Log` restores the previous mode (fullscreen `Script` or step overview).
+  - Support 7 display views in `Log`:
+    1. selected `script input part` content
+    2. selected `script output part` content
+    3. raw `Script input log` (`block.sh` / `fix.py`) — default in `START STEP`
+    4. raw `Script output log` (cleaned `<step>/out`) — default in `END STEP`
+    5. `Model request` — exact payload to be sent / sent to the model (`<session>/0` or `<step>/out` + `prompt.md` including protocol/security reminders, or API request messages)
+    6. `Model response` — exact raw reply received from the model (`<step>/reply.raw`)
+    7. `Model thinking / reasoning` — full model reasoning (`plan.md` / thinking stream).
+  - Allow explicit switching between raw `Log` views (`Input` / `Output` / `Request` / `Response` / `Thinking`) via `Left`/`Right` arrows when `Log` is focused as well as dedicated hotkeys, exiting part-view mode when switching to a raw view.
+- Add unit tests in `tests/test_reply.py`, `tests/test_ui_sections.py`, and `tests/test_ui_viewers.py`.
+
 # ✅ [DONE] F121: Restructure step view into 6 fixed-height horizontal panels with 50/50 Headers and Script (Input | Output) splits — *2026-12-02, verified: 6 focusable fixed-height horizontal panels, 50/50 Headers and Script (Input | Output) splits, fullscreen toggles, and synchronized part cursor*
 
 - Depends on: F120
