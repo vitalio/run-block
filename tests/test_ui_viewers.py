@@ -30,9 +30,9 @@ class TestUiViewers(RunBlockTestCase):
         common = dict(sdir=sdir, out_path=out, script_path=script, rc=0, op_timings=timings, allow_copy=True)
 
         buf = io.StringIO()
-        # s -> expand Script with the Parts cursor on op 1, down -> op 2, Enter -> script slice PART 2/3,
-        # n -> PART 3/3, back -> cursor, tab -> full script, tab -> parts, back -> overview, back -> exit info
-        keys = iter(["script", "down", "enter", "next_part", "back", "tab", "tab", "back", "back"])
+        # s -> focus Script with the Parts cursor on op 1, down -> op 2, Enter -> script slice PART 2/3,
+        # n -> PART 3/3, back -> panel, s -> fullscreen, tab -> full text, tab -> parts, back -> overview, back -> exit
+        keys = iter(["script", "down", "enter", "next_part", "back", "script", "tab", "tab", "back", "back"])
         with unittest.mock.patch.object(
             self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys)
         ), unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
@@ -47,7 +47,7 @@ class TestUiViewers(RunBlockTestCase):
         frames = [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
         self.assertEqual(frames[1].count("Part 1/3"), 1)
         self.assertEqual(frames[1].count("Enter: open part"), 1)
-        self.assertEqual(frames[1].count("Tab: full"), 1)
+        self.assertEqual(sum("Tab: full" in fr for fr in frames), 2)
         part2 = next(fr for fr in frames if "PART 2/3 · s9/1" in fr)
         self.assertEqual(part2.count("Command: [python] 1 line"), 1)
         self.assertEqual(part2.count("Script-Range: lines 2-4 of"), 1)
@@ -58,7 +58,7 @@ class TestUiViewers(RunBlockTestCase):
         self.assertEqual(len(full), 1)
         self.assertEqual(full[0].count("  print(1)"), 1)
 
-        # o -> expand Output with the Parts cursor, down -> op 2, Enter -> output slice PART 2/3
+        # o -> focus the Output column with the Parts cursor, down -> op 2, Enter -> output slice PART 2/3
         buf_out = io.StringIO()
         keys_out = iter(["output", "down", "enter", "back", "back", "back"])
         with unittest.mock.patch.object(
@@ -91,7 +91,7 @@ class TestUiViewers(RunBlockTestCase):
 
         buf_edit = io.StringIO()
         keys_edit = iter(
-            ["output", "edit", "script", "edit", "down", "enter", "meta", "back", "back", "back"]
+            ["output", "edit", "left", "edit", "down", "enter", "meta", "back", "back", "back"]
         )
         with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_edit_step),              unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys_edit)),              unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
             res_edit = self.mod._show_info_fullscreen(
@@ -105,7 +105,7 @@ class TestUiViewers(RunBlockTestCase):
         self.assertEqual(opened_meta, [meta_path])
         shown_edit = self.mod.ANSI_RE.sub("", buf_edit.getvalue())
         self.assertIn("/out (edited)", shown_edit)
-        self.assertIn("ls -la src", shown_edit)
+        self.assertIn("Input (6 lines · 64 chars", shown_edit)
         self.assertIn("Script-Range: lines 2-5 of", shown_edit)
         self.assertIn("line2_expanded_output_text", shown_edit)
 

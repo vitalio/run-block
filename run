@@ -5184,6 +5184,12 @@ def _parse_pager_line(line: str) -> str:
         return "bottom"
     if ans in HISTORY_KEYS:
         return HISTORY_KEYS[ans]
+    if ans in ("a", "actions"):
+        return "actions"
+    if ans in ("left", "right"):
+        return ans
+    if raw == "\x1b[Z" or ans == "shift-tab":
+        return "shift_tab"
     if ans in ("h", "headers"):
         return "headers"
     if ans in ("r", "reasoning"):
@@ -5223,10 +5229,11 @@ def _parse_pager_line(line: str) -> str:
 
 _ALT_SCROLL_ON = "\033[?1007h"
 _ALT_SCROLL_OFF = "\033[?1007l"
-_RESIZE_KEYS = {"+": "grow", "-": "shrink", "<": "split_left", ">": "split_right"}
+_RESIZE_KEYS = {"+": "grow", "-": "shrink"}
 _PAGER_ESC_KEYS = {
     b"[A": "up", b"OA": "up", b"[B": "down", b"OB": "down",
     b"[5~": "pgup", b"[6~": "pgdn",
+    b"[C": "right", b"OC": "right", b"[D": "left", b"OD": "left", b"[Z": "shift_tab",
     b"[H": "top", b"OH": "top", b"[1~": "top", b"[7~": "top",
     b"[F": "bottom", b"OF": "bottom", b"[4~": "bottom", b"[8~": "bottom",
 }
@@ -5345,6 +5352,8 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                     return "enter"
                 if ch in (b"y", b"Y"):
                     return "copy"
+                if ch in (b"a", b"A"):
+                    return "actions"
                 if ch in (b"h", b"H"):
                     return "headers"
                 if ch in (b"r", b"R"):
@@ -7548,17 +7557,24 @@ def _open_operation_viewer(
             return op_no, None
 
 
-SECTION_HOTKEYS = {
-    "headers": "Headers",
-    "reasoning": "Reasoning",
-    "script": "Script",
-    "output": "Output",
-    "log": "Log",
-    "prompt": "Prompt",
-}
+PANELS = (
+    ("Headers", "headers", ("Session Headers", "Step Headers")),
+    ("Reasoning", "reasoning", ("Reasoning",)),
+    ("Script", "script", ("Script", "Output")),
+    ("Log", "log", ("Log",)),
+    ("Prompt", "prompt", ("Prompt",)),
+    ("Actions", "actions", ("Actions",)),
+)
+PANEL_KEYS = {key: name for name, key, _ in PANELS}
+PANEL_HOTKEYS_HINT = "/".join(key[0] for _, key, _ in PANELS)
+FULLSCREEN_PANELS = frozenset(name for name, _, _ in PANELS if name != "Actions")
+HEADER_SECTIONS = PANELS[0][2]
+PARTS_PANEL = "Script"
+SECTION_TITLES = {"Script": "Input"}
 SECTION_OVERVIEW_ROW_DIVISOR = 3
 SPLIT_PANEL_MIN_COLS = 80
-PARTS_SECTIONS = ("Script", "Output")
+_RULE_ACTIVE_STYLE = "\033[1m"
+_PART_PEER_STYLE = "\033[2;7m"
 _SESSION_COLUMN_KEYS = frozenset({
     "session", "next-block", "date", "created", "sandbox", "completed", "completed-note",
 })
@@ -7568,19 +7584,15 @@ _STEP_COLUMN_KEYS = frozenset({
 })
 
 SECTION_MIN_ROWS = 2
-SPLIT_MIN_PCT = 20
-SPLIT_MAX_PCT = 80
-SPLIT_STEP_PCT = 5
 
 
 class SectionLayout:
-    """Overview pane geometry: per-section row caps and the Script │ Output split."""
+    """Overview geometry: per-panel maximum row heights adjusted with +/-."""
 
-    __slots__ = ("caps", "split_pct")
+    __slots__ = ("caps",)
 
     def __init__(self) -> None:
         self.caps = {}
-        self.split_pct = 50
 
     def cap_for(self, name: str, rows: int) -> int:
         return self.caps.get(name, max(3, rows // SECTION_OVERVIEW_ROW_DIVISOR))
@@ -7588,8 +7600,23 @@ class SectionLayout:
     def set_cap(self, name: str, cap: int, rows: int) -> None:
         self.caps[name] = max(SECTION_MIN_ROWS, min(max(SECTION_MIN_ROWS, rows - 2), cap))
 
-    def move_split(self, delta: int) -> None:
-        self.split_pct = max(SPLIT_MIN_PCT, min(SPLIT_MAX_PCT, self.split_pct + delta))
+
+class PanelState:
+    """Step view focus: focused panel and column, per-panel scroll, shared part cursor, and fullscreen mode."""
+
+    __slots__ = ("focus", "subs", "scroll", "cursor", "parts", "fullscreen", "full_view")
+
+    def __init__(self) -> None:
+        self.focus = "Actions"
+        self.subs = {}
+        self.scroll = {"Log": 10**9}
+        self.cursor = 1
+        self.parts = 0
+        self.fullscreen = None
+        self.full_view = False
+
+    def sub_index(self, panel: dict[str, object]) -> int:
+        return max(0, min(len(panel["subs"]) - 1, self.subs.get(str(panel["name"]), 0)))
 
 
 def _split_widths(cols: int, split_pct: int = 50) -> tuple[int, int]:
@@ -7600,11 +7627,12 @@ def _split_widths(cols: int, split_pct: int = 50) -> tuple[int, int]:
 
 def step_section_names(kind: str, has_prompt: bool, has_out: bool = False) -> list[str]:
     prompt = ["Prompt"] if has_prompt else []
+    head = list(HEADER_SECTIONS)
     if kind == "START STEP":
-        return ["Headers", "Reasoning", "Script", *(["Output", "Log", *prompt] if has_out else [])]
+        return [*head, "Reasoning", "Script", "Output", *(["Log", *prompt] if has_out else [])]
     if kind == "END STEP":
-        return ["Headers", "Reasoning", "Script", "Output", "Log", *prompt]
-    return ["Headers", "Script", "Output", "Log"]
+        return [*head, "Reasoning", "Script", "Output", "Log", *prompt]
+    return [*head, "Script", "Output", "Log"]
 
 
 def split_header_columns(hdr_kv: list[str], sdir: Path | None) -> tuple[list[str], list[str]]:
@@ -7644,41 +7672,15 @@ def _fit_cell(text: str, width: int) -> str:
     return text + " " * max(0, width - display_width(text))
 
 
-def render_header_columns(left: list[str], right: list[str], cols: int) -> list[str]:
-    titles = ("Session Headers", "Step Headers")
-    if cols < SPLIT_PANEL_MIN_COLS:
-        out: list[str] = []
-        for title, items in zip(titles, (left, right)):
-            if out:
-                out.append("")
-            out.append(_key_text(title))
-            out.extend(_colorize_kv_line(_fit_cell(ln, cols).rstrip(), bright=True) for ln in items or ["(none)"])
-        return out
-    sep = " │ " if _supports_utf8() else " | "
-    left_need = max([display_width(titles[0]), *(display_width(ln) for ln in left)])
-    left_w = min((cols - display_width(sep)) // 2, left_need)
-    right_w = cols - display_width(sep) - left_w
-    sep_txt = f"{_BORDER_COLOR}{sep}{_ANSI_RESET}" if _use_color() else sep
-    out = [_key_text(_fit_cell(titles[0], left_w)) + sep_txt + _key_text(titles[1])]
-    for idx in range(max(len(left), len(right), 1)):
-        l_cell = _fit_cell(left[idx] if idx < len(left) else "", left_w)
-        r_cell = _fit_cell(right[idx] if idx < len(right) else "", right_w).rstrip()
-        out.append(_colorize_kv_line(l_cell, bright=True) + sep_txt + _colorize_kv_line(r_cell, bright=True))
-    return out
-
-
 def section_rule(title: str, cols: int, *, selected: bool) -> str:
-    utf8 = _supports_utf8()
-    ch = ("━" if selected else "─") if utf8 else ("=" if selected else "-")
-    mark = ("▶ " if utf8 else "> ") if selected else ""
-    head = f"{ch}{ch} {mark}{title} "
+    ch = "─" if _supports_utf8() else "-"
+    head = f"{ch}{ch} {title} "
     if display_width(head) + 2 > cols:
-        room = max(1, cols - 2 - display_width(f"{ch}{ch} {mark} "))
-        head = f"{ch}{ch} {mark}{_fit_cell(title, room).rstrip()} "
+        room = max(1, cols - 2 - display_width(f"{ch}{ch}  "))
+        head = f"{ch}{ch} {_fit_cell(title, room).rstrip()} "
     rule = head + ch * max(2, cols - display_width(head))
     if _use_color():
-        color = _HIGHLIGHT_COLOR if selected else _BORDER_COLOR
-        return f"{color}{rule}{_ANSI_RESET}"
+        return f"{_BORDER_COLOR}{_RULE_ACTIVE_STYLE if selected else ''}{rule}{_ANSI_RESET}"
     return rule
 
 
@@ -7689,15 +7691,6 @@ def _single_row(line: str, cols: int) -> str:
     return parts[0] + (_ellipsis() if len(parts) > 1 else "")
 
 
-def _cap_section_lines(section: dict[str, object], cap: int) -> list[str]:
-    lines = [str(ln) for ln in section["lines"]]
-    if len(lines) <= cap:
-        return lines
-    kept = cap - 1
-    hint = _key_text(f"  ... +{len(lines) - kept} more")
-    return [hint, *lines[-kept:]] if section["name"] == "Log" else [*lines[:kept], hint]
-
-
 def _panel_cell(line: str, width: int) -> str:
     cell = _single_row(line, width) if width > 0 else ""
     if _use_color() and "\x1b[" in cell:
@@ -7705,67 +7698,144 @@ def _panel_cell(line: str, width: int) -> str:
     return cell + " " * max(0, width - display_width(cell))
 
 
-def render_split_panels(
-    left: dict[str, object],
-    right: dict[str, object],
-    cols: int,
-    cap: int,
-    *,
-    selected: int | None,
-    right_cap: int | None = None,
-    split_pct: int = 50,
-) -> list[str]:
+def _column_sep() -> str:
     sep = " │ " if _supports_utf8() else " | "
-    left_w, right_w = _split_widths(cols, split_pct)
-    sep_txt = f"{_BORDER_COLOR}{sep}{_ANSI_RESET}" if _use_color() else sep
-    out = [
-        section_rule(str(left["title"]), left_w, selected=selected == 0)
-        + sep_txt
-        + section_rule(str(right["title"]), right_w, selected=selected == 1)
+    return f"{_BORDER_COLOR}{sep}{_ANSI_RESET}" if _use_color() else sep
+
+
+def _dim_part_row(line: str, width: int) -> str:
+    plain = ANSI_RE.sub("", line)
+    if _use_color():
+        return f"{_PART_PEER_STYLE}{_fit_cell(plain, width)}{_ANSI_RESET}"
+    mark = "· " if _supports_utf8() else ". "
+    return mark + (plain[2:] if plain.startswith("  ") else plain)
+
+
+def _mark_parts(
+    columns: list[list[str]], focus_sub: int, state: PanelState, widths: tuple[int, int], *, active: bool
+) -> int | None:
+    """Highlight the cursor part in the focused column and dim the same part number in the other column."""
+    found = [_find_selectable_part_rows(col) for col in columns]
+    rows_here = found[focus_sub]
+    state.parts = len(rows_here)
+    if not rows_here or not active:
+        return None
+    state.cursor = max(1, min(len(rows_here), state.cursor))
+    pno, row = rows_here[state.cursor - 1]
+    columns[focus_sub][row] = _highlight_selected_part_row(columns[focus_sub][row], max(1, widths[focus_sub] - 1))
+    for idx, col_rows in enumerate(found):
+        peer = next((r for p, r in col_rows if p == pno), None) if idx != focus_sub else None
+        if peer is not None:
+            columns[idx][peer] = _dim_part_row(columns[idx][peer], max(1, widths[idx] - 1))
+    return row
+
+
+def _follow_row(top: int, row: int | None, height: int, total: int) -> int:
+    top = max(0, min(top, max(0, total - height)))
+    if row is not None:
+        if row < top:
+            top = row
+        elif row >= top + height:
+            top = row - height + 1
+    return top
+
+
+def render_panel(
+    panel: dict[str, object],
+    cols: int,
+    state: PanelState,
+    *,
+    height: int | None = None,
+    active: bool = False,
+    wrap: bool = False,
+) -> tuple[str, list[str], int | None]:
+    """Render a panel as (rule row, body rows, selected part row); height windows the body at its scroll."""
+    name = str(panel["name"])
+    subs = list(panel["subs"])
+    focus_sub = state.sub_index(panel)
+    full_view = state.full_view and state.fullscreen == name
+    columns = [
+        [str(ln) for ln in (sec["full"] if full_view and isinstance(sec.get("full"), list) else sec["lines"])]
+        for sec in subs
     ]
-    l_lines = _cap_section_lines(left, cap)
-    r_lines = _cap_section_lines(right, cap if right_cap is None else right_cap)
-    for idx in range(max(len(l_lines), len(r_lines), 1)):
-        l_cell = _panel_cell(l_lines[idx] if idx < len(l_lines) else "", left_w)
-        r_cell = _panel_cell(r_lines[idx] if idx < len(r_lines) else "", right_w).rstrip()
-        out.append(l_cell + sep_txt + r_cell)
-    return out
+    split = len(subs) == 2 and cols >= SPLIT_PANEL_MIN_COLS
+    widths = _split_widths(cols, 50) if split else (cols, cols)
+    sel: int | None = None
+    if name == PARTS_PANEL:
+        state.parts = 0
+        if not full_view:
+            sel = _mark_parts(columns, focus_sub, state, widths, active=active)
+    titles = [str(sec["title"]) for sec in subs]
+    sep_txt = _column_sep()
+    body: list[str] = []
+    if split:
+        for idx in range(max(len(columns[0]), len(columns[1]), 1)):
+            left = columns[0][idx] if idx < len(columns[0]) else ""
+            right = columns[1][idx] if idx < len(columns[1]) else ""
+            body.append(_panel_cell(left, widths[0]) + sep_txt + _panel_cell(right, widths[1]).rstrip())
+    else:
+        for idx, col in enumerate(columns):
+            if idx:
+                body.append(section_rule(titles[idx], cols, selected=active and idx == focus_sub))
+            if idx == focus_sub and sel is not None:
+                sel += len(body)
+            if wrap and name != PARTS_PANEL:
+                body.extend(expand_section_lines({"lines": col}, cols))
+            else:
+                body.extend(_single_row(ln, cols) for ln in col)
+    shown = body
+    if height is not None:
+        top = _follow_row(state.scroll.get(name, 0), sel, height, len(body))
+        state.scroll[name] = top
+        shown = body[top : top + height]
+        if len(body) > height:
+            pos = 1 if split else 0
+            titles[pos] = f"{titles[pos]} · {top + 1}-{top + len(shown)}/{len(body)}"
+    if split:
+        rule = (
+            section_rule(titles[0], widths[0], selected=active and focus_sub == 0)
+            + sep_txt
+            + section_rule(titles[1], widths[1], selected=active and focus_sub == 1)
+        )
+    else:
+        rule = section_rule(titles[0], cols, selected=active and focus_sub == 0)
+    return rule, shown, sel
 
 
-def render_sections_overview(
-    sections: list[dict[str, object]], selected: int, cols: int, rows: int, layout: SectionLayout | None = None
-) -> tuple[list[str], list[int]]:
-    lay = layout if layout is not None else SectionLayout()
-    split = cols >= SPLIT_PANEL_MIN_COLS
+def render_panels_overview(
+    panels: list[dict[str, object]], cols: int, rows: int, state: PanelState, layout: SectionLayout
+) -> tuple[list[str], dict[str, tuple[int, int]]]:
     items: list[str] = []
-    starts: list[int] = [0] * len(sections)
-    idx = 0
-    while idx < len(sections):
+    spans: dict[str, tuple[int, int]] = {}
+    for panel in panels:
         if items:
             items.append("")
-        sec = sections[idx]
-        pair = idx + 1 < len(sections) and (sec["name"], sections[idx + 1]["name"]) == PARTS_SECTIONS
-        if split and pair:
-            starts[idx] = starts[idx + 1] = len(items)
-            sel = selected - idx if selected in (idx, idx + 1) else None
-            items.extend(
-                render_split_panels(
-                    sec,
-                    sections[idx + 1],
-                    cols,
-                    lay.cap_for(str(sec["name"]), rows),
-                    selected=sel,
-                    right_cap=lay.cap_for(str(sections[idx + 1]["name"]), rows),
-                    split_pct=lay.split_pct,
-                )
-            )
-            idx += 2
-            continue
-        starts[idx] = len(items)
-        items.append(section_rule(str(sec["title"]), cols, selected=idx == selected))
-        items.extend(_single_row(ln, cols) for ln in _cap_section_lines(sec, lay.cap_for(str(sec["name"]), rows)))
-        idx += 1
-    return items, starts
+        name = str(panel["name"])
+        start = len(items)
+        rule, body, _ = render_panel(
+            panel, cols, state, height=layout.cap_for(name, rows), active=name == state.focus
+        )
+        items.append(rule)
+        items.extend(body)
+        spans[name] = (start, len(items))
+    return items, spans
+
+
+def _follow_span(top: int, span: tuple[int, int], viewport: int) -> int:
+    start, end = span
+    if start < top or end - start >= viewport:
+        return start
+    return max(top, end - viewport)
+
+
+def step_panels(sections: list[dict[str, object]]) -> list[dict[str, object]]:
+    by_name = {str(s["name"]): s for s in sections}
+    panels: list[dict[str, object]] = []
+    for name, key, subs in PANELS:
+        present = [by_name[n] for n in subs if n in by_name]
+        if present:
+            panels.append({"name": name, "key": key, "subs": present})
+    return panels
 
 
 def expand_section_lines(section: dict[str, object], cols: int) -> list[str]:
@@ -7784,7 +7854,7 @@ def _section(
     *,
     duration_s: float | None = None,
 ) -> dict[str, object]:
-    title = name if name == "Headers" else _section_label(name, data).rstrip(":")
+    title = name if name in HEADER_SECTIONS else _section_label(SECTION_TITLES.get(name, name), data).rstrip(":")
     if duration_s is not None:
         dur = format_duration(duration_s).replace(" ", "")
         title = f"{title[:-1]} · {dur})" if title.endswith(")") else f"{title} ({dur})"
@@ -7846,11 +7916,12 @@ def build_step_sections(
     )
     if run_s is None and run_ops:
         run_s = sum(max(0, int(op.get("duration_ms") or 0)) for op in run_ops) / 1000.0
+    header_columns = dict(zip(HEADER_SECTIONS, split_header_columns(hdr_kv, resolved_sdir)))
     sections: list[dict[str, object]] = []
     for name in step_section_names(kind, bool(prompt_bytes.strip()), has_out):
-        if name == "Headers":
-            left, right = split_header_columns(hdr_kv, resolved_sdir)
-            sections.append(_section(name, b"", render_header_columns(left, right, cols), None))
+        if name in header_columns:
+            lines = [_colorize_kv_line(ln, bright=True) for ln in header_columns[name]] or ["(none)"]
+            sections.append(_section(name, b"", lines, None))
         elif name == "Reasoning":
             lines = _format_reasoning_lines(reasoning, cols, max_lines=None)[1:] if reasoning else ["  (no reasoning)"]
             sections.append(_section(name, reasoning.encode("utf-8"), lines, None))
@@ -7880,14 +7951,29 @@ def build_step_sections(
     return sections
 
 
-def _common_tail(view: InfoViewState, meta_file: Path | None) -> list[str]:
-    tail: list[str] = []
+def _action_items(
+    view: InfoViewState, sec_name: str | None, edit_path: Path | None, meta_file: Path | None, has_prompt: bool
+) -> list[tuple[str, str]]:
+    items: list[tuple[str, str]] = []
+    if edit_path is not None:
+        items.append(("e(dit)", f"edit {edit_path.name} (E: external editor)"))
+        if sec_name == "Prompt":
+            items.append(("d(elete)", "delete the saved prompt"))
+    if view.allow_copy and not has_prompt and view.edit_target is not None and view.edit_target.is_file():
+        items.append(("p(rompt)", "write a prompt for the next reply"))
     if meta_file is not None:
-        tail.append("m(eta)")
+        items.append(("m(eta)", f"open {meta_file.name}"))
     if view.allow_copy:
-        tail.append("y: copy")
-    tail.append(HISTORY_HINT)
-    return tail
+        items.append(("y: copy", "copy the step result and exit"))
+    items.append((HISTORY_HINT, "browse the session steps"))
+    return items
+
+
+def actions_section(items: list[tuple[str, str]]) -> dict[str, object]:
+    rows = [*items, ("+/-", "grow or shrink the focused panel")]
+    width = max(display_width(hint) for hint, _ in rows)
+    lines = [f"  {_key_text(hint + ' ' * (width - display_width(hint)))}  {desc}" for hint, desc in rows]
+    return _section("Actions", b"", lines, None)
 
 
 def _reject(view: InfoViewState, cb: dict[str, object] | None) -> dict[str, object] | None:
@@ -7896,17 +7982,47 @@ def _reject(view: InfoViewState, cb: dict[str, object] | None) -> dict[str, obje
     return None
 
 
+def _focus_from_section(state: PanelState, panels: list[dict[str, object]], section: str) -> None:
+    for panel in panels:
+        names = [str(s["name"]) for s in panel["subs"]]
+        if section != panel["name"] and section not in names:
+            continue
+        state.focus = str(panel["name"])
+        if section in names:
+            state.subs[state.focus] = names.index(section)
+        state.fullscreen = state.focus if state.focus in FULLSCREEN_PANELS else None
+        return
+
+
+def _select_panel(state: PanelState, name: str, sub: int | None = None) -> None:
+    """Focus a panel; selecting the focused panel again toggles its fullscreen mode when supported."""
+    if name == state.focus and sub is None:
+        state.fullscreen = None if state.fullscreen == name or name not in FULLSCREEN_PANELS else name
+    else:
+        state.focus = name
+        if state.fullscreen is not None:
+            state.fullscreen = name if name in FULLSCREEN_PANELS else None
+    if sub is not None:
+        state.subs[name] = sub
+    state.full_view = False
+
+
+def _cycle_focus(state: PanelState, order: list[str], step: int) -> None:
+    idx = order.index(state.focus) if state.focus in order else 0
+    state.focus = order[(idx + step) % len(order)]
+    if state.fullscreen is not None:
+        state.fullscreen = state.focus if state.focus in FULLSCREEN_PANELS else None
+    state.full_view = False
+
+
 def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
-    selected = 0
-    expanded: int | None = None
+    state = PanelState()
+    lay = SectionLayout()
+    search = PagerSearch()
     ov_scroll = 0
-    sec_scroll = 0
-    op_cursor: int | None = None
-    full_view = False
+    followed: tuple[str, tuple[int, int]] | None = None
     confirm_delete = False
     first = True
-    search = PagerSearch()
-    lay = SectionLayout()
     while True:
         cols, rows = _term_size()
         script_now = _resolve_info_step_script(view.label, view.resolved_sdir, view.script_path, view.out_path)
@@ -7928,16 +8044,28 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             extra_lines=view.extra_lines,
             edited=view.cur_edited,
         )
-        names = [str(s["name"]) for s in sections]
-        if focus in names:
-            expanded = names.index(focus)
-            op_cursor = 1 if focus in PARTS_SECTIONS else None
-        focus = None
-        if expanded is not None and expanded >= len(sections):
-            expanded = op_cursor = None
-        if expanded is not None:
-            selected = expanded
-        selected = min(selected, len(sections) - 1)
+        panels = step_panels(sections)
+        if focus is not None:
+            _focus_from_section(state, panels, focus)
+            focus = None
+        by_name = {str(p["name"]): p for p in panels}
+        if state.focus not in by_name:
+            state.focus = "Actions"
+        cur_sec = by_name[state.focus]["subs"][state.sub_index(by_name[state.focus])] if state.focus in by_name else None
+        sec_name = str(cur_sec["name"]) if cur_sec is not None else None
+        sec_edit = cur_sec.get("edit") if cur_sec is not None else None
+        target = view.edit_target if view.edit_target is not None and view.edit_target.is_file() else None
+        edit_path = (sec_edit if sec_edit.is_file() else None) if isinstance(sec_edit, Path) else target
+        meta_file = _info_meta_path(view.kind, view.resolved_sdir, script_now, view.out_path)
+        actions = _action_items(view, sec_name, edit_path, meta_file, "Prompt" in by_name)
+        panels.append({"name": "Actions", "key": "actions", "subs": [actions_section(actions)]})
+        by_name["Actions"] = panels[-1]
+        order = [str(p["name"]) for p in panels]
+        cur = by_name[state.focus]
+        if state.fullscreen != state.focus or state.fullscreen not in by_name:
+            state.fullscreen = None
+        if state.fullscreen is None:
+            state.full_view = False
         title_line, _, _ = _info_title_line(
             view.kind,
             view.label,
@@ -7948,70 +8076,52 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             rc=view.rc,
             edited=view.cur_edited,
         )
-        meta_file = _info_meta_path(view.kind, view.resolved_sdir, script_now, view.out_path)
-        tail: list[str] = []
-        selectable: list[tuple[int, int]] = []
-        edit_path: Path | None = None
-        cur_name: str | None = None
-        has_full = False
-        if expanded is None:
-            items, _ = render_sections_overview(sections, selected, cols, rows, lay)
-            hot = "/".join(k[0] for k, v in SECTION_HOTKEYS.items() if v in names)
-            tail.append(f"Enter/{hot}: expand")
-            if view.edit_target is not None and view.edit_target.is_file():
-                edit_path = view.edit_target
-                tail.append("e(dit)")
-                if view.allow_copy and "Prompt" not in names:
-                    tail.append("p(rompt)")
-            tail.extend([*_common_tail(view, meta_file), "Esc: back"])
-            frame, ov_scroll, vp_rows = _compose_pager_frame(
-                [title_line], items, cols, rows, ov_scroll, tail, search=search
-            )
+        split_focus = len(cur["subs"]) == 2
+        has_full = state.fullscreen == PARTS_PANEL and any(isinstance(s.get("full"), list) for s in cur["subs"])
+        if state.fullscreen is None:
+            items, spans = render_panels_overview(panels, cols, rows, state, lay)
+            if followed != (state.focus, spans[state.focus]):
+                followed = (state.focus, spans[state.focus])
+                ov_scroll = _follow_span(ov_scroll, spans[state.focus], max(1, rows - 2))
+            header = [title_line]
+            sel = None
         else:
-            sec = sections[expanded]
-            cur_name = str(sec["name"])
-            full_lines = sec.get("full")
-            has_full = isinstance(full_lines, list)
-            show_full = full_view and has_full
-            items = expand_section_lines({"lines": full_lines} if show_full else sec, cols)
-            if cur_name in PARTS_SECTIONS and not show_full:
-                selectable = _find_selectable_part_rows(items)
-            sec_edit = sec["edit"]
-            edit_path = sec_edit if isinstance(sec_edit, Path) and sec_edit.is_file() else None
-            if op_cursor is not None and selectable:
-                op_cursor = max(1, min(len(selectable), op_cursor))
-                row_idx = selectable[op_cursor - 1][1]
-                items[row_idx] = _highlight_selected_part_row(items[row_idx], cols)
-                vp = max(1, rows - 3)
-                if row_idx < sec_scroll:
-                    sec_scroll = row_idx
-                elif row_idx >= sec_scroll + vp:
-                    sec_scroll = row_idx - vp + 1
-                tail.append("Enter: open part")
-            else:
-                op_cursor = None
-            if has_full:
-                tail.append("Tab: parts" if show_full else "Tab: full")
-            if edit_path is not None:
-                tail.append("e(dit)")
-                if cur_name == "Prompt":
-                    tail.append("d(elete)")
-            tail.extend([*_common_tail(view, meta_file), "Esc: overview"])
-            if confirm_delete:
-                tail = ["Delete prompt? [y/N]"]
-            header = [title_line, section_rule(str(sec["title"]), cols, selected=True)]
-            frame, sec_scroll, vp_rows = _compose_pager_frame(
-                header,
-                items,
-                cols,
-                rows,
-                sec_scroll,
-                tail,
-                scroll_hint="Up/Down j/k: select part" if op_cursor is not None else "Up/Down j/k PgUp/PgDn: scroll",
-                position_label=f"Part {op_cursor}/{len(selectable)}" if op_cursor is not None else None,
-                always_hint=op_cursor is not None,
-                search=search,
-            )
+            rule, items, sel = render_panel(cur, cols, state, active=True, wrap=True)
+            header = [title_line, rule]
+        parts_on = state.focus == PARTS_PANEL and state.parts > 0
+        tail = ["Enter: open part"] if parts_on else []
+        if not parts_on and state.fullscreen is None and state.focus in FULLSCREEN_PANELS:
+            tail.append("Enter: fullscreen")
+        tail.append(("Tab: parts" if state.full_view else "Tab: full") if has_full else f"Tab/{PANEL_HOTKEYS_HINT}: panel")
+        if split_focus:
+            tail.append("Left/Right: column")
+        if state.fullscreen is None:
+            tail.append("Esc: back")
+        else:
+            tail.extend([*(hint for hint, _ in actions), "Esc: overview"])
+        if confirm_delete:
+            tail = ["Delete prompt? [y/N]"]
+        scroll = ov_scroll if state.fullscreen is None else _follow_row(
+            state.scroll.get(state.focus, 0), sel, max(1, rows - len(header) - 1), len(items)
+        )
+        frame, scroll, vp_rows = _compose_pager_frame(
+            header,
+            items,
+            cols,
+            rows,
+            scroll,
+            tail,
+            scroll_hint="Up/Down j/k: select part" if parts_on else "Up/Down j/k PgUp/PgDn: scroll",
+            position_label=f"Part {state.cursor}/{state.parts}" if parts_on else None,
+            always_hint=parts_on,
+            search=search,
+        )
+        if state.fullscreen is None:
+            ov_scroll = scroll
+            height = lay.cap_for(state.focus, rows)
+        else:
+            state.scroll[state.focus] = scroll
+            height = vp_rows
         view.tty_w.write(frame)
         view.tty_w.flush()
         key = _read_pager_key(view.tty_r, flush=first)
@@ -8020,63 +8130,57 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             continue
         if confirm_delete:
             confirm_delete = False
-            if key == "copy" and cur_name == "Prompt" and edit_path is not None:
+            if key == "copy" and sec_name == "Prompt" and edit_path is not None:
                 edit_path.unlink(missing_ok=True)
                 view.any_edited = True
-                expanded = op_cursor = None
             continue
         if _handle_search_key(search, key, view.tty_r, view.tty_w):
             continue
-        if expanded is None and key in ("grow", "shrink"):
-            name = names[selected]
-            lay.set_cap(name, lay.cap_for(name, rows) + (1 if key == "grow" else -1), rows)
-            continue
-        if expanded is None and key in ("split_left", "split_right"):
-            lay.move_split(-SPLIT_STEP_PCT if key == "split_left" else SPLIT_STEP_PCT)
-            continue
-        if op_cursor is not None:
-            if key in ("down", "up", "top", "bottom"):
-                op_cursor = {"down": op_cursor + 1, "up": max(1, op_cursor - 1), "top": 1, "bottom": len(selectable)}[key]
-                continue
-            if key == "enter":
-                source = "output" if cur_name == "Output" else "script"
-                op_cursor, cb = _open_operation_viewer(view, op_cursor, source)
-                rej = _reject(view, cb)
-                if rej:
-                    return rej
-                continue
         if key in HISTORY_NAV:
             return {"action": "history", "nav": key, "edited": view.any_edited}
-        target: int | None = None
-        if key in SECTION_HOTKEYS and SECTION_HOTKEYS[key] in names:
-            target = names.index(SECTION_HOTKEYS[key])
-        elif expanded is None and key == "enter":
-            target = selected
-        if target is not None:
-            selected = expanded = target
-            sec_scroll = 0
-            full_view = False
-            op_cursor = 1 if names[target] in PARTS_SECTIONS else None
+        if parts_on and key in ("down", "up", "top", "bottom"):
+            state.cursor = {"down": state.cursor + 1, "up": max(1, state.cursor - 1), "top": 1, "bottom": state.parts}[key]
             continue
-        if key == "prompt" and view.allow_copy and view.edit_target is not None and view.edit_target.is_file():
-            rej = _reject(view, _prompt_artifact(view, view.edit_target))
+        if parts_on and key == "enter":
+            source = "output" if state.sub_index(cur) == 1 else "script"
+            state.cursor, cb = _open_operation_viewer(view, state.cursor, source)
+            rej = _reject(view, cb)
             if rej:
                 return rej
             continue
-        if expanded is not None and key == "tab" and has_full:
-            full_view = not full_view
-            op_cursor = None if full_view else 1
-            sec_scroll = 0
+        if key in PANEL_KEYS or key == "output":
+            name = PANEL_KEYS.get(key, PARTS_PANEL)
+            if name in by_name:
+                _select_panel(state, name, 1 if key == "output" else None)
+                continue
+        if key == "prompt" and view.allow_copy and target is not None:
+            rej = _reject(view, _prompt_artifact(view, target))
+            if rej:
+                return rej
             continue
-        if key == "delete" and cur_name == "Prompt" and edit_path is not None:
+        if key == "tab" and has_full:
+            state.full_view = not state.full_view
+            state.scroll[state.focus] = 0
+            continue
+        if key in ("tab", "shift_tab"):
+            _cycle_focus(state, order, 1 if key == "tab" else -1)
+            continue
+        if key in ("left", "right"):
+            if split_focus:
+                state.subs[state.focus] = 0 if key == "left" else 1
+            continue
+        if key == "enter" and state.fullscreen is None and state.focus in FULLSCREEN_PANELS:
+            state.fullscreen = state.focus
+            continue
+        if state.fullscreen is None and key in ("grow", "shrink"):
+            lay.set_cap(state.focus, lay.cap_for(state.focus, rows) + (1 if key == "grow" else -1), rows)
+            continue
+        if key == "delete" and sec_name == "Prompt" and edit_path is not None:
             confirm_delete = True
             continue
-        new_scroll = _apply_pager_scroll(key, ov_scroll if expanded is None else sec_scroll, vp_rows)
+        new_scroll = _apply_pager_scroll(key, state.scroll.get(state.focus, 0), height)
         if new_scroll is not None:
-            if expanded is None:
-                ov_scroll = new_scroll
-            else:
-                sec_scroll = new_scroll
+            state.scroll[state.focus] = new_scroll
         elif key in ("edit", "edit_external") and edit_path is not None:
             rej = _reject(view, _edit_for_key(view, edit_path, key))
             if rej:
@@ -8086,10 +8190,10 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         elif key == "copy" and view.allow_copy:
             return {"action": "copy", "edited": view.any_edited}
         elif key in ("back", "esc"):
-            if expanded is None:
+            if state.fullscreen is None:
                 return {"action": "back", "edited": view.any_edited}
-            expanded = op_cursor = None
-            full_view = False
+            state.fullscreen = None
+            state.full_view = False
 
 
 HISTORY_KEYS = {
