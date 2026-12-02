@@ -101,6 +101,15 @@ rules are loaded via `.context.bundle`.
   `queue_pasted_reply()` and run by the `main()` loop after the current step
   (never recursively from the finished step), opening the next `START STEP`
   directly in the dialogue.
+- In-place fullscreen execution: `confirm_execution()` hands the
+  `run_script()` executor to the `START STEP` view; `Execute block` starts a
+  `_StepExecution(live=True)` (detached session, `stdin` from `/dev/null`, no
+  stdout echo) that `_run_sections()` pumps through
+  `_read_pager_key(wake_fd=..., timeout=...)` and turns into `END STEP` via
+  `_finish_live()`, whose `reopen` kwargs keep history navigation and the inline
+  card from re-offering the executed step. Inline and in-place runs share
+  `_StepExecution` as the single spawn/persist path; a script edited in the view
+  defers to the inline run (`docs/adr/0003-in-place-fullscreen-execution.md`).
 
 ## Verification
 

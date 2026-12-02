@@ -569,18 +569,6 @@ def _prepare_progress_script(
         return None
 
 
-def _iter_child_output(fd):
-    """Yield decoded chunks read from the single merged child stdout/stderr descriptor."""
-    while True:
-        try:
-            chunk = os.read(fd, 4096)
-        except OSError:
-            break
-        if not chunk:
-            break
-        yield chunk.decode("utf-8", "replace")
-
-
 def _script_syntax_context(script_path: Path, msg: str) -> list[str]:
     """Code snippet (+-2 lines) and escaping hints for a shell syntax failure."""
     out: list[str] = []
@@ -705,6 +693,355 @@ def _persist_step_reply_raw(step_dir: Path, reply_raw: str | None) -> None:
     write_private(step_dir / STEP_REPLY_RAW_FILE, reply_raw, overwrite=True)
 
 
+class _StepExecution:
+    """Child process of one step: spawn it, stream merged output through the progress filter, persist results.
+
+    The inline run echoes output to stdout; the in-place fullscreen run (``live=True``) echoes nothing,
+    detaches the child from the terminal, and lets the TUI pump ``read_chunk()`` and render ``live_text()``.
+    """
+
+    def __init__(
+        self,
+        label: str,
+        script_path: Path,
+        out_path: Path,
+        script_text: str,
+        summary_obj: dict[str, object],
+        *,
+        work_dir: Path,
+        sandbox_mode: str,
+        mounts: list[Path],
+        shell_bin: str,
+        header_lines: list[str] | None = None,
+        renumbered_from: str | None = None,
+        protocol_notes: list[str] | None = None,
+        reasoning: str | None = None,
+        reply_transport: str | None = None,
+        protocol_violations: dict[str, object] | None = None,
+        footer_on_fail: str | None = None,
+        live: bool = False,
+    ) -> None:
+        self.label = label
+        self.script_path = script_path
+        self.out_path = out_path
+        self.step_dir = script_path.parent
+        self.sdir = self.step_dir.parent
+        self.script_text = script_text
+        self.summary_obj = summary_obj
+        self.work_dir = work_dir
+        self.sandbox_mode = sandbox_mode
+        self.mounts = mounts
+        self.shell_bin = shell_bin
+        self.header_lines = list(header_lines or [])
+        self.renumbered_from = renumbered_from
+        self.reasoning = reasoning
+        self.reply_transport = reply_transport
+        self.protocol_violations = protocol_violations
+        self.footer_on_fail = footer_on_fail
+        self.live = live
+        self.headless = os.environ.get("RUN_BLOCK_HEADLESS") == "1"
+        self.log_chunks: list[str] = [f"[{label}] START\n"]
+        if renumbered_from:
+            self.log_chunks.append(
+                f"[{label}] Note: renumbered from {renumbered_from} to {label}; continue from {label}.\n"
+            )
+        for note_ln in protocol_notes or []:
+            self.log_chunks.append(note_ln if note_ln.endswith("\n") else note_ln + "\n")
+        self.log_chunks.extend(self.header_lines)
+        self.log_chunks.append("\n")
+        self.pre_child_count = len(self.log_chunks)
+        self.progress: _ProgressLineFilter | None = None
+        self.proc = None
+        self.fd: int | None = None
+        self.eof = False
+        self.started: float | None = None
+        self.rc: int | None = None
+        self.duration_s = 0.0
+        self.op_timings: list[dict[str, object]] = []
+        self.failed_step: int | None = None
+        self.full_output = ""
+        self.end_line = ""
+        self.stdin_diag_lines: list[str] = []
+        self.pi_warn_line = ""
+        self._tty_in = None
+        self._tmp_progress: Path | None = None
+        self._bundle_snapshot: bytes | None = None
+
+    def _echo(self, *chunks: str) -> None:
+        text = "".join(chunks)
+        if text and not self.live:
+            sys.stdout.write(text)
+            sys.stdout.flush()
+
+    def _close_tty_in(self) -> None:
+        if self._tty_in is not None:
+            self._tty_in.close()
+            self._tty_in = None
+
+    def _open_pty(self) -> tuple[int | None, int | None]:
+        if not HAS_PTY:
+            return None, None
+        if not self.live and not (sys.stdout.isatty() and not no_clipboard() and not self.headless):
+            return None, None
+        master_fd: int | None = None
+        slave_fd: int | None = None
+        try:
+            if not self.live:
+                self._tty_in = open("/dev/tty", "rb", buffering=0)
+            master_fd, slave_fd = pty.openpty()
+            attrs = termios.tcgetattr(slave_fd)
+            attrs[1] &= ~termios.ONLCR
+            termios.tcsetattr(slave_fd, termios.TCSANOW, attrs)
+            return master_fd, slave_fd
+        except OSError:
+            for fd in (master_fd, slave_fd):
+                if fd is not None:
+                    os.close(fd)
+            self._close_tty_in()
+            return None, None
+
+    def start(self) -> None:
+        """Prepare the progress-instrumented script and spawn the child on one merged output descriptor."""
+        if self.headless:
+            self._echo("".join(self.log_chunks))
+        elif self.header_lines:
+            self._echo("".join(self.header_lines) + "\n")
+        exec_cmd = [self.shell_bin, str(self.script_path)]
+        step_lines = list(self.summary_obj.get("operation_steps") or [])
+        use_progress = (
+            not self.headless
+            and not in_run_block()
+            and sys.stdout.isatty()
+            and get_setting("progress")[0] != "false"
+            and bool(step_lines)
+        )
+        if use_progress:
+            self._tmp_progress = _prepare_progress_script(
+                self.script_text, self.step_dir, step_lines, self.shell_bin, self.work_dir
+            )
+            if self._tmp_progress is not None:
+                step_map = {int(s["step"]): s for s in step_lines if s.get("step")}
+                self.progress = _ProgressLineFilter(step_map, len(step_lines))
+                self.progress.line_base = sum(c.count("\n") for c in self.log_chunks)
+                exec_cmd = [self.shell_bin, str(self._tmp_progress)]
+        bundle_file = self.sdir / "0"
+        self._bundle_snapshot = bundle_file.read_bytes() if bundle_file.is_file() else None
+        pager_cmd, _ = get_setting("pager")
+        pager_env = {k: pager_cmd for k in CHILD_PAGER_ENV_VARS} if pager_cmd else {}
+        child_env = scrub_child_env(
+            {
+                **os.environ,
+                **pager_env,
+                "IN_RUN_BLOCK": "1",
+                "RUN_BLOCK_PARENT_SESSION": self.sdir.name,
+                "RUN_BLOCK_PARENT_STEP": self.step_dir.name,
+            },
+            self.sandbox_mode,
+        )
+        exec_cmd = build_sandbox_exec(
+            exec_cmd, work_dir=self.work_dir, base_dir=ensure_base(), sandbox_mode=self.sandbox_mode, mounts=self.mounts
+        )
+        master_fd, slave_fd = self._open_pty()
+        self.started = time.monotonic()
+        if master_fd is not None and slave_fd is not None:
+            if self._tty_in is not None:
+                child_stdin = self._tty_in
+            else:
+                child_stdin = subprocess.DEVNULL if self.live else slave_fd
+            try:
+                self.proc = subprocess.Popen(
+                    exec_cmd,
+                    cwd=self.work_dir,
+                    stdin=child_stdin,
+                    stdout=slave_fd,
+                    stderr=slave_fd,
+                    env=child_env,
+                    close_fds=True,
+                    start_new_session=self.live,
+                )
+            except BaseException:
+                os.close(master_fd)
+                raise
+            finally:
+                os.close(slave_fd)
+            self.fd = master_fd
+            return
+        out_r, out_w = os.pipe()
+        try:
+            self.proc = subprocess.Popen(
+                exec_cmd,
+                cwd=self.work_dir,
+                stdin=subprocess.DEVNULL,
+                stdout=out_w,
+                stderr=out_w,
+                env=child_env,
+                start_new_session=self.live,
+            )
+        except BaseException:
+            os.close(out_r)
+            raise
+        finally:
+            os.close(out_w)
+        self.fd = out_r
+
+    def fileno(self) -> int | None:
+        """Descriptor to wait on for more output, or None once the output is exhausted."""
+        return None if self.eof else self.fd
+
+    def read_chunk(self) -> bool:
+        """Read one chunk of merged child output; returns False once the output is exhausted."""
+        if self.eof or self.fd is None:
+            return False
+        try:
+            chunk = os.read(self.fd, 4096)
+        except OSError:
+            chunk = b""
+        if not chunk:
+            self.eof = True
+            return False
+        self.feed(chunk.decode("utf-8", "replace"))
+        return True
+
+    def feed(self, text: str) -> None:
+        if self.progress is None:
+            self.log_chunks.append(text)
+            self._echo(text)
+            return
+        events = self.progress.feed_events(text)
+        self.log_chunks.extend(chunk for kind, chunk in events if kind == "out")
+        self._echo(*(chunk for _, chunk in events))
+
+    def live_text(self) -> str:
+        """Captured step output so far (START line, notes, headers, and child output)."""
+        return _clean_out_text("".join(self.log_chunks))
+
+    def live_operations(self) -> list[dict[str, object]]:
+        """Timings of the operations completed so far, positioned within ``live_text()``."""
+        if self.progress is None:
+            return []
+        return self.progress.operation_timings(total_chars=sum(len(c) for c in self.log_chunks))
+
+    def active_operation(self) -> dict[str, object] | None:
+        """Operation step currently running, as recorded in the script summary."""
+        if self.progress is None or self.progress.active_step is None:
+            return None
+        return self.progress.step_map.get(self.progress.active_step)
+
+    def elapsed(self) -> float:
+        return max(0.0, time.monotonic() - self.started) if self.started is not None else 0.0
+
+    def interrupt(self) -> None:
+        """Send SIGINT to the running child (its whole process group in the detached live mode)."""
+        proc = self.proc
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            if self.live:
+                os.killpg(proc.pid, signal.SIGINT)
+            else:
+                proc.send_signal(signal.SIGINT)
+        except OSError:
+            pass
+
+    def _restore_bundle(self) -> None:
+        snapshot = self._bundle_snapshot
+        if snapshot is None:
+            return
+        bundle_file = self.sdir / "0"
+        if bundle_file.is_file() and bundle_file.read_bytes() == snapshot:
+            return
+        write_private(bundle_file, snapshot.decode("utf-8", "replace"), overwrite=True)
+        warn_msg = f"\n[{self.label}] SECURITY WARNING: block attempted to modify {bundle_file.name} (reverted)\n"
+        self.log_chunks.append(warn_msg)
+        self._echo(warn_msg)
+
+    def finish(self) -> int:
+        """Drain the output, wait for the child, persist <step>/out and meta.json; return the exit code."""
+        while self.read_chunk():
+            pass
+        rc = self.proc.wait()
+        self.duration_s = self.elapsed()
+        self.close()
+        if self.progress is not None:
+            rem_out, rem_prog = self.progress.flush(rc=rc)
+            pad = "\n" if rem_out and not rem_out.endswith("\n") else ""
+            if rem_out:
+                self.log_chunks.append(rem_out + pad)
+            self._echo(rem_out, pad, rem_prog)
+        self._restore_bundle()
+        if self.log_chunks and not self.log_chunks[-1].endswith("\n"):
+            self.log_chunks.append("\n")
+            self._echo("\n")
+        captured = _clean_out_text("".join(self.log_chunks[self.pre_child_count:]))
+        post: list[str] = []
+        if rc != 0:
+            self.stdin_diag_lines = _resolve_python_stdin_tracebacks(self.label, self.script_text, captured)
+            post.extend(diag + "\n" for diag in self.stdin_diag_lines)
+        self.pi_warn_line = _detect_output_prompt_injection_warning(self.label, captured) or ""
+        if self.pi_warn_line:
+            post.append(self.pi_warn_line)
+        self.failed_step = self.progress.active_step if (rc != 0 and self.progress is not None) else None
+        dur_str = format_duration(self.duration_s)
+        end_detail = f"exit {rc}, {dur_str}" if rc != 0 else dur_str
+        self.end_line = f"\n[{self.label}] END ({end_detail})\n"
+        if rc != 0 and self.footer_on_fail:
+            footer = self.footer_on_fail
+            self.end_line += footer if footer.endswith("\n") else footer + "\n"
+        post.append(self.end_line)
+        self.full_output = "".join(self.log_chunks[: self.pre_child_count]) + captured + "".join(post)
+        if self.progress is not None:
+            self.op_timings = self.progress.operation_timings(total_chars=len(self.full_output))
+        write_step_meta(
+            self.step_dir,
+            duration_ms=int(round(self.duration_s * 1000.0)),
+            exit_code=rc,
+            operations=self.op_timings,
+            failed_step=self.failed_step,
+            renumbered_from=self.renumbered_from,
+            reasoning=self.reasoning,
+            reply_transport=self.reply_transport,
+            protocol_violations=self.protocol_violations,
+            prompt_injection_warning=bool(self.pi_warn_line),
+        )
+        write_private(self.out_path, self.full_output)
+        try:
+            update_session_stats(
+                self.sdir,
+                ok=(rc == 0),
+                duration_s=float(self.duration_s or 0.0),
+                is_fix="_" in self.step_dir.name,
+                renumbered=bool(self.renumbered_from),
+            )
+        except OSError:
+            pass
+        self.rc = rc
+        return rc
+
+    def close(self) -> None:
+        """Release the output descriptor, the terminal stdin handle, and the instrumented script copy."""
+        if self.fd is not None:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+            self.fd = None
+        self.eof = True
+        self._close_tty_in()
+        if self._tmp_progress is not None:
+            self._tmp_progress.unlink(missing_ok=True)
+            self._tmp_progress = None
+
+
+def _render_deferred_end_sessions(sdir: Path, step_dir: Path, *, headless: bool) -> None:
+    """Render the END SESSION cards that `--done` queued inside the step, after its END STEP."""
+    for card in pop_deferred_cards(step_dir):
+        if card.get("kind") != "end_session":
+            continue
+        target_sdir = sdir.parent / str(card.get("session") or sdir.name)
+        if target_sdir.is_dir():
+            render_end_session_card(target_sdir, headless=headless)
+
+
 def run_script(
     label: str,
     script_path: Path,
@@ -728,7 +1065,6 @@ def run_script(
     mounts = get_session_mounts(sdir)
     shell_bin, _ = get_setting("shell")
     script_text = script_path.read_text(encoding="utf-8")
-    exec_cmd = [shell_bin, str(script_path)]
 
     rc_syn = _validate_step_script_syntax(
         label,
@@ -753,9 +1089,62 @@ def run_script(
     summary_obj["sandbox"] = sandbox_mode
     if clean_reasoning:
         summary_obj["reasoning"] = clean_reasoning
-    approved, abort_reason = confirm_execution(
-        label, script_text, summary=summary_obj, script_path=script_path, auto_yes=(auto_yes or headless)
-    )
+
+    def _new_execution(live: bool) -> _StepExecution:
+        return _StepExecution(
+            label,
+            script_path,
+            out_path,
+            script_text,
+            summary_obj,
+            work_dir=work_dir,
+            sandbox_mode=sandbox_mode,
+            mounts=mounts,
+            shell_bin=shell_bin,
+            header_lines=header_lines,
+            renumbered_from=renumbered_from,
+            protocol_notes=protocol_notes,
+            reasoning=clean_reasoning,
+            reply_transport=reply_transport,
+            protocol_violations=protocol_violations,
+            footer_on_fail=footer_on_fail,
+            live=live,
+        )
+
+    in_place: list[_StepExecution] = []
+
+    def _execute_in_place() -> _StepExecution | None:
+        """Start the approved step inside the fullscreen view; None defers an edited script to the inline run."""
+        if not script_path.is_file() or script_path.read_text(encoding="utf-8") != script_text:
+            return None
+        aborted_marker.unlink(missing_ok=True)
+        exe_live = _new_execution(live=True)
+        in_place.append(exe_live)
+        exe_live.start()
+        return exe_live
+
+    try:
+        approved, abort_reason = confirm_execution(
+            label,
+            script_text,
+            summary=summary_obj,
+            script_path=script_path,
+            auto_yes=(auto_yes or headless),
+            executor=_execute_in_place,
+        )
+    except BaseException:
+        for exe_live in in_place:
+            exe_live.interrupt()
+            exe_live.close()
+        raise
+    if in_place:
+        exe_live = in_place[0]
+        try:
+            rc = exe_live.rc if exe_live.rc is not None else exe_live.finish()
+        finally:
+            exe_live.close()
+        _render_deferred_end_sessions(sdir, step_dir, headless=headless)
+        return rc
     if not approved:
         write_private(aborted_marker, "aborted\n", overwrite=True)
         user_aborted = abort_reason == "USER_ABORTED"
@@ -805,220 +1194,19 @@ def run_script(
             if clean_reasoning:
                 summary_obj["reasoning"] = clean_reasoning
 
-    start_line = f"[{label}] START\n"
-    log_chunks: list[str] = [start_line]
-    if renumbered_from:
-        log_chunks.append(f"[{label}] Note: renumbered from {renumbered_from} to {label}; continue from {label}.\n")
-    for note_ln in protocol_notes or []:
-        log_chunks.append(note_ln if note_ln.endswith("\n") else note_ln + "\n")
-
-    def _emit(text: str) -> None:
-        if progress_filter is not None:
-            events = progress_filter.feed_events(text)
-            for kind, chunk in events:
-                if kind == "out":
-                    log_chunks.append(chunk)
-                sys.stdout.write(chunk)
-            if events:
-                sys.stdout.flush()
-        else:
-            log_chunks.append(text)
-            sys.stdout.write(text)
-            sys.stdout.flush()
-    for h in header_lines or []:
-        log_chunks.append(h)
-    log_chunks.append("\n")
-    if headless:
-        sys.stdout.write("".join(log_chunks))
-    elif header_lines:
-        sys.stdout.write("".join(header_lines) + "\n")
-    sys.stdout.flush()
-
-    tty_in = None
-    master_fd = None
-    slave_fd = None
-    if HAS_PTY and sys.stdout.isatty() and not no_clipboard() and not headless:
-        try:
-            tty_in = open("/dev/tty", "rb", buffering=0)
-            master_fd, slave_fd = pty.openpty()
-            attrs = termios.tcgetattr(slave_fd)
-            attrs[1] &= ~termios.ONLCR
-            termios.tcsetattr(slave_fd, termios.TCSANOW, attrs)
-        except OSError:
-            if tty_in is not None:
-                tty_in.close()
-                tty_in = None
-            if master_fd is not None:
-                os.close(master_fd)
-                master_fd = None
-            if slave_fd is not None:
-                os.close(slave_fd)
-                slave_fd = None
-
-    step_lines = list(summary_obj.get("operation_steps") or [])
-    use_progress = (
-        not headless
-        and not in_run_block()
-        and sys.stdout.isatty()
-        and get_setting("progress")[0] != "false"
-        and bool(step_lines)
-    )
-    tmp_progress_path: Path | None = None
-    progress_filter: _ProgressLineFilter | None = None
-    if use_progress:
-        tmp_progress_path = _prepare_progress_script(
-            script_text, step_dir, step_lines, shell_bin, work_dir
-        )
-        if tmp_progress_path is not None:
-            step_map = {int(s["step"]): s for s in step_lines if s.get("step")}
-            progress_filter = _ProgressLineFilter(step_map, len(step_lines))
-            progress_filter.line_base = sum(c.count("\n") for c in log_chunks)
-            exec_cmd = [shell_bin, str(tmp_progress_path)]
-
-    bundle_file = sdir / "0"
-    bundle_snapshot = bundle_file.read_bytes() if bundle_file.is_file() else None
-    pager_cmd, _ = get_setting("pager")
-    pager_env = {k: pager_cmd for k in CHILD_PAGER_ENV_VARS} if pager_cmd else {}
-    child_env = scrub_child_env(
-        {
-            **os.environ,
-            **pager_env,
-            "IN_RUN_BLOCK": "1",
-            "RUN_BLOCK_PARENT_SESSION": sdir.name,
-            "RUN_BLOCK_PARENT_STEP": step_dir.name,
-        },
-        sandbox_mode,
-    )
-    exec_cmd = build_sandbox_exec(
-        exec_cmd, work_dir=work_dir, base_dir=ensure_base(), sandbox_mode=sandbox_mode, mounts=mounts
-    )
-    exec_started = time.monotonic()
+    exe = _new_execution(live=False)
     try:
-        if master_fd is not None and slave_fd is not None:
-            try:
-                proc = subprocess.Popen(
-                    exec_cmd,
-                    cwd=work_dir,
-                    stdin=tty_in if tty_in is not None else slave_fd,
-                    stdout=slave_fd,
-                    stderr=slave_fd,
-                    env=child_env,
-                    close_fds=True,
-                )
-                os.close(slave_fd)
-                slave_fd = None
-                for text in _iter_child_output(master_fd):
-                    _emit(text)
-                rc = proc.wait()
-            finally:
-                if slave_fd is not None:
-                    os.close(slave_fd)
-                if master_fd is not None:
-                    os.close(master_fd)
-                if tty_in is not None:
-                    tty_in.close()
-        else:
-            out_r, out_w = os.pipe()
-            try:
-                proc = subprocess.Popen(
-                    exec_cmd,
-                    cwd=work_dir,
-                    stdin=subprocess.DEVNULL,
-                    stdout=out_w,
-                    stderr=out_w,
-                    env=child_env,
-                )
-            except BaseException:
-                os.close(out_r)
-                raise
-            finally:
-                os.close(out_w)
-            try:
-                for text in _iter_child_output(out_r):
-                    _emit(text)
-            finally:
-                os.close(out_r)
-            rc = proc.wait()
-        duration_s = max(0.0, time.monotonic() - exec_started)
-        if progress_filter is not None:
-            rem_out, rem_prog = progress_filter.flush(rc=rc)
-            if rem_out:
-                log_chunks.append(rem_out)
-                sys.stdout.write(rem_out)
-                if not rem_out.endswith("\n"):
-                    log_chunks.append("\n")
-                    sys.stdout.write("\n")
-            if rem_prog:
-                sys.stdout.write(rem_prog)
-            if rem_out or rem_prog:
-                sys.stdout.flush()
+        exe.start()
+        rc = exe.finish()
     finally:
-        if tmp_progress_path is not None:
-            tmp_progress_path.unlink(missing_ok=True)
-    if bundle_snapshot is not None:
-        if not bundle_file.is_file() or bundle_file.read_bytes() != bundle_snapshot:
-            write_private(bundle_file, bundle_snapshot.decode("utf-8", "replace"), overwrite=True)
-            warn_msg = f"\n[{label}] SECURITY WARNING: block attempted to modify {bundle_file.name} (reverted)\n"
-            log_chunks.append(warn_msg)
-            sys.stdout.write(warn_msg)
-            sys.stdout.flush()
-    if log_chunks and not log_chunks[-1].endswith("\n"):
-        log_chunks.append("\n")
-        sys.stdout.write("\n")
-    pre_child_count = 1 + (1 if renumbered_from else 0) + len(protocol_notes or []) + len(header_lines or []) + 1
-    captured_child_text = _clean_out_text("".join(log_chunks[pre_child_count:]))
-    post_child_chunks: list[str] = []
-    stdin_diag_lines: list[str] = []
-    if rc != 0:
-        stdin_diag_lines = _resolve_python_stdin_tracebacks(label, script_text, captured_child_text)
-        for diag in stdin_diag_lines:
-            post_child_chunks.append(diag + "\n")
-    pi_warn_line = _detect_output_prompt_injection_warning(label, captured_child_text)
-    if pi_warn_line:
-        post_child_chunks.append(pi_warn_line)
-    dur_str = format_duration(duration_s)
-    duration_ms = int(round(duration_s * 1000.0))
-    failed_step = (
-        progress_filter.active_step
-        if (rc != 0 and progress_filter is not None)
-        else None
-    )
-    end_detail = f"exit {rc}, {dur_str}" if rc != 0 else dur_str
-    end_line = f"\n[{label}] END ({end_detail})\n"
-    if rc != 0 and footer_on_fail:
-        end_line += footer_on_fail if footer_on_fail.endswith("\n") else footer_on_fail + "\n"
-    post_child_chunks.append(end_line)
-    full_output = "".join(log_chunks[:pre_child_count]) + captured_child_text + "".join(post_child_chunks)
-    op_timings = (
-        progress_filter.operation_timings(total_chars=len(full_output))
-        if progress_filter is not None
-        else []
-    )
-    write_step_meta(
-        step_dir,
-        duration_ms=duration_ms,
-        exit_code=rc,
-        operations=op_timings,
-        failed_step=failed_step,
-        renumbered_from=renumbered_from,
-        reasoning=clean_reasoning,
-        reply_transport=reply_transport,
-        protocol_violations=protocol_violations,
-        prompt_injection_warning=bool(pi_warn_line),
-    )
-    write_private(out_path, full_output)
-    try:
-        update_session_stats(
-            sdir,
-            ok=(rc == 0),
-            duration_s=float(duration_s or 0.0),
-            is_fix="_" in step_dir.name,
-            renumbered=bool(renumbered_from),
-        )
-    except OSError:
-        pass
-    deferred_cards = pop_deferred_cards(step_dir)
-    end_session_cards = [c for c in deferred_cards if c.get("kind") == "end_session"]
+        exe.close()
+    duration_s = exe.duration_s
+    op_timings = exe.op_timings
+    failed_step = exe.failed_step
+    full_output = exe.full_output
+    end_line = exe.end_line
+    stdin_diag_lines = exe.stdin_diag_lines
+    pi_warn_line = exe.pi_warn_line
     clip_target = resolve_clipboard_target(out_path, full_output)
     if headless:
         if stdin_diag_lines:
@@ -1056,12 +1244,7 @@ def run_script(
             failed_step=failed_step,
             sdir=sdir,
         )
-    base_dir = sdir.parent
-    for card in end_session_cards:
-        sess_name = str(card.get("session") or sdir.name)
-        target_sdir = base_dir / sess_name
-        if target_sdir.is_dir():
-            render_end_session_card(target_sdir, headless=headless)
+    _render_deferred_end_sessions(sdir, step_dir, headless=headless)
     return rc
 
 

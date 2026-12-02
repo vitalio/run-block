@@ -1092,7 +1092,11 @@ def _preview_lines(
 
 
 def _step_output_text(out_path: Path, label: str | None) -> str:
-    raw = _read_bytes(out_path).decode("utf-8", errors="replace")
+    return _step_output_from_text(_read_bytes(out_path).decode("utf-8", errors="replace"), label)
+
+
+def _step_output_from_text(raw: str, label: str | None) -> str:
+    """Step output for display: ANSI codes and carriage-return redraws removed, START/END markers dropped."""
     cleaned = ANSI_RE.sub("", raw).replace("\r\n", "\n")
     if "\r" in cleaned:
         cleaned = CR_LINE_RE.sub("", cleaned)
