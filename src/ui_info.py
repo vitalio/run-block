@@ -173,11 +173,10 @@ def _render_operation_table(
     total: dict[str, object],
     max_width: int,
     *,
-    edited: bool,
     failed_step: int | None,
 ) -> list[str]:
     lines = _colorize_bundle_lines(
-        format_operation_table_lines(ops, total, max_width=max_width, edited=edited, failed_step=failed_step)
+        format_operation_table_lines(ops, total, max_width=max_width, failed_step=failed_step)
     )
     if _use_color():
         lines = [ln.replace(" (failed)", f" {_WARN_COLOR}(failed){_ANSI_RESET}") for ln in lines]
@@ -256,7 +255,6 @@ def _format_output_breakdown(
     *,
     total_ms: int | None,
     failed_step: int | None,
-    edited: bool,
     max_width: int,
     step_ops: list[dict[str, object]] | None = None,
     out_edited: bool | None = None,
@@ -280,7 +278,7 @@ def _format_output_breakdown(
     total["duration_ms"] = (
         total_ms if total_ms is not None else sum(max(0, int(op.get("duration_ms") or 0)) for op in ops)
     )
-    return _render_operation_table(ops, total, max_width, edited=edited, failed_step=failed_step)
+    return _render_operation_table(ops, total, max_width, failed_step=failed_step)
 
 
 def _script_operation_metrics(steps: list[dict[str, object]], script_text: str) -> list[dict[str, object]]:
@@ -306,14 +304,14 @@ def _script_operation_metrics(steps: list[dict[str, object]], script_text: str) 
 
 
 def _format_script_breakdown(
-    steps: list[dict[str, object]], script_path: Path, *, edited: bool, max_width: int
+    steps: list[dict[str, object]], script_path: Path, *, max_width: int
 ) -> list[str]:
     try:
         data = script_path.read_bytes()
     except OSError:
         return []
     ops = _script_operation_metrics(steps, data.decode("utf-8", "replace"))
-    return _render_operation_table(ops, _total_stats_entry(data), max_width, edited=edited, failed_step=None)
+    return _render_operation_table(ops, _total_stats_entry(data), max_width, failed_step=None)
 
 
 def _step_total_stats_line(
@@ -376,7 +374,6 @@ def _collect_step_output_breakdown(
     duration_s: float | None,
     op_timings: list[dict[str, object]] | None,
     failed_step: int | None,
-    edited: bool | None,
     max_width: int,
 ) -> list[str]:
     if out_path is None or not out_path.is_file():
@@ -395,7 +392,6 @@ def _collect_step_output_breakdown(
         out_path,
         total_ms=int(round(duration_s * 1000.0)) if duration_s is not None else None,
         failed_step=failed_step if (rc is not None and rc != 0) else None,
-        edited=bool(edited) if edited is not None else (out_edited or script_edited),
         max_width=max_width,
         step_ops=_info_operation_steps(script, sdir, label),
         out_edited=out_edited,
@@ -498,9 +494,7 @@ def _collect_info_report(
             return _align_kv_lines([*hdr_lines, *meta_kv]), body_sections
 
     orig_script = _orig_backup_path(resolved_script) if resolved_script is not None else None
-    script_edited = _is_file_edited(resolved_script, orig_script)
     orig_out = _orig_file_backup_path(out_path) if out_path is not None else None
-    out_edited = _is_file_edited(out_path, orig_out)
 
     if kind != "START STEP" and rc is not None and rc != 0 and not any(ln.startswith("Exit:") for ln in meta_kv):
         meta_kv.append(f"Exit: {rc}")
@@ -533,8 +527,6 @@ def _collect_info_report(
             if orig0.is_file():
                 meta_kv.append(f"Original: {orig0}")
 
-    any_edited = bool(edited if edited is not None else (out_edited or script_edited))
-
     body_sections = []
     step_reasoning = _resolve_step_reasoning(summary=summary, script_path=resolved_script, step_dir=step_dir)
     if step_reasoning and not for_sections:
@@ -550,7 +542,6 @@ def _collect_info_report(
             duration_s=duration_s,
             op_timings=op_timings,
             failed_step=failed_step,
-            edited=any_edited,
             max_width=max_content_w,
         )
     step_ops = [] if out_breakdown else _info_operation_steps(resolved_script, resolved_sdir, label)
@@ -562,7 +553,7 @@ def _collect_info_report(
         if body_sections:
             body_sections.append("")
         body_sections.extend(
-            _format_script_breakdown(step_ops, resolved_script, edited=any_edited, max_width=max_content_w)
+            _format_script_breakdown(step_ops, resolved_script, max_width=max_content_w)
         )
 
     if kind == "START STEP":
@@ -670,7 +661,6 @@ def _build_info_screen(
     allow_copy: bool = False,
     part_cursor: int | None = None,
     search: PagerSearch | None = None,
-    layout: dict[str, object] | None = None,
 ) -> tuple[str, int, int]:
     kind = title_kind.strip()
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path or edit_target)
@@ -759,9 +749,6 @@ def _build_info_screen(
             footer_tail.append("Enter: copy")
         footer_tail.extend([HISTORY_HINT, "Esc: back"])
 
-    if layout is not None:
-        layout["selectable"] = selectable
-        layout["header_rows"] = len(header_rows)
     viewport_rows = max(1, rows - len(header_rows) - 1)
     if selected_row_idx is not None:
         if selected_row_idx < scroll_top:
@@ -811,7 +798,6 @@ def _show_info_view(
     scroll_top = 0
     part_cursor: int | None = None
     search = PagerSearch()
-    layout: dict[str, object] = {}
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path or edit_target)
     view = InfoViewState(
         kind=kind,
@@ -837,7 +823,7 @@ def _show_info_view(
         cur_edited=edited,
     )
 
-    tty_w.write("\033[?1049h\033[?25l" + _MOUSE_ON)
+    tty_w.write("\033[?1049h\033[?25l" + _ALT_SCROLL_ON)
     tty_w.flush()
     try:
         if kind in _STEP_INFO_KINDS:
@@ -877,7 +863,6 @@ def _show_info_view(
                 allow_copy=allow_copy,
                 part_cursor=part_cursor,
                 search=search,
-                layout=layout,
             )
             tty_w.write(frame)
             tty_w.flush()
@@ -887,15 +872,6 @@ def _show_info_view(
                 continue
             if key == "enter":
                 key = "copy"
-            mouse = _mouse_event(key)
-            if mouse is not None:
-                hit = None
-                if mouse[0] == "press":
-                    idx = scroll_top + mouse[2] - 1 - int(layout.get("header_rows") or 0)
-                    hit = next((pno for pno, r_idx in layout.get("selectable") or [] if r_idx == idx), None)
-                if hit is None:
-                    continue
-                part_cursor, key = hit, "copy"
             if key in HISTORY_NAV:
                 return {"action": "history", "nav": key, "edited": view.any_edited}
             if part_cursor is not None:
@@ -934,11 +910,11 @@ def _show_info_view(
                 if cb and cb.get("reject_msg"):
                     return {"action": "reject", "edited": view.any_edited, "reject_msg": cb["reject_msg"]}
             elif key == "script" and has_script and resolved_script is not None:
-                cb = _edit_artifact_inline(view, resolved_script)
+                cb = _edit_artifact(view, resolved_script)
                 if cb and cb.get("reject_msg"):
                     return {"action": "reject", "edited": view.any_edited, "reject_msg": cb["reject_msg"]}
             elif key == "output" and has_output and out_path is not None:
-                _edit_artifact_inline(view, out_path)
+                _edit_artifact(view, out_path)
             elif key == "meta":
                 _open_meta(view, _info_meta_path(kind, resolved_sdir, resolved_script, out_path))
             elif key == "copy" and allow_copy:
@@ -946,5 +922,5 @@ def _show_info_view(
             elif key in ("back", "esc"):
                 return {"action": "back", "edited": view.any_edited}
     finally:
-        tty_w.write(_MOUSE_OFF + "\033[?25h\033[?1049l")
+        tty_w.write(_ALT_SCROLL_OFF + "\033[?25h\033[?1049l")
         tty_w.flush()

@@ -1,31 +1,21 @@
-# 🔎 [REVIEW] F117: Add in-TUI pager search, minimalist inline text editor with $EDITOR handoff, and SGR mouse/pane resize — *Pager search (/, n/N), built-in inline editor with Ctrl-E/E external handoff and disk-change detection, SGR mouse with pane resizing, mirrored pager/viewer/editor/artifact tests, ADR 0002*
+# 🔎 [REVIEW] F120: Restore native mouse selection (?1007h wheel scroll), []{} history keys, Prompt-only inline editor, and clean part table columns — *Native mouse selection with ?1007h wheel scroll, []{}b-only history keys, Prompt-only inline editor, LINES/CHARS/~TOKENS part tables without operation totals, Output header duration*
 
-- Depends on: F113
-Bump: `MINOR`
-Add interactive search, a minimalist built-in text editor (`src/ui_editor.py`), and SGR mouse/pane resizing to the fullscreen TUI (`src/ui_info.py`, `src/ui_pager.py`, `src/ui_viewers.py`, `src/ui_sections.py`, `src/ui_editor.py`, `build.py`):
-  - **In-TUI search (`/`, `n`, `N`)**:
-    - Support `/` in fullscreen overview and expanded section/part/log views to enter a search query in the footer bar, highlight matching spans with ANSI styling, and jump forward/backward between matches with `n` / `N`.
-  - **Minimalist built-in text editor with seamless `$EDITOR` handoff (`src/ui_editor.py`)**:
-    - Provide a lightweight stdlib in-TUI multiline editor (`e`) for `Prompt`, `Script`, and `Output` supporting cursor movement, UTF-8 text insertion/deletion, line editing, save (`Ctrl-S`), and cancel (`Esc`) without leaving the alternate screen.
-    - Bind a dedicated hotkey (`E` / `Ctrl-E`) inside the built-in editor to open the external `$EDITOR`: flush any in-memory buffer edits before spawning `$EDITOR`, reload the file back into the in-TUI editor upon `$EDITOR` exit, and detect concurrent external disk changes via `mtime`/`sha256` (auto-reloading when clean, or prompting `[o(verwrite)/r(eload)/Esc]` when dirty).
-  - **SGR mouse tracking & resizable panes**:
-    - Enable SGR mouse tracking (`\033[?1000h\033[?1002h\033[?1006h`) while preserving full keyboard-only operation: click section headers or `Part` rows to focus/open, scroll panes with the mouse wheel, and resize section heights or the `Script │ Output` split via mouse drag or keyboard resize hotkeys (`+`/`-`).
-  - **Mirrored `ui_pager` and `ui_viewers` unit test modules (`tests/test_ui_pager.py`, `tests/test_ui_viewers.py`)**:
-    - Extract existing unit tests for `src/ui_pager.py` (`_parse_pager_line`, `_read_pager_key`, `_apply_pager_scroll`, `_compose_pager_frame`) and `src/ui_viewers.py` (`_info_table_rows`, `_find_selectable_part_rows`, `_build_part_screen`, `_build_operation_screen`, `_open_part_viewer`, `_open_operation_viewer`) from `tests/test_ui.py` and `tests/test_bundle.py` into mirrored `tests/test_ui_pager.py` and `tests/test_ui_viewers.py`.
-    - Add unit tests across `tests/test_ui_pager.py`, `tests/test_ui_viewers.py`, and `tests/test_ui_sections.py` covering search highlighting/navigation, in-TUI editor buffer operations and external `$EDITOR` reload/conflict handling, and SGR mouse event parsing.
+- Bump: `MINOR`
+- Scope: input primitives, editor routing, and operation/part table formatting (`src/ui_pager.py`, `src/ui_history.py`, `src/ui_artifacts.py`, `src/ui_editor.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/ui_viewers.py`, `src/bundle_view.py`, `src/ui.py`, `docs/adr/0002-inline-editor-and-editor-handoff.md`, `AGENTS.md`).
+- **Native mouse text selection & terminal wheel scroll (`src/ui_pager.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/ui_editor.py`)**:
+  - Remove SGR mouse tracking (`\033[?1000h\033[?1002h\033[?1006h`, `_parse_sgr_mouse()`, `_mouse_event()`, `_overview_mouse()`, and mouse drag resizing) so standard terminal mouse text selection works natively.
+  - Enable Alternate Scroll Mode (`\033[?1007h` on alternate-screen entry and `\033[?1007l` on exit and inside `_ExternalEditorScreen`) so mouse wheel scrolling translates to `Up`/`Down` navigation within the active section.
+- **History navigation strictly on `[]{}` (`src/ui_history.py`, `src/ui_pager.py`)**:
+  - Remove `left`, `right`, `home`, and `end` from `HISTORY_KEYS` so history card switching uses only `[` / `]`, `{` / `}`, and `b` (bundle `0`), freeing arrow keys and `Home`/`End` for intra-step navigation.
+- **Built-in inline editor restricted to `Prompt` only (`src/ui_artifacts.py`, `src/ui_info.py`, `src/ui_sections.py`, `docs/adr/0002-inline-editor-and-editor-handoff.md`, `AGENTS.md`)**:
+  - Route `e` to the built-in inline editor (`run_inline_editor()`) strictly when editing `Prompt` (`prompt.md`, keeping `Ctrl-E`/`E` for external `$EDITOR`); route `e` and `E` on `Script`, `Output`/`Log`, bundle `0`, and `meta.json` directly to external `$EDITOR` via `_ExternalEditorScreen`.
+- **Operation/part table column order, `~TOKENS` header, and removal of `total` rows (`src/bundle_view.py`, `src/ui_viewers.py`, `src/ui_info.py`, `src/ui.py`)**:
+  - Remove top and bottom `total` rows from `Script` and `Output` operation part tables (`_collect_operation_rows()`), since totals are already displayed in the section headers; include total execution duration in the `Output (...)` section header.
+  - Align table column sequence with section header stats: `LINES`, `CHARS`, `~TOKENS` (unabbreviated), `TIME` (when timed), `KIND`, `SOURCE`.
+  - Strip the leading `~` from per-row token values in `_make_table_row()` while preserving `~` in the `~TOKENS` column header and section header summaries; update `_PART_ROW_NUM_RE` and `_TABLE_ROW_RE` accordingly.
+- Update unit tests in `tests/test_ui_pager.py`, `tests/test_ui_history.py`, `tests/test_ui_artifacts.py`, `tests/test_ui_viewers.py`, `tests/test_ui.py`, and `tests/test_bundle.py`.
 
-- Agreed decisions:
-  - Keys: `e` opens the built-in editor; `E` in pager/section views opens the
-    external editor directly; inside the built-in editor only `Ctrl-E` hands
-    off (plain `E` inserts text). `n`/`N` jump between matches while a search
-    query is active, otherwise keep next/prev part.
-  - The START SESSION bundle `0` (staged via `0.raw`) stays on the external
-    editor; the built-in editor covers `Prompt`, `Script`, and `Output`.
-  - Seamless handoff: stay on the alternate screen, disable mouse tracking and
-    raw mode around the child editor, pass `+<line>` to vi/vim/nvim/nano,
-    re-enter the alternate screen and redraw on exit.
-  - Rejected: embedding vim through in-pane PTY terminal emulation or
-    `nvim --embed` (record in `docs/adr/0002-inline-editor-and-editor-handoff.md`).
+- Also remove the unused top-level `import subprocess` from `tests/test_bundle.py` (consolidating `B22`).
 
 # 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
 
@@ -47,26 +37,82 @@ Add interactive search, a minimalist built-in text editor (`src/ui_editor.py`), 
 - Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py`.
 - Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in `src/ui.py` (`START STEP` / `END STEP`), and classified as mutating vs read-only in `src/safety.py` and `tests/test_runner.py` and `tests/test_safety.py`.
 
-# 🎯 [NEXT] F118: Unify fullscreen STEP lifecycle (review -> live executing -> overview) and in-TUI clipboard paste (run -rc)
+# 🎯 [NEXT] F121: Restructure step view into 6 fixed-height horizontal panels with 50/50 Headers and Script (Input | Output) splits
 
-- Depends on: F117
-Bump: `MINOR`
-Merge fullscreen `START STEP` and `END STEP` into a single continuous fullscreen `STEP <session>/<step>` control center with live execution streaming and in-TUI clipboard paste (`src/ui_sections.py`, `src/ui_info.py`, `src/ui_prompt.py`, `src/runner.py`, `src/reply.py`):
-  - **Unified fullscreen `STEP` state machine (`script review` -> `script executing` -> `step overview`)**:
-    - `script review`: inspect `Headers`, `Reasoning`, and `Script` parts (no `Output` yet), add/edit/delete `Prompt`, and approve (`Enter`/`y`/`a`/`o`) or reject (`n`) execution directly inside fullscreen mode.
-    - `script executing`: on approval, transition in place without exiting fullscreen; populate `Output` parts live in the right pane (`Script │ Output`) as each operation completes while streaming raw child PTY output into the `Log` section below (expandable to fullscreen live terminal view via `l`).
-    - `step overview`: once execution finishes, transition in place to completed step overview with `Headers`, `Reasoning`, side-by-side `Script │ Output` parts, `Log`, and `Prompt`.
-  - **Continuous in-TUI clipboard copy & paste workflow (manual chat mode without exiting fullscreen)**:
-    - Copy step output (`+ prompt.md`) to clipboard from fullscreen mode (`c` / `y`) with an inline footer confirmation while remaining in fullscreen `step overview`.
-    - Add an in-TUI clipboard paste hotkey (`v` / `P`, equivalent to `run -rc`) that reads a model reply from the system clipboard (`read_clipboard_text()` / `extract_reply_block()`): when valid for the active session, materialize the new step and transition the fullscreen TUI directly into `script review` on that new step (with `[`/`]` history navigation available to inspect previous steps). If the pasted reply has a step-number conflict or was already executed in another terminal, open the new step in `script review` with the inline `Conflict:` warning banner (`[C(opy)/a(ppend)/o(verwrite)/n]`).
-  - **Clean up legacy inline card key parsers (`src/ui_prompt.py`)**:
-    - Drop dead `v`/`view` and `e`/`edit` mappings from `read_clipboard_key()`, `_parse_confirm_line()`, and `read_confirm_key()`, and remove the dead `if action in ("view", "edit"): continue` branch in `prompt_clipboard_copy()`.
-  - Add unit tests in `tests/test_ui_sections.py`, `tests/test_ui.py`, `tests/test_runner.py`, and `tests/test_reply.py` covering in-TUI `review -> executing -> overview` state transitions, live `Output`/`Log` updates, in-TUI clipboard paste with normal and conflicting step numbers, and cleaned-up inline card key parsing.
+- Depends on: F120
+- Bump: `MINOR`
+- Scope: panel layout, focus/fullscreen keyboard navigation, and synchronized `Script` (`Input │ Output`) part cursor (`src/ui_sections.py`, `src/ui_pager.py`, `src/ui_info.py`).
+- **6 horizontal panels with fixed maximum height and intra-panel scrolling (`src/ui_sections.py`)**:
+  - Organize step fullscreen view into 6 horizontal panels top-to-bottom: `Headers`, `Reasoning`, `Script`, `Log`, `Prompt`, `Actions` (with `Actions` focused by default on step entry, hotkey `a`).
+  - Enforce a fixed maximum row height for each panel in overview mode; scroll overflowing content inside the focused panel via `Up`/`Down` (and mouse wheel via `?1007h`).
+  - Render the active panel/subpanel header (`section_rule()`) in bold only (`\033[1m`) without changing rule color, replacing `─` with `━`, or adding `▶ `.
+- **Panel focus switching & panel fullscreen toggle (`src/ui_sections.py`, `src/ui_pager.py`)**:
+  - `Tab` (and `Shift-Tab`) cycles focus across the horizontal panels.
+  - Pressing a panel hotkey (`h`, `r`, `s`, `l`, `p`, `a`) focuses that panel; pressing the hotkey of the already-focused panel toggles fullscreen mode for that panel (when supported), and `Esc` exits panel fullscreen back to the previous view mode.
+- **Strictly 50/50 `Headers` (`Session Headers │ Step Headers`) and `Script` (`Input │ Output`) subpanels (`src/ui_sections.py`)**:
+  - Split `Headers` strictly 50/50 (`_split_widths(cols, 50)`) with a vertical rule (` │ `) into `Session Headers` and `Step Headers`; `Left`/`Right` arrows switch active subpanel focus between them.
+  - Unify `Script` and `Output` into a single `Script` panel split strictly 50/50 (` │ `) into `Input` (left) and `Output` (right, showing total execution duration in the `Output` header); `Left`/`Right` arrows switch focus between `Input` and `Output`.
+  - Synchronize `Up`/`Down` part selection across `Input` and `Output` (defaulting to part #1): highlight the selected part in the focused subpanel and apply a subtle dim highlight (`\033[2;7m` or dim marker) to the matching part row in the adjacent subpanel while scrolling both subpanels together.
+- Add and update unit tests in `tests/test_ui_sections.py`.
+
+# 🎯 [NEXT] F122: Add multi-mode Log panel (part view, raw input/output, model request/response with reply.raw) and Script+Log split fullscreen
+
+- Depends on: F121
+- Bump: `MINOR`
+- Scope: `Log` panel display modes, `<step>/reply.raw` persistence, and `Script` fullscreen bottom `Log` split (`src/ui_sections.py`, `src/ui_viewers.py`, `src/reply.py`, `src/runner.py`).
+- **Persist exact model replies (`<session>/<step>/reply.raw` in `src/reply.py`, `src/runner.py`)**:
+  - Save the raw incoming model reply text verbatim to `<session>/<step>/reply.raw` whenever a step is created via `run -r`, `run -rc`, or an API assistant turn.
+- **Multi-mode `Log` panel & part inspection (`src/ui_sections.py`, `src/ui_viewers.py`)**:
+  - Pressing `Enter` on a selected part in `Script` (`Input` or `Output`) opens that part's content directly inside the `Log` panel.
+  - When `Script` is expanded to panel-fullscreen mode (`s`), keep the `Log` panel visible at the bottom of the screen so part contents can be read immediately while browsing parts; pressing `l` expands `Log` itself to full screen, and pressing `Esc` from fullscreen `Log` restores the previous mode (fullscreen `Script` or step overview).
+  - Support 6 display views in `Log`:
+    1. selected `script input part` content
+    2. selected `script output part` content
+    3. raw `Script input log` (`block.sh` / `fix.py`) — default in `START STEP`
+    4. raw `Script output log` (cleaned `<step>/out`) — default in `END STEP`
+    5. `Model request` — exact payload to be sent / sent to the model (`<session>/0` or `<step>/out` + `prompt.md` including protocol/security reminders, or API request messages)
+    6. `Model response` — exact raw reply received from the model (`<step>/reply.raw`).
+  - Allow explicit switching between raw `Log` views (`Input` / `Output` / `Request` / `Response`) via `Left`/`Right` arrows when `Log` is focused as well as dedicated hotkeys, exiting part-view mode when switching to a raw view.
+- Add unit tests in `tests/test_reply.py`, `tests/test_ui_sections.py`, and `tests/test_ui_viewers.py`.
+
+# 🎯 [NEXT] F118: Unify self-sufficient fullscreen STEP lifecycle (Actions panel, live execution, clipboard paste, session done, and run -i)
+
+- Depends on: F122
+- Bump: `MINOR`
+- Make the fullscreen TUI completely self-sufficient across the entire session and step lifecycle (`script review` -> `script executing` -> `step overview`), driven by the bottom `Actions` panel and accessible for any session via `run -i [session[/step]]` (`src/ui_sections.py`, `src/ui_info.py`, `src/ui_prompt.py`, `src/runner.py`, `src/reply.py`, `src/cli.py`, `src/header.py`):
+  - **`Actions` panel (default active panel, hotkey `a`) & step diagnostics**:
+    - Place the `Actions` panel at the bottom of the fullscreen view and focus it by default when opening a step.
+    - Render step warnings, diagnostics, and remarks (pre-execution safety warnings, step conflicts, analyzer notes, post-execution exit/error summary, fix attempt status, protocol violation warnings, renumbered notes, and prompt-injection warnings) concisely inside `Actions` above the interactive action prompt.
+  - **Unified fullscreen `STEP` execution lifecycle without leaving fullscreen**:
+    - `script review` (`START STEP`): inspect panels, add/edit/delete `Prompt`, and approve (`Enter`/`y`, or resolve conflicts via `c(opy)`/`a(ppend)`/`o(verwrite)`) or reject (`n`) script execution directly from the `Actions` panel without exiting fullscreen.
+    - `script executing`: transition in place on approval; populate `Script Output` parts live as operations complete while streaming child output into the `Log` panel below.
+    - `step overview` (`END STEP`): transition in place when execution finishes, updating `Step Headers`, `Script Output` (with total duration), `Log` (defaulting to raw output), and `Actions`.
+  - **In-TUI clipboard copy/paste & session completion**:
+    - Copy step output (`+ prompt.md`) to the clipboard (`Enter`/`y`/`c` in `Actions`) with an inline status confirmation while remaining in fullscreen mode.
+    - Paste the next model reply from the system clipboard (`v`, equivalent to `run -rc`): materialize the new step (and `<step>/reply.raw`) and transition the fullscreen TUI directly into `script review` on the new step (or show the conflict prompt in `Actions` if the step number conflicts).
+    - Provide a session completion action in fullscreen mode (equivalent to `run --done [-m "<note>"]`, with optional inline completion note prompt) to mark the active session completed directly from the TUI.
+  - **Direct CLI fullscreen entrypoint (`run -i` / `run --info`) & legacy key cleanup**:
+    - Add `run -i [session[/step]]` / `run --info [session[/step]]` in `src/cli.py` and `src/header.py` to open the fullscreen TUI for any existing session or step (defaulting to the latest step of the latest session) while preserving `i(nfo)` entry from inline cards.
+    - Drop dead `v`/`view` and `e`/`edit` mappings from `read_clipboard_key()`, `_parse_confirm_line()`, and `read_confirm_key()` in `src/ui_prompt.py`.
+  - Add unit tests in `tests/test_ui_sections.py`, `tests/test_ui.py`, `tests/test_runner.py`, `tests/test_reply.py`, and `tests/test_cli.py`.
+
+# 🎯 [NEXT] F123: Add session archiving to run --clean (with --purge for deletion) and auto-archiving on session completion
+
+- Depends on: F118
+- Bump: `MINOR`
+- Scope: session archiving, `--clean` / `--purge`, and auto-archive on completion (`src/inspect_cmd.py`, `src/session_meta.py`, `src/config.py`, `src/cli.py`, `src/header.py`, `README.md`).
+- **Archive-by-default in `run --clean` with explicit `--purge` for deletion**:
+  - Update `run --clean [--keep N | --older-than DAYS | --max-size MB | --all] [--purge] [--yes] [session...]` so that by default it packs target session directories into `<base_dir>/archive/<session>.tar.gz` and removes the unpacked directory from active `<base_dir>/`, while `--purge` permanently deletes target sessions (and/or matching archives).
+- **Auto-archiving on session completion (`--done` and fullscreen TUI completion)**:
+  - Automatically archive completed sessions upon `run --done` (or fullscreen TUI session completion), controlled by `auto_archive` / `RUN_BLOCK_AUTO_ARCHIVE`.
+- **Archive listing & transparent restoration**:
+  - Surface archived sessions in `run --list` (or `run --list --archive`) and transparently unpack/read archived sessions when accessed via `run -i <session>`, `run --show <session>`, or `run --retry <session>`.
+- Add unit tests in `tests/test_inspect_cmd.py` and `tests/test_cli.py`.
 
 # 🎯 [NEXT] B20: Fix buffered SSE streaming, OpenAI cached prompt token double-counting, and AI gateway/Vertex endpoint & header support
 
 - Depends on: F102
-- Depends on: F118
+- Depends on: F123
 - Bump: `PATCH`
 - Fix `F102` review findings and cloud/enterprise AI gateway compatibility in `src/agent.py` and `src/config.py`:
   - **Incremental SSE streaming (`iter_sse_events`, `_open_sse_request`, `stream_anthropic_messages`, `stream_openai_chat`):** Yield `(event_name, data_str)` tuples incrementally as lines arrive from the HTTP response stream inside the `with` context instead of buffering the entire response into a `list` before returning from `_open_sse_request()`, so `on_text` callbacks fire live during streaming.
@@ -100,8 +146,8 @@ Merge fullscreen `START STEP` and `END STEP` into a single continuous fullscreen
 - Depends on: D5
 - Depends on: F116
 - Explore recording explicit `parent_step` / `parent_hash` metadata for every step, `--fix` patch (`s1/1_1`), and `--retry` run in `src/runner.py` so session history forms an unambiguous DAG rather than relying solely on lexical step names.
-- Align the parent-step DAG and time-travel model with the unified step node and five-section TUI structure (`Headers`, `Reasoning`, `Script`, `Output`, `Prompt`) from `D11`:
-  - Treat each step `sN/k` as a single navigation node for `[`/`]` (`Left`/`Right`) and `{`/`}` (`Home`/`End`), while supporting two distinct branching points: pre-execution branching from `parent_step = k - 1` (re-generating, editing, or patching a proposed `Reasoning` + `Script` reply against the post-`k-1` workspace state) and post-execution branching from `parent_step = k` (forking from a completed step `k`'s `Output` by editing/adding a user `Prompt` via `p(rompt)` in `$EDITOR` or reverting the workspace snapshot).
+- Align the parent-step DAG and time-travel model with the unified step node and six-panel TUI structure (`Headers`, `Reasoning`, `Script`, `Log`, `Prompt`, `Actions`) from `D11` and `F119`:
+  - Treat each step `sN/k` as a single navigation node for `[`/`]` and `{`/`}`, while supporting two distinct branching points: pre-execution branching from `parent_step = k - 1` (re-generating, editing, or patching a proposed `Reasoning` + `Script` reply against the post-`k-1` workspace state) and post-execution branching from `parent_step = k` (forking from a completed step `k`'s `Output` by editing/adding a user `Prompt` via `p(rompt)` or reverting the workspace snapshot).
   - Define how branch lineage is inspected in `--list` / `--show` and navigated via `[`/`]` in the TUI, and how it is verified in `tests/test_runner.py` and `tests/test_cli.py`.
 
 # 🎯 [NEXT] F103: Add proposed step state machine, safe autopilot, and supervisor-session CLI (run --step)
@@ -131,10 +177,6 @@ Connect the built-in API agent loop (`F103`) and token/cache telemetry to the un
   - **Provider token & cache telemetry**:
     - Display provider token usage, cache hit percentage, and remaining Anthropic cache TTL in `Stats:` across `END STEP`, `END SESSION`, and fullscreen `Step Headers` while keeping fast offline `count_tokens()` estimation for pre-flight steps.
   - Document `--profile` / `-P`, `--continue`, `--autopilot`, `--step`, and fullscreen TUI controls in `src/header.py` (`--help`), `agents/run.md`, and `README.md`, and add unit tests in `tests/test_ui.py` and `tests/test_cli.py`.
-
-# ⚪ [NEW] B22: Remove unused subprocess import from tests/test_bundle.py
-
-tests/test_bundle.py imports subprocess at module level but no test uses it any more (found while extracting pager tests in F117). Impact: dead import noise in a large test module; no functional effect.
 
 # ⏸️ [HOLD] D9: Design machine-readable runner contract (--json step output and plan/execute handshake) — *Defer external machine-readable runner contract until an external client is needed; built-in API agent mode (D10) runs in-process*
 

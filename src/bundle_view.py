@@ -77,7 +77,7 @@ HEAVY_WARN_TOK = 10000
 HEAVY_ACCENT_SHARE = 10.0
 HEAVY_ACCENT_TOK = 3000
 _TABLE_ROW_RE = re.compile(
-    r"^\s*(?:\d+\s+)?(\d+(?:\.\d+)?)%\s+\S+\s+\d+\s+(~\S+)\s+" + TABLE_TIME_COL_PATTERN + r"\[([a-z0-9_-]+)\]"
+    r"^\s*(?:\d+\s+)?(\d+(?:\.\d+)?)%\s+\d+\s+\S+\s+(\S+)\s+" + TABLE_TIME_COL_PATTERN + r"\[([a-z0-9_-]+)\]"
 )
 _COUNT_RE = re.compile(r"(\d+(?:\.\d+)?)([kKmM]?)")
 
@@ -135,7 +135,7 @@ def _make_table_row(
         "pct_str": f"{share_pct:.1f}%",
         "chars_str": re.sub(r"\s*ch$", "", _human_chars(chars_cnt, short=True)),
         "lines_str": str(lines_cnt),
-        "tok_str": _format_tok_pair(gpt_cnt, claude_cnt, unit=False),
+        "tok_str": _format_tok_pair(gpt_cnt, claude_cnt, unit=False).lstrip("~"),
         "kind": kind,
         "tree_prefix": tree_prefix,
         "desc": desc,
@@ -309,7 +309,7 @@ def _render_bundle_table(rows: list[dict[str, object]], max_width: int, indent: 
     w_pct_col = w_pct_val + max_depth * 2
     w_ch = max(len("CHARS"), *(len(str(r["chars_str"])) for r in rows))
     w_ln = max(len("LINES"), *(len(str(r["lines_str"])) for r in rows))
-    w_tok = max(len("~TOK"), *(len(str(r["tok_str"])) for r in rows))
+    w_tok = max(len(TABLE_TOKENS_HEADER), *(len(str(r["tok_str"])) for r in rows))
     w_kind = max(len("KIND"), *(len(f"[{r['kind']}]") for r in rows))
     has_time = any("time_str" in r for r in rows)
     w_time = max(len("TIME"), *(len(str(r.get("time_str") or "")) for r in rows)) if has_time else 0
@@ -319,8 +319,8 @@ def _render_bundle_table(rows: list[dict[str, object]], max_width: int, indent: 
 
     pct_hdr = "%".rjust(w_pct_val).ljust(w_pct_col)
     out: list[str] = [
-        f"{indent}{' ' * w_num} {pct_hdr} {'CHARS'.rjust(w_ch)} {'LINES'.rjust(w_ln)} "
-        f"{'~TOK'.rjust(w_tok)}  {_time_col('TIME')}{'KIND'.ljust(w_kind)}  SOURCE"
+        f"{indent}{' ' * w_num} {pct_hdr} {'LINES'.rjust(w_ln)} {'CHARS'.rjust(w_ch)} "
+        f"{TABLE_TOKENS_HEADER.rjust(w_tok)}  {_time_col('TIME')}{'KIND'.ljust(w_kind)}  SOURCE"
     ]
     for r in rows:
         num_col = str(r.get("num_str") or "").rjust(w_num)
@@ -330,8 +330,8 @@ def _render_bundle_table(rows: list[dict[str, object]], max_width: int, indent: 
         cols_prefix = (
             f"{indent}{num_col} "
             f"{pct_col} "
-            f"{str(r['chars_str']).rjust(w_ch)} "
             f"{str(r['lines_str']).rjust(w_ln)} "
+            f"{str(r['chars_str']).rjust(w_ch)} "
             f"{str(r['tok_str']).rjust(w_tok)}  "
             f"{_time_col(str(r.get('time_str') or ''))}"
             f"{kind_col}  "
@@ -351,7 +351,6 @@ def _collect_operation_rows(
     ops: list[dict[str, object]],
     total: dict[str, object],
     *,
-    edited: bool,
     failed_step: int | None,
 ) -> list[dict[str, object]]:
     timed = total.get("duration_ms") is not None
@@ -374,28 +373,17 @@ def _collect_operation_rows(
                 time_str=format_duration(max(0, int(op.get("duration_ms") or 0)) / 1000.0).replace(" ", "") if timed else None,
             )
         )
-    cnt = len(ops)
-    tot_row = _make_table_row(
-        kind="total",
-        desc=f"{cnt} operation{'s' if cnt != 1 else ''}" + (" (edited)" if edited else ""),
-        lines_cnt=int(total.get("lines") or 0),
-        chars_cnt=int(total.get("chars") or 0),
-        gpt_cnt=int(total.get("gpt") or 0),
-        claude_cnt=int(total.get("claude") or 0),
-        share_pct=100.0,
-        time_str=format_duration(max(0, int(total.get("duration_ms") or 0)) / 1000.0).replace(" ", "") if timed else None,
-    )
-    return [dict(tot_row), *rows, dict(tot_row)]
+    return rows
+
 
 def format_operation_table_lines(
     ops: list[dict[str, object]],
     total: dict[str, object],
     max_width: int = 120,
     *,
-    edited: bool = False,
     failed_step: int | None = None,
 ) -> list[str]:
-    rows = _collect_operation_rows(ops, total, edited=edited, failed_step=failed_step)
+    rows = _collect_operation_rows(ops, total, failed_step=failed_step)
     return _render_bundle_table(rows, max_width=max_width)
 
 def format_bundle_parts_lines(plan: dict[str, object], max_width: int = 120, *, edited: bool = False) -> list[str]:

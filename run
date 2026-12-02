@@ -781,7 +781,8 @@ BUNDLE_MOUNT_HEADER = "bundle-mount"
 SANDBOX_SECRET_REL_SUBPATHS = (".ssh", ".aws", ".gnupg", ".kube", ".config/gh", ".config/gcloud")
 SANDBOX_PROTECTED_NAMES = (".context.bundle", ".run-block.json")
 
-# Optional TIME column between ~TOK and KIND in breakdown table rows.
+# Token column header and optional TIME column (between ~TOKENS and KIND) in breakdown tables.
+TABLE_TOKENS_HEADER = "~TOKENS"
 TABLE_TIME_COL_PATTERN = r"(?:[^\s\[]\S*\s+)?"
 
 
@@ -3488,9 +3489,11 @@ def _colorize_bundle_lines(lines: list[str]) -> list[str]:
     out: list[str] = []
     tree_re = re.compile(r"^((?:│  |\|  |   )*(?:├─ |└─ |\|- |`- ))(.*)$")
     tab_re = re.compile(
-        r"^(\s*)(\d+\s)?(\s*\S+%\s+\S+\s+\d+\s+~\S+\s+" + TABLE_TIME_COL_PATTERN + r")(\[([a-z0-9_-]+)\])(\s+)(.*)$"
+        r"^(\s*)(\d+\s)?(\s*\S+%\s+\d+\s+\S+\s+\S+\s+" + TABLE_TIME_COL_PATTERN + r")(\[([a-z0-9_-]+)\])(\s+)(.*)$"
     )
-    hdr_re = re.compile(r"^(\s{2})((?:#\s+|\s+)%\s+CHARS\s+LINES\s+~TOK\s+(?:TIME\s+)?KIND\s+SOURCE)\s*$")
+    hdr_re = re.compile(
+        r"^(\s{2})((?:#\s+|\s+)%\s+LINES\s+CHARS\s+" + re.escape(TABLE_TOKENS_HEADER) + r"\s+(?:TIME\s+)?KIND\s+SOURCE)\s*$"
+    )
     heavy_colors = {"warn": _WARN_COLOR, "accent": _HIGHLIGHT_COLOR}
     fn_heavy = globals().get("bundle_row_heavy_level")
     for line in lines:
@@ -5175,9 +5178,9 @@ def _parse_pager_line(line: str) -> str:
         return "pgdn"
     if ans in ("pgup", "pageup"):
         return "pgup"
-    if ans in ("g", "top"):
+    if ans in ("g", "top", "home"):
         return "top"
-    if ans == "bottom":
+    if ans in ("bottom", "end"):
         return "bottom"
     if ans in HISTORY_KEYS:
         return HISTORY_KEYS[ans]
@@ -5218,33 +5221,33 @@ def _parse_pager_line(line: str) -> str:
     return "back"
 
 
-_MOUSE_ON = "\033[?1000h\033[?1002h\033[?1006h"
-_MOUSE_OFF = "\033[?1006l\033[?1002l\033[?1000l"
-_WHEEL_STEP = 3
+_ALT_SCROLL_ON = "\033[?1007h"
+_ALT_SCROLL_OFF = "\033[?1007l"
 _RESIZE_KEYS = {"+": "grow", "-": "shrink", "<": "split_left", ">": "split_right"}
-_SGR_MOUSE_RE = re.compile(rb"\[<(\d+);(\d+);(\d+)([Mm])")
+_PAGER_ESC_KEYS = {
+    b"[A": "up", b"OA": "up", b"[B": "down", b"OB": "down",
+    b"[5~": "pgup", b"[6~": "pgdn",
+    b"[H": "top", b"OH": "top", b"[1~": "top", b"[7~": "top",
+    b"[F": "bottom", b"OF": "bottom", b"[4~": "bottom", b"[8~": "bottom",
+}
+_ESC_SEQ_MAX = 16
 
 
-def _parse_sgr_mouse(seq: bytes) -> tuple[str, int, int] | None:
-    m = _SGR_MOUSE_RE.match(seq)
-    if not m:
-        return None
-    code, x, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
-    base = code & ~(4 | 8 | 16)
-    if base & 64:
-        return ("wheel_down" if base & 1 else "wheel_up"), x, y
-    if m.group(4) == b"m":
-        return "release", x, y
-    if base & 3:
-        return None
-    return ("drag" if base & 32 else "press"), x, y
-
-
-def _mouse_event(key: str) -> tuple[str, int, int] | None:
-    if not key.startswith("mouse:"):
-        return None
-    _, kind, x, y = key.split(":")
-    return kind, int(x), int(y)
+def _read_escape_seq(fd: int) -> bytes:
+    """Read one CSI/SS3 sequence after ESC, leaving queued keys (wheel bursts under ?1007h) unread."""
+    seq = os.read(fd, 1)
+    if seq == b"O":
+        return seq + os.read(fd, 1)
+    if seq != b"[":
+        return seq
+    while len(seq) < _ESC_SEQ_MAX:
+        ch = os.read(fd, 1)
+        if not ch:
+            break
+        seq += ch
+        if 0x40 <= ch[0] <= 0x7E:
+            break
+    return seq
 
 
 class _RawTty:
@@ -5376,25 +5379,9 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                     rlist, _, _ = select.select([fd], [], [], 0.05)
                     if not rlist:
                         return "esc"
-                    seq = os.read(fd, 32)
-                    if seq.startswith(b"[<"):
-                        mouse = _parse_sgr_mouse(seq)
-                        if mouse is None:
-                            continue
-                        kind, mx, my = mouse
-                        if kind in ("wheel_up", "wheel_down"):
-                            return kind
-                        return f"mouse:{kind}:{mx}:{my}"
-                    if seq in (b"[A", b"OA"):
-                        return "up"
-                    if seq in (b"[B", b"OB"):
-                        return "down"
-                    if seq == b"[5~":
-                        return "pgup"
-                    if seq == b"[6~":
-                        return "pgdn"
-                    if ESCAPE_KEY_NAMES.get(seq) in HISTORY_KEYS:
-                        return HISTORY_KEYS[ESCAPE_KEY_NAMES[seq]]
+                    seq = _read_escape_seq(fd)
+                    if seq in _PAGER_ESC_KEYS:
+                        return _PAGER_ESC_KEYS[seq]
 
 
 def _apply_pager_scroll(key: str, scroll_top: int, viewport_rows: int) -> int | None:
@@ -5410,10 +5397,6 @@ def _apply_pager_scroll(key: str, scroll_top: int, viewport_rows: int) -> int | 
         return scroll_top + max(1, viewport_rows // 2)
     if key == "half_up":
         return max(0, scroll_top - max(1, viewport_rows // 2))
-    if key == "wheel_down":
-        return scroll_top + _WHEEL_STEP
-    if key == "wheel_up":
-        return max(0, scroll_top - _WHEEL_STEP)
     if key == "top":
         return 0
     if key == "bottom":
@@ -5678,8 +5661,8 @@ def _handle_search_key(search: PagerSearch | None, key: str, tty_r, tty_w) -> bo
 
 
 # Explicit 1;1H keeps the bare ESC[H frame-start marker unique to pager and editor frames.
-_EDITOR_HANDOFF_ENTER = _MOUSE_OFF + "\033[2J\033[1;1H\033[?25h"
-_EDITOR_HANDOFF_EXIT = "\033[?1049h\033[2J\033[?25l" + _MOUSE_ON
+_EDITOR_HANDOFF_ENTER = _ALT_SCROLL_OFF + "\033[2J\033[1;1H\033[?25h"
+_EDITOR_HANDOFF_EXIT = "\033[?1049h\033[2J\033[?25l" + _ALT_SCROLL_ON
 _LINE_ARG_EDITORS = frozenset({"vi", "vim", "nvim", "view", "nano", "emacs"})
 _EDITOR_TAB_STOP = 8
 _EDITOR_TICK_S = 1.0
@@ -6067,7 +6050,7 @@ def _read_editor_key(fd: int, win_fd: int | None = None, timeout: float = _EDITO
         rlist, _, _ = select.select([fd], [], [], 0.05)
         if not rlist:
             return "esc"
-        return _EDITOR_ESC_KEYS.get(os.read(fd, 32), "")
+        return _EDITOR_ESC_KEYS.get(_read_escape_seq(fd), "")
     if ch[0] < 0x20:
         return ""
     return _read_utf8_char(fd, ch)
@@ -6277,11 +6260,10 @@ def _render_operation_table(
     total: dict[str, object],
     max_width: int,
     *,
-    edited: bool,
     failed_step: int | None,
 ) -> list[str]:
     lines = _colorize_bundle_lines(
-        format_operation_table_lines(ops, total, max_width=max_width, edited=edited, failed_step=failed_step)
+        format_operation_table_lines(ops, total, max_width=max_width, failed_step=failed_step)
     )
     if _use_color():
         lines = [ln.replace(" (failed)", f" {_WARN_COLOR}(failed){_ANSI_RESET}") for ln in lines]
@@ -6360,7 +6342,6 @@ def _format_output_breakdown(
     *,
     total_ms: int | None,
     failed_step: int | None,
-    edited: bool,
     max_width: int,
     step_ops: list[dict[str, object]] | None = None,
     out_edited: bool | None = None,
@@ -6384,7 +6365,7 @@ def _format_output_breakdown(
     total["duration_ms"] = (
         total_ms if total_ms is not None else sum(max(0, int(op.get("duration_ms") or 0)) for op in ops)
     )
-    return _render_operation_table(ops, total, max_width, edited=edited, failed_step=failed_step)
+    return _render_operation_table(ops, total, max_width, failed_step=failed_step)
 
 
 def _script_operation_metrics(steps: list[dict[str, object]], script_text: str) -> list[dict[str, object]]:
@@ -6410,14 +6391,14 @@ def _script_operation_metrics(steps: list[dict[str, object]], script_text: str) 
 
 
 def _format_script_breakdown(
-    steps: list[dict[str, object]], script_path: Path, *, edited: bool, max_width: int
+    steps: list[dict[str, object]], script_path: Path, *, max_width: int
 ) -> list[str]:
     try:
         data = script_path.read_bytes()
     except OSError:
         return []
     ops = _script_operation_metrics(steps, data.decode("utf-8", "replace"))
-    return _render_operation_table(ops, _total_stats_entry(data), max_width, edited=edited, failed_step=None)
+    return _render_operation_table(ops, _total_stats_entry(data), max_width, failed_step=None)
 
 
 def _step_total_stats_line(
@@ -6480,7 +6461,6 @@ def _collect_step_output_breakdown(
     duration_s: float | None,
     op_timings: list[dict[str, object]] | None,
     failed_step: int | None,
-    edited: bool | None,
     max_width: int,
 ) -> list[str]:
     if out_path is None or not out_path.is_file():
@@ -6499,7 +6479,6 @@ def _collect_step_output_breakdown(
         out_path,
         total_ms=int(round(duration_s * 1000.0)) if duration_s is not None else None,
         failed_step=failed_step if (rc is not None and rc != 0) else None,
-        edited=bool(edited) if edited is not None else (out_edited or script_edited),
         max_width=max_width,
         step_ops=_info_operation_steps(script, sdir, label),
         out_edited=out_edited,
@@ -6602,9 +6581,7 @@ def _collect_info_report(
             return _align_kv_lines([*hdr_lines, *meta_kv]), body_sections
 
     orig_script = _orig_backup_path(resolved_script) if resolved_script is not None else None
-    script_edited = _is_file_edited(resolved_script, orig_script)
     orig_out = _orig_file_backup_path(out_path) if out_path is not None else None
-    out_edited = _is_file_edited(out_path, orig_out)
 
     if kind != "START STEP" and rc is not None and rc != 0 and not any(ln.startswith("Exit:") for ln in meta_kv):
         meta_kv.append(f"Exit: {rc}")
@@ -6637,8 +6614,6 @@ def _collect_info_report(
             if orig0.is_file():
                 meta_kv.append(f"Original: {orig0}")
 
-    any_edited = bool(edited if edited is not None else (out_edited or script_edited))
-
     body_sections = []
     step_reasoning = _resolve_step_reasoning(summary=summary, script_path=resolved_script, step_dir=step_dir)
     if step_reasoning and not for_sections:
@@ -6654,7 +6629,6 @@ def _collect_info_report(
             duration_s=duration_s,
             op_timings=op_timings,
             failed_step=failed_step,
-            edited=any_edited,
             max_width=max_content_w,
         )
     step_ops = [] if out_breakdown else _info_operation_steps(resolved_script, resolved_sdir, label)
@@ -6666,7 +6640,7 @@ def _collect_info_report(
         if body_sections:
             body_sections.append("")
         body_sections.extend(
-            _format_script_breakdown(step_ops, resolved_script, edited=any_edited, max_width=max_content_w)
+            _format_script_breakdown(step_ops, resolved_script, max_width=max_content_w)
         )
 
     if kind == "START STEP":
@@ -6774,7 +6748,6 @@ def _build_info_screen(
     allow_copy: bool = False,
     part_cursor: int | None = None,
     search: PagerSearch | None = None,
-    layout: dict[str, object] | None = None,
 ) -> tuple[str, int, int]:
     kind = title_kind.strip()
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path or edit_target)
@@ -6863,9 +6836,6 @@ def _build_info_screen(
             footer_tail.append("Enter: copy")
         footer_tail.extend([HISTORY_HINT, "Esc: back"])
 
-    if layout is not None:
-        layout["selectable"] = selectable
-        layout["header_rows"] = len(header_rows)
     viewport_rows = max(1, rows - len(header_rows) - 1)
     if selected_row_idx is not None:
         if selected_row_idx < scroll_top:
@@ -6915,7 +6885,6 @@ def _show_info_view(
     scroll_top = 0
     part_cursor: int | None = None
     search = PagerSearch()
-    layout: dict[str, object] = {}
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path or edit_target)
     view = InfoViewState(
         kind=kind,
@@ -6941,7 +6910,7 @@ def _show_info_view(
         cur_edited=edited,
     )
 
-    tty_w.write("\033[?1049h\033[?25l" + _MOUSE_ON)
+    tty_w.write("\033[?1049h\033[?25l" + _ALT_SCROLL_ON)
     tty_w.flush()
     try:
         if kind in _STEP_INFO_KINDS:
@@ -6981,7 +6950,6 @@ def _show_info_view(
                 allow_copy=allow_copy,
                 part_cursor=part_cursor,
                 search=search,
-                layout=layout,
             )
             tty_w.write(frame)
             tty_w.flush()
@@ -6991,15 +6959,6 @@ def _show_info_view(
                 continue
             if key == "enter":
                 key = "copy"
-            mouse = _mouse_event(key)
-            if mouse is not None:
-                hit = None
-                if mouse[0] == "press":
-                    idx = scroll_top + mouse[2] - 1 - int(layout.get("header_rows") or 0)
-                    hit = next((pno for pno, r_idx in layout.get("selectable") or [] if r_idx == idx), None)
-                if hit is None:
-                    continue
-                part_cursor, key = hit, "copy"
             if key in HISTORY_NAV:
                 return {"action": "history", "nav": key, "edited": view.any_edited}
             if part_cursor is not None:
@@ -7038,11 +6997,11 @@ def _show_info_view(
                 if cb and cb.get("reject_msg"):
                     return {"action": "reject", "edited": view.any_edited, "reject_msg": cb["reject_msg"]}
             elif key == "script" and has_script and resolved_script is not None:
-                cb = _edit_artifact_inline(view, resolved_script)
+                cb = _edit_artifact(view, resolved_script)
                 if cb and cb.get("reject_msg"):
                     return {"action": "reject", "edited": view.any_edited, "reject_msg": cb["reject_msg"]}
             elif key == "output" and has_output and out_path is not None:
-                _edit_artifact_inline(view, out_path)
+                _edit_artifact(view, out_path)
             elif key == "meta":
                 _open_meta(view, _info_meta_path(kind, resolved_sdir, resolved_script, out_path))
             elif key == "copy" and allow_copy:
@@ -7050,7 +7009,7 @@ def _show_info_view(
             elif key in ("back", "esc"):
                 return {"action": "back", "edited": view.any_edited}
     finally:
-        tty_w.write(_MOUSE_OFF + "\033[?25h\033[?1049l")
+        tty_w.write(_ALT_SCROLL_OFF + "\033[?25h\033[?1049l")
         tty_w.flush()
 
 
@@ -7166,8 +7125,6 @@ def _open_meta(view: InfoViewState, target: Path | None) -> None:
 def _edit_artifact_inline(view: InfoViewState, target: Path) -> dict[str, object] | None:
     if not target.is_file():
         return None
-    if view.kind == "START SESSION" and target.name == "0":
-        return _edit_artifact(view, target)
     try:
         before = target.read_bytes()
     except OSError:
@@ -7195,9 +7152,10 @@ def _edit_artifact_inline(view: InfoViewState, target: Path) -> dict[str, object
 
 
 def _edit_for_key(view: InfoViewState, target: Path, key: str) -> dict[str, object] | None:
-    if key == "edit_external":
-        return _edit_artifact(view, target)
-    return _edit_artifact_inline(view, target)
+    """Open Prompt (prompt.md) in the built-in editor on e; everything else and E use the external editor."""
+    if key == "edit" and target.name == STEP_PROMPT_FILE:
+        return _edit_artifact_inline(view, target)
+    return _edit_artifact(view, target)
 
 
 def _info_table_rows(sdir: Path | None, bundle_path: Path | None) -> tuple[dict[str, object] | None, list[dict[str, object]]]:
@@ -7219,7 +7177,7 @@ def _info_part_total(sdir: Path | None, bundle_path: Path | None) -> int:
 
 
 _PART_ROW_NUM_RE = re.compile(
-    r"^\s*(\d+)\s+\d+(?:\.\d+)?%\s+\S+\s+\d+\s+~\S+\s+" + TABLE_TIME_COL_PATTERN + r"\[[a-z0-9_-]+\]"
+    r"^\s*(\d+)\s+\d+(?:\.\d+)?%\s+\d+\s+\S+\s+\S+\s+" + TABLE_TIME_COL_PATTERN + r"\[[a-z0-9_-]+\]"
 )
 
 
@@ -7616,14 +7574,13 @@ SPLIT_STEP_PCT = 5
 
 
 class SectionLayout:
-    """Overview pane geometry: per-section row caps, the Script │ Output split, and an active mouse drag."""
+    """Overview pane geometry: per-section row caps and the Script │ Output split."""
 
-    __slots__ = ("caps", "split_pct", "drag")
+    __slots__ = ("caps", "split_pct")
 
     def __init__(self) -> None:
         self.caps = {}
         self.split_pct = 50
-        self.drag = None
 
     def cap_for(self, name: str, rows: int) -> int:
         return self.caps.get(name, max(3, rows // SECTION_OVERVIEW_ROW_DIVISOR))
@@ -7633,9 +7590,6 @@ class SectionLayout:
 
     def move_split(self, delta: int) -> None:
         self.split_pct = max(SPLIT_MIN_PCT, min(SPLIT_MAX_PCT, self.split_pct + delta))
-
-    def split_from_x(self, x: int, cols: int) -> None:
-        self.split_pct = max(SPLIT_MIN_PCT, min(SPLIT_MAX_PCT, round(100 * x / max(1, cols))))
 
 
 def _split_widths(cols: int, split_pct: int = 50) -> tuple[int, int]:
@@ -7814,66 +7768,6 @@ def render_sections_overview(
     return items, starts
 
 
-def _overview_hit(starts: list[int], idx: int, x: int, cols: int, split_pct: int) -> tuple[int, bool] | None:
-    if idx < 0:
-        return None
-    cand = [k for k, start in enumerate(starts) if start <= idx]
-    if not cand:
-        return None
-    k = cand[-1]
-    if k > 0 and starts[k - 1] == starts[k] and x <= _split_widths(cols, split_pct)[0] + 1:
-        k -= 1
-    return k, idx == starts[k]
-
-
-def _overview_mouse(
-    lay: SectionLayout,
-    event: tuple[str, int, int],
-    starts: list[int],
-    names: list[str],
-    ov_scroll: int,
-    cols: int,
-    rows: int,
-) -> tuple[str, int] | None:
-    kind, x, y = event
-    if kind == "press":
-        hit = _overview_hit(starts, ov_scroll + y - 2, x, cols, lay.split_pct) if 1 < y < rows else None
-        lay.drag = {"kind": "click", "hit": hit, "moved": False, "y0": y}
-        if hit is None:
-            return None
-        k, on_rule = hit
-        paired = any(j != k and starts[j] == starts[k] for j in range(len(starts)))
-        left_w = _split_widths(cols, lay.split_pct)[0]
-        if paired and left_w < x <= left_w + 3:
-            lay.drag["kind"] = "split"
-        elif on_rule:
-            above = [j for j, start in enumerate(starts) if start < starts[k]]
-            if above:
-                band = [j for j in above if starts[j] == starts[above[-1]]]
-                lay.drag["kind"] = "height"
-                lay.drag["caps0"] = {j: lay.cap_for(names[j], rows) for j in band}
-        return None
-    drag = lay.drag
-    if drag is None:
-        return None
-    if kind == "drag":
-        if drag["kind"] == "split":
-            lay.split_from_x(x, cols)
-            drag["moved"] = True
-        elif drag["kind"] == "height" and y != drag["y0"]:
-            for j, cap0 in drag["caps0"].items():
-                lay.set_cap(names[j], cap0 + y - drag["y0"], rows)
-            drag["moved"] = True
-        return None
-    if kind == "release":
-        lay.drag = None
-        if drag["moved"] or drag["hit"] is None:
-            return None
-        k, on_rule = drag["hit"]
-        return ("expand" if on_rule else "select"), k
-    return None
-
-
 def expand_section_lines(section: dict[str, object], cols: int) -> list[str]:
     out: list[str] = []
     for line in section["lines"]:
@@ -7882,9 +7776,18 @@ def expand_section_lines(section: dict[str, object], cols: int) -> list[str]:
 
 
 def _section(
-    name: str, data: bytes, lines: list[str], edit_path: Path | None, full: list[str] | None = None
+    name: str,
+    data: bytes,
+    lines: list[str],
+    edit_path: Path | None,
+    full: list[str] | None = None,
+    *,
+    duration_s: float | None = None,
 ) -> dict[str, object]:
     title = name if name == "Headers" else _section_label(name, data).rstrip(":")
+    if duration_s is not None:
+        dur = format_duration(duration_s).replace(" ", "")
+        title = f"{title[:-1]} · {dur})" if title.endswith(")") else f"{title} ({dur})"
     return {"name": name, "title": title, "lines": lines, "edit": edit_path, "full": full}
 
 
@@ -7938,6 +7841,11 @@ def build_step_sections(
     out_text = _step_output_text(out_path, label) if has_out and out_path is not None else ""
     out_lines = [f"  {ln}" for ln in out_text.splitlines()] or ["  (empty)"]
     out_edit = out_path if has_out else None
+    _, _, run_s, run_ops, _ = _resolve_step_run(
+        step_dir, rc=rc, duration_s=duration_s, op_timings=op_timings, failed_step=failed_step
+    )
+    if run_s is None and run_ops:
+        run_s = sum(max(0, int(op.get("duration_ms") or 0)) for op in run_ops) / 1000.0
     sections: list[dict[str, object]] = []
     for name in step_section_names(kind, bool(prompt_bytes.strip()), has_out):
         if name == "Headers":
@@ -7960,11 +7868,10 @@ def build_step_sections(
                 duration_s=duration_s,
                 op_timings=op_timings,
                 failed_step=failed_step,
-                edited=edited,
                 max_width=cols,
             )
             empty = ["  (no operation timings)"] if has_out else ["  (no output)"]
-            sections.append(_section(name, out_bytes, breakdown or empty, out_edit, out_lines))
+            sections.append(_section(name, out_bytes, breakdown or empty, out_edit, out_lines, duration_s=run_s))
         elif name == "Log":
             sections.append(_section(name, out_bytes, out_lines, out_edit))
         else:
@@ -8000,7 +7907,6 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
     first = True
     search = PagerSearch()
     lay = SectionLayout()
-    starts: list[int] = []
     while True:
         cols, rows = _term_size()
         script_now = _resolve_info_step_script(view.label, view.resolved_sdir, view.script_path, view.out_path)
@@ -8049,7 +7955,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         cur_name: str | None = None
         has_full = False
         if expanded is None:
-            items, starts = render_sections_overview(sections, selected, cols, rows, lay)
+            items, _ = render_sections_overview(sections, selected, cols, rows, lay)
             hot = "/".join(k[0] for k, v in SECTION_HOTKEYS.items() if v in names)
             tail.append(f"Enter/{hot}: expand")
             if view.edit_target is not None and view.edit_target.is_file():
@@ -8121,21 +8027,6 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             continue
         if _handle_search_key(search, key, view.tty_r, view.tty_w):
             continue
-        mouse = _mouse_event(key)
-        if mouse is not None:
-            key = ""
-            if expanded is None:
-                act = _overview_mouse(lay, mouse, starts, names, ov_scroll, cols, rows)
-                if act is not None:
-                    selected = act[1]
-                    key = "enter" if act[0] == "expand" else ""
-            elif op_cursor is not None and mouse[0] == "press":
-                idx = sec_scroll + mouse[2] - 3
-                hit = next((n for n, (_, r_idx) in enumerate(selectable, 1) if r_idx == idx), None)
-                if hit is not None:
-                    op_cursor, key = hit, "enter"
-            if not key:
-                continue
         if expanded is None and key in ("grow", "shrink"):
             name = names[selected]
             lay.set_cap(name, lay.cap_for(name, rows) + (1 if key == "grow" else -1), rows)
@@ -8203,29 +8094,13 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
 
 HISTORY_KEYS = {
     "[": "hist_prev",
-    "left": "hist_prev",
     "]": "hist_next",
-    "right": "hist_next",
     "{": "hist_first",
-    "home": "hist_first",
     "}": "hist_last",
-    "end": "hist_last",
     "b": "hist_bundle",
     "bundle": "hist_bundle",
 }
 HISTORY_NAV = frozenset(HISTORY_KEYS.values())
-ESCAPE_KEY_NAMES = {
-    b"[D": "left",
-    b"OD": "left",
-    b"[C": "right",
-    b"OC": "right",
-    b"[H": "home",
-    b"[1~": "home",
-    b"OH": "home",
-    b"[F": "end",
-    b"[4~": "end",
-    b"OF": "end",
-}
 HISTORY_HINT = "[ ] { } b: history"
 
 
@@ -8484,9 +8359,7 @@ def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
                     # Distinguish standalone Esc from multi-byte escape sequences (like arrow keys)
                     rlist, _, _ = select.select([fd], [], [], 0.05)
                     if rlist:
-                        seq_name = ESCAPE_KEY_NAMES.get(os.read(fd, 32))
-                        if seq_name in HISTORY_KEYS:
-                            return HISTORY_KEYS[seq_name]
+                        os.read(fd, 32)
                         continue
                     return "skip"
     finally:
@@ -8754,9 +8627,7 @@ def read_confirm_key(
                 if ch == b"\x1b":
                     rlist, _, _ = select.select([fd], [], [], 0.05)
                     if rlist:
-                        seq_name = ESCAPE_KEY_NAMES.get(os.read(fd, 32))
-                        if extra_keys and seq_name in extra_keys:
-                            return extra_keys[seq_name]
+                        os.read(fd, 32)
                         continue
                     return "no"
     finally:
@@ -10791,7 +10662,7 @@ HEAVY_WARN_TOK = 10000
 HEAVY_ACCENT_SHARE = 10.0
 HEAVY_ACCENT_TOK = 3000
 _TABLE_ROW_RE = re.compile(
-    r"^\s*(?:\d+\s+)?(\d+(?:\.\d+)?)%\s+\S+\s+\d+\s+(~\S+)\s+" + TABLE_TIME_COL_PATTERN + r"\[([a-z0-9_-]+)\]"
+    r"^\s*(?:\d+\s+)?(\d+(?:\.\d+)?)%\s+\d+\s+\S+\s+(\S+)\s+" + TABLE_TIME_COL_PATTERN + r"\[([a-z0-9_-]+)\]"
 )
 _COUNT_RE = re.compile(r"(\d+(?:\.\d+)?)([kKmM]?)")
 
@@ -10849,7 +10720,7 @@ def _make_table_row(
         "pct_str": f"{share_pct:.1f}%",
         "chars_str": re.sub(r"\s*ch$", "", _human_chars(chars_cnt, short=True)),
         "lines_str": str(lines_cnt),
-        "tok_str": _format_tok_pair(gpt_cnt, claude_cnt, unit=False),
+        "tok_str": _format_tok_pair(gpt_cnt, claude_cnt, unit=False).lstrip("~"),
         "kind": kind,
         "tree_prefix": tree_prefix,
         "desc": desc,
@@ -11023,7 +10894,7 @@ def _render_bundle_table(rows: list[dict[str, object]], max_width: int, indent: 
     w_pct_col = w_pct_val + max_depth * 2
     w_ch = max(len("CHARS"), *(len(str(r["chars_str"])) for r in rows))
     w_ln = max(len("LINES"), *(len(str(r["lines_str"])) for r in rows))
-    w_tok = max(len("~TOK"), *(len(str(r["tok_str"])) for r in rows))
+    w_tok = max(len(TABLE_TOKENS_HEADER), *(len(str(r["tok_str"])) for r in rows))
     w_kind = max(len("KIND"), *(len(f"[{r['kind']}]") for r in rows))
     has_time = any("time_str" in r for r in rows)
     w_time = max(len("TIME"), *(len(str(r.get("time_str") or "")) for r in rows)) if has_time else 0
@@ -11033,8 +10904,8 @@ def _render_bundle_table(rows: list[dict[str, object]], max_width: int, indent: 
 
     pct_hdr = "%".rjust(w_pct_val).ljust(w_pct_col)
     out: list[str] = [
-        f"{indent}{' ' * w_num} {pct_hdr} {'CHARS'.rjust(w_ch)} {'LINES'.rjust(w_ln)} "
-        f"{'~TOK'.rjust(w_tok)}  {_time_col('TIME')}{'KIND'.ljust(w_kind)}  SOURCE"
+        f"{indent}{' ' * w_num} {pct_hdr} {'LINES'.rjust(w_ln)} {'CHARS'.rjust(w_ch)} "
+        f"{TABLE_TOKENS_HEADER.rjust(w_tok)}  {_time_col('TIME')}{'KIND'.ljust(w_kind)}  SOURCE"
     ]
     for r in rows:
         num_col = str(r.get("num_str") or "").rjust(w_num)
@@ -11044,8 +10915,8 @@ def _render_bundle_table(rows: list[dict[str, object]], max_width: int, indent: 
         cols_prefix = (
             f"{indent}{num_col} "
             f"{pct_col} "
-            f"{str(r['chars_str']).rjust(w_ch)} "
             f"{str(r['lines_str']).rjust(w_ln)} "
+            f"{str(r['chars_str']).rjust(w_ch)} "
             f"{str(r['tok_str']).rjust(w_tok)}  "
             f"{_time_col(str(r.get('time_str') or ''))}"
             f"{kind_col}  "
@@ -11065,7 +10936,6 @@ def _collect_operation_rows(
     ops: list[dict[str, object]],
     total: dict[str, object],
     *,
-    edited: bool,
     failed_step: int | None,
 ) -> list[dict[str, object]]:
     timed = total.get("duration_ms") is not None
@@ -11088,28 +10958,17 @@ def _collect_operation_rows(
                 time_str=format_duration(max(0, int(op.get("duration_ms") or 0)) / 1000.0).replace(" ", "") if timed else None,
             )
         )
-    cnt = len(ops)
-    tot_row = _make_table_row(
-        kind="total",
-        desc=f"{cnt} operation{'s' if cnt != 1 else ''}" + (" (edited)" if edited else ""),
-        lines_cnt=int(total.get("lines") or 0),
-        chars_cnt=int(total.get("chars") or 0),
-        gpt_cnt=int(total.get("gpt") or 0),
-        claude_cnt=int(total.get("claude") or 0),
-        share_pct=100.0,
-        time_str=format_duration(max(0, int(total.get("duration_ms") or 0)) / 1000.0).replace(" ", "") if timed else None,
-    )
-    return [dict(tot_row), *rows, dict(tot_row)]
+    return rows
+
 
 def format_operation_table_lines(
     ops: list[dict[str, object]],
     total: dict[str, object],
     max_width: int = 120,
     *,
-    edited: bool = False,
     failed_step: int | None = None,
 ) -> list[str]:
-    rows = _collect_operation_rows(ops, total, edited=edited, failed_step=failed_step)
+    rows = _collect_operation_rows(ops, total, failed_step=failed_step)
     return _render_bundle_table(rows, max_width=max_width)
 
 def format_bundle_parts_lines(plan: dict[str, object], max_width: int = 120, *, edited: bool = False) -> list[str]:

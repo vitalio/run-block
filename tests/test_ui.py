@@ -1676,7 +1676,7 @@ class TestUi(RunBlockTestCase):
             fake_stdout = io.StringIO()
             fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
 
-            # 3. END STEP omits Steps:, while i(nfo) shows the output breakdown table with TIME, (failed), and [total] rows
+            # 3. END STEP omits Steps:, while i(nfo) shows the output breakdown table with TIME and (failed) rows but no [total] rows
             step1 = sdir / "1"
             step1.mkdir()
             scr1 = step1 / "block.sh"
@@ -1698,8 +1698,7 @@ class TestUi(RunBlockTestCase):
             self.assertNotIn("Operations (", info_end)
             self.assertNotIn("Pre-execution Plan", info_end)
             self.assertIn("TIME", info_end)
-            self.assertIn("[total]", info_end)
-            self.assertIn("2 operations", info_end)
+            self.assertNotIn("[total]", info_end)
             self.assertIn("cat README.md", info_end)
             self.assertIn("ls missing (failed)", info_end)
             self.assertIn("800ms", info_end)
@@ -1932,14 +1931,16 @@ class TestUi(RunBlockTestCase):
              "gpt": 10000, "claude": 11500, "share_pct": 80.0},
         ]
         total = {"lines": 10, "chars": 50000, "gpt": 12500, "claude": 14400, "duration_ms": 1000}
-        lines = self.mod.format_operation_table_lines(ops, total, max_width=100, edited=True, failed_step=2)
+        lines = self.mod.format_operation_table_lines(ops, total, max_width=100, failed_step=2)
         plain = [self.mod.ANSI_RE.sub("", ln) for ln in lines]
-        self.assertRegex(plain[0], r"%\s+CHARS\s+LINES\s+~TOK\s+TIME\s+KIND\s+SOURCE")
-        self.assertRegex(plain[1], r"100\.0%.*1\.0s\s+\[total\]\s+2 operations \(edited\)")
-        self.assertRegex(plain[-1], r"100\.0%.*\[total\]")
+        self.assertRegex(plain[0], r"%\s+LINES\s+CHARS\s+~TOKENS\s+TIME\s+KIND\s+SOURCE$")
+        self.assertEqual(len(plain), 3)
+        self.assertNotIn("[total]", "\n".join(plain))
+        self.assertNotRegex("\n".join(plain[1:]), r"\s~\d")
+        self.assertRegex(plain[1], r"20\.0%\s+1\s+\S+\s+3\s+200ms\s+\[read\]\s+cat a$")
         self.assertTrue(any("make (failed)" in ln and "800ms" in ln for ln in plain))
-        self.assertEqual(self.mod.bundle_row_heavy_level(plain[3]), "warn")
-        self.assertEqual(self.mod.bundle_row_heavy_level(plain[2]), "accent")
+        self.assertEqual(self.mod.bundle_row_heavy_level(plain[2]), "warn")
+        self.assertEqual(self.mod.bundle_row_heavy_level(plain[1]), "accent")
 
 
     def test_start_step_and_info_render_model_reasoning(self):
@@ -2071,7 +2072,7 @@ class TestStepCardSections(RunBlockTestCase):
         self.assertTrue(out_line.endswith(f"/tmp/out{reset}"))
 
     def test_parts_header_row_avoids_inverse_video(self):
-        hdr = "  #  %  CHARS  LINES  ~TOK  TIME  KIND  SOURCE"
+        hdr = "  #  %  LINES  CHARS  ~TOKENS  TIME  KIND  SOURCE"
         with unittest.mock.patch.object(self.mod, "_use_color", return_value=True):
             (styled,) = self.mod._colorize_bundle_lines([hdr])
         self.assertNotIn("\x1b[7m", styled)

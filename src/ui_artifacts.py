@@ -110,8 +110,6 @@ def _open_meta(view: InfoViewState, target: Path | None) -> None:
 def _edit_artifact_inline(view: InfoViewState, target: Path) -> dict[str, object] | None:
     if not target.is_file():
         return None
-    if view.kind == "START SESSION" and target.name == "0":
-        return _edit_artifact(view, target)
     try:
         before = target.read_bytes()
     except OSError:
@@ -139,6 +137,7 @@ def _edit_artifact_inline(view: InfoViewState, target: Path) -> dict[str, object
 
 
 def _edit_for_key(view: InfoViewState, target: Path, key: str) -> dict[str, object] | None:
-    if key == "edit_external":
-        return _edit_artifact(view, target)
-    return _edit_artifact_inline(view, target)
+    """Open Prompt (prompt.md) in the built-in editor on e; everything else and E use the external editor."""
+    if key == "edit" and target.name == STEP_PROMPT_FILE:
+        return _edit_artifact_inline(view, target)
+    return _edit_artifact(view, target)

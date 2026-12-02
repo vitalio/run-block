@@ -15,9 +15,9 @@ def _parse_pager_line(line: str) -> str:
         return "pgdn"
     if ans in ("pgup", "pageup"):
         return "pgup"
-    if ans in ("g", "top"):
+    if ans in ("g", "top", "home"):
         return "top"
-    if ans == "bottom":
+    if ans in ("bottom", "end"):
         return "bottom"
     if ans in HISTORY_KEYS:
         return HISTORY_KEYS[ans]
@@ -58,33 +58,33 @@ def _parse_pager_line(line: str) -> str:
     return "back"
 
 
-_MOUSE_ON = "\033[?1000h\033[?1002h\033[?1006h"
-_MOUSE_OFF = "\033[?1006l\033[?1002l\033[?1000l"
-_WHEEL_STEP = 3
+_ALT_SCROLL_ON = "\033[?1007h"
+_ALT_SCROLL_OFF = "\033[?1007l"
 _RESIZE_KEYS = {"+": "grow", "-": "shrink", "<": "split_left", ">": "split_right"}
-_SGR_MOUSE_RE = re.compile(rb"\[<(\d+);(\d+);(\d+)([Mm])")
+_PAGER_ESC_KEYS = {
+    b"[A": "up", b"OA": "up", b"[B": "down", b"OB": "down",
+    b"[5~": "pgup", b"[6~": "pgdn",
+    b"[H": "top", b"OH": "top", b"[1~": "top", b"[7~": "top",
+    b"[F": "bottom", b"OF": "bottom", b"[4~": "bottom", b"[8~": "bottom",
+}
+_ESC_SEQ_MAX = 16
 
 
-def _parse_sgr_mouse(seq: bytes) -> tuple[str, int, int] | None:
-    m = _SGR_MOUSE_RE.match(seq)
-    if not m:
-        return None
-    code, x, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
-    base = code & ~(4 | 8 | 16)
-    if base & 64:
-        return ("wheel_down" if base & 1 else "wheel_up"), x, y
-    if m.group(4) == b"m":
-        return "release", x, y
-    if base & 3:
-        return None
-    return ("drag" if base & 32 else "press"), x, y
-
-
-def _mouse_event(key: str) -> tuple[str, int, int] | None:
-    if not key.startswith("mouse:"):
-        return None
-    _, kind, x, y = key.split(":")
-    return kind, int(x), int(y)
+def _read_escape_seq(fd: int) -> bytes:
+    """Read one CSI/SS3 sequence after ESC, leaving queued keys (wheel bursts under ?1007h) unread."""
+    seq = os.read(fd, 1)
+    if seq == b"O":
+        return seq + os.read(fd, 1)
+    if seq != b"[":
+        return seq
+    while len(seq) < _ESC_SEQ_MAX:
+        ch = os.read(fd, 1)
+        if not ch:
+            break
+        seq += ch
+        if 0x40 <= ch[0] <= 0x7E:
+            break
+    return seq
 
 
 class _RawTty:
@@ -216,25 +216,9 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                     rlist, _, _ = select.select([fd], [], [], 0.05)
                     if not rlist:
                         return "esc"
-                    seq = os.read(fd, 32)
-                    if seq.startswith(b"[<"):
-                        mouse = _parse_sgr_mouse(seq)
-                        if mouse is None:
-                            continue
-                        kind, mx, my = mouse
-                        if kind in ("wheel_up", "wheel_down"):
-                            return kind
-                        return f"mouse:{kind}:{mx}:{my}"
-                    if seq in (b"[A", b"OA"):
-                        return "up"
-                    if seq in (b"[B", b"OB"):
-                        return "down"
-                    if seq == b"[5~":
-                        return "pgup"
-                    if seq == b"[6~":
-                        return "pgdn"
-                    if ESCAPE_KEY_NAMES.get(seq) in HISTORY_KEYS:
-                        return HISTORY_KEYS[ESCAPE_KEY_NAMES[seq]]
+                    seq = _read_escape_seq(fd)
+                    if seq in _PAGER_ESC_KEYS:
+                        return _PAGER_ESC_KEYS[seq]
 
 
 def _apply_pager_scroll(key: str, scroll_top: int, viewport_rows: int) -> int | None:
@@ -250,10 +234,6 @@ def _apply_pager_scroll(key: str, scroll_top: int, viewport_rows: int) -> int | 
         return scroll_top + max(1, viewport_rows // 2)
     if key == "half_up":
         return max(0, scroll_top - max(1, viewport_rows // 2))
-    if key == "wheel_down":
-        return scroll_top + _WHEEL_STEP
-    if key == "wheel_up":
-        return max(0, scroll_top - _WHEEL_STEP)
     if key == "top":
         return 0
     if key == "bottom":

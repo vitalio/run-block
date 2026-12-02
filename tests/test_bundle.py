@@ -9,7 +9,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -849,7 +848,7 @@ class TestBundle(RunBlockTestCase):
         }
         lines = self.mod.format_bundle_parts_lines(plan, max_width=100)
         text = "\n".join(lines)
-        self.assertRegex(lines[0], r"^\s+% +CHARS +LINES +~TOK +KIND +SOURCE$")
+        self.assertRegex(lines[0], r"^\s+% +LINES +CHARS +~TOKENS +KIND +SOURCE$")
         self.assertNotIn("#", lines[0])
         self.assertIn("[total]   3 parts", lines[1])
         self.assertIn("[total]   3 parts", lines[-1])
@@ -1020,7 +1019,7 @@ class TestBundle(RunBlockTestCase):
         self.assertNotIn("Parts (7 parts):", tty_out)
         self.assertIn("[total]   7 parts", tty_out)
         self.assertIn("[rule]    ├─ r:bash", tty_out)
-        self.assertIn("CHARS LINES", tty_out)
+        self.assertIn("LINES CHARS", tty_out)
         self.assertIn("[header]  Headers & spacing", tty_out)
         self.assertIn("[cmd]     └─ failing_cmd", tty_out)
         self.assertIn("rc=2", tty_out)
@@ -1350,7 +1349,7 @@ class TestBundle(RunBlockTestCase):
             det_box, _, _ = self.mod.format_clipboard_box(
                 "s1/0", sessions / "s1" / "0", stats=self.mod.stats_line(sessions / "s1" / "0"), title_kind="START SESSION", bundle_details=True, sdir=sessions / "s1"
             )
-        self.assertRegex(det_box, r"\(6 parts\)\n│\s+%\s+CHARS\s+LINES\s+~TOK\s+KIND\s+SOURCE")
+        self.assertRegex(det_box, r"\(6 parts\)\n│\s+%\s+LINES\s+CHARS\s+~TOKENS\s+KIND\s+SOURCE")
         self.assertIn("[total]   6 parts", det_box)
         self.assertIn("├─ bundleA:r1", det_box)
         self.assertIn("└─ bundleA:r2", det_box)
@@ -2100,7 +2099,7 @@ class TestBundle(RunBlockTestCase):
         self.assertNotIn(".context.bundle", table_text)
         self.assertNotIn("external", table_text)
         # Header row omits # and starts with blank num column padding before %
-        self.assertRegex(table_lines[0], r"^   \s+%\s+CHARS\s+LINES\s+~TOK\s+KIND\s+SOURCE$")
+        self.assertRegex(table_lines[0], r"^   \s+%\s+LINES\s+CHARS\s+~TOKENS\s+KIND\s+SOURCE$")
         self.assertNotIn("#", table_lines[0])
         # Top and bottom [total] rows at depth=0 with blank num_str and (edited)
         self.assertIn("100.0%", table_lines[1])

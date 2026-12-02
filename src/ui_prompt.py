@@ -173,9 +173,7 @@ def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
                     # Distinguish standalone Esc from multi-byte escape sequences (like arrow keys)
                     rlist, _, _ = select.select([fd], [], [], 0.05)
                     if rlist:
-                        seq_name = ESCAPE_KEY_NAMES.get(os.read(fd, 32))
-                        if seq_name in HISTORY_KEYS:
-                            return HISTORY_KEYS[seq_name]
+                        os.read(fd, 32)
                         continue
                     return "skip"
     finally:
@@ -443,9 +441,7 @@ def read_confirm_key(
                 if ch == b"\x1b":
                     rlist, _, _ = select.select([fd], [], [], 0.05)
                     if rlist:
-                        seq_name = ESCAPE_KEY_NAMES.get(os.read(fd, 32))
-                        if extra_keys and seq_name in extra_keys:
-                            return extra_keys[seq_name]
+                        os.read(fd, 32)
                         continue
                     return "no"
     finally:
