@@ -21,6 +21,12 @@ def _parse_pager_line(line: str) -> str:
         return "bottom"
     if ans in HISTORY_KEYS:
         return HISTORY_KEYS[ans]
+    if ans in ("a", "actions"):
+        return "actions"
+    if ans in ("left", "right"):
+        return ans
+    if raw == "\x1b[Z" or ans == "shift-tab":
+        return "shift_tab"
     if ans in ("h", "headers"):
         return "headers"
     if ans in ("r", "reasoning"):
@@ -60,10 +66,11 @@ def _parse_pager_line(line: str) -> str:
 
 _ALT_SCROLL_ON = "\033[?1007h"
 _ALT_SCROLL_OFF = "\033[?1007l"
-_RESIZE_KEYS = {"+": "grow", "-": "shrink", "<": "split_left", ">": "split_right"}
+_RESIZE_KEYS = {"+": "grow", "-": "shrink"}
 _PAGER_ESC_KEYS = {
     b"[A": "up", b"OA": "up", b"[B": "down", b"OB": "down",
     b"[5~": "pgup", b"[6~": "pgdn",
+    b"[C": "right", b"OC": "right", b"[D": "left", b"OD": "left", b"[Z": "shift_tab",
     b"[H": "top", b"OH": "top", b"[1~": "top", b"[7~": "top",
     b"[F": "bottom", b"OF": "bottom", b"[4~": "bottom", b"[8~": "bottom",
 }
@@ -182,6 +189,8 @@ def _read_pager_key(tty_r, *, flush: bool = False) -> str:
                     return "enter"
                 if ch in (b"y", b"Y"):
                     return "copy"
+                if ch in (b"a", b"A"):
+                    return "actions"
                 if ch in (b"h", b"H"):
                     return "headers"
                 if ch in (b"r", b"R"):
