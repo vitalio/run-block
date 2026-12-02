@@ -330,8 +330,8 @@ def resolve_editor_command() -> list[str]:
     return ["vi"]
 
 
-def open_script_in_editor(script_path: Path, tty_r, tty_w) -> None:
-    cmd = resolve_editor_command() + [str(script_path)]
+def open_script_in_editor(script_path: Path, tty_r, tty_w, *, line: int | None = None) -> None:
+    cmd = _editor_command_with_line(resolve_editor_command(), line) + [str(script_path)]
     try:
         subprocess.run(cmd, stdin=tty_r, stdout=tty_w, stderr=tty_w, check=False)
     except Exception as exc:

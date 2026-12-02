@@ -669,6 +669,8 @@ def _build_info_screen(
     edited: bool | None = None,
     allow_copy: bool = False,
     part_cursor: int | None = None,
+    search: PagerSearch | None = None,
+    layout: dict[str, object] | None = None,
 ) -> tuple[str, int, int]:
     kind = title_kind.strip()
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path or edit_target)
@@ -757,6 +759,9 @@ def _build_info_screen(
             footer_tail.append("Enter: copy")
         footer_tail.extend([HISTORY_HINT, "Esc: back"])
 
+    if layout is not None:
+        layout["selectable"] = selectable
+        layout["header_rows"] = len(header_rows)
     viewport_rows = max(1, rows - len(header_rows) - 1)
     if selected_row_idx is not None:
         if selected_row_idx < scroll_top:
@@ -774,6 +779,7 @@ def _build_info_screen(
         scroll_hint=scroll_hint,
         position_label=f"Part {part_cursor}/{len(selectable)}" if selected_row_idx is not None else None,
         always_hint=selected_row_idx is not None,
+        search=search,
     )
 
 
@@ -804,6 +810,8 @@ def _show_info_view(
     kind = title_kind.strip()
     scroll_top = 0
     part_cursor: int | None = None
+    search = PagerSearch()
+    layout: dict[str, object] = {}
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path or edit_target)
     view = InfoViewState(
         kind=kind,
@@ -829,7 +837,7 @@ def _show_info_view(
         cur_edited=edited,
     )
 
-    tty_w.write("\033[?1049h\033[?25l")
+    tty_w.write("\033[?1049h\033[?25l" + _MOUSE_ON)
     tty_w.flush()
     try:
         if kind in _STEP_INFO_KINDS:
@@ -868,15 +876,26 @@ def _show_info_view(
                 edited=view.cur_edited,
                 allow_copy=allow_copy,
                 part_cursor=part_cursor,
+                search=search,
+                layout=layout,
             )
             tty_w.write(frame)
             tty_w.flush()
             key = _read_pager_key(tty_r, flush=first_read)
             first_read = False
-            if key == "resize":
+            if key == "resize" or _handle_search_key(search, key, tty_r, tty_w):
                 continue
             if key == "enter":
                 key = "copy"
+            mouse = _mouse_event(key)
+            if mouse is not None:
+                hit = None
+                if mouse[0] == "press":
+                    idx = scroll_top + mouse[2] - 1 - int(layout.get("header_rows") or 0)
+                    hit = next((pno for pno, r_idx in layout.get("selectable") or [] if r_idx == idx), None)
+                if hit is None:
+                    continue
+                part_cursor, key = hit, "copy"
             if key in HISTORY_NAV:
                 return {"action": "history", "nav": key, "edited": view.any_edited}
             if part_cursor is not None:
@@ -906,8 +925,8 @@ def _show_info_view(
             new_scroll = _apply_pager_scroll(key, scroll_top, viewport_rows)
             if new_scroll is not None:
                 scroll_top = new_scroll
-            elif key == "edit" and edit_target is not None and edit_target.is_file():
-                cb = _edit_artifact(view, edit_target)
+            elif key in ("edit", "edit_external") and edit_target is not None and edit_target.is_file():
+                cb = _edit_for_key(view, edit_target, key)
                 if cb and cb.get("reject_msg"):
                     return {"action": "reject", "edited": view.any_edited, "reject_msg": cb["reject_msg"]}
             elif key == "prompt" and allow_copy and edit_target is not None and edit_target.is_file():
@@ -915,11 +934,11 @@ def _show_info_view(
                 if cb and cb.get("reject_msg"):
                     return {"action": "reject", "edited": view.any_edited, "reject_msg": cb["reject_msg"]}
             elif key == "script" and has_script and resolved_script is not None:
-                cb = _edit_artifact(view, resolved_script)
+                cb = _edit_artifact_inline(view, resolved_script)
                 if cb and cb.get("reject_msg"):
                     return {"action": "reject", "edited": view.any_edited, "reject_msg": cb["reject_msg"]}
             elif key == "output" and has_output and out_path is not None:
-                _edit_artifact(view, out_path)
+                _edit_artifact_inline(view, out_path)
             elif key == "meta":
                 _open_meta(view, _info_meta_path(kind, resolved_sdir, resolved_script, out_path))
             elif key == "copy" and allow_copy:
@@ -927,5 +946,5 @@ def _show_info_view(
             elif key in ("back", "esc"):
                 return {"action": "back", "edited": view.any_edited}
     finally:
-        tty_w.write("\033[?25h\033[?1049l")
+        tty_w.write(_MOUSE_OFF + "\033[?25h\033[?1049l")
         tty_w.flush()

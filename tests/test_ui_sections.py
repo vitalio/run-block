@@ -259,6 +259,134 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(parse("v\n"), "back")
         self.assertEqual(parse("\x1b[Z\n"), "back")
 
+    def test_sections_search_cycles_matches_and_esc_clears(self):
+        sdir = self.mod.start_session("s1")
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        script = step_dir / "block.sh"
+        script.write_text("echo hello\n", encoding="utf-8")
+        out = step_dir / "out"
+        out.write_text("hello world\nhello again\n", encoding="utf-8")
+        keys = iter(["search", "next_part", "esc", "esc"])
+        buf = io.StringIO()
+        with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys)), \
+             unittest.mock.patch.object(self.mod, "_prompt_search_query", return_value="hello"), \
+             unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
+            res = self.mod._show_info_view(
+                title_kind="END STEP", label="s1/1", tty_r=io.StringIO(), tty_w=buf,
+                sdir=sdir, out_path=out, script_path=script, rc=0,
+            )
+        self.assertEqual(res["action"], "back")
+        shown = self.mod.ANSI_RE.sub("", buf.getvalue())
+        self.assertEqual(len(re.findall(r"/hello 1/\d+", shown)), 1)
+        self.assertEqual(len(re.findall(r"/hello 2/\d+", shown)), 1)
+
+    def test_section_layout_caps_split_and_overview_hits(self):
+        lay = self.mod.SectionLayout()
+        self.assertEqual(lay.cap_for("Log", 30), 10)
+        lay.set_cap("Log", 1, 30)
+        self.assertEqual(lay.cap_for("Log", 30), 2)
+        lay.set_cap("Log", 100, 30)
+        self.assertEqual(lay.cap_for("Log", 30), 28)
+        lay.move_split(50)
+        self.assertEqual(lay.split_pct, 80)
+        lay.move_split(-100)
+        self.assertEqual(lay.split_pct, 20)
+        lay.split_from_x(50, 100)
+        self.assertEqual(lay.split_pct, 50)
+        starts = [0, 4, 9, 9, 15]
+        hit = self.mod._overview_hit
+        with unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True):
+            self.assertEqual(self.mod._split_widths(103, 50), (50, 50))
+            self.assertEqual(hit(starts, 9, 5, 100, 50), (2, True))
+            self.assertEqual(hit(starts, 9, 80, 100, 50), (3, True))
+            self.assertEqual(hit(starts, 12, 10, 100, 50), (2, False))
+            self.assertEqual(hit(starts, 16, 1, 100, 50), (4, False))
+            self.assertIsNone(hit(starts, -1, 1, 100, 50))
+
+    def test_overview_renders_custom_caps_and_split(self):
+        body = [f"  line{i}" for i in range(20)]
+        secs = [{"name": n, "title": n, "lines": body, "edit": None} for n in ("Headers", "Script", "Output", "Log")]
+        lay = self.mod.SectionLayout()
+        lay.set_cap("Log", 5, 30)
+        lay.split_pct = 30
+        with unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True), \
+             unittest.mock.patch.object(self.mod, "_use_color", return_value=False):
+            items, starts = self.mod.render_sections_overview(secs, 0, 100, 30, lay)
+            left_w = self.mod._split_widths(100, 30)[0]
+        self.assertEqual(starts[1], starts[2])
+        self.assertEqual(len(items) - starts[3] - 1, 5)
+        self.assertEqual(items[starts[1]].index("│"), left_w + 1)
+
+    def _mouse_session(self):
+        sdir = self.mod.start_session("s1")
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        script = step_dir / "block.sh"
+        script.write_text("ls -la\n", encoding="utf-8")
+        out = step_dir / "out"
+        out.write_text("[s1/1] START\nfile1\n[s1/1] END (5ms)\n", encoding="utf-8")
+        sections = self.mod.build_step_sections(
+            kind="END STEP", label="s1/1", cols=100, sdir=sdir, out_path=out, script_path=script,
+            rc=0, duration_s=None, op_timings=self._mouse_timings(), failed_step=None, summary=None,
+            findings=None, note="", sandbox_mode=None, extra_lines=None, edited=None,
+        )
+        return sdir, script, out, sections
+
+    def _mouse_timings(self):
+        return [{"step": 1, "tag": "read", "desc": "ls -la", "duration_ms": 5, "out_line_start": 2, "out_line_end": 2}]
+
+    def _run_mouse_keys(self, sdir, script, out, keys):
+        it = iter(keys)
+        buf = io.StringIO()
+        with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(it)), \
+             unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 60)):
+            res = self.mod._show_info_view(
+                title_kind="END STEP", label="s1/1", tty_r=io.StringIO(), tty_w=buf,
+                sdir=sdir, out_path=out, script_path=script, rc=0, op_timings=self._mouse_timings(),
+            )
+        self.assertEqual(res["action"], "back")
+        raw = buf.getvalue()
+        self.assertEqual(raw.count(self.mod._MOUSE_ON), 1)
+        self.assertTrue(raw.endswith(self.mod._MOUSE_OFF + "\033[?25h\033[?1049l"))
+        return [self.mod.ANSI_RE.sub("", fr) for fr in raw.split("\x1b[H")[1:]]
+
+    def test_sections_mouse_click_expands_and_drag_moves_split(self):
+        with unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True), \
+             unittest.mock.patch.object(self.mod, "_use_color", return_value=False):
+            sdir, script, out, sections = self._mouse_session()
+            names = [s["name"] for s in sections]
+            _, starts = self.mod.render_sections_overview(sections, 0, 100, 60)
+            log_y = starts[names.index("Log")] + 2
+            frames = self._run_mouse_keys(
+                sdir, script, out, [f"mouse:press:5:{log_y}", f"mouse:release:5:{log_y}", "back", "back"]
+            )
+            expanded = [fr for fr in frames if "Esc: overview" in fr]
+            self.assertEqual(len(expanded), 1)
+            self.assertEqual(expanded[0].count("▶ Log"), 1)
+
+            pair_y = starts[names.index("Script")] + 2
+            frames = self._run_mouse_keys(
+                sdir, script, out,
+                [f"mouse:press:50:{pair_y}", f"mouse:drag:30:{pair_y}", f"mouse:release:30:{pair_y}", "back"],
+            )
+            rules = [ln for ln in frames[-1].split("\r\n") if ln.startswith(("──", "━━")) and "│" in ln]
+            self.assertEqual(len(rules), 1)
+            self.assertEqual(rules[0].index("│"), self.mod._split_widths(100, 30)[0] + 1)
+
+    def test_sections_mouse_click_on_part_row_opens_operation(self):
+        with unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True), \
+             unittest.mock.patch.object(self.mod, "_use_color", return_value=False):
+            sdir, script, out, sections = self._mouse_session()
+            by_name = {s["name"]: s for s in sections}
+            rows = self.mod._find_selectable_part_rows(self.mod.expand_section_lines(by_name["Script"], 100))
+            self.assertEqual(len(rows), 1)
+            part_y = rows[0][1] + 3
+            frames = self._run_mouse_keys(
+                sdir, script, out, ["script", "mouse:press:3:1", f"mouse:press:3:{part_y}", "back", "back", "back"]
+            )
+        self.assertEqual(sum("PART 1/1 · s1/1" in fr for fr in frames), 1)
+
 
 class TestStepSectionNames(RunBlockTestCase):
     def test_start_step_adds_existing_output_sections(self):
