@@ -1,3 +1,37 @@
+# 🎯 [NEXT] F125: Redesign fullscreen TUI into fixed Input/Output split columns with Top Bar, Context/Step stats, 100KB output guard, and exit confirmation
+
+- Depends on: F118
+- Bump: `MINOR`
+- Scope: opencode-style fullscreen TUI redesign with TrueColor/256-color theme, 2-line pill Top Bar + Context Meter, side-by-side rounded `From Model` / `To Model` cards (`╭─ ... ─╮`), fixed section geometry, terminal ANSI color rendering in `Log`, 100 KB output warning & prompt-only copy, inline `Prompt` editing everywhere, O(viewport) windowed rendering on multi-MB outputs, and explicit TUI exit/interrupt confirmation (`src/ui_sections.py`, `src/ui_info.py`, `src/ui_pager.py`, `src/ui_artifacts.py`, `src/ui_prompt.py`, `src/ui_viewers.py`, `src/ui.py`, `src/runner.py`).
+- **Opencode-style 2-line Top Bar (`Session & Preamble Pills` + `Context & Step Token Meter`)**:
+  - Replace the old single-line artifact-path title and bulky `Headers` table with a compact 2-line top header bar (keeping full `Headers` inspectable via hotkey `h`):
+    - **Line 1 (Identity, Workdir, Sandbox & dynamic Preamble Pills):** render pill badges (`\033[38;2;...;48;2;...m TEXT \033[0m` with 256/16-color and `NO_COLOR` fallback) for `<session>`, `<step>`, `<workdir>` (dropping internal `~/.local/state/run-block/...` paths), `sandbox:<mode>`, and any dynamic non-transport preamble headers from `parse_bundle_header_items(sdir, include_transport=False)` (such as `Role`, `Task`, `Title`, etc., without hardcoding specific header names), right-aligned with the phase/status badge (`● START STEP`, `● RUNNING 1.2s`, `● END STEP · ok 0.6s`).
+    - **Line 2 (Context & Step Token Meter):** display a visual context usage bar (`Context ▰▰▰▱▱▱▱▱▱▱ ~<used> / <compact_limit> (<pct>%)`), incoming vs outgoing tokens for the viewed step (`Step <k>: ↓~<in> tok (in)  ↑~<out> tok (out)`), and session totals (`Steps: <n> · Total: <dur>`).
+- **Side-by-side rounded cards (`╭─ From Model ─╮` left │ `╭─ To Model ─╮` right) with fixed section heights**:
+  - Render the workspace as two independent rounded box-drawing cards (`╭───╮`, `│`, `├─ ... ─┤`, `╰───╯` with a 1-column gap between them, eliminating vertical-over-horizontal line collisions) and a cohesive opencode TrueColor/256-color palette (muted inactive borders, accented active card/section border, soft row highlight instead of harsh white `\033[7m` inversion, and remove `\033[4m` underline from `# LINES CHARS ~TOKENS TIME KIND SOURCE` table headers):
+    - **Left card (`From Model · Input`):** `Reasoning`, `Script` operations table, and `Input Log` (`1:Script`, `2:Thinking`, `3:Raw Response`).
+    - **Right card (`To Model · Output`):** `Output` operations table, `Output Log` (`4:Output`, `5:Request Payload`), always-visible `Prompt` composer (with left accent bar `┃`), and `Actions`.
+    - Phase visibility: in `START STEP`, the left card is populated while the right card awaits execution (`Output` empty, `Prompt` + `Actions` active); in `END STEP`, both cards are populated; in `START SESSION` (`<session>/0`) and `END SESSION`, render a single full-width rounded card (`To Model · Initial Bundle` for `START SESSION`, `Session Summary` for `END SESSION`).
+  - Allocate fixed row heights to every section from the terminal viewport so sections never jump, shrink, or shift vertically as `Log` or `Prompt` content appears (eliminating whole-page `ov_scroll`), keeping `Prompt` always visible and giving `Log` the largest vertical share while keeping `Actions` compact.
+- **Native terminal ANSI colors & syntax highlighting in `Log` (`src/runner.py`, `src/ui_sections.py`)**:
+  - Preserve safe SGR color/style escape sequences (`\033[[0-9;]*m`) from the child PTY stream for TUI `Log` rendering (both live during `_StepExecution` and persisted alongside `<step>/out` so completed steps keep their terminal colors in TUI), while stripping non-SGR control sequences and keeping `<step>/out` (used for clipboard copy and LLM `tool_result` payloads) clean of ANSI escapes.
+  - Apply terminal syntax/diff/status highlighting to `Input` script (`block.sh` / `fix.py`) and `Thinking` / `Response` views in `Log` when `_use_color()` is active.
+- **Compact `Actions` pill buttons, single-line opencode footer, inline `Prompt` editor everywhere, and wheel scroll routing**:
+  - Remove the question line (`Execute this block?` / `What next?`) and the multi-line hotkey legend from `Actions`; render horizontal pill buttons in `Actions` below 1–2 diagnostic/status lines, and move concise single-line key hints into the bottom footer bar.
+  - Keep native terminal text selection without `Shift` (`?1007h`), disable wheel scrolling inside `Actions`, and route wheel scroll events while `Actions` is focused to scroll the active `Log` panel (`Output Log` on `RUNNING`/`END STEP`, `Input Log` on `START STEP`).
+  - Always route `Prompt` creation and editing (`Write prompt` in `Actions`, hotkey `p`, and `e` on `Prompt`) to the built-in inline editor (`run_inline_editor()`), using external `$EDITOR` only on `E` / `Ctrl-E`.
+- **No accidental TUI exit or interrupt (`Skip` removal, `Execute` safety confirmation, `Interrupt` confirmation, and explicit exit confirmation)**:
+  - Remove `Skip / abort` from the fullscreen `START STEP` `Actions` menu: keep the default cursor on `Execute block` (asking an in-place confirmation `Safety warning detected. Execute anyway? [y/N]` inside `Actions` when `src/safety.py` findings exist). When the user wants to reply without running the script, they write a prompt (`Write prompt`) and use `Copy prompt only` (recording the step as `not-run` with `[<session>/<step>] NOT RUN: skipped by user; see prompt below.` plus `<step>/prompt.md` and advancing to `Paste reply` inside the TUI).
+  - Protect `Interrupt (SIGINT)` during in-place execution (`dialogue == "running"`) against accidental `Enter` / keypresses by requiring an explicit confirmation (`Interrupt running block (SIGINT)? [y/N]`, defaulting to `No`) before sending `SIGINT` to the running child process group.
+  - Rename `Complete session (--done)` to `End session`.
+  - In `END STEP`, present `Copy output`, `Copy prompt only`, `Paste reply`, `Write prompt`, and `End session`.
+  - Never exit the fullscreen TUI on `Esc` (use `Esc` strictly to return from panel fullscreen, search, or inline confirmation prompts to the main overview), and require an explicit confirmation prompt (`Leave fullscreen TUI? [y/N]`) on `Ctrl+C` or `q`.
+- **100 KB large-output warning, confirmation, and `Copy prompt only`**:
+  - When the outbound payload (`<step>/out` + `prompt.md`) exceeds `100 KB` (`LARGE_OUTPUT_WARN_BYTES = 100_000`), show a prominent warning in `Actions` (`⚠ Large output: <size> (~<tokens> tokens) exceeds 100 KB`), prompt `Large output (<size>). Copy full output anyway? [y/N]` when `Copy output` is triggered, and allow `Copy prompt only` to copy `[<session>/<step>] Output omitted (<size>); see user prompt below.` followed by `<step>/prompt.md` (opening the inline `Prompt` editor first if `prompt.md` is empty).
+- **O(viewport) windowed rendering & step section caching for multi-MB outputs**:
+  - Cache parsed step sections, operation tables, and token counts across keypresses in `_run_sections()` (invalidating only on file `mtime`/`size` change, live output growth, step switch, or terminal resize) and slice visible rows `col[top : top + height]` before width-formatting in `render_panel(..., wrap=False)` so cursor movement in `Actions` and scrolling stay instantaneous (`< 1 ms`) without flicker even on 2+ MB step outputs.
+- Add and update unit tests in `tests/test_ui_sections.py`, `tests/test_ui.py`, `tests/test_ui_pager.py`, `tests/test_ui_artifacts.py`, `tests/test_ui_viewers.py`, and `tests/test_runner.py`.
+
 # 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
 
 - Depends on: F102, F108
@@ -21,7 +55,7 @@
 # 🎯 [NEXT] B20: Fix buffered SSE streaming, OpenAI cached prompt token double-counting, and AI gateway/Vertex endpoint & header support
 
 - Depends on: F102
-- Depends on: F118
+- Depends on: F118 -> F125
 - Bump: `PATCH`
 - Fix `F102` review findings, add incremental `on_thinking` streaming callbacks, and add cloud/enterprise AI gateway compatibility in `src/agent.py` and `src/config.py`:
   - **Incremental SSE streaming & `on_thinking` callback (`iter_sse_events`, `_open_sse_request`, `stream_anthropic_messages`, `stream_openai_chat`, `request_model_turn`):** Yield `(event_name, data_str)` tuples incrementally as lines arrive from the HTTP response stream inside the `with` context instead of buffering the entire response into a `list` before returning from `_open_sse_request()`, so `on_text` and `on_thinking` (for Anthropic `thinking_delta` / initial `thinking` and OpenAI `reasoning_content` / `reasoning` deltas) callbacks fire live during streaming.
@@ -78,16 +112,16 @@
 
 - Depends on: F103
 - Bump: `MINOR`
-- Connect the built-in API agent loop (`F103`) and token/cache telemetry to the unified fullscreen TUI control center (`F118`) and normal-mode cards (`src/ui.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/ui_prompt.py`, `src/cli.py`, `src/header.py`, `README.md`) per `docs/adr/0001-built-in-api-agent-mode.md`:
+- Connect the built-in API agent loop (`F103`) and token/cache telemetry to the two-column fullscreen TUI control center (`F125`) and normal-mode cards (`src/ui.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/ui_prompt.py`, `src/cli.py`, `src/header.py`, `README.md`) per `docs/adr/0001-built-in-api-agent-mode.md`:
   - **Global `Clipboard` / `API` mode & model profile switcher in TUI**:
-    - Provide an in-TUI global mode switcher to toggle between `Clipboard` mode and `API` mode and select the active model profile for the session.
-  - **API send & live `awaiting reply` streaming in fullscreen `Actions` dialogue and cards**:
-    - When `API` mode (or a model profile) is active, present `Send to API (<profile>)` as the primary dialogue choice (`Enter`/`y`) in the fullscreen `Actions` menu (and `Send to model (<profile>)? [Y/n/a(uto)/c(opy)]` in inline cards) across `START SESSION` and `step overview` / `END STEP`, while keeping `Copy to clipboard` available in the dialogue list.
-    - Upon selecting `Send to API`, display the live request/streaming progress inside `Actions`; as soon as the model response stream begins, open the new step view in fullscreen TUI and stream incoming reasoning live into the `Reasoning` panel while streaming model `thinking` (when present) into the `Log` panel (`Model thinking / reasoning` view from `F122`), transitioning `Actions` to the `Execute this block?` dialogue once the tool call / runnable block arrives.
-    - When the model replies with prose only (`outcome: "awaiting_reply"`), present dialogue choices in `Actions` (`Reply via prompt`, `Complete session (--done)`, `Copy to clipboard`, `Quit`) and `[r(eply)/d(one)/q(uit)/i(nfo)]` in inline cards.
-  - **Provider token & cache telemetry**:
-    - Display provider token usage, cache hit percentage, and remaining Anthropic cache TTL in `Stats:` across `END STEP`, `END SESSION`, and fullscreen `Step Headers` while keeping fast offline `count_tokens()` estimation for pre-flight steps.
-  - Document `--profile` / `-P`, `--continue`, `--autopilot`, `--step`, and fullscreen TUI controls in `src/header.py` (`--help`), `agents/run.md`, and `README.md`, and add unit tests in `tests/test_ui.py` and `tests/test_cli.py`.
+    - Provide an in-TUI global mode switcher to toggle between `Clipboard` mode and `API` mode and select the active model profile for the session (displaying the active profile in `Headers`).
+  - **API send (`Send output` / `Send prompt only` alongside `Copy output` / `Copy prompt only`) & live streaming in two-column TUI**:
+    - When `API` mode (or a model profile) is active, present `Send output` (with the 100 KB large-output confirmation guard from `F125`) and `Send prompt only` (sending `[<session>/<step>] Output omitted (<size>); see user prompt below.` + `<step>/prompt.md`, or `[<session>/<step>] NOT RUN: skipped by user; see prompt below.` + `<step>/prompt.md` from `START STEP`) as the primary choices in `Actions` across `START SESSION`, `START STEP`, and `END STEP`, while keeping `Copy output`, `Copy prompt only`, `Write prompt`, and `End session` available in the menu (and `Send to model (<profile>)? [Y/n/a(uto)/c(opy)]` in inline cards).
+    - Upon selecting `Send output` / `Send prompt only`, display live request/streaming progress inside `Actions`; as soon as the model response stream begins, open the new step view in fullscreen TUI and stream incoming reasoning live into the left `Input (From Model)` column (`Reasoning` and incoming `Thinking` `Log`), transitioning `Actions` to `Execute block` once the tool call / runnable block arrives.
+    - When the model replies with prose only (`outcome: "awaiting_reply"`), present `Write prompt`, `Send prompt only`, `Copy output`, and `End session` in `Actions` (and `[r(eply)/d(one)/q(uit)/i(nfo)]` in inline cards).
+  - **Provider token & cache telemetry in `Headers` (`Context & Tokens`)**:
+    - Display exact provider token usage (`input / output / cached` tokens for the session and current step), cache hit percentage, and remaining Anthropic cache TTL in the right `Headers` subpanel (`Context & Tokens`) and `END STEP` / `END SESSION` cards while keeping fast offline `count_tokens()` estimation for pre-flight steps.
+  - Document `--profile` / `-P`, `--continue`, `--autopilot`, `--step`, and fullscreen TUI controls in `src/header.py` (`--help`), `agents/run.md`, and `README.md`, and add unit tests in `tests/test_ui.py`, `tests/test_ui_sections.py`, and `tests/test_cli.py`.
 
 # 🎯 [NEXT] F123: Add session archiving to run --clean (with --purge for deletion) and auto-archiving on session completion
 
