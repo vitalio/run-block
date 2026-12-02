@@ -1,3 +1,21 @@
+# ✅ [DONE] F121: Restructure step view into 6 fixed-height horizontal panels with 50/50 Headers and Script (Input | Output) splits — *2026-12-02, verified: 6 focusable fixed-height horizontal panels, 50/50 Headers and Script (Input | Output) splits, fullscreen toggles, and synchronized part cursor*
+
+- Depends on: F120
+- Bump: `MINOR`
+- Scope: panel layout, focus/fullscreen keyboard navigation, and synchronized `Script` (`Input │ Output`) part cursor (`src/ui_sections.py`, `src/ui_pager.py`, `src/ui_info.py`).
+- **6 horizontal panels with fixed maximum height and intra-panel scrolling (`src/ui_sections.py`)**:
+  - Organize step fullscreen view into 6 horizontal panels top-to-bottom: `Headers`, `Reasoning`, `Script`, `Log`, `Prompt`, `Actions` (with `Actions` focused by default on step entry, hotkey `a`).
+  - Enforce a fixed maximum row height for each panel in overview mode; scroll overflowing content inside the focused panel via `Up`/`Down` (and mouse wheel via `?1007h`).
+  - Render the active panel/subpanel header (`section_rule()`) in bold only (`\033[1m`) without changing rule color, replacing `─` with `━`, or adding `▶ `.
+- **Panel focus switching & panel fullscreen toggle (`src/ui_sections.py`, `src/ui_pager.py`)**:
+  - `Tab` (and `Shift-Tab`) cycles focus across the horizontal panels.
+  - Pressing a panel hotkey (`h`, `r`, `s`, `l`, `p`, `a`) focuses that panel; pressing the hotkey of the already-focused panel toggles fullscreen mode for that panel (when supported), and `Esc` exits panel fullscreen back to the previous view mode.
+- **Strictly 50/50 `Headers` (`Session Headers │ Step Headers`) and `Script` (`Input │ Output`) subpanels (`src/ui_sections.py`)**:
+  - Split `Headers` strictly 50/50 (`_split_widths(cols, 50)`) with a vertical rule (` │ `) into `Session Headers` and `Step Headers`; `Left`/`Right` arrows switch active subpanel focus between them.
+  - Unify `Script` and `Output` into a single `Script` panel split strictly 50/50 (` │ `) into `Input` (left) and `Output` (right, showing total execution duration in the `Output` header); `Left`/`Right` arrows switch focus between `Input` and `Output`.
+  - Synchronize `Up`/`Down` part selection across `Input` and `Output` (defaulting to part #1): highlight the selected part in the focused subpanel and apply a subtle dim highlight (`\033[2;7m` or dim marker) to the matching part row in the adjacent subpanel while scrolling both subpanels together.
+- Add and update unit tests in `tests/test_ui_sections.py`.
+
 # ✅ [DONE] F120: Restore native mouse selection (?1007h wheel scroll), []{} history keys, Prompt-only inline editor, and clean part table columns — *2026-12-02, Verified in d997437: native mouse selection with ?1007h wheel scroll, []{}b-only history keys, Prompt-only inline editor, and LINES/CHARS/~TOKENS part tables without operation totals*
 
 - Bump: `MINOR`
