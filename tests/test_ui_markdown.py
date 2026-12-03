@@ -73,5 +73,32 @@ class TestUiMarkdown(RunBlockTestCase):
         self.assertEqual(lines, ["  Plan: run `make`"])
 
 
+class TestRawLineHighlight(RunBlockTestCase):
+    def _check(self, lines, styles, *, script):
+        out = self.mod.highlight_raw_lines(lines, script=script)
+        self.assertEqual([self.mod.ANSI_RE.sub("", ln) for ln in out], lines)
+        expected = [self.mod._md_style(ln, st) if st else ln for ln, st in zip(lines, styles)]
+        self.assertEqual(out, expected)
+
+    def test_markdown_fences_headings_and_status_words(self):
+        m = self.mod
+        self._check(
+            ["# Plan", "Fix ✗ failing test", "~~~bash", "echo ✓ inside", "~~~", "WARNING: careful", "all OK", "plain"],
+            [m._MD_HEADING_STYLE, m._HL_ERR_STYLE, m._KEY_COLOR, m._MD_CODE_STYLE, m._KEY_COLOR,
+             m._HL_WARN_STYLE, m._HL_OK_STYLE, ""],
+            script=False,
+        )
+
+    def test_script_comments_and_diff_hunks(self):
+        m = self.mod
+        self._check(["#!/bin/bash", "# note", "echo done ✓", "~~~"], ["", m._KEY_COLOR, m._HL_OK_STYLE, ""], script=True)
+        self._check(
+            ["diff --git a/x b/x", "--- a/x", "@@ -1 +1 @@", "-old", "+new", "- bullet"],
+            ["", "", m._HL_HUNK_STYLE, m._HL_ERR_STYLE, m._HL_OK_STYLE, m._HL_ERR_STYLE],
+            script=False,
+        )
+        self.assertEqual(self.mod.highlight_raw_lines(["- bullet"], script=False), ["- bullet"])
+
+
 if __name__ == "__main__":
     unittest.main()

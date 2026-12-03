@@ -110,6 +110,25 @@ rules are loaded via `.context.bundle`.
   card from re-offering the executed step. Inline and in-place runs share
   `_StepExecution` as the single spawn/persist path; a script edited in the view
   defers to the inline run (`docs/adr/0003-in-place-fullscreen-execution.md`).
+- Dialogue confirmations & skips (`src/ui_dialogue.py`): `START STEP` has no
+  skip choice; `Copy prompt only` records `not-run` via
+  `record_prompt_only_skip()` and `confirm_execution()` returns
+  `PROMPT_ONLY_SKIP`, so `run_script()` neither runs nor re-records the step.
+  `Execute` with safety findings, `Interrupt (SIGINT)`, `q` / `Ctrl+C`
+  (`quit_key="quit"`), and copies above `LARGE_OUTPUT_WARN_BYTES` require an
+  in-place `[y/N]` confirmation (`view.confirm`); `Esc`, `i`, and EOF never
+  prompt, so line-mode input and card flows keep returning immediately.
+- Terminal colors: `<step>/out`, clipboard copies, and `tool_result` payloads
+  stay free of ANSI escapes (`clean_terminal_text()`); `_StepExecution.finish()`
+  writes the SGR-only, line-aligned `<step>/out.ansi` only when the child
+  emitted SGR (deleting a stale copy otherwise), and the TUI uses it only while
+  it is not older than `out`.
+- Fullscreen layout & caching: `src/ui_layout.py` is pure rendering (theme,
+  Top Bar, cards, pills, footer); `render_overview()` windows each section
+  before formatting and `_run_sections()` rebuilds sections only when
+  `_sections_key()` changes (step files, live `revision`, log views, width), so
+  any new per-frame input of `build_step_sections()` must join that key
+  (`docs/adr/0004-two-card-tui-layout.md`).
 
 ## Verification
 

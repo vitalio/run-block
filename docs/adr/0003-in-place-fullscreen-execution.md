@@ -18,15 +18,15 @@ the step view.
   loop keeps the alternate screen: it waits on keys, `SIGWINCH`, and the child
   descriptor in one `select` (`_read_pager_key(wake_fd=..., timeout=...)`),
   pumps output in a time-boxed `_pump_live()`, and redraws `Actions` status,
-  live `Output` operations, and the `Log` tail.
+  live `Output` operations, and the `Output Log` tail.
 - On EOF `_finish_live()` persists the step and switches the same view to
-  `END STEP` with the `Copy to clipboard` dialogue; the view returns `reopen`
+  `END STEP` with the dialogue on `Copy output`; the view returns `reopen`
   kwargs so `_show_info_fullscreen()` history navigation reopens `END STEP` and
   `confirm_execution()` prints an inline status instead of re-prompting.
 - The live child runs in a new session with `stdin` from `/dev/null`, so it
   cannot read keys from or draw on the terminal the TUI owns; `Interrupt
-  (SIGINT)` signals its process group, and leaving the view is blocked while it
-  runs.
+  (SIGINT)` signals its process group after an in-place `[y/N]`
+  confirmation, and leaving the view is blocked while it runs.
 
 ## Rejected alternatives
 

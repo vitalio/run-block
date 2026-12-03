@@ -661,6 +661,9 @@ def _info_title_line(
     return title_line, border_col, is_edited
 
 
+INFO_BOX_TITLES = {"START SESSION": "To Model · Initial Bundle", "END SESSION": "Session Summary"}
+
+
 def _build_info_screen(
     title_kind: str,
     label: str,
@@ -685,6 +688,9 @@ def _build_info_screen(
     allow_copy: bool = False,
     part_cursor: int | None = None,
     search: PagerSearch | None = None,
+    footer_override: list[str] | None = None,
+    top_pills: list[tuple[str, str]] | None = None,
+    meter: str = "",
 ) -> tuple[str, int, int]:
     kind = title_kind.strip()
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path or edit_target)
@@ -699,7 +705,7 @@ def _build_info_screen(
         rc=rc,
         edited=edited,
     )
-    max_content_w = max(1, cols)
+    max_content_w = max(1, cols - 4)
 
     hdr_kv, raw_body = _collect_info_report(
         title_kind=kind,
@@ -719,22 +725,27 @@ def _build_info_screen(
         extra_lines=extra_lines,
         edited=is_edited,
     )
-    header_rows: list[str] = [title_line]
+    if top_pills is not None:
+        pills = [*top_pills, *([("edited", "warn")] if is_edited else [])]
+        badge = phase_badge(kind, rc=rc, duration_s=duration_s, running_s=None)
+        header_rows = top_bar_lines(pills, badge, meter, cols)
+    else:
+        header_rows = [title_line]
+    lead: list[str] = []
     for hline in hdr_kv:
         colored = _colorize_kv_line(_expand_tabs(hline), bright=True)
-        for wline in _wrap_box_line(colored, max_content_w):
-            header_rows.append(wline)
+        lead.extend(_wrap_box_line(colored, max_content_w))
     div_char = "─" if _supports_utf8() else "-"
     div_line = div_char * max(8, max_content_w)
-    header_rows.append(f"{border_col}{div_line}{_ANSI_RESET}" if _use_color() else div_line)
+    lead.append(f"{border_col}{div_line}{_ANSI_RESET}" if _use_color() else div_line)
 
-    all_items: list[str] = []
+    body_items: list[str] = []
     for bline in raw_body:
-        for wline in _wrap_box_line(_expand_tabs(bline), max_content_w):
-            all_items.append(wline)
+        body_items.extend(_wrap_box_line(_expand_tabs(bline), max_content_w))
+    all_items = [*lead, *body_items]
 
     is_table_view = kind == "START SESSION"
-    selectable = _find_selectable_part_rows(all_items) if is_table_view else []
+    selectable = [(p, r + len(lead)) for p, r in _find_selectable_part_rows(body_items)] if is_table_view else []
     selected_row_idx: int | None = None
     if part_cursor is not None and selectable:
         for pno, r_idx in selectable:
@@ -771,9 +782,11 @@ def _build_info_screen(
             footer_tail.append("Tab: parts")
         if allow_copy:
             footer_tail.append("Enter: copy")
-        footer_tail.extend([HISTORY_HINT, "Esc: back"])
+        footer_tail.extend([HISTORY_HINT, "q: quit"])
 
-    viewport_rows = max(1, rows - len(header_rows) - 1)
+    if footer_override is not None:
+        footer_tail = list(footer_override)
+    viewport_rows = max(1, rows - len(header_rows) - 3)
     if selected_row_idx is not None:
         if selected_row_idx < scroll_top:
             scroll_top = selected_row_idx
@@ -791,6 +804,7 @@ def _build_info_screen(
         position_label=f"Part {part_cursor}/{len(selectable)}" if selected_row_idx is not None else None,
         always_hint=selected_row_idx is not None,
         search=search,
+        box_title=INFO_BOX_TITLES.get(kind, kind),
     )
 
 
@@ -863,8 +877,14 @@ def _show_info_view(
             res = _run_sections(view, focus_section)
             return {**res, "reopen": view.reopen} if view.reopen is not None else res
         first_read = True
+        leave_pending = False
+        meter_sig: tuple[object, ...] | None = None
+        meter = ""
         while True:
             cols, rows = _term_size()
+            sig = (view.any_edited, _stat_sig(resolved_sdir / "0") if resolved_sdir is not None else None)
+            if sig != meter_sig:
+                meter_sig, meter = sig, _meter_line(view)
             resolved_script = _resolve_info_step_script(label, resolved_sdir, script_path, out_path)
             has_script = resolved_script is not None and resolved_script.is_file()
             has_output = kind != "START SESSION" and out_path is not None and out_path.is_file()
@@ -897,12 +917,20 @@ def _show_info_view(
                 allow_copy=allow_copy,
                 part_cursor=part_cursor,
                 search=search,
+                footer_override=[LEAVE_CONFIRM] if leave_pending else None,
+                top_pills=_top_bar_pills(view),
+                meter=meter,
             )
             tty_w.write(frame)
             tty_w.flush()
-            key = _read_pager_key(tty_r, flush=first_read)
+            key = _read_pager_key(tty_r, flush=first_read, quit_key="quit")
             first_read = False
             if key == "resize" or _handle_search_key(search, key, tty_r, tty_w):
+                continue
+            if leave_pending:
+                leave_pending = False
+                if key == "copy":
+                    return {"action": "back", "edited": view.any_edited}
                 continue
             if key == "enter":
                 key = "copy"
@@ -953,7 +981,9 @@ def _show_info_view(
                 _open_meta(view, _info_meta_path(kind, resolved_sdir, resolved_script, out_path))
             elif key == "copy" and allow_copy:
                 return {"action": "copy", "edited": view.any_edited}
-            elif key in ("back", "esc"):
+            elif key == "quit":
+                leave_pending = True
+            elif key == "back":
                 return {"action": "back", "edited": view.any_edited}
     finally:
         tty_w.write(_ALT_SCROLL_OFF + "\033[?25h\033[?1049l")

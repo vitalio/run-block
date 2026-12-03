@@ -249,10 +249,7 @@ def not_run_exit(
 
 
 def _clean_out_text(text: str) -> str:
-    cleaned = ANSI_RE.sub("", text).replace("\r\n", "\n")
-    if "\r" in cleaned:
-        cleaned = CR_LINE_RE.sub("", cleaned)
-    return cleaned
+    return clean_terminal_text(text)
 
 
 class _ProgressLineFilter:
@@ -760,6 +757,8 @@ class _StepExecution:
         self.op_timings: list[dict[str, object]] = []
         self.failed_step: int | None = None
         self.full_output = ""
+        self.ansi_output = ""
+        self.revision = 0
         self.end_line = ""
         self.stdin_diag_lines: list[str] = []
         self.pi_warn_line = ""
@@ -903,6 +902,7 @@ class _StepExecution:
         return True
 
     def feed(self, text: str) -> None:
+        self.revision += 1
         if self.progress is None:
             self.log_chunks.append(text)
             self._echo(text)
@@ -914,6 +914,10 @@ class _StepExecution:
     def live_text(self) -> str:
         """Captured step output so far (START line, notes, headers, and child output)."""
         return _clean_out_text("".join(self.log_chunks))
+
+    def live_ansi_text(self) -> str:
+        """Captured step output so far with the child's SGR colors kept (TUI Log only)."""
+        return clean_terminal_text("".join(self.log_chunks), keep_sgr=True)
 
     def live_operations(self) -> list[dict[str, object]]:
         """Timings of the operations completed so far, positioned within ``live_text()``."""
@@ -972,7 +976,8 @@ class _StepExecution:
         if self.log_chunks and not self.log_chunks[-1].endswith("\n"):
             self.log_chunks.append("\n")
             self._echo("\n")
-        captured = _clean_out_text("".join(self.log_chunks[self.pre_child_count:]))
+        raw_child = "".join(self.log_chunks[self.pre_child_count:])
+        captured = _clean_out_text(raw_child)
         post: list[str] = []
         if rc != 0:
             self.stdin_diag_lines = _resolve_python_stdin_tracebacks(self.label, self.script_text, captured)
@@ -988,7 +993,10 @@ class _StepExecution:
             footer = self.footer_on_fail
             self.end_line += footer if footer.endswith("\n") else footer + "\n"
         post.append(self.end_line)
-        self.full_output = "".join(self.log_chunks[: self.pre_child_count]) + captured + "".join(post)
+        pre = "".join(self.log_chunks[: self.pre_child_count])
+        self.full_output = pre + captured + "".join(post)
+        captured_sgr = clean_terminal_text(raw_child, keep_sgr=True)
+        self.ansi_output = pre + captured_sgr + "".join(post) if captured_sgr != captured else ""
         if self.progress is not None:
             self.op_timings = self.progress.operation_timings(total_chars=len(self.full_output))
         write_step_meta(
@@ -1004,6 +1012,11 @@ class _StepExecution:
             prompt_injection_warning=bool(self.pi_warn_line),
         )
         write_private(self.out_path, self.full_output)
+        ansi_path = self.step_dir / STEP_OUT_ANSI_FILE
+        if self.ansi_output:
+            write_private(ansi_path, self.ansi_output, overwrite=True)
+        else:
+            ansi_path.unlink(missing_ok=True)
         try:
             update_session_stats(
                 self.sdir,
@@ -1145,6 +1158,9 @@ def run_script(
             exe_live.close()
         _render_deferred_end_sessions(sdir, step_dir, headless=headless)
         return rc
+    if not approved and abort_reason == PROMPT_ONLY_SKIP:
+        _render_deferred_end_sessions(sdir, step_dir, headless=headless)
+        return STEP_SKIP_EXIT_CODE
     if not approved:
         write_private(aborted_marker, "aborted\n", overwrite=True)
         user_aborted = abort_reason == "USER_ABORTED"
@@ -1341,7 +1357,7 @@ def _merge_protocol_violation_dicts(
 
 _STEP_RESET_FILES = (
     "out", "meta.json", "error", "aborted", "block.orig.sh", "fix.orig.py", "out.orig",
-    STEP_PROMPT_FILE, STEP_REPLY_RAW_FILE,
+    STEP_PROMPT_FILE, STEP_REPLY_RAW_FILE, STEP_OUT_ANSI_FILE,
 )
 
 

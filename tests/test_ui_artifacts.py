@@ -2,6 +2,7 @@
 """Offline unit tests for src/ui_artifacts.py: artifact backups and built-in/external edit dispatch."""
 
 import io
+import types
 import unittest
 import unittest.mock
 
@@ -77,6 +78,28 @@ class TestUiArtifacts(RunBlockTestCase):
         self.assertTrue(view.any_edited)
         self.assertTrue(out.getvalue().startswith(self.mod._EDITOR_HANDOFF_ENTER))
         self.assertEqual(out.getvalue().count("\033[?1049l"), 0)
+
+    def test_step_prompt_inline_editor_creates_and_drops_empty_prompt(self):
+        step = self.tmp / "s1" / "1"
+        step.mkdir(parents=True)
+        prompt = step / self.mod.STEP_PROMPT_FILE
+        view = types.SimpleNamespace(label="s1/1", tty_r=io.StringIO(), tty_w=io.StringIO(), any_edited=False)
+
+        def editor(text):
+            return unittest.mock.patch.object(
+                self.mod, "open_script_in_editor", side_effect=lambda p, _r, _w: p.write_text(text, encoding="utf-8")
+            )
+
+        with editor("plan\n"):
+            self.assertTrue(self.mod._edit_step_prompt_inline(view, prompt))
+        self.assertEqual((prompt.read_text(encoding="utf-8"), view.any_edited), ("plan\n", True))
+        with editor("   \n"):
+            self.assertTrue(self.mod._edit_step_prompt_inline(view, prompt))
+        self.assertFalse(prompt.exists())
+        view.any_edited = False
+        with unittest.mock.patch.object(self.mod, "open_script_in_editor"):
+            self.assertFalse(self.mod._edit_step_prompt_inline(view, prompt))
+        self.assertEqual((prompt.exists(), view.any_edited), (False, False))
 
     def test_edit_key_opens_builtin_editor_only_for_prompt(self):
         bundle = self.tmp / "0"

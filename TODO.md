@@ -1,4 +1,4 @@
-# 🎯 [NEXT] F125: Redesign fullscreen TUI into fixed Input/Output split columns with Top Bar, Context/Step stats, 100KB output guard, and exit confirmation
+# 🔎 [REVIEW] F125: Redesign fullscreen TUI into fixed Input/Output split columns with Top Bar, Context/Step stats, 100KB output guard, and exit confirmation — *Two-card fullscreen TUI with Top Bar, context/step token meter, fixed section geometry, terminal colors in Log (out.ansi), inline Prompt editing, 100 KB output guard with Copy prompt only, explicit Execute/Interrupt/exit confirmations, and cached O(viewport) rendering*
 
 - Depends on: F118
 - Bump: `MINOR`
