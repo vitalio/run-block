@@ -1,16 +1,47 @@
-# 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
+# 🎯 [NEXT] F126: Redesign fullscreen TUI into multi-card state ribbon with f/F panel zoom, modal bottom bar, and persistent fullscreen lifecycle
 
-- Depends on: F102, F108
+- Depends on: F125
 - Bump: `MINOR`
-- Move the dynamic session preamble below the static `[system]` prefix in `<session>/0` and add an explicit model-delivery order view mode alongside the source-chain tree in `src/bundle.py`, `src/bundle_plan.py`, `src/bundle_view.py`, `src/ui_info.py`, `src/header.py`, and `README.md`:
-  - **Cache-friendly `<session>/0` prefix ordering (`src/bundle.py`, `src/bundle_plan.py`, `src/agent.py`)**:
-    - Move the dynamic session preamble (`Session`, `Next-Block`, `Workdir`, `Sandbox`, `Date`, `Role`, `Task`, `Title`) in `<session>/0` (`format_start_bundle()` and `reconcile_bundle_plan()`) below the static `===== Rules =====` (and root `AGENTS.md`) prefix and immediately above dynamic `cmd` / `file` sections and `===== Prompt =====`, so flat text/clipboard chat sessions share the exact same byte-identical `[system]` -> `[user]` cache-friendly prefix order from token 0 as built-in API mode (`split_bundle_for_api()`) and `--bundle-plan --order`.
-    - Keep `_update_bundle_text_header()` and preamble header parsing working cleanly when the session header block sits after the static `[system]` prefix.
-  - **Model-delivery order view (`--bundle-plan --order` and `START SESSION` `i(nfo)` toggle in `src/bundle_view.py`, `src/ui_info.py`, `src/header.py`)**:
-    - Support `--order` (and `--tree`, default `--tree`) on `run --bundle-plan [<session>] [--order | --tree] [--json]`.
-    - In `order` mode, render bundle parts strictly in their stitched prompt delivery order grouped under the two API message containers defined in `docs/adr/0001-built-in-api-agent-mode.md`: `[system]` (all `kind == "rule"` parts in exact `===== Rules =====` order plus root `AGENTS.md` `kind == "file"`) and `[user]` (`kind == "header"` session preamble followed by `cmd`, remaining `file`, and `prompt` parts in exact `line_start..line_end` order), displaying each part's canonical part index.
-    - In the interactive `START SESSION` `i(nfo)` fullscreen viewer (`src/ui_info.py`), bind hotkey `o` (`o(rder): model/tree` in the footer bar) to toggle live between the source-chain tree and the model-delivery order table while keeping `Tab: parts` and `Enter: open part` navigation working seamlessly in both modes.
-- Add unit tests in `tests/test_bundle.py`, `tests/test_agent.py`, and `tests/test_ui.py` covering cache-first `<session>/0` preamble placement, `--bundle-plan --order`, `[system]`/`[user]` grouping metrics, and interactive `o` mode toggling in `START SESSION` info.
+- Redesign the fullscreen TUI (`src/ui_layout.py`, `src/ui_sections.py`, `src/ui_dialogue.py`, `src/ui_info.py`, `src/ui_pager.py`, `src/ui_history.py`, `src/ui_viewers.py`, `src/ui_prompt.py`, `src/runner.py`, `src/inspect_cmd.py`, `docs/adr/0004-two-card-tui-layout.md`) into a unified multi-card state ribbon (`Step 0`, `Step #: Input`, `Step #: Output`) with a persistent alternate-screen lifecycle:
+  - **Persistent fullscreen lifecycle, no unconfirmed exits, & interactive inline card handoff on exit**:
+    - Hold `\033[?1049h` and raw TTY mode across the entire fullscreen session so actions (`Copy`, `Paste`, `Execute`, conflict resolution, and in-place transitions) never flash or drop back to the main terminal buffer.
+    - Remove all unconfirmed fullscreen exits: `i` inside the TUI never exits; `Enter`/`y`/`c` in `Step 0` (`START SESSION`) copies to clipboard in place and stays in fullscreen; `Paste from clipboard` parses and materializes the next `Step #: Input` card directly inside the TUI without leaving `\033[?1049h`; only `q` or `Ctrl+C` (outside text editing) triggers the modal exit confirmation (`Leave fullscreen TUI? [y/N]`) in the bottom bar.
+    - Fix `STEP ALREADY EXISTS` in-TUI execution and output visibility: resolve `step_dir` for output breakdown from the existing `<sdir>/<step>` (`out_path.parent`) rather than `.pending-<step>`, display the existing step's `Step #: Output` card alongside the candidate `Step #: Input` card, and execute `Overwrite step` / `Append as sN/k` (and scripts edited in TUI after syntax re-validation) directly in place inside the fullscreen ribbon.
+    - **Seamless exit into a live interactive inline card (round-trip `i(nfo)` <-> `q -> y`)**:
+      - Whenever the user confirms exiting fullscreen (`q` -> `y`), never drop abruptly to a bare shell prompt if the session was entered from an inline card or via `run -i`: transition to the live interactive inline card representing the session's current head state on the ribbon:
+        1. If the session head is `Step 0`, render/return to the interactive `START SESSION` inline card (`[Y/n/p(rompt)/i(nfo)]`).
+        2. If the session head is an unexecuted `Step #: Input` (including a newly pasted step in TUI), render the interactive `START STEP` inline card for that head step (`[Y/n/i(nfo)]`) so the user can execute/cancel it in normal mode or press `i` to re-enter fullscreen.
+        3. If the session head is a finished `Step #: Output` (even if fullscreen was originally entered from `START STEP` before in-place execution, or opened via `run -i`), close any prior `START STEP` inline box with its execution status line and immediately open the interactive `END STEP` inline card (`offer_clipboard_copy`: `[Y/n/p(rompt)/i(nfo)]`) for the latest step so the user can continue in normal mode or press `i` to return to fullscreen at any time.
+  - **Compact 1-2 line Top `Session Panel` & removal of `lines` metric and context bar graph**:
+    - Render session identity on the left (`<session>   <workdir>   Role: <role>   Task: <task>   Title: <title>`) and service telemetry on the right (`sandbox:<mode>   context: ~<used> / <limit> (<pct>%)` or `context: ~<used>`) using numeric values only (no `▰▰▱▱` bar graph), fitting on 1 line on wide terminals and wrapping to at most 2 lines on narrow terminals.
+    - Remove `lines` counts from card headers, panel headers, and `bundle` / `script` / `result` part tables across TUI views (keeping share `%`, byte/char size, `~tokens`, and operation `time` for `result`).
+  - **Card Ribbon model (`Step 0`, `Step #: Input`, `Step #: Output`), auto-collapsing empty panels, & ribbon navigation**:
+    - Model the session as an ordered ribbon of full-height state cards:
+      - `Step 0` (initial bundle `<session>/0`): panels `b(undle)`, `l(og)`, `p(rompt)`, `a(ctions)` (`Copy to clipboard`, `Paste from clipboard`).
+      - `Step #: Input` (from model): panels `r(easoning)` (rendered terminal Markdown), `s(cript)` (operation parts), `l(og)`, `a(ctions)` (`Execute script`, or conflict choices `Append as sN/k`, `Overwrite step`, `Copy existing`).
+      - `Step #: Output` (execution result / user reply): panels `r(esult)` (operation result parts with timings/status), `l(og)` (live/captured output with `out.ansi` SGR colors), `p(rompt)`, `a(ctions)` (`Stop execution (SIGINT)` while running; `Copy to clipboard`, `Copy prompt only`, `Paste from clipboard` when finished). Omit standalone `End session` action from card `Actions` and mark the last card on the ribbon explicitly as the latest/head card (or `COMPLETED` when the session is marked `--done`).
+    - **Adaptive panel heights, auto-collapse of empty panels, & compact bottom-anchored `a(ctions)`**:
+      - Keep `a(ctions)` always compact (sized strictly to its action buttons) and anchored at the very bottom of every card.
+      - Give non-empty `r(easoning)` a generous height share in `Step #: Input` (rather than 3 rows) and balance `l(og)` so it does not crush sibling panels (`reasoning`, `bundle`/`script`/`result`, `prompt`, `actions`).
+      - Automatically collapse empty panels to their 1-line header divider in both `Step #: Input` and `Step #: Output`:
+        - In `Step #: Input`: if `r(easoning)` is empty, collapse `r(easoning)` so `s(cript)` and `l(og)` get the space; if `s(cript)` is empty (prose-only model reply without a command block, where `l(og)` is also empty unless live API `Thinking` is streaming), automatically collapse both `s(cript)` and `l(og)` to 1-line headers so `r(easoning)` expands to fill almost the entire card height above `a(ctions)`.
+        - In `Step #: Output`: if no script was run (or `r(esult)` and `l(og)` are empty, e.g. replying with a prompt to a prose-only turn or prompt-only skip), automatically collapse `r(esult)` and `l(og)` to 1-line headers so `p(rompt)` expands to fill almost the entire card height above `a(ctions)`.
+    - Fit $K \in \{1, 2, 3, 4+\}$ visible cards side-by-side based on terminal width (`cols // MIN_CARD_COLS`).
+    - Ribbon navigation (`window_start` $W$, `active_slot` $S \in [0, K-1]$):
+      - Number keys `1..K` select the active visible card slot $S$ directly; `Tab` / `Shift+Tab` cycle the active card slot left-to-right across visible cards on screen without moving the ribbon.
+      - `]` and `[` shift the ribbon window $W$ right/left by 1 card while preserving the active screen slot $S$ (`3 [4] 5` -> `4 [5] 6`, `[3] 4 5` -> `[4] 5 6`, `3 4 [5]` -> `4 5 [6]`), doing nothing when the ribbon hits either end; `{` and `}` jump the ribbon window to the start or end.
+      - Starting script execution or pasting a new reply appends the new card, shifts the ribbon by 1 card, and focuses the new card.
+  - **Card border fix, panel focus hotkeys, `Esc` hierarchy, `#0` default part, `Log` tabs, and `f` / `F` zoom modes**:
+    - Fix active card border rendering in `render_card()`: keep the entire outer frame of the active card (including left `├` and right `┤` T-junctions on internal panel dividers) painted in blue (`accent`), internal horizontal divider rules in grey (`muted`), and highlight only the active panel's title in bold blue (`accent`). Display total card size and `~tokens` in the card header.
+    - Focus panels inside the active card via their single-letter header hotkeys (`b`, `r`, `s`, `l`, `p`, `a`); pressing the hotkey of the already focused panel is a no-op.
+    - In `b(undle)`, `s(cript)`, and `r(esult)`, row `0` (`#0 Full bundle` / `Full script` / `Full output`) is selected by default so `l(og)` shows the complete content initially. Moving with `Up`/`Down` immediately previews the highlighted part in `l(og)`; `Left`/`Right` collapses/expands subtrees where applicable.
+    - In `l(og)`, provide `Left`/`Right` switchable tabs: `1:Raw` (full raw payload/script/output or live `Thinking`) and `2:Part` (selected part content).
+    - Hierarchical `Esc` behavior: active card always has an active panel (default `a(ctions)`). `Esc` exits `F` / `f` zoom first; inside `bundle`/`script`/`result` with a specific part selected, `Esc` resets cursor to `#0` (restoring full log view), and a second `Esc` returns focus to `a(ctions)`; inside any other panel `Esc` returns focus to `a(ctions)`; inside `a(ctions)` `Esc` resets selection to the first button.
+    - Three panel display modes: normal card layout, `f` (full-card zoom: collapses other panels in the active card to 1-line headers, preserving full-card zoom when switching panels; for `bundle`/`script`/`result`, `f` splits the card ~50/50 with `l(og)` so `l(og)` never collapses), and `F` (full-screen zoom across the entire terminal width between `Session Panel` and `Bottom Bar`, also pairing `bundle`/`script`/`result` 50/50 with `l(og)`).
+  - **Modal `Bottom Bar` confirmations (including `Execute` & `Send to model`), notifications, and progress**:
+    - Route all confirmations (`Execute script` / `Overwrite step` / `Append as sN/k`, `Send to model`, `q`/`Ctrl+C` leave, `SIGINT` stop, `>100KB` large output copy/send) exclusively to the bottom bar with a high-contrast modal background (`warn`/`err`) and interactive `[ Yes (y/Enter) ]` / `[ No (n/Esc) ]` confirmation buttons, removing duplicate confirmation text from `Actions`.
+    - In normal mode, split the bottom bar between context-sensitive key hints on the left and latest action notifications (`✓ Copied...`) / progress indicators on the right.
+- Add unit tests in `tests/test_ui.py`, `tests/test_ui_layout.py`, `tests/test_ui_sections.py`, `tests/test_ui_dialogue.py`, and `tests/test_ui_history.py`.
 
 # 🎯 [NEXT] D4: Design workspace state fingerprinting and drift detection across steps
 
@@ -28,6 +59,44 @@
   - **Accurate total input context tokens across Anthropic and OpenAI-compatible providers (`normalize_usage_dict`, `_accumulate_usage`, `_reported_prompt_tokens`, `append_assistant_turn`):** Account for provider semantics where Anthropic `input_tokens` excludes `cache_read_input_tokens + cache_creation_input_tokens` whereas OpenAI-compatible `prompt_tokens` already includes `cached_tokens` (copied to `cache_read_input_tokens`), avoiding double-counting cached tokens when checking `RUN_BLOCK_COMPACT_TOKENS` and recording `last_input_tokens`.
   - **Cloud & enterprise AI gateway compatibility (`resolve_provider_endpoint`, profile `headers` / `auth_header`):** Recognize `/openapi` (e.g. GCP Vertex AI `.../endpoints/openapi`) alongside `/v1` and `/openai` in `resolve_provider_endpoint()` so it appends `/chat/completions` rather than `/v1/chat/completions`, and support optional profile `headers` (dict of custom HTTP headers) and `auth_header` (`"bearer"` or `"x-api-key"`) so Anthropic/OpenAI enterprise gateways (such as `claude-appgw`, LiteLLM, Cloudflare, Portkey, or Vertex proxies) can authenticate with either `x-api-key` or `Authorization: Bearer`.
 - Add unit tests in `tests/test_agent.py` verifying incremental `on_text` and `on_thinking` emission before stream completion, OpenAI vs Anthropic compaction threshold token accounting, `/endpoints/openapi` URL resolution, and custom gateway headers.
+
+# 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
+
+- Depends on: F102
+- Depends on: F108
+- Depends on: F126
+- Bump: `MINOR`
+- Move the dynamic session preamble below the static `[system]` prefix in `<session>/0` and add an explicit model-delivery order view mode alongside the source-chain tree in `src/bundle.py`, `src/bundle_plan.py`, `src/bundle_view.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/header.py`, and `README.md`:
+  - **Cache-friendly `<session>/0` prefix ordering (`src/bundle.py`, `src/bundle_plan.py`, `src/agent.py`)**:
+    - Move the dynamic session preamble (`Session`, `Next-Block`, `Workdir`, `Sandbox`, `Date`, `Role`, `Task`, `Title`) in `<session>/0` (`format_start_bundle()` and `reconcile_bundle_plan()`) below the static `===== Rules =====` (and root `AGENTS.md`) prefix and immediately above dynamic `cmd` / `file` sections and `===== Prompt =====`, so flat text/clipboard chat sessions share the exact same byte-identical `[system]` -> `[user]` cache-friendly prefix order from token 0 as built-in API mode (`split_bundle_for_api()`) and `--bundle-plan --order`.
+    - Keep `_update_bundle_text_header()` and preamble header parsing working cleanly when the session header block sits after the static `[system]` prefix.
+  - **Model-delivery order view (`--bundle-plan --order` and `Step 0` `b(undle)` panel toggle in `src/bundle_view.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/header.py`)**:
+    - Support `--order` (and `--tree`, default `--tree`) on `run --bundle-plan [<session>] [--order | --tree] [--json]`.
+    - In `order` mode, render bundle parts strictly in their stitched prompt delivery order grouped under the two API message containers defined in `docs/adr/0001-built-in-api-agent-mode.md`: `[system]` (all `kind == "rule"` parts in exact `===== Rules =====` order plus root `AGENTS.md` `kind == "file"`) and `[user]` (`kind == "header"` session preamble followed by `cmd`, remaining `file`, and `prompt` parts in exact `line_start..line_end` order), displaying each part's canonical part index (without `lines` column per `F126`).
+    - In the `Step 0` card's `b(undle)` panel in the fullscreen TUI, bind hotkey `o` (`o(rder): model/tree` in the bottom bar) to toggle live between the collapsible source-chain tree and the model-delivery order table while keeping `#0 Full bundle` and part selection synchronized with the `l(og)` panel.
+- Add unit tests in `tests/test_bundle.py`, `tests/test_agent.py`, and `tests/test_ui.py` covering cache-first `<session>/0` preamble placement, `--bundle-plan --order`, `[system]`/`[user]` grouping metrics, and interactive `o` mode toggling in `Step 0`.
+
+# 🎯 [NEXT] F127: Add in-panel Prompt editor, external editor handoff with Orig log tab (including Result editing), and mc-style SGR mouse support
+
+- Depends on: F126
+- Bump: `MINOR`
+- Enhance the multi-card fullscreen TUI (`src/ui_editor.py`, `src/ui_artifacts.py`, `src/ui_sections.py`, `src/ui_layout.py`, `src/ui_pager.py`, `docs/adr/0002-inline-editor-and-editor-handoff.md`, `docs/adr/0004-two-card-tui-layout.md`) with direct in-panel `Prompt` editing, universal external editor handoff (`e`) with original artifact comparison, and `mc`-style mouse interaction:
+  - **Direct in-panel `p(rompt)` editing**:
+    - Focusing `p(rompt)` in `Step 0` or `Step #: Output` activates the text cursor directly inside the `Prompt` panel in place (across normal, `f` full-card, and `F` full-screen modes) without switching to a separate screen.
+    - Bind `Esc` inside `Prompt` to auto-save `<step>/prompt.md` (or update the `<session>/0` prompt section) and return focus to `a(ctions)`; bind `Ctrl+F` to cycle panel zoom (`normal -> f -> F`), `Ctrl+E` to hand off to the external `$EDITOR`, and `Tab` to switch cards, showing these shortcuts in the bottom bar while `Prompt` is focused.
+  - **External editor (`e`) for all panels (Read-Write with `Orig` tab vs Read-Only temp file)**:
+    - Pressing `e` (or `Ctrl+E` inside `Prompt`) opens the focused panel's content in the external editor via `_ExternalEditorScreen`:
+      - **Editable panels (`Prompt`, `Script`, `Result` `<step>/out`, `Bundle` `<session>/0`)**: create the `*.orig` backup (`block.orig.sh`, `fix.orig.py`, `out.orig`, `0.orig`) before the first mutation so users can edit scripts or trim oversized `<step>/out` results before copying/sending to the model. When an artifact differs from its `*.orig` backup, mark `(edited)` in the card/panel header, refresh part tables and token/byte metrics, and expose a `3:Orig` tab in `l(og)` to inspect the original unmodified content.
+      - **Read-only panels (`Reasoning`, `Log` part slices)**: stage content to a temporary read-only file (`0400`) so external editor saves do not mutate session artifacts.
+  - **`mc`-style SGR mouse support (`?1000h` + `?1006h`) & clickable `Actions` / modal `Bottom Bar` buttons**:
+    - Enable SGR mouse tracking (`\033[?1000h\033[?1006h` alongside `?1007h` fallback) in fullscreen TUI and disable/restore it cleanly in `_ExternalEditorScreen` (native terminal text selection remains available via `Shift+mouse`, as in Midnight Commander).
+    - Handle left-clicks to:
+      - Activate the clicked card and focus the clicked panel (or expand/collapse a panel header in `f` mode).
+      - Select a clicked row in `bundle`/`script`/`result`, switch `Log` tabs (`Raw` / `Part` / `Orig`), or position the text cursor inside `Prompt`.
+      - Click pill buttons in `a(ctions)` to trigger the action directly (opening the modal bottom-bar confirmation for `Execute script`, `Send to model`, `Stop execution`, or `>100KB` copy/send).
+      - Click the `[ Yes ]` / `[ No ]` confirmation buttons directly inside the modal `Bottom Bar` to confirm or cancel the pending action with the mouse.
+    - Route mouse wheel up/down events to scroll the panel under the mouse cursor (or the active card's `Log` / table).
+- Add unit tests in `tests/test_ui_editor.py`, `tests/test_ui_artifacts.py`, `tests/test_ui_sections.py`, and `tests/test_ui.py`.
 
 # 🎯 [NEXT] D6: Design session execution policies and post-step revert guards
 
@@ -54,10 +123,11 @@
 
 - Depends on: D5
 - Depends on: F116
+- Depends on: F126
 - Explore recording explicit `parent_step` / `parent_hash` metadata for every step, `--fix` patch (`s1/1_1`), and `--retry` run in `src/runner.py` so session history forms an unambiguous DAG rather than relying solely on lexical step names.
-- Align the parent-step DAG and time-travel model with the unified step node and six-panel TUI structure (`Headers`, `Reasoning`, `Script`, `Log`, `Prompt`, `Actions`) from `D11` and `F119`:
-  - Treat each step `sN/k` as a single navigation node for `[`/`]` and `{`/`}`, while supporting two distinct branching points: pre-execution branching from `parent_step = k - 1` (re-generating, editing, or patching a proposed `Reasoning` + `Script` reply against the post-`k-1` workspace state) and post-execution branching from `parent_step = k` (forking from a completed step `k`'s `Output` by editing/adding a user `Prompt` via `p(rompt)` or reverting the workspace snapshot).
-  - Define how branch lineage is inspected in `--list` / `--show` and navigated via `[`/`]` in the TUI, and how it is verified in `tests/test_runner.py` and `tests/test_cli.py`.
+- Align the parent-step DAG and time-travel model with the multi-card state ribbon (`Step 0`, `Step #: Input`, `Step #: Output`) from `F126`:
+  - Support two distinct branching points on the card ribbon: pre-execution branching from `Step #: Input` (`parent_step = k - 1`: re-generating, editing, or patching a proposed `Reasoning` + `Script` reply against the post-`k-1` workspace state) and post-execution branching from `Step #: Output` (`parent_step = k`: forking from a completed step `k`'s `Result`/`Output` by editing or adding a user `Prompt` in `p(rompt)` or reverting the workspace snapshot).
+  - Define how branch lineage is inspected in `--list` / `--show` and navigated via `[`/`]` and `{`/`}` across the card ribbon in the TUI, and how it is verified in `tests/test_runner.py` and `tests/test_cli.py`.
 
 # 🎯 [NEXT] F103: Add proposed step state machine, safe autopilot, and supervisor-session CLI (run --step)
 
@@ -77,16 +147,18 @@
 # 🎯 [NEXT] F88: Integrate interactive TUI API agent loop, live awaiting_reply SSE streaming, and provider cache stats
 
 - Depends on: F103
+- Depends on: F126 -> F127
 - Bump: `MINOR`
-- Connect the built-in API agent loop (`F103`) and token/cache telemetry to the two-column fullscreen TUI control center (`F125`) and normal-mode cards (`src/ui.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/ui_prompt.py`, `src/cli.py`, `src/header.py`, `README.md`) per `docs/adr/0001-built-in-api-agent-mode.md`:
+- Connect the built-in API agent loop (`F103`) and token/cache telemetry to the multi-card fullscreen TUI ribbon (`F126`, `F127`) and inline cards (`src/ui.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/ui_dialogue.py`, `src/ui_prompt.py`, `src/cli.py`, `src/header.py`, `README.md`) per `docs/adr/0001-built-in-api-agent-mode.md`:
   - **Global `Clipboard` / `API` mode & model profile switcher in TUI**:
-    - Provide an in-TUI global mode switcher to toggle between `Clipboard` mode and `API` mode and select the active model profile for the session (displaying the active profile in `Headers`).
-  - **API send (`Send output` / `Send prompt only` alongside `Copy output` / `Copy prompt only`) & live streaming in two-column TUI**:
-    - When `API` mode (or a model profile) is active, present `Send output` (with the 100 KB large-output confirmation guard from `F125`) and `Send prompt only` (sending `[<session>/<step>] Output omitted (<size>); see user prompt below.` + `<step>/prompt.md`, or `[<session>/<step>] NOT RUN: skipped by user; see prompt below.` + `<step>/prompt.md` from `START STEP`) as the primary choices in `Actions` across `START SESSION`, `START STEP`, and `END STEP`, while keeping `Copy output`, `Copy prompt only`, `Write prompt`, and `End session` available in the menu (and `Send to model (<profile>)? [Y/n/a(uto)/c(opy)]` in inline cards).
-    - Upon selecting `Send output` / `Send prompt only`, display live request/streaming progress inside `Actions`; as soon as the model response stream begins, open the new step view in fullscreen TUI and stream incoming reasoning live into the left `Input (From Model)` column (`Reasoning` and incoming `Thinking` `Log`), transitioning `Actions` to `Execute block` once the tool call / runnable block arrives.
-    - When the model replies with prose only (`outcome: "awaiting_reply"`), present `Write prompt`, `Send prompt only`, `Copy output`, and `End session` in `Actions` (and `[r(eply)/d(one)/q(uit)/i(nfo)]` in inline cards).
-  - **Provider token & cache telemetry in `Headers` (`Context & Tokens`)**:
-    - Display exact provider token usage (`input / output / cached` tokens for the session and current step), cache hit percentage, and remaining Anthropic cache TTL in the right `Headers` subpanel (`Context & Tokens`) and `END STEP` / `END SESSION` cards while keeping fast offline `count_tokens()` estimation for pre-flight steps.
+    - Provide an in-TUI mode/profile switcher to toggle between `Clipboard` mode and `API` mode and select the active model profile for the session (displaying the active profile in the right service area of the top `Session Panel`).
+  - **API send (`Send to model` / `Send prompt only` alongside `Copy to clipboard` / `Copy prompt only`) & live streaming into a new `Step #: Input` card**:
+    - When `API` mode (or a model profile) is active, present `Send to model` and `Send prompt only` (sending `[<session>/<step>] Output omitted (<size>); see user prompt below.` + `<step>/prompt.md`, or `[<session>/<step>] NOT RUN: skipped by user; see prompt below.` + `<step>/prompt.md`) in the `a(ctions)` panel of `Step 0` and `Step #: Output` cards alongside `Copy to clipboard` and `Paste from clipboard` (and `Send to model (<profile>)? [Y/n/a(uto)/c(opy)]` in inline cards).
+    - Require a modal `Bottom Bar` confirmation (confirmable via keyboard `y`/`Enter` or mouse click on `[ Yes ]` in the bottom bar, including the 100 KB large-output warning when applicable) before dispatching `Send to model` / `Send prompt only`.
+    - Upon confirmation, append the new `Step #+1: Input` card to the ribbon, shift the ribbon to make it active, show live request/streaming progress in the `Bottom Bar`, and stream incoming model reasoning and thinking live into the `r(easoning)` and `l(og)` (`Thinking`) panels of the new `Step #+1: Input` card, transitioning its `a(ctions)` panel to `Execute script` once the tool call / runnable block arrives.
+    - When the model replies with prose only (`outcome: "awaiting_reply"`), `s(cript)` and `l(og)` auto-collapse in `Step #+1: Input` so `r(easoning)` fills the card, and the paired `Step #+1: Output` card auto-collapses `r(esult)` and `l(og)` so `p(rompt)` fills the card above `a(ctions)` for writing and sending the user's reply.
+  - **Provider token & cache telemetry in the top `Session Panel`**:
+    - Display exact provider token usage (`input / output / cached` tokens), cache hit percentage, and remaining Anthropic cache TTL in the numeric `context:` summary on the right side of the top `Session Panel` and on inline `END STEP` / `END SESSION` cards while keeping fast offline `count_tokens()` estimation for pre-flight steps.
   - Document `--profile` / `-P`, `--continue`, `--autopilot`, `--step`, and fullscreen TUI controls in `src/header.py` (`--help`), `agents/run.md`, and `README.md`, and add unit tests in `tests/test_ui.py`, `tests/test_ui_sections.py`, and `tests/test_cli.py`.
 
 # 🎯 [NEXT] F123: Add session archiving to run --clean (with --purge for deletion) and auto-archiving on session completion
@@ -101,6 +173,15 @@
 - **Archive listing & transparent restoration**:
   - Surface archived sessions in `run --list` (or `run --list --archive`) and transparently unpack/read archived sessions when accessed via `run -i <session>`, `run --show <session>`, or `run --retry <session>`.
 - Add unit tests in `tests/test_inspect_cmd.py` and `tests/test_cli.py`.
+
+# 🎯 [NEXT] D12: Design mc-style fullscreen session catalog and session browser
+
+- Depends on: F127
+- Depends on: F123
+- Design an interactive Midnight Commander-style fullscreen session catalog (`run -i` / `run --list` interactive mode in `src/inspect_cmd.py`, `src/ui_info.py`, `src/ui_layout.py`) for browsing active and archived (`F123`) sessions:
+  - Two-panel session browser layout: filterable/sortable session list table on the left (session ID, date, workdir, role, task/title, step count, status/completed badge, total tokens/size) and live session preview / step list on the right.
+  - Seamless drill-down: pressing `Enter` on any session opens its full-screen Card Ribbon (`Step 0`, `Step #: Input`, `Step #: Output`) to inspect history or resume/continue execution from any step, and returning from the session ribbon goes back to the session catalog.
+  - Management actions in the catalog: archive/unarchive, clean/delete with bottom-bar modal confirmation, search/filter (`/`), and sort by recency/size/project.
 
 # ⏸️ [HOLD] D9: Design machine-readable runner contract (--json step output and plan/execute handshake) — *Defer external machine-readable runner contract until an external client is needed; built-in API agent mode (D10) runs in-process*
 
