@@ -151,7 +151,7 @@ def _highlight_selected_part_row(line: str, cols: int) -> str:
     plain = ANSI_RE.sub("", line)
     if _use_color():
         padded = _truncate_display_width(plain, cols) if display_width(plain) > cols else plain.ljust(cols)
-        return f"\x1b[7m{padded}\x1b[0m"
+        return f"{theme_row_highlight()}{padded}{_ANSI_RESET}"
     if plain.startswith("  "):
         return "> " + plain[2:]
     return ">" + plain

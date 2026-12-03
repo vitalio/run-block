@@ -3,6 +3,8 @@
 
 import io
 import os
+import pty
+import tty
 import unittest
 import unittest.mock
 
@@ -39,6 +41,21 @@ class TestUiPager(RunBlockTestCase):
         for raw, key in cases:
             with self.subTest(raw=raw):
                 self.assertEqual(self.mod._parse_pager_line(raw), key)
+
+    def test_read_pager_key_quit_key_applies_only_to_raw_q_and_ctrl_c(self):
+        cases = ((b"q", "quit", "quit"), (b"\x03", "quit", "quit"), (b"i", "quit", "back"), (b"q", "back", "back"))
+        for data, quit_key, expected in cases:
+            with self.subTest(data=data, quit_key=quit_key):
+                master, slave = pty.openpty()
+                try:
+                    tty.setraw(slave)
+                    os.write(master, data)
+                    with os.fdopen(os.dup(slave), "r", encoding="utf-8", errors="replace") as tty_r:
+                        self.assertEqual(self.mod._read_pager_key(tty_r, quit_key=quit_key), expected)
+                finally:
+                    os.close(master)
+                    os.close(slave)
+        self.assertEqual(self.mod._read_pager_key(io.StringIO("q\n"), quit_key="quit"), "back")
 
     def test_read_pager_key_falls_back_to_line_parsing(self):
         self.assertEqual(self.mod._read_pager_key(io.StringIO("j\n")), "down")

@@ -134,3 +134,50 @@ def render_markdown_lines(
     while out and not out[-1]:
         out.pop()
     return out
+
+
+_HL_OK_STYLE = "\x1b[32m"
+_HL_ERR_STYLE = "\x1b[31m"
+_HL_WARN_STYLE = "\x1b[33m"
+_HL_HUNK_STYLE = "\x1b[36m"
+_HL_ERR_RE = re.compile(r"✗|\bTraceback\b|\bERROR\b|\bFAIL(?:ED)?\b|\bfatal:")
+_HL_WARN_RE = re.compile(r"⚠|\bWARNING\b")
+_HL_OK_RE = re.compile(r"✓|\bOK\b")
+
+
+def _raw_line_style(line: str, *, script: bool, diff: bool) -> str:
+    stripped = line.lstrip()
+    if diff and stripped.startswith("@@"):
+        return _HL_HUNK_STYLE
+    if diff and line.startswith("+") and not line.startswith("+++"):
+        return _HL_OK_STYLE
+    if diff and line.startswith("-") and not line.startswith("---"):
+        return _HL_ERR_STYLE
+    if script and stripped.startswith("#") and not stripped.startswith("#!"):
+        return _KEY_COLOR
+    if not script and _MD_HEADING_RE.match(stripped):
+        return _MD_HEADING_STYLE
+    if _HL_ERR_RE.search(line):
+        return _HL_ERR_STYLE
+    if _HL_WARN_RE.search(line):
+        return _HL_WARN_STYLE
+    return _HL_OK_STYLE if _HL_OK_RE.search(line) else ""
+
+
+def highlight_raw_lines(lines: list[str], *, script: bool) -> list[str]:
+    """Color raw Log lines without changing their text: fences, headings or comments, diffs, and status words."""
+    diff = any(ln.startswith(("diff --git ", "@@ ")) for ln in lines)
+    fence = ""
+    out: list[str] = []
+    for line in lines:
+        stripped = line.lstrip()
+        if fence:
+            closing = bool(stripped) and set(stripped) == {fence[0]} and len(stripped) >= len(fence)
+            style = _KEY_COLOR if closing else _MD_CODE_STYLE
+            fence = "" if closing else fence
+        else:
+            m_fence = None if script else _MD_FENCE_RE.match(stripped)
+            fence = m_fence.group(1) if m_fence else ""
+            style = _KEY_COLOR if m_fence else _raw_line_style(line, script=script, diff=diff)
+        out.append(_md_style(line, style) if style else line)
+    return out

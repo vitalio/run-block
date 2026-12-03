@@ -148,8 +148,19 @@ class _RawTty:
                 pass
 
 
-def _read_pager_key(tty_r, *, flush: bool = False, wake_fd: int | None = None, timeout: float | None = None) -> str:
-    """Read one pager key; "resize" on SIGWINCH, "wake" when wake_fd is readable, "tick" when timeout elapses."""
+def _read_pager_key(
+    tty_r,
+    *,
+    flush: bool = False,
+    wake_fd: int | None = None,
+    timeout: float | None = None,
+    quit_key: str = "back",
+) -> str:
+    """Read one pager key; "resize" on SIGWINCH, "wake" when wake_fd is readable, "tick" when timeout elapses.
+
+    Raw q / Ctrl-C return ``quit_key`` so the fullscreen step views can confirm before leaving; i and end of
+    input always return "back".
+    """
     if flush:
         flush_tty_input(tty_r)
     with _RawTty(tty_r) as fd:
@@ -233,7 +244,9 @@ def _read_pager_key(tty_r, *, flush: bool = False, wake_fd: int | None = None, t
                     return "next_part"
                 if ch == b"N":
                     return "prev_part"
-                if ch in (b"q", b"Q", b"i", b"I", b"\x03"):
+                if ch in (b"q", b"Q", b"\x03"):
+                    return quit_key
+                if ch in (b"i", b"I"):
                     return "back"
                 if ch == b"\x1b":
                     rlist, _, _ = select.select([fd], [], [], 0.05)
@@ -379,8 +392,9 @@ def _compose_pager_frame(
     position_label: str | None = None,
     always_hint: bool = False,
     search: PagerSearch | None = None,
+    box_title: str | None = None,
 ) -> tuple[str, int, int]:
-    viewport_rows = max(1, rows - len(header_rows) - 1)
+    viewport_rows = max(1, rows - len(header_rows) - 1 - (2 if box_title is not None else 0))
     max_scroll = max(0, len(all_items) - viewport_rows)
     matches: list[tuple[int, int, int]] = []
     if search is not None and search.query:
@@ -395,6 +409,8 @@ def _compose_pager_frame(
         visible = _highlight_search_rows(visible, clamped_scroll, matches, search.index)
     while len(visible) < viewport_rows:
         visible.append("")
+    if box_title is not None:
+        visible = box_rows(box_title, visible, cols)
 
     total_items = len(all_items)
     overflow = total_items > viewport_rows
@@ -410,12 +426,7 @@ def _compose_pager_frame(
         if search is not None and not search.query:
             footer_parts.append("/: search")
     footer_parts.extend(footer_tail)
-    footer_raw = " " + " · ".join(footer_parts)
-    footer_txt = _truncate_display_width(footer_raw, cols) if display_width(footer_raw) > cols else footer_raw
-    if _use_color():
-        footer_bar = f"\x1b[7m{footer_txt.ljust(cols)}\x1b[0m"
-    else:
-        footer_bar = footer_txt
+    footer_bar = footer_line(footer_parts, cols)
 
     frame_lines = [*header_rows, *visible, footer_bar]
     frame = "\033[H" + "\r\n".join(f"{ln}\033[K" for ln in frame_lines)

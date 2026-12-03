@@ -607,7 +607,7 @@ def confirm_execution(
                         dialogue="start",
                         executor=executor if conflict is None else None,
                         conflict=conflict,
-                        choice=None if conflict is not None else ("yes" if default_yes else "no"),
+                        choice=None,
                         label=label,
                         sdir=ce_sdir,
                         script_path=script_path,
@@ -635,6 +635,8 @@ def confirm_execution(
                         tty_w.flush()
                         if info_state.get("action") == "done" and ce_sdir is not None:
                             render_end_session_card(ce_sdir)
+                        if info_state["reopen"].get("title_kind") == "NOT RUN":
+                            return False, PROMPT_ONLY_SKIP
                         return True, note
                     new_cols, new_rows = _term_size()
                     if info_state.get("edited") or (new_cols, new_rows) != (prev_cols, prev_rows):
@@ -726,9 +728,8 @@ def clipboard_payload(out_path: Path, *extra_paths: Path) -> bytes:
     return chunks[0] if not extra_paths else b"\n\n".join(c.rstrip(b"\n") for c in chunks) + b"\n"
 
 
-def copy_file_to_clipboard(cmd: list[str], out_path: Path, *extra_paths: Path) -> bool:
+def _pipe_to_clipboard(cmd: list[str], data: bytes) -> bool:
     try:
-        data = clipboard_payload(out_path, *extra_paths)
         r = subprocess.run(
             cmd,
             input=data,
@@ -740,6 +741,14 @@ def copy_file_to_clipboard(cmd: list[str], out_path: Path, *extra_paths: Path) -
         return r.returncode == 0
     except Exception:
         return False
+
+
+def copy_file_to_clipboard(cmd: list[str], out_path: Path, *extra_paths: Path) -> bool:
+    try:
+        data = clipboard_payload(out_path, *extra_paths)
+    except OSError:
+        return False
+    return _pipe_to_clipboard(cmd, data)
 
 
 def clipboard_read_command() -> list[str] | None:
@@ -869,6 +878,8 @@ def _in_place_status(label: str, state: dict[str, object]) -> str:
     if state.get("action") in ("paste", "done"):
         return apply_dialogue_exit(state)
     reopen = state.get("reopen")
+    if isinstance(reopen, dict) and reopen.get("title_kind") == "NOT RUN":
+        return f"✗ Skipped {label}; copied the prompt only."
     rc = reopen.get("rc") if isinstance(reopen, dict) else None
     mark = "✓" if rc == 0 else "✗"
     return f"{mark} Executed {label} in place (exit {rc})."
@@ -895,6 +906,50 @@ def copy_step_result(out_path: Path) -> str:
     if copy_file_to_clipboard(cmd, target, *extra):
         return _copied_status(target, extra)
     return f"✗ Clipboard copy failed; run: {cmd_str}"
+
+
+LARGE_OUTPUT_WARN_BYTES = 100_000
+LARGE_OUTPUT_WARN_LABEL = f"{LARGE_OUTPUT_WARN_BYTES // 1000} KB"
+PROMPT_ONLY_SKIP = "PROMPT_ONLY"
+STEP_SKIP_REASON = "skipped by user; see prompt below."
+STEP_SKIP_EXIT_CODE = 130
+
+
+def step_payload(out_path: Path) -> bytes:
+    """Outbound clipboard payload of a step: its output (or attachment) plus prompt.md."""
+    try:
+        text = out_path.read_text(encoding="utf-8", errors="replace")
+        return clipboard_payload(resolve_clipboard_target(out_path, text), *_step_prompt_extra(out_path))
+    except OSError:
+        return b""
+
+
+def copy_prompt_only(label: str, out_path: Path) -> str:
+    """Copy an output-omitted notice plus prompt.md instead of the (large) step output."""
+    extra = _step_prompt_extra(out_path)
+    if not extra:
+        return "✗ No prompt to copy; write a prompt first"
+    clip = clipboard_command(out_path)
+    if clip is None:
+        return "✗ No clipboard command found"
+    try:
+        size = out_path.stat().st_size
+        prompt = extra[0].read_bytes()
+    except OSError as exc:
+        return f"✗ Clipboard copy failed: {exc}"
+    notice = f"[{label}] Output omitted ({_human_size(size)}); see user prompt below."
+    if _pipe_to_clipboard(clip[0], notice.encode("utf-8") + b"\n\n" + prompt.rstrip(b"\n") + b"\n"):
+        return f"✓ Copied {extra[0].name} (output omitted) to clipboard."
+    return f"✗ Clipboard copy failed; run: {clip[1]}"
+
+
+def record_prompt_only_skip(label: str, out_path: Path) -> str:
+    """Record a START STEP as not run (its prompt follows) and copy the NOT RUN line plus prompt.md."""
+    write_private(out_path, f"[{label}] NOT RUN: {STEP_SKIP_REASON}\n", overwrite=True)
+    write_step_meta(
+        out_path.parent, duration_ms=0, exit_code=STEP_SKIP_EXIT_CODE, outcome="not-run", reason=STEP_SKIP_REASON
+    )
+    return copy_step_result(out_path)
 
 
 def _prompt_append_text(tty_r, tty_w) -> str:

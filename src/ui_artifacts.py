@@ -6,11 +6,11 @@ class InfoViewState:
         'edit_target', 'rc', 'duration_s', 'op_timings', 'failed_step', 'sandbox_mode',
         'extra_lines', 'allow_copy', 'on_edit_callback', 'any_edited', 'cur_summary',
         'cur_findings', 'cur_note', 'cur_edited', 'dialogue', 'conflict', 'choice', 'status',
-        'executor', 'live', 'reopen',
+        'executor', 'live', 'reopen', 'confirm',
     )
     _OPTIONAL = {
         "dialogue": None, "conflict": None, "choice": None, "status": None,
-        "executor": None, "live": None, "reopen": None,
+        "executor": None, "live": None, "reopen": None, "confirm": None,
     }
 
     def __init__(self, **fields: object) -> None:
@@ -140,6 +140,26 @@ def _edit_artifact_inline(view: InfoViewState, target: Path) -> dict[str, object
             orig_p.unlink(missing_ok=True)
         return None
     return _apply_edit_callbacks(view, target)
+
+
+def _edit_step_prompt_inline(view: InfoViewState, prompt_path: Path) -> bool:
+    """Create or edit <step>/prompt.md in the built-in editor (external without a raw TTY); empty drops it."""
+    before = prompt_path.read_bytes() if prompt_path.is_file() else None
+    if before is None:
+        write_private(prompt_path, "", overwrite=False)
+    title = f"PROMPT · {view.label} · {_shorten_home_path(prompt_path)}"
+    if run_inline_editor(prompt_path, view.tty_r, view.tty_w, title=title) is None:
+        with _ExternalEditorScreen(view.tty_w):
+            open_script_in_editor(prompt_path, view.tty_r, view.tty_w)
+    after = _read_bytes(prompt_path)
+    if not after.strip():
+        prompt_path.unlink(missing_ok=True)
+        changed = before is not None
+    else:
+        changed = after != before
+    if changed:
+        view.any_edited = True
+    return changed
 
 
 def _edit_for_key(view: InfoViewState, target: Path, key: str) -> dict[str, object] | None:
