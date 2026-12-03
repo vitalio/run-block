@@ -48,7 +48,7 @@ class TestUiViewers(RunBlockTestCase):
         frames = [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
         self.assertEqual(frames[1].count("Part 1/3"), 1)
         self.assertEqual(frames[1].count("Enter: open part"), 1)
-        self.assertEqual(frames[3].count("── Log · Part 2 input · lines 2-4"), 1)
+        self.assertEqual(frames[3].count("Input Log · Part 2 input · lines 2-4"), 1)
         self.assertEqual(frames[3].count("print(1)"), 1)
         self.assertEqual(sum("Tab: full" in fr for fr in frames), 2)
         part2 = next(fr for fr in frames if "PART 2/3 · s9/1" in fr)
@@ -107,7 +107,7 @@ class TestUiViewers(RunBlockTestCase):
         self.assertTrue(res_edit["edited"])
         self.assertEqual(opened_meta, [meta_path])
         shown_edit = self.mod.ANSI_RE.sub("", buf_edit.getvalue())
-        self.assertIn("/out (edited)", shown_edit)
+        self.assertIn("[edited]", shown_edit)
         self.assertIn("Input (6 lines · 64 chars", shown_edit)
         self.assertIn("Script-Range: lines 2-5 of", shown_edit)
         self.assertIn("line2_expanded_output_text", shown_edit)

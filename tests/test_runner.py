@@ -694,7 +694,7 @@ class TestRunner(RunBlockTestCase):
 
         tty_out = tty_w.getvalue()
         self.assertEqual(tty_out.count("╭─ START STEP "), 2)
-        self.assertEqual(tty_out.count("START STEP · s1/1 · "), 6)
+        self.assertEqual(tty_out.count("● START STEP"), 6)
         self.assertIn("Original Plan (block.orig.sh):", tty_out)
         self.assertIn("-> Execute this block? [Y/n] · i(nfo):", tty_out)
         self.assertIn("-> Execute this block? [y/n] · i(nfo):", tty_out)
@@ -703,7 +703,7 @@ class TestRunner(RunBlockTestCase):
         self.assertIn("rm -rf /tmp/f51_danger_2", tty_out)
         self.assertIn("(edited)", tty_out)
 
-        self.assertIn("block.sh (edited)", tty_out)
+        self.assertIn("[edited]", tty_out)
         self.assertNotIn("Original Plan (block.orig.sh):\n  Script:", tty_out.replace("\r", ""))
         self.assertIn("Input (3 lines · 54 chars", tty_out)
         self.assertIn("Stats: 3 lines · 54 chars", tty_out)
@@ -792,7 +792,7 @@ class TestRunner(RunBlockTestCase):
 
         tty_out = tty_w.getvalue()
         self.assertEqual(tty_out.count("╭─ END STEP "), 2)
-        self.assertEqual(tty_out.count("END STEP · s1/1 · "), 6)
+        self.assertEqual(tty_out.count("● END STEP"), 6)
         self.assertIn("Error: noisy stderr line", tty_out)
         self.assertIn("cleaned failure reason", tty_out)
         self.assertIn("Error: updated final error", tty_out)
@@ -1538,6 +1538,22 @@ class TestStepExecution(RunBlockTestCase):
         saved = out.read_text(encoding="utf-8")
         self.assertEqual(saved.count("edited"), 1)
         self.assertEqual(saved.count("original"), 0)
+
+
+class TestStepOutputColors(RunBlockTestCase):
+    def test_sgr_colors_persist_to_out_ansi_while_out_stays_clean(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(self.mod.cmd_normal("s1/1", "printf '\\033[31mred\\033[0m \\033[2Kdone\\n'\n", auto_yes=True), 0)
+            self.assertEqual(self.mod.cmd_normal("s1/2", "echo plain\n", auto_yes=True), 0)
+        out = (self.tmp / "s1/1/out").read_text(encoding="utf-8")
+        ansi = (self.tmp / "s1/1" / self.mod.STEP_OUT_ANSI_FILE).read_text(encoding="utf-8")
+        self.assertEqual(out.count("\x1b"), 0)
+        self.assertEqual(out.count("red done"), 1)
+        self.assertEqual(ansi.count("\x1b[31mred\x1b[0m done"), 1)
+        self.assertEqual(ansi.count("\x1b[2K"), 0)
+        self.assertEqual(self.mod.ANSI_RE.sub("", ansi), out)
+        self.assertFalse((self.tmp / "s1/2" / self.mod.STEP_OUT_ANSI_FILE).exists())
 
 
 if __name__ == "__main__":

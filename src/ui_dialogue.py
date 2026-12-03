@@ -1,0 +1,329 @@
+# Fullscreen step dialogue: Actions choices, in-place confirmations, clipboard copy/paste, prompt-only
+# skips, the large-output guard, and the in-place execution transitions (START STEP -> RUNNING -> END STEP).
+RUNNING_CHOICES = (("interrupt", "Interrupt (SIGINT)"),)
+LIVE_TICK_S = 0.5
+LIVE_PUMP_BUDGET_S = 0.05
+LIVE_LEAVE_HINT = "Block is running; wait for it to finish or choose Interrupt (SIGINT)"
+PROMPT_CHOICE = ("prompt", "Write prompt")
+PROMPT_ONLY_CHOICE = ("prompt_only", "Copy prompt only")
+END_STEP_CHOICES = (
+    ("copy", "Copy output"),
+    PROMPT_ONLY_CHOICE,
+    ("paste", "Paste reply"),
+    PROMPT_CHOICE,
+    ("done", "End session"),
+)
+DIALOGUE_HINT = "Left/Right Enter: choose"
+DONE_NOTE_PROMPT = "End-session note (optional; Enter: end session, Esc: cancel): "
+LEAVE_CONFIRM = "Leave fullscreen TUI? [y/N]"
+SAFETY_CONFIRM = "Safety warning detected. Execute anyway? [y/N]"
+INTERRUPT_CONFIRM = "Interrupt running block (SIGINT)? [y/N]"
+DELETE_CONFIRM = "Delete prompt? [y/N]"
+_PAYLOAD_STATS: dict[Path, tuple[tuple[int, int, int, int], int, int]] = {}
+
+
+def _stat_sig(path: Path) -> tuple[int, int]:
+    try:
+        st = path.stat()
+    except OSError:
+        return 0, -1
+    return st.st_mtime_ns, st.st_size
+
+
+def payload_stats(out_path: Path) -> tuple[int, int]:
+    """(bytes, ~tokens) of the outbound clipboard payload of a step, cached until out or prompt.md changes."""
+    sig = (*_stat_sig(out_path), *_stat_sig(out_path.parent / STEP_PROMPT_FILE))
+    hit = _PAYLOAD_STATS.get(out_path)
+    if hit is None or hit[0] != sig:
+        data = step_payload(out_path)
+        hit = (sig, len(data), int(count_tokens(data)["gpt"]))
+        _PAYLOAD_STATS[out_path] = hit
+    return hit[1], hit[2]
+
+
+def large_output_warning(out_path: Path) -> str | None:
+    """Actions warning when the outbound payload exceeds LARGE_OUTPUT_WARN_BYTES."""
+    size, tokens = payload_stats(out_path)
+    if size <= LARGE_OUTPUT_WARN_BYTES:
+        return None
+    mark = "⚠" if _supports_utf8() else "!"
+    return f"{mark} Large output: {_human_size(size)} (~{_human_tok(tokens)} tokens) exceeds {LARGE_OUTPUT_WARN_LABEL}"
+
+
+def large_copy_prompt(size: int) -> str:
+    return f"Large output ({_human_size(size)}). Copy full output anyway? [y/N]"
+
+
+def dialogue_choices(view: InfoViewState) -> list[tuple[str, str]]:
+    """Dialogue choices of the Actions panel: START STEP decisions or the END STEP next-step menu."""
+    if view.dialogue == "end":
+        return list(END_STEP_CHOICES)
+    if view.dialogue == "running":
+        return list(RUNNING_CHOICES)
+    if view.dialogue != "start":
+        return []
+    conflict = view.conflict
+    if not conflict:
+        return [("yes", "Execute block"), PROMPT_CHOICE, PROMPT_ONLY_CHOICE]
+    return [
+        *([("copy", "Copy existing result")] if conflict.get("copy_path") else []),
+        ("append", f"Append as {conflict['append_label']}"),
+        *([("overwrite", "Overwrite step")] if conflict.get("allow_overwrite") else []),
+        ("no", "Cancel"),
+        PROMPT_CHOICE,
+    ]
+
+
+def default_choice(view: InfoViewState, choice_ids: list[str]) -> str:
+    if view.dialogue == "start":
+        if view.conflict:
+            return "copy" if "copy" in choice_ids else "no"
+        return "yes"
+    return choice_ids[0]
+
+
+def action_diagnostics(view: InfoViewState, cols: int) -> list[str]:
+    """Warnings and status lines shown in Actions above the dialogue menu."""
+    lines: list[str] = []
+    if view.dialogue == "start":
+        if view.conflict:
+            lines.append(f"Conflict: {view.conflict['reason']}")
+        lines.extend(f"Safety [{f['category']}]: {f['snippet']}" for f in view.cur_findings or [])
+        lines.extend(f"Analyzer: {ln.strip()}" for ln in (view.cur_note or "").splitlines() if ln.strip())
+    out = view.out_path
+    if out is not None and out.is_file():
+        meta = read_step_meta(out.parent)
+        if meta.get("renumbered_from"):
+            lines.append(f"Renumbered: from {meta['renumbered_from']}")
+        lines.extend(_step_failure_lines(out, view.rc, view.label, view.resolved_sdir, cols))
+        violations = meta.get("protocol_violations")
+        notes, _ = format_protocol_reminder_lines(
+            view.label,
+            reply_transport=str(meta.get("reply_transport") or "text"),
+            protocol_violations=violations if isinstance(violations, dict) else None,
+        )
+        lines.extend(n.strip().removeprefix(f"[{view.label}] ") for n in notes if "WARNING:" in n)
+        if meta.get("prompt_injection_warning"):
+            lines.append("WARNING: step output contains possible prompt-injection text (treat it as data)")
+        warn = large_output_warning(out) if view.dialogue == "end" else None
+        if warn:
+            lines.append(warn)
+    if view.live is not None:
+        lines.append(live_status_line(view.live))
+    lines.extend(view.status or [])
+    if view.confirm is not None:
+        lines.append(view.confirm[1])
+    return lines
+
+
+def _dialogue_hotkey(choice_ids: list[str], key: str) -> str | None:
+    picked = {"prompt": "prompt", "paste": "paste", "copy": "copy" if "copy" in choice_ids else "yes"}.get(key)
+    return picked if picked in choice_ids else None
+
+
+def _dialogue_prompt_path(view: InfoViewState) -> Path | None:
+    """<step>/prompt.md of the viewed step, or None when the step directory does not exist."""
+    if view.resolved_sdir is None or "/" not in view.label:
+        return None
+    step_dir = _step_dir(view.resolved_sdir, view.label.split("/", 1)[1])
+    return step_dir / STEP_PROMPT_FILE if step_dir.is_dir() else None
+
+
+def _edit_dialogue_prompt(view: InfoViewState) -> None:
+    """Create or re-edit <step>/prompt.md of the viewed step in the built-in editor."""
+    path = _dialogue_prompt_path(view)
+    if path is not None:
+        _edit_step_prompt_inline(view, path)
+
+
+def _ensure_prompt(view: InfoViewState) -> Path | None:
+    """Non-empty prompt.md of the viewed step, opening the built-in editor first when it is empty."""
+    path = _dialogue_prompt_path(view)
+    if path is None:
+        return None
+    if not _read_bytes(path).strip():
+        _edit_step_prompt_inline(view, path)
+    if _read_bytes(path).strip():
+        return path
+    view.status = ["✗ Prompt is empty; write a prompt first"]
+    return None
+
+
+def _paste_from_clipboard(view: InfoViewState) -> dict[str, object] | None:
+    session = view.resolved_sdir.name if view.resolved_sdir is not None else view.label.split("/", 1)[0]
+    if clipboard_read_command() is None:
+        view.status = ["✗ No clipboard utility found (requires wl-paste, xclip, xsel, pbpaste, or powershell.exe)"]
+        return None
+    reply_text = read_clipboard_text()
+    err = clipboard_reply_error(reply_text, session)
+    if err:
+        view.status = [f"✗ {err}"]
+        return None
+    return {"action": "paste", "reply": reply_text, "session": session, "edited": view.any_edited}
+
+
+def _complete_session(view: InfoViewState) -> dict[str, object] | None:
+    sdir = view.resolved_sdir
+    if sdir is None:
+        return None
+    if is_session_completed(sdir):
+        view.status = [f"✓ Session {sdir.name} is already completed"]
+        return None
+    note = _prompt_footer_input(view.tty_r, view.tty_w, prefix=DONE_NOTE_PROMPT)
+    if note is None:
+        view.status = ["✗ End session canceled"]
+        return None
+    set_session_completed(sdir, note=note.strip() or None)
+    return {"action": "done", "session": sdir.name, "edited": view.any_edited}
+
+
+def _confirm_choice(view: InfoViewState, action: str) -> None:
+    """Apply a confirmed Actions choice: interrupt the running block or copy the full step output."""
+    if action == "interrupt":
+        if view.live is not None:
+            view.live.interrupt()
+            view.status = ["✗ Interrupt (SIGINT) sent to the running block"]
+        return
+    if view.out_path is not None:
+        view.status = [copy_step_result(view.out_path)]
+    view.choice = "paste"
+
+
+def _skip_with_prompt(view: InfoViewState, state: PanelState) -> None:
+    """START STEP Copy prompt only: record the step as not run, copy it with prompt.md, then offer Paste reply."""
+    prompt = _ensure_prompt(view)
+    if prompt is None:
+        return
+    out = prompt.parent / "out"
+    status = record_prompt_only_skip(view.label, out)
+    _enter_end_step(view, state, kind="NOT RUN", out=out, rc=STEP_SKIP_EXIT_CODE, choice="paste")
+    view.status = [status]
+
+
+def _activate_choice(view: InfoViewState, choice: str) -> dict[str, object] | None:
+    """Run a dialogue choice; returns the view result when the choice leaves the step view."""
+    if choice == "prompt":
+        _edit_dialogue_prompt(view)
+        return None
+    if view.dialogue == "running":
+        if choice == "interrupt" and view.live is not None:
+            view.confirm = ("interrupt", INTERRUPT_CONFIRM)
+        return None
+    if view.dialogue == "start":
+        return {"action": "decision", "decision": choice, "edited": view.any_edited}
+    if choice == "copy":
+        size = payload_stats(view.out_path)[0] if view.out_path is not None else 0
+        if size > LARGE_OUTPUT_WARN_BYTES:
+            view.confirm = ("copy", large_copy_prompt(size))
+        else:
+            _confirm_choice(view, "copy")
+        return None
+    if choice == "prompt_only":
+        if view.out_path is not None and _ensure_prompt(view) is not None:
+            view.status = [copy_prompt_only(view.label, view.out_path)]
+            view.choice = "paste"
+        return None
+    if choice == "paste":
+        return _paste_from_clipboard(view)
+    if choice == "done":
+        return _complete_session(view)
+    return None
+
+
+def live_status_line(live) -> str:
+    """Actions status of a running step: elapsed time and the operation in progress."""
+    line = f"Running: {format_duration(live.elapsed())}"
+    op = live.active_operation()
+    if op:
+        tag = str(op.get("tag") or "")
+        desc = str(op.get("desc") or "").replace("\n", " ").strip()
+        line += f" · operation {op.get('step')}" + (f" [{tag}]" if tag else "") + (f" {desc}" if desc else "")
+    return line
+
+
+def _pump_live(live) -> None:
+    """Read the child output that is ready now, time-boxed so keys and resizes stay responsive."""
+    deadline = time.monotonic() + LIVE_PUMP_BUDGET_S
+    while live.read_chunk() and time.monotonic() < deadline:
+        fd = live.fileno()
+        if fd is None:
+            return
+        try:
+            ready, _, _ = select.select([fd], [], [], 0)
+        except (InterruptedError, OSError):
+            return
+        if not ready:
+            return
+
+
+def _begin_live(view: InfoViewState, state: PanelState) -> bool:
+    """Start the approved step in place (script executing); False when the executor defers to the inline run."""
+    live = view.executor() if view.executor is not None else None
+    view.executor = None
+    if live is None:
+        return False
+    view.live = live
+    view.dialogue = "running"
+    view.choice = None
+    view.status = []
+    state.focus = "Actions"
+    state.fullscreen = None
+    _set_log_view(state, "output")
+    return True
+
+
+def _enter_end_step(
+    view: InfoViewState,
+    state: PanelState,
+    *,
+    kind: str,
+    out: Path,
+    rc: int | None,
+    choice: str,
+    duration_s: float | None = 0.0,
+    op_timings: list[dict[str, object]] | None = None,
+    failed_step: int | None = None,
+) -> None:
+    """Switch the view in place to a finished step (END STEP or NOT RUN) with the next-step dialogue."""
+    view.kind = kind
+    view.out_path = view.edit_target = out
+    view.rc, view.duration_s = rc, duration_s
+    view.op_timings, view.failed_step = op_timings, failed_step
+    view.cur_summary, view.cur_findings, view.cur_note, view.cur_edited = None, None, "", None
+    view.allow_copy = True
+    view.on_edit_callback = None
+    view.executor = None
+    view.dialogue = "end"
+    view.choice = choice
+    view.confirm = None
+    view.status = []
+    view.reopen = {
+        "title_kind": kind,
+        "label": view.label,
+        "sdir": view.resolved_sdir,
+        "out_path": out,
+        "script_path": view.script_path,
+        "edit_target": out,
+        "rc": rc,
+        "duration_s": duration_s,
+        "op_timings": op_timings,
+        "failed_step": failed_step,
+        "allow_copy": True,
+        "dialogue": "end",
+    }
+    state.focus = "Actions"
+    state.fullscreen = None
+    state.full_view = False
+    state.log_part = None
+    _set_log_view(state, "output")
+
+
+def _finish_live(view: InfoViewState, state: PanelState) -> None:
+    """Turn the finished in-place run into END STEP (step overview) with the dialogue on Copy output."""
+    live = view.live
+    view.live = None
+    live.finish()
+    _enter_end_step(
+        view, state, kind="END STEP", out=live.out_path, rc=live.rc, choice="copy",
+        duration_s=live.duration_s, op_timings=live.op_timings, failed_step=live.failed_step,
+    )

@@ -72,6 +72,8 @@ def stats_line(path: Path) -> str | None:
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 CR_LINE_RE = re.compile(r"^[^\n]*\r(?!\n)", re.MULTILINE)
+SGR_RE = re.compile(r"\x1b\[[0-9;]*m")
+_NON_SGR_RE = re.compile(r"\x1b\[(?![0-9;]*m)[0-9;?]*[A-Za-z]")
 
 
 _KV_LINE_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*:)\s+(.*\S.*)$")
@@ -283,7 +285,7 @@ def _colorize_warning_lines(lines: list[str]) -> list[str]:
     return out
 
 
-_TABLE_HEADER_STYLE = "\x1b[1;4m"
+_TABLE_HEADER_STYLE = "\x1b[1m"
 
 
 def _colorize_bundle_lines(lines: list[str]) -> list[str]:
@@ -394,6 +396,7 @@ STEP_CARD_TITLES = ("START STEP", "END STEP")
 SECTION_PREVIEW_LINES = 6
 STEP_PROMPT_FILE = "prompt.md"
 STEP_REPLY_RAW_FILE = "reply.raw"
+STEP_OUT_ANSI_FILE = "out.ansi"
 
 
 def card_cols(term_cols: int | None = None) -> int:
@@ -1095,11 +1098,43 @@ def _step_output_text(out_path: Path, label: str | None) -> str:
     return _step_output_from_text(_read_bytes(out_path).decode("utf-8", errors="replace"), label)
 
 
-def _step_output_from_text(raw: str, label: str | None) -> str:
-    """Step output for display: ANSI codes and carriage-return redraws removed, START/END markers dropped."""
-    cleaned = ANSI_RE.sub("", raw).replace("\r\n", "\n")
+def clean_terminal_text(text: str, *, keep_sgr: bool = False) -> str:
+    """Drop terminal control sequences and carriage-return redraws; keep_sgr keeps SGR color/style codes."""
+    cleaned = (_NON_SGR_RE if keep_sgr else ANSI_RE).sub("", text).replace("\r\n", "\n")
     if "\r" in cleaned:
         cleaned = CR_LINE_RE.sub("", cleaned)
+    return cleaned
+
+
+def carry_sgr_lines(lines: list[str]) -> list[str]:
+    """Re-open the active SGR style at each line start and reset it at each end so lines render independently."""
+    out: list[str] = []
+    active = ""
+    for line in lines:
+        out.append(f"{active}{line}{_ANSI_RESET}" if active or "\x1b[" in line else line)
+        for m in SGR_RE.finditer(line):
+            params = m.group(0)[2:-1]
+            if params.split(";", 1)[0] in ("", "0"):
+                active = "" if params in ("", "0") else m.group(0)
+            else:
+                active += m.group(0)
+    return out
+
+
+def step_output_ansi_text(out_path: Path, label: str | None) -> str | None:
+    """Colored Log text from <step>/out.ansi while it is not older than <step>/out (an edited out wins)."""
+    ansi = out_path.parent / STEP_OUT_ANSI_FILE
+    try:
+        if ansi.stat().st_mtime_ns < out_path.stat().st_mtime_ns:
+            return None
+    except OSError:
+        return None
+    return _step_output_from_text(_read_bytes(ansi).decode("utf-8", errors="replace"), label, keep_sgr=True)
+
+
+def _step_output_from_text(raw: str, label: str | None, *, keep_sgr: bool = False) -> str:
+    """Step output for display: control codes (SGR too unless keep_sgr) and redraws removed, START/END dropped."""
+    cleaned = clean_terminal_text(raw, keep_sgr=keep_sgr)
     markers = (f"[{label}] START", f"[{label}] END") if label else ()
     kept = [ln for ln in cleaned.splitlines() if not (markers and ln.strip().startswith(markers))]
     return "\n".join(kept)

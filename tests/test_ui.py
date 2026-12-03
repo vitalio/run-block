@@ -909,7 +909,7 @@ class TestUi(RunBlockTestCase):
                     _wait_box(tty_w2, "\033[?1049h", 1)
                     os.write(m_fd2, b"e")
                     _wait_box(tty_w2, "(edited)", 1)
-                    os.write(m_fd2, b"q")
+                    os.write(m_fd2, b"i")
                     _wait_box(tty_w2, "╭─ START SESSION ", 4)
                     os.write(m_fd2, b"\x1b")
 
@@ -958,7 +958,7 @@ class TestUi(RunBlockTestCase):
                     _wait_box(tty_w3, "\033[?1049h", 1)
                     os.write(m_fd3, b"E")
                     _wait_box(tty_w3, "(edited)", 1)
-                    os.write(m_fd3, b"q")
+                    os.write(m_fd3, b"i")
                     _wait_box(tty_w3, "╭─ START STEP ", 3)
                     os.write(m_fd3, b"n")
 
@@ -1746,7 +1746,7 @@ class TestUi(RunBlockTestCase):
             self.assertFalse(res_comp)
             comp_out = tw_comp.getvalue()
             self.assertIn("-> Reopen completed session s54? [y/N/i(nfo)]:", comp_out)
-            self.assertIn("SESSION COMPLETED · s54 · ", comp_out)
+            self.assertIn("● SESSION COMPLETED", comp_out)
             self.assertRegex(comp_out, r"Completed:\s+2026-11-19T20:00:00Z")
             self.assertRegex(comp_out, r"Completed-Note:\s+done")
         finally:
@@ -1803,9 +1803,9 @@ class TestUi(RunBlockTestCase):
         plain_frame = self.mod.ANSI_RE.sub("", frame)
         self.assertIn("START SESSION · s77/0 · ~/s77/0", plain_frame)
         self.assertNotIn("(edited)", plain_frame)
-        self.assertNotIn("╭─", plain_frame)
-        self.assertNotIn("╰─", plain_frame)
-        self.assertNotIn("│ Session:", plain_frame)
+        self.assertIn("╭─ To Model · Initial Bundle ", plain_frame)
+        self.assertIn("╰─", plain_frame)
+        self.assertIn("│ Session:", plain_frame)
         self.assertIn("Bundle:", plain_frame)
         self.assertNotIn("Stats:", plain_frame)
 
@@ -1844,7 +1844,7 @@ class TestUi(RunBlockTestCase):
         self.assertTrue((sdir / "0.orig").is_file())
         self.assertIn("Appended from info screen", b0.read_text(encoding="utf-8"))
         out_txt = self.mod.ANSI_RE.sub("", tty_w.getvalue())
-        self.assertIn("START SESSION · s77/0 · ~/s77/0 (edited)", out_txt)
+        self.assertIn("[edited]", out_txt)
         self.assertIn("5 parts (edited)", out_txt)
         self.assertIn("PART 2/5 · s77/0", out_txt)
 
@@ -1975,7 +1975,7 @@ class TestUi(RunBlockTestCase):
             note="", sandbox_mode=None, extra_lines=None, edited=None,
         )
         self.assertEqual(
-            [s["name"] for s in sections], ["Session Headers", "Step Headers", "Reasoning", "Script", "Output", "Log"]
+            [s["name"] for s in sections], ["Session Headers", "Step Headers", "Reasoning", "Script", "Output", "Input Log", "Output Log", "Prompt"]
         )
         reasoning_lines = next(s for s in sections if s["name"] == "Reasoning")["lines"]
         self.assertIn(reasoning_text, " ".join(str(ln).strip() for ln in reasoning_lines))
@@ -2191,7 +2191,7 @@ class TestInfoSessionHeaders(RunBlockTestCase):
         decision, mock_info = confirm("i\n", {"action": "decision", "decision": "yes"})
         self.assertEqual(decision, (True, ""))
         kw = mock_info.call_args[1]
-        self.assertEqual((kw["dialogue"], kw["conflict"], kw["choice"]), ("start", None, "yes"))
+        self.assertEqual((kw["dialogue"], kw["conflict"], kw["choice"]), ("start", None, None))
         self.assertEqual(confirm("i\n", {"action": "decision", "decision": "no"})[0], (False, "USER_ABORTED"))
         conflict = {"reason": "s1/1 already exists", "append_label": "s1/2", "allow_overwrite": True, "copy_path": None}
         decision, mock_info = confirm("i\n", {"action": "decision", "decision": "append"}, conflict=conflict)
@@ -2266,6 +2266,41 @@ class TestConfirmExecutionInPlace(RunBlockTestCase):
         self.assertTrue(approved)
         self.assertIs(seen["executor"], executor)
         self.assertEqual(tty_w.getvalue().count("Executed s1/1 in place (exit 0)."), 1)
+
+
+class TestTerminalTextColors(RunBlockTestCase):
+    def test_clean_terminal_text_keeps_only_sgr_on_request(self):
+        raw = "\x1b[?25l\x1b[31mred\x1b[0m\x1b[K\nwait\rdone\r\n"
+        self.assertEqual(self.mod.clean_terminal_text(raw), "red\ndone\n")
+        self.assertEqual(self.mod.clean_terminal_text(raw, keep_sgr=True), "\x1b[31mred\x1b[0m\ndone\n")
+
+    def test_carry_sgr_lines_reopens_and_resets_styles(self):
+        reset = "\x1b[0m"
+        lines = ["\x1b[1;31mstart", "middle", "end\x1b[0m", "plain", "\x1b[0;32mgo\x1b[m", "after"]
+        self.assertEqual(self.mod.carry_sgr_lines(lines), [
+            "\x1b[1;31mstart" + reset,
+            "\x1b[1;31mmiddle" + reset,
+            "\x1b[1;31mend\x1b[0m" + reset,
+            "plain",
+            "\x1b[0;32mgo\x1b[m" + reset,
+            "after",
+        ])
+        self.assertEqual(self.mod.carry_sgr_lines([]), [])
+
+    def test_step_output_ansi_text_ignores_stale_or_missing_copy(self):
+        step = self.tmp / "s1" / "1"
+        step.mkdir(parents=True)
+        out = step / "out"
+        out.write_text("[s1/1] START\nred\n[s1/1] END (1ms)\n", encoding="utf-8")
+        ansi = step / self.mod.STEP_OUT_ANSI_FILE
+        ansi.write_text("[s1/1] START\n\x1b[31mred\x1b[0m\n[s1/1] END (1ms)\n", encoding="utf-8")
+        st = out.stat()
+        os.utime(ansi, ns=(st.st_atime_ns, st.st_mtime_ns))
+        self.assertEqual(self.mod.step_output_ansi_text(out, "s1/1"), "\x1b[31mred\x1b[0m")
+        os.utime(ansi, ns=(st.st_atime_ns, st.st_mtime_ns - 10**9))
+        self.assertIsNone(self.mod.step_output_ansi_text(out, "s1/1"))
+        ansi.unlink()
+        self.assertIsNone(self.mod.step_output_ansi_text(out, "s1/1"))
 
 
 if __name__ == "__main__":

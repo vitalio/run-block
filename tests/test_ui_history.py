@@ -5,10 +5,18 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import unittest
 import unittest.mock
 
 from helpers import RunBlockTestCase
+
+
+def _frame_title(frame: str) -> str:
+    """'KIND · label' of a frame: the step top bar pills and phase badge, or a START SESSION title line."""
+    first = frame.split("\r\n", 1)[0]
+    m = re.match(r"^\[(\S+)\](?: \[step (\S+)\])?.*\[● ([A-Z ]+?)(?: · [^\]]*)?\]", first)
+    return f"{m.group(3)} · {m.group(1)}/{m.group(2) or '0'}" if m else first
 
 
 class TestUiHistory(RunBlockTestCase):
@@ -67,7 +75,7 @@ class TestUiHistory(RunBlockTestCase):
             )
         self.assertEqual(res["action"], "back")
         frames = [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
-        titles = [fr.split("\r\n", 1)[0].split(" · /")[0] for fr in frames]
+        titles = [_frame_title(fr) for fr in frames]
         self.assertEqual(
             titles,
             [
@@ -103,7 +111,7 @@ class TestUiHistory(RunBlockTestCase):
         self.assertEqual(res["action"], "back")
         frames = [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
         self.assertEqual(
-            [fr.split("\r\n", 1)[0].split(" · /")[0] for fr in frames],
+            [_frame_title(fr) for fr in frames],
             ["END STEP · s1/1_1", "START STEP · s1/2"],
         )
 
