@@ -30,10 +30,11 @@ class TestUiViewers(RunBlockTestCase):
         common = dict(sdir=sdir, out_path=out, script_path=script, rc=0, op_timings=timings, allow_copy=True)
 
         buf = io.StringIO()
-        # s -> focus Script with the Parts cursor on op 1, down -> op 2, Enter -> part 2 in Log,
-        # Enter -> script slice PART 2/3,
-        # n -> PART 3/3, back -> panel, s -> fullscreen, tab -> full text, tab -> parts, back -> overview, back -> exit
-        keys = iter(["script", "down", "enter", "enter", "next_part", "back", "script", "tab", "tab", "back", "back"])
+        # s -> focus Script (Input Log switches to its Part tab) with the cursor on op 1, down -> op 2,
+        # Enter / Enter -> script slice PART 2/3,
+        # n -> PART 3/3, back -> panel, s -> fullscreen, tab -> full text, tab -> parts, back -> overview,
+        # back -> leave the parts table (Log back to Script), back -> exit
+        keys = iter(["script", "down", "enter", "enter", "next_part", "back", "script", "tab", "tab", "back", "back", "back"])
         with unittest.mock.patch.object(
             self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys)
         ), unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
@@ -48,8 +49,8 @@ class TestUiViewers(RunBlockTestCase):
         frames = [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
         self.assertEqual(frames[1].count("Part 1/3"), 1)
         self.assertEqual(frames[1].count("Enter: open part"), 1)
-        self.assertEqual(frames[3].count("Input Log · Part 2 input · lines 2-4"), 1)
-        self.assertEqual(frames[3].count("print(1)"), 1)
+        self.assertEqual(frames[2].count("Input Log · Script [Part] Raw"), 1)
+        self.assertEqual(frames[2].count("print(1)"), 1)
         self.assertEqual(sum("Tab: full" in fr for fr in frames), 2)
         part2 = next(fr for fr in frames if "PART 2/3 · s9/1" in fr)
         self.assertEqual(part2.count("Command: [python] 1 line"), 1)
@@ -63,7 +64,7 @@ class TestUiViewers(RunBlockTestCase):
 
         # o -> focus the Output column with the Parts cursor, down -> op 2, Enter -> output slice PART 2/3
         buf_out = io.StringIO()
-        keys_out = iter(["output", "down", "enter", "enter", "back", "back", "back"])
+        keys_out = iter(["output", "down", "enter", "enter", "back", "back", "back", "back"])
         with unittest.mock.patch.object(
             self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys_out)
         ), unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
@@ -108,7 +109,7 @@ class TestUiViewers(RunBlockTestCase):
         self.assertEqual(opened_meta, [meta_path])
         shown_edit = self.mod.ANSI_RE.sub("", buf_edit.getvalue())
         self.assertIn("[edited]", shown_edit)
-        self.assertIn("Input (6 lines · 64 chars", shown_edit)
+        self.assertIn("Input (64 chars", shown_edit)
         self.assertIn("Script-Range: lines 2-5 of", shown_edit)
         self.assertIn("line2_expanded_output_text", shown_edit)
 
@@ -216,24 +217,16 @@ class TestUiViewers(RunBlockTestCase):
         )
         self.assertEqual(self._plain(frame_none).count("(no output)"), 2)
 
-    def test_step_part_lines_slice_script_and_output_ranges(self):
+    def test_step_part_lines_slice_script_ranges(self):
         sdir = self.mod.start_session("s1")
         step_dir = sdir / "1"
         step_dir.mkdir(parents=True)
         script = step_dir / "block.sh"
         script.write_text("git status -sb\nls -la\n", encoding="utf-8")
-        out = step_dir / "out"
-        out.write_text("[s1/1] START\none\ntwo\n[s1/1] END (1ms)\n", encoding="utf-8")
-        timings = [
-            {"step": 1, "tag": "git", "desc": "git status -sb", "duration_ms": 1, "out_line_start": 2, "out_line_end": 2},
-            {"step": 2, "tag": "read", "desc": "ls -la", "duration_ms": 1, "out_line_start": 3, "out_line_end": 3},
-        ]
         part = self.mod.step_part_lines
-        self.assertEqual(part("s1/1", sdir, script, out, timings, 2, "output"), ("Part 2 output · lines 3-3", ["two"]))
-        self.assertEqual(part("s1/1", sdir, script, out, timings, 2, "script"), ("Part 2 input · lines 2-2", ["ls -la"]))
-        self.assertEqual(part("s1/1", sdir, script, out, timings, 9, "output"), ("Part 9 output", ["(no output)"]))
-        self.assertEqual(part("s1/1", sdir, script, None, timings, 1, "output"), ("Part 1 output", ["(no output)"]))
-        self.assertEqual(part("s1/1", sdir, None, out, timings, 1, "script"), ("Part 1 input", ["(no script)"]))
+        self.assertEqual(part("s1/1", sdir, script, 2), ("Part 2 input · lines 2-2", ["ls -la"]))
+        self.assertEqual(part("s1/1", sdir, script, 9), ("Part 9 input", ["(no script)"]))
+        self.assertEqual(part("s1/1", sdir, None, 1), ("Part 1 input", ["(no script)"]))
 
     def test_build_part_screen_search_label_and_highlight(self):
         search = self.mod.PagerSearch()
@@ -245,6 +238,27 @@ class TestUiViewers(RunBlockTestCase):
         self.assertEqual(search.index, 0)
         self.assertEqual(frame.count(self.mod._SEARCH_CURRENT_STYLE + "beta"), 1)
         self.assertEqual(self._plain(frame).count("/beta 1/1"), 1)
+
+    def test_start_session_log_switches_between_bundle_and_part_tabs(self):
+        sdir = self.mod.start_session("s1")
+        bundle = sdir / "0"
+        bundle.write_text("Session: s1\nNext-Block: s1/1\n\nBODY-LINE-" + "x" * 150 + "\n", encoding="utf-8")
+        keys = iter(["tab", "tab", "back"])
+        buf = io.StringIO()
+        with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys)), \
+             unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True), \
+             unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 60)):
+            res = self.mod._show_info_fullscreen(
+                title_kind="START SESSION", label="s1/0", tty_r=io.StringIO(), tty_w=buf,
+                sdir=sdir, out_path=bundle, edit_target=bundle, allow_copy=True,
+            )
+        frames = [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
+        self.assertEqual(res["action"], "back")
+        self.assertEqual([fr.count("Log · [Bundle] Part") for fr in frames[:3]], [1, 0, 1])
+        self.assertEqual(frames[1].count("Log · Bundle [Part] · #1"), 1)
+        self.assertEqual(sum(fr.count("[total]") for fr in frames), 0)
+        self.assertGreaterEqual(frames[0].count("BODY-LINE-"), 1)
+        self.assertLessEqual(max(self.mod.display_width(ln) for ln in frames[0].split("\r\n")), 100)
 
 
 if __name__ == "__main__":

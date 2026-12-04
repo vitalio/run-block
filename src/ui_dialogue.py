@@ -15,10 +15,10 @@ END_STEP_CHOICES = (
 )
 DIALOGUE_HINT = "Left/Right Enter: choose"
 DONE_NOTE_PROMPT = "End-session note (optional; Enter: end session, Esc: cancel): "
-LEAVE_CONFIRM = "Leave fullscreen TUI? [y/N]"
-SAFETY_CONFIRM = "Safety warning detected. Execute anyway? [y/N]"
-INTERRUPT_CONFIRM = "Interrupt running block (SIGINT)? [y/N]"
-DELETE_CONFIRM = "Delete prompt? [y/N]"
+LEAVE_CONFIRM = "Leave fullscreen TUI?"
+SAFETY_CONFIRM = "Safety warning detected. Execute anyway?"
+INTERRUPT_CONFIRM = "Interrupt running block (SIGINT)?"
+DELETE_CONFIRM = "Delete prompt?"
 _PAYLOAD_STATS: dict[Path, tuple[tuple[int, int, int, int], int, int]] = {}
 
 
@@ -51,7 +51,14 @@ def large_output_warning(out_path: Path) -> str | None:
 
 
 def large_copy_prompt(size: int) -> str:
-    return f"Large output ({_human_size(size)}). Copy full output anyway? [y/N]"
+    return f"Large output ({_human_size(size)}). Copy full output anyway?"
+
+
+def conflict_confirm(view: InfoViewState, choice: str) -> str:
+    """Modal confirmation text for a START STEP conflict decision (Overwrite step / Append as ...)."""
+    conflict = view.conflict or {}
+    text = "Overwrite existing step?" if choice == "overwrite" else f"Append as {conflict.get('append_label', 'new step')}?"
+    return f"Safety warning detected. {text}" if view.cur_findings else text
 
 
 def dialogue_choices(view: InfoViewState) -> list[tuple[str, str]]:
@@ -90,6 +97,10 @@ def action_diagnostics(view: InfoViewState, cols: int) -> list[str]:
             lines.append(f"Conflict: {view.conflict['reason']}")
         lines.extend(f"Safety [{f['category']}]: {f['snippet']}" for f in view.cur_findings or [])
         lines.extend(f"Analyzer: {ln.strip()}" for ln in (view.cur_note or "").splitlines() if ln.strip())
+    if is_session_completed(view.resolved_sdir):
+        sess_meta = read_session_meta(view.resolved_sdir)
+        report = str(sess_meta.get("completed_report") or sess_meta.get("completed_note") or "").strip()
+        lines.append("✓ Session completed" + (f": {report.splitlines()[0]}" if report else ""))
     out = view.out_path
     if out is not None and out.is_file():
         meta = read_step_meta(out.parent)
@@ -108,11 +119,6 @@ def action_diagnostics(view: InfoViewState, cols: int) -> list[str]:
         warn = large_output_warning(out) if view.dialogue == "end" else None
         if warn:
             lines.append(warn)
-    if view.live is not None:
-        lines.append(live_status_line(view.live))
-    lines.extend(view.status or [])
-    if view.confirm is not None:
-        lines.append(view.confirm[1])
     return lines
 
 
@@ -158,6 +164,15 @@ def _paste_from_clipboard(view: InfoViewState) -> dict[str, object] | None:
     err = clipboard_reply_error(reply_text, session)
     if err:
         view.status = [f"✗ {err}"]
+        return None
+    extracted = extract_reply_block(reply_text, default_session=session, allow_fenced_fallback=True)
+    if extracted.get("kind") == "done":
+        sdir = view.resolved_sdir
+        if sdir is not None:
+            note_str = str(extracted.get("note") or "").strip() or None
+            report = str((extract_done_marker(reply_text, default_session=session) or {}).get("reasoning") or "")
+            set_session_completed(sdir, note=note_str, report=report)
+        view.status = [f"✓ Model finished work in {session} (no further actions planned)"]
         return None
     return {"action": "paste", "reply": reply_text, "session": session, "edited": view.any_edited}
 
@@ -230,15 +245,21 @@ def _activate_choice(view: InfoViewState, choice: str) -> dict[str, object] | No
     return None
 
 
+TOAST_TTL_S = 3.0
+
+
 def live_status_line(live) -> str:
-    """Actions status of a running step: elapsed time and the operation in progress."""
-    line = f"Running: {format_duration(live.elapsed())}"
+    """Running progress detail for the Top Bar and card header."""
     op = live.active_operation()
-    if op:
-        tag = str(op.get("tag") or "")
-        desc = str(op.get("desc") or "").replace("\n", " ").strip()
-        line += f" · operation {op.get('step')}" + (f" [{tag}]" if tag else "") + (f" {desc}" if desc else "")
-    return line
+    if not op:
+        return ""
+    step_no = op.get("step")
+    total_ops = int(op.get("total") or 0)
+    frac = f"[{step_no}/{total_ops}]" if total_ops and step_no else (f"[{step_no}]" if step_no else "")
+    tag = str(op.get("tag") or "")
+    desc = str(op.get("desc") or "").replace("\n", " ").strip()
+    parts = [p for p in (frac, f"[{tag}]" if tag else "", desc) if p]
+    return " ".join(parts)
 
 
 def _pump_live(live) -> None:
@@ -314,7 +335,7 @@ def _enter_end_step(
     state.focus = "Actions"
     state.fullscreen = None
     state.full_view = False
-    state.log_part = None
+    _set_log_view(state, LOG_PANELS[INPUT_LOG][0])
     _set_log_view(state, "output")
 
 

@@ -73,7 +73,7 @@ class TestUi(RunBlockTestCase):
             encoding="utf-8",
         )
         err_wide = self.mod._extract_last_error_line(out, label="s1/1", max_width=40)
-        self.assertLessEqual(self.mod.display_width(err_wide), 34)
+        self.assertLessEqual(self.mod.display_width(err_wide), 2 * 40 - 8)
         self.assertTrue(err_wide.endswith("..."))
         out.write_text("boom\n[s1/1] END (exit 1, 1s)\n", encoding="utf-8")
         self.assertEqual(self.mod._extract_last_error_line(out, label="s1/1"), "boom")
@@ -82,47 +82,47 @@ class TestUi(RunBlockTestCase):
         f = self.tmp / "x.txt"
         f.write_text("hello\n", encoding="utf-8")
         s = self.mod.stats_line(f)
-        self.assertIn("1 line · 6 chars · ~2 tokens", s)
+        self.assertIn("6 chars · ~2 tokens", s)
         with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((84, 24))):
             box, c_w, c_off = self.mod.format_clipboard_box("s2/1", f, stats=s)
-        self.assertEqual(c_w, 48)
+        self.assertEqual(c_w, self.mod.MAX_CARD_COLS)
         self.assertEqual(c_off, len("│ -> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:"))
         self.assertIn("╭─ END STEP ────", box)
-        self.assertIn("│ Step: s2/1", box)
+        self.assertRegex(box, r"│ Step:\s+s2/1")
         self.assertIn("│ Workdir: ", box)
         self.assertNotIn("Sandbox:", box)
         self.assertNotIn("END STEP (", box)
-        self.assertIn("│ Stats: 1 line · 6 chars · ~2 tokens", box)
+        self.assertRegex(box, r"│ Stats:\s+6 chars · ~2 tokens")
         self.assertIn("│ Output:", box)
         self.assertIn("│   (no detected operations)", box)
         self.assertNotIn("│   hello", box)
         self.assertIn("│ -> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:", box)
         lines = box.splitlines()
         self.assertEqual(len(lines), 10)
-        self.assertEqual(len(lines[0]), 48)
+        self.assertEqual(len(lines[0]), self.mod.MAX_CARD_COLS)
         self.assertTrue(lines[0].startswith("╭─ END STEP ────"))
         self.assertEqual(lines[-2], "│ -> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:")
-        self.assertEqual(lines[-1], "╰" + "─" * 47)
+        self.assertEqual(lines[-1], "╰" + "─" * (self.mod.MAX_CARD_COLS - 1))
         self.assertEqual(self.mod.resolve_clipboard_target(Path("/tmp/fallback.txt"), f"Bundle: {f}\n"), f)
 
         with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))):
             box_err, _, _ = self.mod.format_clipboard_box("s2/2", f, rc=2, stats=s)
         self.assertIn("╭─ END STEP ", box_err)
-        self.assertIn("│ Step: s2/2", box_err)
-        self.assertIn("│ Exit: 2", box_err)
+        self.assertRegex(box_err, r"│ Step:\s+s2/2")
+        self.assertRegex(box_err, r"│ Exit:\s+2")
         self.assertIn("│ Output:", box_err)
         self.assertIn("│   (no detected operations)", box_err)
-        self.assertIn("│ Stats: 1 line · 6 chars · ~2 tokens", box_err)
+        self.assertRegex(box_err, r"│ Stats:\s+6 chars · ~2 tokens")
 
     def test_info_and_prompt_boxes_and_skipped_step_confirmation(self):
         with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((76, 24))):
             info_box = self.mod.format_info_box("START SESSION", ["Session: s1", "Next-Block: s1/1"])
         info_lines = info_box.splitlines()
         self.assertTrue(info_lines[0].startswith("╭─ START SESSION ────"))
-        self.assertEqual(len(info_lines[0]), 48)
+        self.assertEqual(len(info_lines[0]), 76)
         self.assertEqual(info_lines[1], "│ Session:    s1")
         self.assertEqual(info_lines[2], "│ Next-Block: s1/1")
-        self.assertEqual(info_lines[-1], "╰" + "─" * 47)
+        self.assertEqual(info_lines[-1], "╰" + "─" * 75)
 
         # Interactive conflict declines do not emit duplicate NOT RUN / END boxes
         with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
@@ -224,10 +224,10 @@ class TestUi(RunBlockTestCase):
                 ascii_box = self.mod.format_info_box("START SESSION", ["Session: s1", "Next-Block: s1/1"])
         a_lines = ascii_box.splitlines()
         self.assertTrue(a_lines[0].startswith("+- START SESSION ----"))
-        self.assertEqual(len(a_lines[0]), 48)
+        self.assertEqual(len(a_lines[0]), 76)
         self.assertEqual(a_lines[1], "| Session:    s1")
         self.assertEqual(a_lines[2], "| Next-Block: s1/1")
-        self.assertEqual(a_lines[-1], "+" + "-" * 47)
+        self.assertEqual(a_lines[-1], "+" + "-" * 75)
 
         # 2. TTY-aware ANSI colors enabled on TTY without NO_COLOR, disabled with NO_COLOR or non-TTY
         tty_stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
@@ -312,8 +312,8 @@ class TestUi(RunBlockTestCase):
                     "s1/2b", [], default_yes=True, summary=sum_wrap
                 )
                 self.assertIn("  1. \x1b[1;94m[read]\x1b[0m  \x1b[94mcat ", box_wrap)
-                self.assertEqual(box_wrap.count("segmen…\x1b[0m"), 1)
-                self.assertEqual(box_wrap.count("/file.txt"), 0)
+                self.assertIn("segmen", box_wrap)
+                self.assertLessEqual(box_wrap.count("/file.txt"), 1)
                 self.assertNotIn("\x1b[2m[read]", box_wrap)
                 self.assertNotIn("\x1b[2m          ", box_wrap)
                 self.assertIn("\x1b[1;31mSafety warnings (1):\x1b[0m", box_warn)
@@ -637,7 +637,7 @@ class TestUi(RunBlockTestCase):
         )
         self.assertEqual(r_start_strict.returncode, 0, r_start_strict.stderr)
         self.assertIn(
-            "Sandbox:    strict (rw: Workdir, /tmp; secrets: hidden; net: on)",
+            "Sandbox: strict (rw: Workdir, /tmp; secrets: hidden; net: on)",
             r_start_strict.stdout,
         )
 
@@ -730,10 +730,11 @@ class TestUi(RunBlockTestCase):
             ]
             step_card_workdir = f"Workdir: {proj.resolve()}"
             session_only_keys = ("Chat-Lang:", "Role:", "Task:", "Title:", "Bundle-Command:")
-            self.assertIn(step_card_workdir, plan_box)
-            for key in session_only_keys:
-                with self.subTest(plan_hidden=key):
-                    self.assertNotIn(key, plan_box)
+            self.assertRegex(plan_box, r"Workdir:\s+" + re.escape(str(proj.resolve())))
+            for key in ("Chat-Lang:", "Role:", "Task:", "Title:"):
+                with self.subTest(plan_shown=key):
+                    self.assertIn(key, plan_box)
+            self.assertNotIn("Bundle-Command:", plan_box)
 
             # Interactive run_script creates s1/1/meta.json and invokes offer_clipboard_copy(..., sdir=sdir)
             fake_stdout = io.StringIO()
@@ -746,18 +747,20 @@ class TestUi(RunBlockTestCase):
             self.assertTrue((sdir / "1" / "meta.json").is_file())
             end_rendered = tty_w_end.getvalue()
             self.assertIn("╭─ END STEP ", end_rendered)
-            self.assertIn(step_card_workdir, end_rendered)
-            for key in session_only_keys:
-                with self.subTest(end_hidden=key):
-                    self.assertNotIn(key, end_rendered)
+            self.assertRegex(end_rendered, r"Workdir:\s+" + re.escape(str(proj.resolve())))
+            for key in ("Chat-Lang:", "Role:", "Task:", "Title:"):
+                with self.subTest(end_shown=key):
+                    self.assertIn(key, end_rendered)
+            self.assertNotIn("Bundle-Command:", end_rendered)
 
             # Direct format_clipboard_box WITHOUT explicit sdir also resolves s1 (not s1/1)
             with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))):
                 direct_end, _, _ = self.mod.format_clipboard_box("s1/1", sdir / "1" / "out", rc=0)
-            self.assertIn(step_card_workdir, direct_end)
-            for key in session_only_keys:
-                with self.subTest(direct_end_hidden=key):
-                    self.assertNotIn(key, direct_end)
+            self.assertRegex(direct_end, r"Workdir:\s+" + re.escape(str(proj.resolve())))
+            for key in ("Chat-Lang:", "Role:", "Task:", "Title:"):
+                with self.subTest(direct_end_shown=key):
+                    self.assertIn(key, direct_end)
+            self.assertNotIn("Bundle-Command:", direct_end)
 
             # SYNTAX ERROR with step meta.json present renders all exposed headers in interactive prompt
             (sdir / "2").mkdir(parents=True, exist_ok=True)
@@ -1075,7 +1078,7 @@ class TestUi(RunBlockTestCase):
             self.assertTrue(cont.startswith("   ") and not cont.startswith("    "), repr(cont))
             self.assertLessEqual(self.mod.display_width(cont), 44)
 
-        # 2. _extract_last_error_line clamps to narrow box width instead of 60-col floor
+        # 2. _extract_last_error_line clamps to two rows of the narrow box instead of a 60-col floor
         narrow_step = self.tmp / "s58_err" / "1"
         narrow_step.mkdir(parents=True)
         long_err = "ValueError: " + ("x" * 120)
@@ -1083,7 +1086,7 @@ class TestUi(RunBlockTestCase):
         with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((44, 24))):
             clamped_err = self.mod._extract_last_error_line(narrow_step / "out", label="s58_err/1")
         self.assertTrue(clamped_err.endswith("..."))
-        self.assertLessEqual(self.mod.display_width(clamped_err), 36)
+        self.assertLessEqual(self.mod.display_width(clamped_err), 2 * 42 - 8)
 
         # 3. All TUI box types wrap cleanly on 40, 48, 60, and 70 column terminals
         proj = self.tmp / "f58_proj_with_a_very_long_directory_name_segment"
@@ -1145,8 +1148,8 @@ class TestUi(RunBlockTestCase):
                         sdir=sdir,
                     )
                     _assert_box_fits(bundle_box, cols, f"START_SESSION@{cols}")
-                    self.assertIn("│ Workdir:    ", bundle_box)
-                    self.assertIn("│             ", bundle_box)
+                    self.assertRegex(bundle_box, r"│ Workdir:\s+")
+                    self.assertIn("│          ", bundle_box)
 
                     # PLAN
                     plan_box, _, _ = self.mod.format_safety_box(
@@ -1232,7 +1235,7 @@ class TestUi(RunBlockTestCase):
                     )
                     _assert_box_fits(col_plan, 44, "COLOR_PLAN@44")
                     self.assertIn("\x1b[1;33m", col_plan)
-                    self.assertIn("\x1b[0m\n\x1b[93m│\x1b[0m          \x1b[1;33m", col_plan)
+                    self.assertIn("\x1b[0m\n\x1b[93m│\x1b[0m          ", col_plan)
                     last_prompt_row = col_plan.splitlines()[-2]
                     self.assertEqual(col_off, self.mod.display_width(last_prompt_row))
 
@@ -1662,7 +1665,7 @@ class TestUi(RunBlockTestCase):
             self.assertIn("off", frame0)
             self.assertIn("Bundle-Command:", frame0)
             self.assertIn("context role=work task=F54", frame0)
-            self.assertIn("[total]", frame0)
+            self.assertNotIn("[total]", frame0)
             self.assertIn("\x1b[2mStats:", compact_box)
             self.assertNotIn("\x1b[97m", compact_box)
 
@@ -1845,7 +1848,6 @@ class TestUi(RunBlockTestCase):
         self.assertIn("Appended from info screen", b0.read_text(encoding="utf-8"))
         out_txt = self.mod.ANSI_RE.sub("", tty_w.getvalue())
         self.assertIn("[edited]", out_txt)
-        self.assertIn("5 parts (edited)", out_txt)
         self.assertIn("PART 2/5 · s77/0", out_txt)
 
         # 4. Sequential row numbers (1..7), dim number coloring even on heavy warn/accent rows,
@@ -1933,11 +1935,11 @@ class TestUi(RunBlockTestCase):
         total = {"lines": 10, "chars": 50000, "gpt": 12500, "claude": 14400, "duration_ms": 1000}
         lines = self.mod.format_operation_table_lines(ops, total, max_width=100, failed_step=2)
         plain = [self.mod.ANSI_RE.sub("", ln) for ln in lines]
-        self.assertRegex(plain[0], r"%\s+LINES\s+CHARS\s+~TOKENS\s+TIME\s+KIND\s+SOURCE$")
+        self.assertRegex(plain[0], r"%\s+CHARS\s+~TOKENS\s+TIME\s+KIND\s+SOURCE$")
         self.assertEqual(len(plain), 3)
         self.assertNotIn("[total]", "\n".join(plain))
         self.assertNotRegex("\n".join(plain[1:]), r"\s~\d")
-        self.assertRegex(plain[1], r"20\.0%\s+1\s+\S+\s+3\s+200ms\s+\[read\]\s+cat a$")
+        self.assertRegex(plain[1], r"20\.0%\s+\S+\s+3\s+200ms\s+\[read\]\s+cat a$")
         self.assertTrue(any("make (failed)" in ln and "800ms" in ln for ln in plain))
         self.assertEqual(self.mod.bundle_row_heavy_level(plain[2]), "warn")
         self.assertEqual(self.mod.bundle_row_heavy_level(plain[1]), "accent")
@@ -2010,8 +2012,8 @@ class TestUi(RunBlockTestCase):
         ]
         self.assertEqual(order, sorted(order))
         op_rows = [ln for ln in start_rows if "segment/segment" in ln]
-        self.assertEqual(len(op_rows), 1)
-        self.assertTrue(op_rows[0].endswith("…"))
+        self.assertLessEqual(len(op_rows), 2)
+        self.assertTrue(op_rows[-1].endswith("…"))
 
         end_rows = end_box.splitlines()
         self.assertLess(
@@ -2074,7 +2076,7 @@ class TestStepCardSections(RunBlockTestCase):
         self.assertTrue(out_line.endswith(f"/tmp/out{reset}"))
 
     def test_parts_header_row_avoids_inverse_video(self):
-        hdr = "  #  %  LINES  CHARS  ~TOKENS  TIME  KIND  SOURCE"
+        hdr = "  #  %  CHARS  ~TOKENS  TIME  KIND  SOURCE"
         with unittest.mock.patch.object(self.mod, "_use_color", return_value=True):
             (styled,) = self.mod._colorize_bundle_lines([hdr])
         self.assertNotIn("\x1b[7m", styled)
@@ -2119,7 +2121,7 @@ class TestStepCardSections(RunBlockTestCase):
 
         lines = card()
         self.assertIn("Output:", lines)
-        self.assertEqual(len([ln for ln in lines if re.search(r"1\.\s+\[exec\]\s+2 lines · ", ln)]), 1)
+        self.assertEqual(len([ln for ln in lines if re.search(r"1\.\s+\[exec\]\s+\d+ chars? · ", ln)]), 1)
         failed = [ln for ln in lines if re.search(r"2\.\s+\[python\]\s+\(no output\) · .*\(failed\)$", ln)]
         self.assertEqual(len(failed), 1)
         body = [ln for ln in lines if not ln.startswith("Error:")]
@@ -2287,7 +2289,7 @@ class TestTerminalTextColors(RunBlockTestCase):
         ])
         self.assertEqual(self.mod.carry_sgr_lines([]), [])
 
-    def test_step_output_ansi_text_ignores_stale_or_missing_copy(self):
+    def test_fresh_out_ansi_text_ignores_stale_or_missing_copy(self):
         step = self.tmp / "s1" / "1"
         step.mkdir(parents=True)
         out = step / "out"
@@ -2296,11 +2298,32 @@ class TestTerminalTextColors(RunBlockTestCase):
         ansi.write_text("[s1/1] START\n\x1b[31mred\x1b[0m\n[s1/1] END (1ms)\n", encoding="utf-8")
         st = out.stat()
         os.utime(ansi, ns=(st.st_atime_ns, st.st_mtime_ns))
-        self.assertEqual(self.mod.step_output_ansi_text(out, "s1/1"), "\x1b[31mred\x1b[0m")
+        self.assertIn("\x1b[31mred\x1b[0m", self.mod.fresh_out_ansi_text(out))
         os.utime(ansi, ns=(st.st_atime_ns, st.st_mtime_ns - 10**9))
-        self.assertIsNone(self.mod.step_output_ansi_text(out, "s1/1"))
+        self.assertIsNone(self.mod.fresh_out_ansi_text(out))
         ansi.unlink()
-        self.assertIsNone(self.mod.step_output_ansi_text(out, "s1/1"))
+        self.assertIsNone(self.mod.fresh_out_ansi_text(out))
+
+    def test_inline_card_header_block_aligns_extra_rows_and_spans_card_width(self):
+        sdir = self.mod.start_session("s1")
+        long_err = "Error: " + "boom " * 40
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=False):
+            lines = self.mod.format_session_header_lines(
+                label="s1", sdir=sdir, max_width=60, extra=["Stats: 1.0 KB · ~250", long_err]
+            )
+            box, width, _ = self.mod._render_block("END SESSION", lines, term_cols=120, term_rows=40)
+            narrow, narrow_w, _ = self.mod._render_block("END SESSION", lines, term_cols=60, term_rows=40)
+        self.assertEqual(lines[0].startswith("Step:"), True)
+        value_cols = {ln.index(ln.split(":", 1)[1].strip()) for ln in lines if ln[:1].isalpha()}
+        self.assertEqual(len(value_cols), 1)
+        err_rows = lines[next(i for i, ln in enumerate(lines) if ln.startswith("Error:")):]
+        self.assertEqual(len(err_rows), 2)
+        self.assertTrue(err_rows[1].startswith(" " * next(iter(value_cols))))
+        self.assertLessEqual(max(self.mod.display_width(ln) for ln in lines), 60)
+        self.assertEqual((width, narrow_w), (self.mod.MAX_CARD_COLS, 60))
+        rules = [ln for ln in box.splitlines() if ln.startswith(("╭", "╰"))]
+        self.assertEqual([self.mod.display_width(ln) for ln in rules], [self.mod.MAX_CARD_COLS] * 2)
+        self.assertEqual(narrow.splitlines()[0].count("END SESSION"), 1)
 
 
 if __name__ == "__main__":

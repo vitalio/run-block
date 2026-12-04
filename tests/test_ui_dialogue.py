@@ -46,9 +46,9 @@ class TestUiDialogue(RunBlockTestCase):
                 self.assertEqual(frames[0].count(text), count)
         self.assertEqual(self._run_dialogue(["copy"], **base)[0]["decision"], "yes")
 
-        # 2. Safety warnings keep Execute selected and confirm in place (any key but y cancels)
+        # 2. Safety warnings keep Execute selected and confirm in place (y/Enter confirm, other keys cancel)
         finding = {"category": "fs-destructive", "snippet": "rm -rf /tmp/x"}
-        res, frames = self._run_dialogue(["enter", "enter", "enter", "copy"], findings=[finding], **base)
+        res, frames = self._run_dialogue(["enter", "esc", "enter", "enter"], findings=[finding], **base)
         self.assertEqual(res["decision"], "yes")
         self.assertEqual(frames[0].count("Safety [fs-destructive]: rm -rf /tmp/x"), 1)
         self.assertEqual(frames[0].count("› Execute block"), 1)
@@ -65,8 +65,9 @@ class TestUiDialogue(RunBlockTestCase):
             with self.subTest(text=text):
                 self.assertEqual(frames[0].count(text), 1)
         no_copy = {**conflict, "copy_path": None, "allow_overwrite": False}
-        res, frames = self._run_dialogue(["left", "enter"], conflict=no_copy, **base)
+        res, frames = self._run_dialogue(["left", "enter", "enter"], conflict=no_copy, **base)
         self.assertEqual(res["decision"], "append")
+        self.assertGreaterEqual(frames[2].count("Append as s1/2?"), 1)
         self.assertEqual(frames[0].count("Overwrite step"), 0)
 
         # 4. Esc never leaves the overview; q asks first and any key but y cancels
@@ -181,7 +182,7 @@ class TestUiDialogue(RunBlockTestCase):
              unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["cat"], "cat < out")), \
              unittest.mock.patch.object(self.mod, "_pipe_to_clipboard", side_effect=lambda _c, data: copied.append(data) or True), \
              unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_editor):
-            res, frames = self._run_dialogue(["enter", "enter", "enter", "copy", "left", "enter", "back", "copy"], **base)
+            res, frames = self._run_dialogue(["enter", "esc", "enter", "copy", "left", "enter", "back", "copy"], **base)
 
         # 1. The warning is shown, and Copy output asks first (default No)
         self.assertEqual(res["action"], "back")
@@ -194,6 +195,83 @@ class TestUiDialogue(RunBlockTestCase):
         # 2. Copy prompt only writes the prompt first and copies the omitted-output notice plus prompt.md
         self.assertEqual(copied, [b"[s1/1] Output omitted (97.7 KB); see user prompt below.\n\nfix it\n"])
         self.assertGreaterEqual(sum(f.count("✓ Copied prompt.md (output omitted)") for f in frames), 1)
+
+    def test_modal_confirmations_render_buttons_instead_of_inline_yes_no(self):
+        texts = (self.mod.LEAVE_CONFIRM, self.mod.SAFETY_CONFIRM, self.mod.INTERRUPT_CONFIRM,
+                 self.mod.DELETE_CONFIRM, self.mod.large_copy_prompt(self.mod.LARGE_OUTPUT_WARN_BYTES + 1))
+        for text in texts:
+            with self.subTest(text=text):
+                self.assertNotIn("[y/N]", text)
+        row = self.mod.ANSI_RE.sub("", self.mod.footer_line(["q: quit"], 80, modal=(self.mod.LEAVE_CONFIRM, "warn")))
+        self.assertEqual(row.count("[ Yes (y/Enter) ] [ No (n/Esc) ]"), 1)
+        self.assertEqual(row.count("q: quit"), 0)
+
+    def test_conflict_overwrite_needs_modal_confirmation(self):
+        sdir, step_dir, block = self._dialogue_step()
+        base = {"title_kind": "START STEP", "label": "s1/1", "sdir": sdir, "script_path": block,
+                "edit_target": block, "dialogue": "start"}
+        conflict = {"reason": "s1/1 already exists", "append_label": "s1/2", "allow_overwrite": True, "copy_path": None}
+        res, frames = self._run_dialogue(["left", "enter", "esc", "back"], conflict=conflict, **base)
+        self.assertEqual(res["action"], "back")
+        self.assertGreaterEqual(frames[2].count("Overwrite existing step?"), 1)
+        self.assertEqual(frames[3].count("Overwrite existing step?"), 0)
+        res, _ = self._run_dialogue(["left", "enter", "copy"], conflict=conflict, **base)
+        self.assertEqual(res["decision"], "overwrite")
+
+    def test_live_status_line_reports_operation_fraction(self):
+        class _Live:
+            def __init__(self, op):
+                self.op = op
+
+            def active_operation(self):
+                return self.op
+
+        cases = (
+            ({"step": 2, "total": 3, "tag": "exec", "desc": "say hi"}, "[2/3] [exec] say hi"),
+            ({"step": 1, "tag": "exec", "desc": ""}, "[1] [exec]"),
+            (None, ""),
+        )
+        for op, want in cases:
+            with self.subTest(op=op):
+                self.assertEqual(self.mod.live_status_line(_Live(op)), want)
+
+    def test_toast_expires_after_ttl_even_while_navigating(self):
+        sdir, step_dir, block = self._dialogue_step()
+        out = step_dir / "out"
+        out.write_text("[s1/1] START\nhi\n[s1/1] END (1ms)\n", encoding="utf-8")
+        base = {"title_kind": "END STEP", "label": "s1/1", "sdir": sdir, "script_path": block,
+                "out_path": out, "edit_target": out, "rc": 0, "dialogue": "end"}
+        clock = [0.0]
+
+        def keys():
+            yield "paste"
+            clock[0] = 1.0
+            yield "down"
+            clock[0] = 1.0 + self.mod.TOAST_TTL_S
+            yield "down"
+            yield "quit"
+            yield "enter"
+
+        with unittest.mock.patch.object(self.mod.time, "monotonic", side_effect=lambda: clock[0]), \
+             unittest.mock.patch.object(self.mod, "clipboard_read_command", return_value=None):
+            res, frames = self._run_dialogue(keys(), **base)
+        toast = "No clipboard utility found"
+        self.assertEqual([fr.count(toast) for fr in frames[:4]], [0, 1, 1, 0])
+        self.assertGreaterEqual(frames[4].count(self.mod.LEAVE_CONFIRM), 1)
+        self.assertEqual(res["action"], "back")
+
+    def test_completed_session_shows_done_pill_and_report_in_actions(self):
+        sdir, step_dir, block = self._dialogue_step()
+        out = step_dir / "out"
+        out.write_text("[s1/1] START\nhi\n[s1/1] END (1ms)\n", encoding="utf-8")
+        self.mod.set_session_completed(sdir, note="wrap", report="All done here.\nSecond line.")
+        base = {"title_kind": "END STEP", "label": "s1/1", "sdir": sdir, "script_path": block,
+                "out_path": out, "edit_target": out, "rc": 0, "dialogue": "end"}
+        res, frames = self._run_dialogue(["back"], **base)
+        self.assertEqual(res["action"], "back")
+        self.assertEqual(frames[0].count("[done]"), 1)
+        self.assertEqual(frames[0].count("✓ Session completed: All done here."), 1)
+        self.assertEqual(self.mod.read_session_meta(sdir)["completed_report"], "All done here.\nSecond line.")
 
 
 class _FakeLiveRun:
@@ -231,7 +309,7 @@ class _FakeLiveRun:
         return [{"step": 1, "tag": "exec", "desc": "say hi", "duration_ms": 250, "line": 1, "end_line": 1}]
 
     def active_operation(self):
-        return {"step": 2, "tag": "exec", "desc": "say bye"}
+        return {"step": 2, "tag": "exec", "desc": "say bye", "total": 2}
 
     def elapsed(self):
         return 1.5
@@ -278,7 +356,10 @@ class TestUiDialogueLiveExecution(RunBlockTestCase):
             note="", sandbox_mode=None, extra_lines=None, edited=None, log_view="output", live=live,
         )
         by_name = {s["name"]: s for s in sections}
-        self.assertEqual(by_name["Output Log"]["lines"], ["  ", "  hello"])
+        self.assertEqual(
+            by_name["Output Log"]["lines"],
+            ["  ▸ [1/2] [exec] say hi · ✓ 250ms", "  ▸ [2/2] [exec] say bye · running", "  ", "  hello"],
+        )
         self.assertEqual(sum("say hi" in ln for ln in by_name["Output"]["lines"]), 1)
         self.assertEqual(by_name["Output"]["full"].count("  hello"), 1)
 
@@ -292,7 +373,7 @@ class TestUiDialogueLiveExecution(RunBlockTestCase):
         self.assertFalse(live.interrupted)
         running = frames[2]
         self.assertEqual(running.count("› Interrupt (SIGINT)"), 1)
-        self.assertEqual(running.count("operation 2 [exec] say bye"), 1)
+        self.assertGreaterEqual(running.count("[exec] say bye"), 1)
         self.assertEqual(frames[4].count("Block is running; wait for it"), 1)
         last = frames[-1]
         self.assertEqual(last.count("END STEP"), 1)
@@ -302,7 +383,7 @@ class TestUiDialogueLiveExecution(RunBlockTestCase):
     def test_running_dialogue_interrupts_the_child_only_after_confirmation(self):
         sdir, script, out = self._script()
         live = _FakeLiveRun(self, out, [])
-        res, frames = self._view(sdir, script, ["enter", "enter", "enter", "wake", "back", "copy"], lambda: live)
+        res, frames = self._view(sdir, script, ["enter", "enter", "esc", "wake", "back", "copy"], lambda: live)
         self.assertFalse(live.interrupted)
         self.assertGreaterEqual(frames[3].count(self.mod.INTERRUPT_CONFIRM), 1)
         self.assertEqual(res["action"], "back")

@@ -498,6 +498,7 @@ def _collect_info_report(
                 resolved_sdir,
                 bpath,
                 details=True,
+                totals=False,
                 max_width=max_content_w,
                 plan=plan_obj,
                 edited=b_edited,
@@ -618,7 +619,7 @@ def _collect_info_report(
             s_plan = fn_load(resolved_sdir, resolved_sdir / "0")
             if isinstance(s_plan, dict):
                 fn_parts = globals().get("format_bundle_parts_lines")
-                part_lines = fn_parts(s_plan, max_width=max_content_w) if callable(fn_parts) else []
+                part_lines = fn_parts(s_plan, max_width=max_content_w, totals=False) if callable(fn_parts) else []
                 if part_lines:
                     p_cnt = int(s_plan.get("part_count") or 0)
                     shdr = f"Session Bundle Parts ({p_cnt}):"
@@ -688,7 +689,7 @@ def _build_info_screen(
     allow_copy: bool = False,
     part_cursor: int | None = None,
     search: PagerSearch | None = None,
-    footer_override: list[str] | None = None,
+    modal: tuple[str, str] | None = None,
     top_pills: list[tuple[str, str]] | None = None,
     meter: str = "",
 ) -> tuple[str, int, int]:
@@ -755,6 +756,8 @@ def _build_info_screen(
         if selected_row_idx is None:
             selected_row_idx = selectable[0][1]
         all_items[selected_row_idx] = _highlight_selected_part_row(all_items[selected_row_idx], max_content_w)
+    if is_table_view and out_path is not None and out_path.is_file():
+        all_items.extend(bundle_log_rows(resolved_sdir, out_path, part_cursor, max_content_w))
 
     has_script = resolved_script is not None and resolved_script.is_file()
     has_output = kind != "START SESSION" and out_path is not None and out_path.is_file()
@@ -784,8 +787,6 @@ def _build_info_screen(
             footer_tail.append("Enter: copy")
         footer_tail.extend([HISTORY_HINT, "q: quit"])
 
-    if footer_override is not None:
-        footer_tail = list(footer_override)
     viewport_rows = max(1, rows - len(header_rows) - 3)
     if selected_row_idx is not None:
         if selected_row_idx < scroll_top:
@@ -805,6 +806,7 @@ def _build_info_screen(
         always_hint=selected_row_idx is not None,
         search=search,
         box_title=INFO_BOX_TITLES.get(kind, kind),
+        modal=modal,
     )
 
 
@@ -917,7 +919,7 @@ def _show_info_view(
                 allow_copy=allow_copy,
                 part_cursor=part_cursor,
                 search=search,
-                footer_override=[LEAVE_CONFIRM] if leave_pending else None,
+                modal=(LEAVE_CONFIRM, "warn") if leave_pending else None,
                 top_pills=_top_bar_pills(view),
                 meter=meter,
             )
@@ -927,13 +929,13 @@ def _show_info_view(
             first_read = False
             if key == "resize" or _handle_search_key(search, key, tty_r, tty_w):
                 continue
+            if key == "enter":
+                key = "copy"
             if leave_pending:
                 leave_pending = False
                 if key == "copy":
                     return {"action": "back", "edited": view.any_edited}
                 continue
-            if key == "enter":
-                key = "copy"
             if key in HISTORY_NAV:
                 return {"action": "history", "nav": key, "edited": view.any_edited}
             if part_cursor is not None:

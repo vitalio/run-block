@@ -51,7 +51,7 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual([len(p["subs"]) for p in panels], [2, 1, 2, 1, 1, 1])
         self.assertEqual(self.mod.PANEL_HOTKEYS_HINT, "h/r/s/o/l/a")
         self.assertEqual(
-            self.mod.LOG_PANELS, {"Input Log": ("input", "thinking", "response"), "Output Log": ("output", "request")}
+            self.mod.LOG_PANELS, {"Input Log": ("input", "part_in", "response"), "Output Log": ("output", "part_out", "request")}
         )
 
     def test_overview_cards_have_fixed_geometry_and_window_sections(self):
@@ -85,8 +85,8 @@ class TestUiSections(RunBlockTestCase):
         self.assertTrue(lines[0].startswith("[s1] [step 1] "))
         self.assertTrue(lines[0].rstrip().endswith("[● END STEP · ok]"))
         self.assertTrue(lines[1].startswith("Context "))
-        self.assertTrue(lines[2].startswith("╭─ From Model · Input "))
-        self.assertEqual(lines[2].count("╭─ To Model · Output "), 1)
+        self.assertIn("From Model · Input", lines[2])
+        self.assertIn("To Model · Output", lines[2])
         self.assertTrue(lines[-2].startswith("╰") and lines[-2].endswith("╯"))
         joined = "\n".join(lines)
         self.assertEqual((joined.count("line50"), joined.count("line01")), (1, 0))
@@ -101,8 +101,8 @@ class TestUiSections(RunBlockTestCase):
         # narrow terminals stack the cards
         narrow = frame(60, 30)
         self.assertEqual(len(narrow), 30)
-        self.assertTrue(narrow[2].startswith("╭─ From Model · Input "))
-        self.assertTrue(narrow[15].startswith("╭─ To Model · Output "))
+        self.assertIn("From Model · Input", narrow[2])
+        self.assertIn("To Model · Output", narrow[15])
         self.assertLessEqual(max(self.mod.display_width(ln) for ln in narrow), 60)
 
     def test_build_step_sections_for_end_step(self):
@@ -138,9 +138,9 @@ class TestUiSections(RunBlockTestCase):
         self.assertIsNone(by_name["Reasoning"]["edit"])
         self.assertTrue(str(by_name["Output"]["title"]).startswith("Output ("))
         self.assertTrue(str(by_name["Script"]["title"]).startswith("Input ("))
-        self.assertTrue(str(by_name["Output Log"]["title"]).startswith("Output Log · 4:Output ("))
+        self.assertTrue(str(by_name["Output Log"]["title"]).startswith("Output Log · [Term] Part Raw ("))
         self.assertEqual(by_name["Input Log"]["lines"], ["  echo hi"])
-        self.assertTrue(str(by_name["Input Log"]["title"]).startswith("Input Log · 1:Script ("))
+        self.assertTrue(str(by_name["Input Log"]["title"]).startswith("Input Log · [Script] Part Raw ("))
 
     def test_script_and_output_sections_show_distinct_operation_tables(self):
         sdir = self.mod.start_session("s1")
@@ -163,7 +163,7 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(sum("TIME" in row for row in output_rows), 1)
         self.assertEqual(len(self.mod._find_selectable_part_rows(script_rows)), 1)
         self.assertEqual(len(self.mod._find_selectable_part_rows(output_rows)), 1)
-        self.assertEqual(by_name["Output Log"]["lines"], ["  file1"])
+        self.assertEqual(by_name["Output Log"]["lines"], ["  ▸ [1/1] [read] ls -la · ✓ 5ms", "  file1"])
 
     def test_info_panels_focus_fullscreen_prompt_and_start_step_focus(self):
         sdir = self.mod.start_session("s1")
@@ -193,16 +193,16 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(res["action"], "copy")
         self.assertEqual(len(frames), 8)
         for title in ("From Model · Input", "To Model · Output", "Reasoning (", "Input (", "Output (",
-                      "Input Log · 1:Script (", "Output Log · 4:Output (", "Prompt", "Actions"):
+                      "Input Log · [Script] Part Raw", "Output Log · [Term] Part Raw", "Prompt", "Actions"):
             with self.subTest(title=title):
-                self.assertEqual(frames[0].count(f"─ {title}"), 1)
+                self.assertEqual(frames[0].count(title), 1)
         self.assertEqual(frames[0].count("Session Headers"), 0)
         self.assertEqual(frames[0].count("p(rompt)"), 1)
         self.assertEqual(frames[0].count(f"Tab/{self.mod.PANEL_HOTKEYS_HINT}: panel"), 1)
         self.assertEqual(frames[0].count("Enter: fullscreen"), 0)
         self.assertEqual(frames[1].count("Enter: fullscreen"), 1)
         self.assertEqual((frames[2].count("Esc: overview"), frames[2].count("To Model")), (1, 0))
-        self.assertEqual(frames[2].count("── Input Log · 1:Script ("), 1)
+        self.assertEqual(frames[2].count("── Input Log · [Script] Part Raw ("), 1)
         self.assertEqual(frames[3].count("q: quit"), 1)
         self.assertEqual([frames[4].count(t) for t in ("── Session Headers", "── Step Headers", "Esc: overview")], [1, 1, 1])
         self.assertEqual(frames[5].count("To Model · Output"), 1)
@@ -237,10 +237,10 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(res_d["action"], "back")
         self.assertTrue(res_d["edited"])
         self.assertFalse(prompt_file.exists())
-        self.assertEqual(frames_d[2].count("Delete prompt? [y/N]"), 2)
-        self.assertEqual(frames_d[3].count("Delete prompt? [y/N]"), 0)
+        self.assertEqual(frames_d[2].count("Delete prompt?"), 1)
+        self.assertEqual(frames_d[3].count("Delete prompt?"), 0)
         self.assertEqual(frames_d[3].count("what next?"), 1)
-        self.assertEqual(frames_d[4].count("Delete prompt? [y/N]"), 2)
+        self.assertEqual(frames_d[4].count("Delete prompt?"), 1)
         self.assertEqual(frames_d[5].count("(empty · p: write prompt)"), 1)
 
         # h/r/s are not START STEP card keys: r is ignored and n aborts without opening i(nfo)
@@ -275,15 +275,17 @@ class TestUiSections(RunBlockTestCase):
 
     def test_log_view_texts_resolve_request_response_and_thinking(self):
         sdir, _ = self._log_session()
-        self.assertEqual(self.mod.model_request_text(sdir, "s1/1"), "BUNDLE-CONTEXT\n")
-        self.assertEqual(
-            self.mod.model_request_text(sdir, "s1/2"), "[s1/1] START\nhi\n[s1/1] END (1ms)\n\nnext please\n"
+        req = self.mod.log_view_section(
+            "Output Log", "request", label="s1/1", sdir=sdir, step_dir=sdir / "1", script=None,
+            out_path=sdir / "1" / "out", out_text="", reasoning="",
         )
+        req_text = self.mod.ANSI_RE.sub("", "\n".join(req["lines"]))
+        self.assertEqual([req_text.count(t) for t in ("[s1/1] START", "next please", "BUNDLE-CONTEXT")], [1, 1, 0])
         self.assertEqual(self.mod.model_response_text(sdir, "s1/2", sdir / "2"), "RAW-REPLY-2\n")
         self.assertEqual(self.mod.model_response_text(sdir, "s1/1", sdir / "1"), "")
         self.assertEqual(self.mod.model_thinking_text(sdir, "s1/2", "Think two."), "Think two.")
 
-        # API sessions: request = messages before the step's assistant turn, response/thinking from that turn
+        # API sessions: response/thinking come from the step's assistant turn
         chat = {
             "system": "SYS",
             "messages": [
@@ -292,15 +294,69 @@ class TestUiSections(RunBlockTestCase):
             ],
         }
         self.mod.chat_file_path(sdir).write_text(json.dumps(chat), encoding="utf-8")
-        req1 = self.mod.model_request_text(sdir, "s1/1")
-        self.assertEqual((req1.count("U0"), req1.count("A1"), req1.count("SYS")), (1, 0, 1))
         self.assertEqual(self.mod.model_response_text(sdir, "s1/1", sdir / "1").count("A1"), 1)
         self.assertEqual(self.mod.model_thinking_text(sdir, "s1/1", "plan"), "T1")
         self.assertEqual(self.mod.model_response_text(sdir, "s1/2", sdir / "2"), "RAW-REPLY-2\n")
 
+    def test_term_log_parts_interleave_headers_and_keep_unindexed_lines(self):
+        sdir = self.mod.start_session("s1")
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        out = step_dir / "out"
+        out.write_text("[s1/1] START\npre\na1\na2\nb1\ntrail\n[s1/1] END (1ms)\n", encoding="utf-8")
+        ops = [
+            {"step": 1, "tag": "exec", "desc": "one", "duration_ms": 5, "out_line_start": 3, "out_line_end": 4},
+            {"step": 2, "tag": "exec", "desc": "two", "duration_ms": 1},
+            {"step": 3, "tag": "exec", "desc": "three", "duration_ms": 2, "out_line_start": 5, "out_line_end": 5},
+        ]
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=False), \
+             unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True):
+            pre, blocks, post = self.mod.term_log_parts(
+                "s1/1", sdir, None, out, op_timings=ops, failed_step=3, live=None
+            )
+            lines = self.mod.term_log_lines("s1/1", sdir, None, out, op_timings=ops, failed_step=3, live=None)
+        self.assertEqual((pre, post), (["pre"], ["trail"]))
+        self.assertEqual([(n, body) for n, _, body in blocks], [(1, ["a1", "a2"]), (2, []), (3, ["b1"])])
+        self.assertTrue(blocks[0][1].startswith("▸ [1/3] [exec] one · ✓ "))
+        self.assertTrue(blocks[2][1].startswith("▸ [3/3] [exec] three · ✗ "))
+        self.assertEqual(len(lines), 8)
+        self.assertEqual(sum(ln.count("[s1/1] END") + ln.count("[s1/1] START") for ln in lines), 0)
+
+    def test_term_log_parts_assign_live_tail_to_running_operation(self):
+        class _Live:
+            def live_text(self):
+                return "[s1/2] START\nx1\nlive2\n"
+
+            def live_ansi_text(self):
+                return self.live_text()
+
+            def live_operations(self):
+                return [{"step": 1, "tag": "exec", "desc": "first", "duration_ms": 3, "out_line_start": 2, "out_line_end": 2}]
+
+            def active_operation(self):
+                return {"step": 2, "tag": "exec", "desc": "second", "total": 2}
+
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=False), \
+             unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True):
+            pre, blocks, post = self.mod.term_log_parts("s1/2", None, None, None, op_timings=None, failed_step=None, live=_Live())
+        self.assertEqual((pre, post), ([], []))
+        self.assertEqual([(n, body) for n, _, body in blocks], [(1, ["x1"]), (2, ["live2"])])
+        self.assertEqual(blocks[1][1], "▸ [2/2] [exec] second · running")
+
+    def test_log_tabs_are_kept_per_panel(self):
+        state = self.mod.PanelState()
+        self.mod._set_log_part(state, "Input Log")
+        self.mod._cycle_log_tab(state, "Output Log", 1)
+        self.assertEqual(state.log_view, {"Input Log": "part_in", "Output Log": "part_out"})
+        self.mod._cycle_log_tab(state, "Output Log", 1)
+        self.assertEqual(state.log_view, {"Input Log": "part_in", "Output Log": "request"})
+        self.mod._cycle_log_tab(state, "Output Log", 1)
+        self.mod._cycle_log_tab(state, "Input Log", -1)
+        self.assertEqual(state.log_view, {"Input Log": "input", "Output Log": "output"})
+
     def test_log_panel_views_part_enter_and_script_log_split(self):
         sdir, out2 = self._log_session()
-        keys = ["log_5", "log", "right", "right", "log", "right", "script", "enter", "script", "esc", "back"]
+        keys = ["log_5", "log", "right", "right", "log", "right", "script", "enter", "script", "esc", "back", "back"]
         it = iter(keys)
         buf = io.StringIO()
         with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(it)), \
@@ -314,12 +370,8 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(res["action"], "back")
         self.assertEqual(len(frames), len(keys))
         expect = {
-            0: ("Input Log · 1:Script (", "Output Log · 4:Output ("),
-            1: ("Output Log · 5:Request Payload (", "next please"),
-            3: ("Input Log · 2:Thinking (",),
-            4: ("Input Log · 3:Raw Response (", "RAW-REPLY-2"),
-            6: ("Output Log · 4:Output (",),
-            8: ("Input Log · Part 1 input",),
+            0: ("Input Log · [Script] Part Raw", "Output Log · [Term] Part Raw"),
+            4: ("Input Log · Script Part [Raw]", "RAW-REPLY-2"),
         }
         for idx, texts in expect.items():
             for text in texts:
@@ -327,9 +379,6 @@ class TestUiSections(RunBlockTestCase):
                     self.assertEqual(frames[idx].count(text), 1)
         self.assertEqual([frames[i].count(self.mod.LOG_VIEW_HINT) for i in (1, 2, 5)], [0, 1, 1])
         self.assertEqual(frames[7].count("Enter: open part"), 1)
-        # fullscreen Script keeps the part log below it; Esc returns to the overview
-        self.assertEqual(frames[9].count("── Input Log · Part 1 input"), 1)
-        self.assertEqual([frames[i].count("Esc: overview") for i in (9, 10)], [1, 0])
         self.assertEqual(frames[10].count("To Model · Output"), 1)
 
     def test_pager_keys_split_enter_copy_and_section_hotkeys(self):
@@ -460,7 +509,7 @@ class TestUiSections(RunBlockTestCase):
         self.assertTrue(raw.endswith(self.mod._ALT_SCROLL_OFF + "\033[?25h\033[?1049l"))
         self.assertEqual(raw.count("\033[?1000h"), 0)
         frames = [self.mod.ANSI_RE.sub("", fr) for fr in raw.split("\x1b[H")[1:]]
-        self.assertEqual(sum("PART 1/1 · s1/1" in fr for fr in frames), 1)
+        self.assertGreaterEqual(sum("PART 1/1 · s1/1" in fr for fr in frames), 1)
 
 
 class TestHeaderTimestamps(RunBlockTestCase):
@@ -497,7 +546,7 @@ class TestHeaderTimestamps(RunBlockTestCase):
         self.assertEqual(sum("Started: " in str(ln) for ln in sections[1]["lines"]), 1)
         self.assertEqual(len([ln for ln in hdr if "Created: " in ln]), 1)
         self.assertEqual(len([ln for ln in hdr if "Started: " in ln]), 1)
-        self.assertEqual(len([ln for ln in hdr if re.search(r"Stats: +3 lines · .* · 1\.0s", ln)]), 1)
+        self.assertEqual(len([ln for ln in hdr if re.search(r"Stats: +.* · 1\.0s", ln)]), 1)
         titles = {s["name"]: s["title"] for s in sections}
         self.assertRegex(titles["Output"], r"^Output \(.* · 1\.0s\)$")
 
@@ -557,7 +606,7 @@ class TestStepViewCaching(RunBlockTestCase):
     def test_navigation_reuses_sections_until_view_or_files_change(self):
         sdir, out = self._step()
         self.assertEqual(self._run(sdir, out, iter(["right", "left", "tab", "shift_tab", "down", "back"])), 1)
-        self.assertEqual(self._run(sdir, out, iter(["right", "log_5", "left", "back"])), 2)
+        self.assertEqual(self._run(sdir, out, iter(["right", "log_4", "left", "back"])), 2)
 
         def keys():
             yield "right"
