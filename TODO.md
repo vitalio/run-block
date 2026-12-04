@@ -1,4 +1,4 @@
-# 🎯 [NEXT] F128: Unify 80-col inline cards, add 3-tab terminal log with line wrapping, separate progress/toast/modal channels, and replace model --done with [<session>] DONE marker — *changes requested: fix modal Enter confirmation, Output Log Raw/Term/Part tabs, dynamic row allocation, 80-col card rule/header alignment, live progress fraction, and DONE report rendering*
+# 🔎 [REVIEW] F128: Unify 80-col inline cards, add 3-tab terminal log with line wrapping, separate progress/toast/modal channels, and replace model --done with [<session>] DONE marker — *Modal y/Enter confirmations, per-panel Term/Part/Raw logs with Step 0 Bundle/Part, content-aware rows, 80-col unified cards, live [k/N] progress, [<session>] DONE report*
 
 - Depends on: F125
 - Bump: `MINOR`

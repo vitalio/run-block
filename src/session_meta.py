@@ -178,6 +178,7 @@ _SESSION_STATE_KEYS = (
     "completed",
     "completed_at",
     "completed_note",
+    "completed_report",
     "stats",
     "usage",
     "profile",
@@ -209,7 +210,8 @@ def is_session_completed(session_dir: Path | None) -> bool:
     return bool(read_session_meta(session_dir).get("completed"))
 
 
-def set_session_completed(session_dir: Path, note: str | None = None) -> dict[str, object]:
+def set_session_completed(session_dir: Path, note: str | None = None, report: str | None = None) -> dict[str, object]:
+    """Mark a session completed with an optional short note and the model's final completion report."""
     now = _utc_now_iso()
     stats = _session_stats(read_session_meta(session_dir))
     stats["completed_at"] = now
@@ -218,6 +220,7 @@ def set_session_completed(session_dir: Path, note: str | None = None) -> dict[st
         completed=True,
         completed_at=now,
         completed_note=(note or "").strip() or None,
+        completed_report=(report or "").strip() or None,
         stats=stats,
     )
     return read_session_meta(session_dir)
@@ -231,6 +234,7 @@ def clear_session_completed(session_dir: Path) -> None:
         completed=None,
         completed_at=None,
         completed_note=None,
+        completed_report=None,
         stats=stats or None,
     )
 

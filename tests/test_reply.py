@@ -935,6 +935,26 @@ class TestReply(RunBlockTestCase):
         self.assertIn("no executable", self.mod.clipboard_reply_error("just prose", "s1"))
         self.assertIn("captured step output", self.mod.clipboard_reply_error("[s1/1] START\nhi\n[s1/1] END (1ms)\n", "s1"))
 
+    def test_done_marker_extraction_and_cmd_run_reply(self):
+        reply = "All checks passed and changes are committed.\n\n[s1] DONE: completed task\n"
+        res = self.mod.extract_reply_block(reply, default_session="s1")
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["kind"], "done")
+        self.assertEqual(res["session"], "s1")
+        self.assertEqual(res["note"], "completed task")
+        self.assertIn("All checks passed", str(res["reasoning"]))
+        self.assertIsNone(self.mod.clipboard_reply_error(reply, "s1"))
+        self.assertIn("belongs to session s1", self.mod.clipboard_reply_error(reply, "s2"))
+
+        sdir = self.mod.start_session("s1")
+        out_buf = io.StringIO()
+        with contextlib.redirect_stdout(out_buf):
+            rc = self.mod.cmd_run_reply("s1", reply, auto_yes=True)
+        self.assertEqual(rc, 0)
+        self.assertTrue(self.mod.is_session_completed(sdir))
+        self.assertIn("✓ Model finished work in s1 (no further actions planned)", out_buf.getvalue())
+        self.assertIn("All checks passed and changes are committed.", out_buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

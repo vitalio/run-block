@@ -338,7 +338,7 @@ class TestCli(RunBlockTestCase):
         r_done = self._run([str(SCRIPT), "--done", "-y", "s1", "-m", "wrap"])
         self._assert_ok(r_done)
         self.assertIn("[s1] END SESSION", r_done.stdout)
-        self.assertIn("Note: wrap", r_done.stdout)
+        self.assertRegex(r_done.stdout, r"Note:\s+wrap")
         r_list = self._run([str(SCRIPT), "--list"])
         self._assert_ok(r_list)
         self.assertRegex(r_list.stdout, r"s1 .*\[DONE\]")

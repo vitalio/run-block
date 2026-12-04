@@ -17,7 +17,7 @@ def _info_part_total(sdir: Path | None, bundle_path: Path | None) -> int:
 
 
 _PART_ROW_NUM_RE = re.compile(
-    r"^\s*(\d+)\s+\d+(?:\.\d+)?%\s+\d+\s+\S+\s+\S+\s+" + TABLE_TIME_COL_PATTERN + r"\[[a-z0-9_-]+\]"
+    r"^\s*(\d+)\s+\d+(?:\.\d+)?%\s+\S+\s+\S+\s+" + TABLE_TIME_COL_PATTERN + r"\[[a-z0-9_-]+\]"
 )
 
 
@@ -46,25 +46,8 @@ def _step_op_timings(
     return [x for x in ops_meta if isinstance(x, dict)] if isinstance(ops_meta, list) else []
 
 
-def step_part_lines(
-    label: str,
-    sdir: Path | None,
-    script: Path | None,
-    out_path: Path | None,
-    op_timings: list[dict[str, object]] | None,
-    part_no: int,
-    source: str,
-) -> tuple[str, list[str]]:
-    """Return (caption, lines) of operation part_no sliced from the step script or its captured output."""
-    if source == "output":
-        caption = f"Part {part_no} output"
-        timings = _step_op_timings(op_timings, script)
-        timing = timings[part_no - 1] if 1 <= part_no <= len(timings) else {}
-        start, end = timing.get("out_line_start"), timing.get("out_line_end")
-        if out_path is None or not isinstance(start, int) or not isinstance(end, int) or end < start:
-            return caption, ["(no output)"]
-        out_lines = ANSI_RE.sub("", _read_bytes(out_path).decode("utf-8", errors="replace")).splitlines()
-        return f"{caption} · lines {start}-{end}", out_lines[start - 1 : end]
+def step_part_lines(label: str, sdir: Path | None, script: Path | None, part_no: int) -> tuple[str, list[str]]:
+    """Return (caption, lines) of operation part_no sliced from the step script."""
     caption = f"Part {part_no} input"
     steps = _info_operation_steps(script, sdir, label)
     if script is None or not 1 <= part_no <= len(steps):
@@ -228,65 +211,80 @@ def _build_part_screen(
     return _compose_pager_frame(header_rows, all_items, cols, rows, scroll_top, tail, search=search)
 
 
-def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, dict[str, object] | None]:
+def bundle_row_part(sdir: Path | None, bundle_path: Path | None, row_no: int) -> dict[str, object]:
+    """Text of numbered bundle table row row_no: one fragment, or each fragment of a folder row with delimiters."""
     fn_extract = globals().get("extract_bundle_part")
-    if not callable(fn_extract) or view.resolved_sdir is None or view.out_path is None:
-        return initial_row_no, None
-    plan, numbered_rows = _info_table_rows(view.resolved_sdir, view.out_path)
-    total_rows = len(numbered_rows)
-    if not isinstance(plan, dict) or total_rows < 1:
-        return initial_row_no, None
+    plan, numbered_rows = _info_table_rows(sdir, bundle_path)
+    res: dict[str, object] = {
+        "entry": None, "folder_entries": [], "lines": [], "error": "", "row": None, "indices": [],
+        "total_rows": len(numbered_rows), "total_parts": 0,
+    }
+    if not callable(fn_extract) or not isinstance(plan, dict) or bundle_path is None or not numbered_rows:
+        res["total_rows"] = 0
+        return res
     total_parts = len([p for p in (plan.get("parts") or []) if isinstance(p, dict)])
+    cur_row = numbered_rows[max(1, min(len(numbered_rows), row_no)) - 1]
+    p_indices = [int(i) for i in (cur_row.get("part_indices") or []) if isinstance(i, int) and i > 0]
+    if not p_indices and row_no <= total_parts:
+        p_indices = [row_no]
+    res.update(row=cur_row, indices=p_indices, total_parts=total_parts)
+    body_lines: list[str] = []
+    folder_entries: list[dict[str, object]] = []
+    try:
+        bundle_txt = bundle_path.read_text(encoding="utf-8", errors="replace")
+        if len(p_indices) == 1:
+            entry, chunk = fn_extract(plan, bundle_txt, p_indices[0])
+            res["entry"] = entry
+            body_lines = chunk.splitlines()
+        else:
+            for idx_pos, p_idx in enumerate(p_indices):
+                p_entry, p_chunk = fn_extract(plan, bundle_txt, p_idx)
+                folder_entries.append(p_entry)
+                if idx_pos > 0:
+                    body_lines.append("")
+                p_kind = str(p_entry.get("kind") or "part")
+                p_src = _part_label(p_entry)
+                p_ls = p_entry.get("line_start")
+                p_le = p_entry.get("line_end")
+                delim = f"===== [part {p_idx}/{total_parts}] [{p_kind}] {p_src} (lines {p_ls}-{p_le}) ====="
+                body_lines.append(f"{_KEY_COLOR}{delim}{_ANSI_RESET}" if _use_color() else delim)
+                body_lines.extend(p_chunk.splitlines())
+    except (ValueError, OSError) as exc:
+        res["error"] = str(exc)
+    res.update(lines=body_lines, folder_entries=folder_entries)
+    return res
+
+
+def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, dict[str, object] | None]:
+    if view.resolved_sdir is None or view.out_path is None:
+        return initial_row_no, None
+    total_rows = int(bundle_row_part(view.resolved_sdir, view.out_path, initial_row_no)["total_rows"])
+    if total_rows < 1:
+        return initial_row_no, None
     meta_file = _info_meta_path("START SESSION", view.resolved_sdir, None, view.out_path)
     row_no = max(1, min(total_rows, initial_row_no))
     part_scroll = 0
     search = PagerSearch()
     while True:
-        cur_row = numbered_rows[row_no - 1]
-        p_indices = [int(i) for i in (cur_row.get("part_indices") or []) if isinstance(i, int) and i > 0]
-        if not p_indices and row_no <= total_parts:
-            p_indices = [row_no]
-        entry: dict[str, object] | None = None
-        folder_entries: list[dict[str, object]] = []
-        body_lines: list[str] = []
-        err = ""
-        try:
-            bundle_txt = view.out_path.read_text(encoding="utf-8", errors="replace")
-            if len(p_indices) == 1:
-                entry, chunk = fn_extract(plan, bundle_txt, p_indices[0])
-                body_lines = chunk.splitlines()
-            else:
-                for idx_pos, p_idx in enumerate(p_indices):
-                    p_entry, p_chunk = fn_extract(plan, bundle_txt, p_idx)
-                    folder_entries.append(p_entry)
-                    if idx_pos > 0:
-                        body_lines.append("")
-                    p_kind = str(p_entry.get("kind") or "part")
-                    p_src = _part_label(p_entry)
-                    p_ls = p_entry.get("line_start")
-                    p_le = p_entry.get("line_end")
-                    delim = f"===== [part {p_idx}/{total_parts}] [{p_kind}] {p_src} (lines {p_ls}-{p_le}) ====="
-                    body_lines.append(f"{_KEY_COLOR}{delim}{_ANSI_RESET}" if _use_color() else delim)
-                    body_lines.extend(p_chunk.splitlines())
-        except (ValueError, OSError) as exc:
-            err = str(exc)
-        cols, rows = _term_size()
+        part = bundle_row_part(view.resolved_sdir, view.out_path, row_no)
+        p_indices = list(part["indices"])
         is_single = len(p_indices) == 1
         disp_no = p_indices[0] if is_single else row_no
-        disp_total = total_parts if is_single else total_rows
+        disp_total = int(part["total_parts"]) if is_single else total_rows
+        cols, rows = _term_size()
         frame, part_scroll, vp_rows = _build_part_screen(
             view.label,
             disp_no,
             disp_total,
-            entry,
-            body_lines,
+            part["entry"],
+            list(part["lines"]),
             cols,
             rows,
             part_scroll,
             can_edit=view.edit_target is not None and view.edit_target.is_file(),
-            error=err,
-            folder_row=None if is_single else cur_row,
-            folder_entries=None if is_single else folder_entries,
+            error=str(part["error"]),
+            folder_row=None if is_single else part["row"],
+            folder_entries=None if is_single else list(part["folder_entries"]),
             has_meta=meta_file is not None,
             search=search,
         )
@@ -310,6 +308,28 @@ def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, di
             return row_no, _edit_for_key(view, view.edit_target, key)
         elif key in ("back", "esc", "tab"):
             return row_no, None
+
+
+def bundle_log_rows(sdir: Path | None, bundle_path: Path, part_cursor: int | None, width: int) -> list[str]:
+    """Step 0 Log: Bundle tab (the full <session>/0 payload) or Part tab (the selected table row's fragments)."""
+    if part_cursor is None:
+        data = _read_bytes(bundle_path)
+        lines = data.decode("utf-8", errors="replace").splitlines()
+        tab = "[Bundle] Part"
+    else:
+        part = bundle_row_part(sdir, bundle_path, part_cursor)
+        lines = list(part["lines"]) or [str(part["error"] or "(empty part)")]
+        data = "\n".join(ANSI_RE.sub("", ln) for ln in lines).encode("utf-8")
+        tab = f"Bundle [Part] · #{part_cursor}"
+    stats = _stats_text(data) if data else ""
+    title = f"Log · {tab}" + (f" ({stats})" if stats else "")
+    rule_ch = "─" if _supports_utf8() else "-"
+    rule = f"{rule_ch * 2} {title} "
+    rule += rule_ch * max(0, width - display_width(rule))
+    rows = ["", f"{_KEY_COLOR}{rule}{_ANSI_RESET}" if _use_color() else rule]
+    for ln in lines or ["(empty)"]:
+        rows.extend(_wrap_box_line(f"  {ln}", width) or [""])
+    return rows
 
 
 def _open_operation_viewer(

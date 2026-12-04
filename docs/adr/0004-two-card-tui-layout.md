@@ -1,8 +1,8 @@
-# ADR 0004: Two-Card Fullscreen Layout with Top Bar and Fixed Sections
+# ADR 0004: Two-Card Fullscreen Layout with Top Bar and Content-Aware Sections
 
 - **Status:** Accepted
 - **Date:** 2026-12-03
-- **Task:** F125
+- **Task:** F125 (revised by F128, 2026-12-05)
 
 ## Context
 
@@ -19,12 +19,18 @@ before the TUI could show them.
 1. Layout: a 2-line Top Bar (session pills, phase badge, context/token meter)
    above two rounded cards: `From Model · Input` (`Reasoning`, `Input` table,
    `Input Log`) and `To Model · Output` (`Output` table, `Output Log`,
-   `Prompt`, `Actions`). Cards stack below 80 columns. `START SESSION` uses
-   one full-width `To Model · Initial Bundle` card. `Headers` opens only
-   fullscreen (`h`).
-2. Fixed geometry: `allocate_section_rows()` gives fixed sections their rows
-   and the logs the rest; positions never depend on content, and each section
-   scrolls internally with its `a-b/N` position on the divider.
+   `Prompt`, `Actions`). Cards stack below 80 columns. Each card renders a
+   header row above its box (`[<step>] <Card> · <size> · ~<tokens>`) and
+   puts its first panel title into the top border, so there is no double top
+   rule; only the focused panel title is accented, the border keeps the card
+   color. `START SESSION` uses one full-width `To Model · Initial Bundle`
+   card with real parts `#1..#N` (no `[total]` rows) above a `Bundle` /
+   `Part` log. `Headers` opens only fullscreen (`h`).
+2. Content-aware geometry: `allocate_section_rows()` fills each section up to
+   its wrapped content, gives leftover rows to grow sections (logs,
+   `Reasoning`, `Prompt`), and keeps `Actions` at exactly its button rows
+   (shrunk last); each section scrolls internally with its `a-b/N` position
+   on the divider.
 3. Separation: `src/ui_layout.py` renders (theme, cards, pills, footer),
    `src/ui_sections.py` builds sections and runs the view loop, and
    `src/ui_dialogue.py` owns choices, confirmations, and phase transitions.
@@ -36,9 +42,20 @@ before the TUI could show them.
    fullscreen wrapping is cached per line list.
 6. Colors: the runner keeps a line-aligned SGR-only `<step>/out.ansi` next to
    the clean `out`; the TUI shows it while it is not older than `out`.
+7. Log tabs: `Input Log` `Script` / `Part` / `Raw` and `Output Log` `Term` /
+   `Part` / `Raw`, kept per panel in `PanelState.log_view`. `Term` and `Part`
+   share one `term_log_parts()` split of the full step log (operation headers,
+   unindexed lines kept); `Raw` is the reply or the exact outbound payload.
+   `L` cycles tabs, focusing the parts table selects `Part`, `Esc` restores.
+8. Feedback channels: background progress lives in the Top Bar badge and the
+   running card header; toasts sit on the Bottom Bar right and expire after
+   `TOAST_TTL_S` by a monotonic deadline; modal confirmations take over the
+   Bottom Bar with `Yes (y/Enter)` / `No (n/Esc)` buttons.
 
 ## Rejected Alternatives
 
+- Fixed section heights (F125): short tables reserved blank rows while long
+  `Reasoning` or `Prompt` text had to scroll.
 - Keeping full-width stacked panels with a bigger cap: content still shifted
   the dialogue, and the scrolled page hid `Actions`.
 - Mouse tracking to separate wheel from arrow keys: it breaks native text

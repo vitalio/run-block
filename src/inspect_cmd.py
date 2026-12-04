@@ -54,8 +54,12 @@ def _session_stats_lines(meta: dict[str, object]) -> list[str]:
 def render_end_session_card(sdir: Path, *, headless: bool = False) -> None:
     name = sdir.name
     meta = read_session_meta(sdir)
-    hdr = format_session_header_lines(label=name, sdir=sdir)
-    lines = [*hdr, "", *_session_stats_lines(meta)]
+    lines = format_session_header_lines(
+        label=name, sdir=sdir, clamp_width=card_cols() - 2, extra=_session_stats_lines(meta)
+    )
+    report = str(meta.get("completed_report") or "").strip()
+    if report:
+        lines.extend(["", "Report:", *(f"  {ln}" for ln in report.splitlines())])
     if headless:
         body = [
             ln

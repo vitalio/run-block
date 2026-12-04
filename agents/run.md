@@ -80,13 +80,12 @@ RUN_FIX
   at most 2 consecutive failed `--fix` attempts on a step (or when `STOP --fix`
   is printed), stop calling `--fix` on that step and emit a fresh
   `<session>/<step+1>` block instead.
-- Session completion (`--done`): `{{cmd:run}} --done [<session>] [-m "<note>"]`
-  marks a session completed (nested `<session>/<step>`, `--fix`, and `--retry`
-  calls inside a running block are rejected). Emit `--done` only in a dedicated
-  final block at the end of the session completion summary reply, after all
-  commits, pushes, and verification checks have succeeded in earlier steps —
-  never combine `--done` with verification commands, tests, or commits in the
-  same block.
+- Session completion (`[<session>] DONE`): Once all changes, verification
+  checks, and any required commits/pushes have succeeded in earlier steps and
+  no further actions are planned unless requested by the user, do NOT emit a
+  final `{{cmd:run}}` code block or call `--done`. Instead, end your final
+  summary reply with a standalone line `[<session>] DONE` (or
+  `[<session>] DONE: <concise note>`) at column 0.
 - Terminal execution boundary: Scope file mutations and deletions in
   `{{cmd:run}}` blocks to `Workdir` (or explicit target workspace repositories
   and mounted session paths); never access `$HOME` secrets (`~/.ssh`, `~/.aws`,

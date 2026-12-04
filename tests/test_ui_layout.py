@@ -23,13 +23,18 @@ class TestUiLayout(RunBlockTestCase):
     def _widths(self, lines):
         return {self.mod.display_width(self.mod.ANSI_RE.sub("", ln)) for ln in lines}
 
-    def test_allocate_section_rows_gives_flex_the_rest_and_shrinks_fixed(self):
+    def test_allocate_section_rows_fills_content_then_grows_and_protects_fixed(self):
         alloc = self.mod.allocate_section_rows
         specs = [("Reasoning", 4, 2), ("Script", 6, 3), ("Log", None, 2)]
         self.assertEqual(alloc(30, specs), {"Reasoning": 4, "Script": 6, "Log": 20})
-        self.assertEqual(alloc(9, specs), {"Reasoning": 4, "Script": 3, "Log": 2})
-        self.assertEqual(alloc(5, specs), {"Reasoning": 2, "Script": 1, "Log": 2})
-        self.assertEqual(alloc(3, [("A", 2, 1), ("B", 2, 1)]), {"A": 1, "B": 2})
+        self.assertEqual(alloc(9, specs), {"Reasoning": 3, "Script": 4, "Log": 2})
+        self.assertEqual(alloc(5, specs), {"Reasoning": 1, "Script": 2, "Log": 2})
+        self.assertEqual(alloc(3, [("A", 2, 1), ("B", 2, 1)]), {"A": 2, "B": 1})
+        grow = [("Table", 2, 1), ("Log", 3, 2, True), ("Prompt", 1, 1, True), ("Actions", 2, 2)]
+        self.assertEqual(alloc(12, grow), {"Table": 2, "Log": 5, "Prompt": 3, "Actions": 2})
+        fixed = [("Log", 10, 2, True), ("Actions", 3, 3)]
+        self.assertEqual(alloc(4, fixed), {"Log": 1, "Actions": 3})
+        self.assertEqual(alloc(2, fixed), {"Log": 1, "Actions": 1})
 
     def test_render_card_has_exact_geometry_and_ascii_fallback(self):
         self._env(color=False)
@@ -40,18 +45,26 @@ class TestUiLayout(RunBlockTestCase):
         lines = self.mod.render_card("From Model", sections, 30, 8, active=True)
         self.assertEqual(len(lines), 8)
         self.assertEqual(self._widths(lines), {30})
-        self.assertTrue(lines[0].startswith("╭─ From Model ─"))
-        self.assertTrue(lines[0].endswith("╮"))
-        self.assertTrue(lines[1].startswith("├─ Reasoning ─"))
+        self.assertIn("From Model", lines[0])
+        self.assertTrue(lines[1].startswith("╭─ Reasoning ─"))
+        self.assertTrue(lines[1].endswith("╮"))
         self.assertTrue(lines[2].startswith("│ think "))
         self.assertTrue(lines[3].rstrip(" │").endswith("…"))
         self.assertTrue(lines[5].startswith("│ ┃ "))
         self.assertTrue(lines[-1].startswith("╰") and lines[-1].endswith("╯"))
         self.assertEqual(len(self.mod.render_card("T", sections, 30, 3, active=False)), 3)
         info = self.mod.render_card("T", [{"title": "Log", "info": "41-50/50", "rows": [], "height": 0}], 30, 3, active=False)
-        self.assertEqual(info[1], "├─ Log " + "─" * 11 + " 41-50/50 ─┤")
+        self._env(color=True, env={"COLORTERM": "", "TERM": "xterm"})
+        focused = self.mod.render_card("T", [{"title": "A", "rows": [], "height": 0},
+                                             {"title": "Log", "rows": [], "height": 0, "active": True}], 30, 4, active=False)
+        muted, accent = self.mod.theme_sgr("muted"), self.mod.theme_sgr("accent")
+        self.assertTrue(focused[2].startswith(muted))
+        self.assertEqual(focused[2].count(accent), 1)
+        self.assertEqual(self.mod.ANSI_RE.sub("", focused[2]), "├─ Log " + "─" * 22 + "┤")
+        self._env(color=False)
+        self.assertEqual(info[1], "╭─ Log " + "─" * 11 + " 41-50/50 ─╮")
         self._env(color=False, utf8=False)
-        self.assertTrue(self.mod.render_card("T", [], 10, 2, active=False)[0].startswith("+- T "))
+        self.assertTrue(self.mod.render_card("T", [], 10, 3, active=False)[1].startswith("+--------+"))
 
     def test_box_rows_wrap_windowed_rows_in_one_card(self):
         self._env(color=False)
@@ -113,6 +126,27 @@ class TestUiLayout(RunBlockTestCase):
         )
         self.assertEqual(self.mod.action_pill_rows([], None, 40), [])
         self.assertEqual(self.mod.footer_line(["Enter: choose", "", "q: quit"], 30), " Enter: choose · q: quit".ljust(30))
+
+    def test_footer_line_renders_toast_and_modal_channels(self):
+        self._env(color=False)
+        t_row = self.mod.footer_line(["q: quit"], 60, toast=("✓ Copied", "ok"))
+        self.assertIn("q: quit", t_row)
+        self.assertIn("✓ Copied", t_row)
+        m_row = self.mod.footer_line(["q: quit"], 60, modal=("Leave fullscreen TUI?", "warn"))
+        self.assertIn("Leave fullscreen TUI?", m_row)
+        self.assertIn("[ Yes (y/Enter) ]", m_row)
+        self.assertNotIn("q: quit", m_row)
+
+    def test_running_phase_badge_names_step_and_operation(self):
+        text, tone = self.mod.phase_badge(
+            "START STEP", rc=None, duration_s=None, running_s=2.0,
+            running_detail="[1/3] [exec] say hi", running_label="s1/2",
+        )
+        self.assertEqual(tone, "info")
+        self.assertEqual(text.count("RUNNING s1/2 · "), 1)
+        self.assertTrue(text.endswith(" · [1/3] [exec] say hi"))
+        bare, _ = self.mod.phase_badge("START STEP", rc=None, duration_s=None, running_s=2.0)
+        self.assertEqual(bare.count(" · "), 0)
 
 
 if __name__ == "__main__":

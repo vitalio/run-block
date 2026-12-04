@@ -345,7 +345,7 @@ class TestFix(RunBlockTestCase):
                 rc = self.mod.cmd_fix("s1/1", unsafe_fix, auto_yes=True)
             self.assertEqual(rc, 2)
             self.assertIn("╭─ NOT RUN ", buf.getvalue())
-            self.assertIn("Reason: unsafe construct in --fix", buf.getvalue())
+            self.assertRegex(buf.getvalue(), r"Reason:\s+unsafe construct in --fix")
             self.assertIn("NOT RUN: unsafe construct in --fix", (self.tmp / "s1/1_1/out").read_text(encoding="utf-8"))
             self.assertFalse(marker.exists())
             shutil.rmtree(self.tmp / "s1/1_1", ignore_errors=True)

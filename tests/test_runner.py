@@ -137,10 +137,10 @@ class TestRunner(RunBlockTestCase):
         self.assertIn("╭─ SYNTAX ERROR ", rendered)
         self.assertIn("Step:    s1/1", rendered)
         self.assertNotIn("SYNTAX ERROR (", rendered)
-        self.assertIn("Exit: ", rendered)
+        self.assertRegex(rendered, r"Exit:\s+\S")
         self.assertIn("Script: ", rendered)
-        self.assertIn("Output: ", rendered)
-        self.assertIn("Error: ", rendered)
+        self.assertRegex(rendered, r"Output:\s+\S")
+        self.assertRegex(rendered, r"Error:\s+\S")
         box_lines = rendered.strip().splitlines()
         self.assertTrue(box_lines[0].startswith("╭─ SYNTAX ERROR ────"))
         self.assertEqual(box_lines[-1], "╰" + "─" * (len(box_lines[0]) - 1))
@@ -247,7 +247,7 @@ class TestRunner(RunBlockTestCase):
         # 3b. i(nfo) on the conflict shows the existing Output next to the candidate Script
         rc_info, tty_info = run_conflict("s154/8", "echo nope\n", "i\nq\nn\n")
         self.assertEqual(rc_info, 2)
-        self.assertTrue(re.search(r"Output \(\d+ lines? · ", tty_info))
+        self.assertTrue(re.search(r"Output \(\d+ chars? · ", tty_info))
         self.assertFalse((s154 / "9").exists())
 
         # 4. Editing the pending block in i(nfo) and pressing a(ppend) runs the edited block as s154/9
@@ -315,9 +315,11 @@ class TestRunner(RunBlockTestCase):
         # END box displays Error: <last_error_line> and Fix: status line
         end_rendered = buf_end.getvalue()
         self.assertIn("╭─ END STEP ", end_rendered)
-        self.assertIn("Exit: 1", end_rendered)
-        self.assertIn("Error: IndexError: list index out of range", end_rendered)
-        self.assertIn(f"Fix: {self.mod.prog_name()} --fix s1/1 (0/2 failed attempts)", end_rendered)
+        self.assertRegex(end_rendered, r"Exit:\s+1")
+        self.assertRegex(end_rendered, r"Error:\s+IndexError: list index out of range")
+        self.assertRegex(
+            end_rendered, r"Fix:\s+" + self.mod.re.escape(f"{self.mod.prog_name()} --fix s1/1 (0/2 failed attempts)")
+        )
 
         # 2. Failed --fix NOT RUN box shows Target: <session>/<target> -> <label> and clean Guard: line
         buf_fix1 = io.StringIO()
@@ -326,8 +328,8 @@ class TestRunner(RunBlockTestCase):
         self.assertEqual(rc_f1, 2)
         f1_rendered = buf_fix1.getvalue()
         self.assertIn("╭─ NOT RUN ", f1_rendered)
-        self.assertIn("Target: s1/1 -> s1/1_1", f1_rendered)
-        self.assertIn("Reason: fix raised AssertionError at line 1:", f1_rendered)
+        self.assertRegex(f1_rendered, r"Target:\s+" + self.mod.re.escape("s1/1 -> s1/1_1"))
+        self.assertRegex(f1_rendered, r"Reason:\s+" + self.mod.re.escape("fix raised AssertionError at line 1:"))
         self.assertNotIn("Guard:", f1_rendered)
 
         # 3. Second failed --fix reaches max attempts (2/2): Guard: line has no duplicate [s1/1_2] prefix in box,
@@ -337,9 +339,9 @@ class TestRunner(RunBlockTestCase):
             rc_f2 = self.mod.cmd_fix("s1/1_1", "text = text\n")
         self.assertEqual(rc_f2, 2)
         f2_rendered = buf_fix2.getvalue()
-        self.assertIn("Target: s1/1_1 -> s1/1_2", f2_rendered)
+        self.assertRegex(f2_rendered, r"Target:\s+" + self.mod.re.escape("s1/1_1 -> s1/1_2"))
         self.assertIn(
-            "Guard:  reached 2/2 failed --fix attempts for s1/1; switch to a fresh s1/2 block instead.",
+            "Guard:   reached 2/2 failed --fix attempts for s1/1; switch to a fresh s1/2 block instead.",
             re.sub(r"\n│\s+", " ", f2_rendered),
         )
         self.assertNotIn("[s1/1_2] STOP --fix:", f2_rendered)
@@ -355,8 +357,11 @@ class TestRunner(RunBlockTestCase):
             rc_f2_run = self.mod.cmd_fix("s1/2_1", "text = text.replace('exit 6', 'exit 7')\n")
         self.assertEqual(rc_f2_run, 7)
         end_stop_rendered = buf_end_stop.getvalue()
-        self.assertIn("Error: boom", end_stop_rendered)
-        self.assertIn("Fix: STOP --fix (2/2 failed attempts; emit a fresh s1/3 block instead)", end_stop_rendered)
+        self.assertRegex(end_stop_rendered, r"Error:\s+" + self.mod.re.escape("boom"))
+        self.assertRegex(
+            end_stop_rendered,
+            r"Fix:\s+" + self.mod.re.escape("STOP --fix (2/2 failed attempts; emit a fresh s1/3 block instead)"),
+        )
 
     def test_operation_step_lines_and_instrumented_scripts(self):
         # 1. Top-level line mapping keeps nested Python AST sub-entries under parent Python step
@@ -557,7 +562,7 @@ class TestRunner(RunBlockTestCase):
         self.assertLess(out_txt.index("out_before"), out_txt.index("err_diag"))
         self.assertLess(out_txt.index("err_diag"), out_txt.index("out_after"))
         self.assertFalse((self.tmp / "s1/1/err").exists())
-        self.assertIn("Error: out_after", buf.getvalue())
+        self.assertRegex(buf.getvalue(), r"Error:\s+out_after")
 
         # Direct helper: ignores blank trailing lines and any legacy err file
         step = self.tmp / "s7/1"
@@ -676,8 +681,9 @@ class TestRunner(RunBlockTestCase):
         fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
         tty_w = _KeepOpenStringIO()
         # Press 'i' to open i(nfo), 'e' twice to edit (creating block.orig.sh once), 's' twice to focus and fullscreen
-        # the Script panel, 'q' twice to return to START STEP (now [y/n]), then 'y' to approve.
-        tty_r = io.StringIO("i\ne\ne\ns\ns\nq\nq\ny\n")
+        # the Script panel, 'q' to leave fullscreen, 'q' to leave the parts table (Log back to Script), 'q' to
+        # return to START STEP (now [y/n]), then 'y' to approve.
+        tty_r = io.StringIO("i\ne\ne\ns\ns\nq\nq\nq\ny\n")
         with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
              unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, tty_r)), \
              unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=fake_editor), \
@@ -694,7 +700,7 @@ class TestRunner(RunBlockTestCase):
 
         tty_out = tty_w.getvalue()
         self.assertEqual(tty_out.count("╭─ START STEP "), 2)
-        self.assertEqual(tty_out.count("● START STEP"), 6)
+        self.assertEqual(tty_out.count("● START STEP"), 7)
         self.assertIn("Original Plan (block.orig.sh):", tty_out)
         self.assertIn("-> Execute this block? [Y/n] · i(nfo):", tty_out)
         self.assertIn("-> Execute this block? [y/n] · i(nfo):", tty_out)
@@ -705,8 +711,8 @@ class TestRunner(RunBlockTestCase):
 
         self.assertIn("[edited]", tty_out)
         self.assertNotIn("Original Plan (block.orig.sh):\n  Script:", tty_out.replace("\r", ""))
-        self.assertIn("Input (3 lines · 54 chars", tty_out)
-        self.assertIn("Stats: 3 lines · 54 chars", tty_out)
+        self.assertIn("Input (54 chars", tty_out)
+        self.assertRegex(tty_out, r"Stats:\s+54 chars")
 
         # --show notes the original backup
         buf_show = io.StringIO()
@@ -749,7 +755,7 @@ class TestRunner(RunBlockTestCase):
         with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((90, 24))):
             end_box, _, _ = self.mod.format_clipboard_box("s1/1", f, rc=2, stats=self.mod.stats_line(f))
             self.assertIn("-> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:", end_box)
-            self.assertIn("Error: noisy stderr line", end_box)
+            self.assertRegex(end_box, r"Error:\s+noisy stderr line")
 
         # 2. Inside END STEP i(nfo), e(dit) creates out.orig and e(dit) in the fullscreen Output column preserves it;
         #    recomputes stats_line(), re-extracts Error: from edited out,
@@ -793,14 +799,14 @@ class TestRunner(RunBlockTestCase):
         tty_out = tty_w.getvalue()
         self.assertEqual(tty_out.count("╭─ END STEP "), 2)
         self.assertEqual(tty_out.count("● END STEP"), 6)
-        self.assertIn("Error: noisy stderr line", tty_out)
+        self.assertRegex(tty_out, r"Error:\s+noisy stderr line")
         self.assertIn("cleaned failure reason", tty_out)
-        self.assertIn("Error: updated final error", tty_out)
+        self.assertRegex(tty_out, r"Error:\s+" + self.mod.re.escape("updated final error"))
         self.assertIn("│   (no detected operations)", tty_out)
         self.assertIn(f"Copied {attach_file} to clipboard", tty_out)
         attach_stats = self.mod.stats_line(attach_file)
         assert attach_stats is not None
-        self.assertIn(f"Stats: {attach_stats} (edited)", tty_out)
+        self.assertRegex(tty_out, r"Stats:\s+" + self.mod.re.escape(f"{attach_stats} (edited)"))
         self.assertIn(f"✓ Copied {attach_file} to clipboard.", tty_out)
 
         # 3. START SESSION preserves 0.orig on first e(dit) inside i(nfo) without overwriting on subsequent edits
@@ -841,7 +847,7 @@ class TestRunner(RunBlockTestCase):
         show1_out = buf_show1.getvalue()
         self.assertIn(f"Script: {b_script}", show1_out)
         self.assertIn(f"(edited) (original: {b_orig})", show1_out)
-        self.assertIn(f"Output: {f} (edited) (original: {orig_out})", show1_out)
+        self.assertRegex(show1_out, r"Output:\s+" + self.mod.re.escape(f"{f} (edited) (original: {orig_out})"))
 
     def test_block_and_operation_durations_and_sub_items(self):
         # 1. format_duration covers ms, s, m, and h ranges cleanly
@@ -1196,7 +1202,7 @@ class TestRunner(RunBlockTestCase):
         # Deferred END SESSION re-reads s1/meta.json AFTER update_session_stats(),
         # so the completing step s1/1 itself is counted (Steps: 1 (1 ok))
         end_sess_section = full_stdout[idx_end_sess:]
-        self.assertRegex(end_sess_section, r"Session:\s+s1")
+        self.assertRegex(end_sess_section, r"Step:\s+s1/0")
         self.assertRegex(end_sess_section, r"Workdir:\s+")
         self.assertRegex(end_sess_section, r"Task:\s+F79")
         self.assertRegex(end_sess_section, r"Steps:\s+1 \(1 ok\)")
