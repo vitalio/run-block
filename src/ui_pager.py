@@ -41,6 +41,8 @@ def _parse_pager_line(line: str) -> str:
         return "script"
     if ans in ("o", "output"):
         return "output"
+    if raw == "L":
+        return "cycle_log"
     if ans in ("l", "log"):
         return "log"
     if ans in ("1", "2", "3", "4", "5"):
@@ -228,8 +230,10 @@ def _read_pager_key(
                     return "script"
                 if ch in (b"o", b"O"):
                     return "output"
-                if ch in (b"l", b"L"):
+                if ch == b"l":
                     return "log"
+                if ch == b"L":
+                    return "cycle_log"
                 if ch in (b"1", b"2", b"3", b"4", b"5"):
                     return "log_" + ch.decode("ascii")
                 if ch in (b"d", b"D"):
@@ -393,6 +397,8 @@ def _compose_pager_frame(
     always_hint: bool = False,
     search: PagerSearch | None = None,
     box_title: str | None = None,
+    toast: tuple[str, str] | None = None,
+    modal: tuple[str, str] | None = None,
 ) -> tuple[str, int, int]:
     viewport_rows = max(1, rows - len(header_rows) - 1 - (2 if box_title is not None else 0))
     max_scroll = max(0, len(all_items) - viewport_rows)
@@ -426,7 +432,7 @@ def _compose_pager_frame(
         if search is not None and not search.query:
             footer_parts.append("/: search")
     footer_parts.extend(footer_tail)
-    footer_bar = footer_line(footer_parts, cols)
+    footer_bar = footer_line(footer_parts, cols, toast=toast, modal=modal)
 
     frame_lines = [*header_rows, *visible, footer_bar]
     frame = "\033[H" + "\r\n".join(f"{ln}\033[K" for ln in frame_lines)

@@ -81,26 +81,39 @@ def layout_fit(text: str, width: int) -> str:
     return row + " " * max(0, width - _vis_w(row))
 
 
-def allocate_section_rows(total: int, specs: list[tuple[str, int | None, int]]) -> dict[str, int]:
-    """Split total rows: fixed sections get their wanted rows, the flex section (want None) the rest.
+def allocate_section_rows(total: int, specs: list[tuple]) -> dict[str, int]:
+    """Split total rows by content: specs are (name, want, minimum[, grow]) with want=None for unbounded.
 
-    When rows are short, fixed sections shrink toward their minimum (largest first), then toward 1 row.
+    Sections start at their minimum and fill up to their wanted (wrapped content) rows round-robin; rows left
+    once every want is met go to grow sections (want=None implies grow). A section whose want equals its
+    minimum and that does not grow (e.g. Actions) is fixed: it never grows and shrinks only after all others.
     """
-    rows = {name: (want if want is not None else minimum) for name, want, minimum in specs}
-    flex = next((name for name, want, _ in specs if want is None), None)
+    norm = [(s[0], s[1], s[2], bool(s[3]) if len(s) > 3 else s[1] is None) for s in specs]
+    fixed = {name for name, want, low, grow in norm if want is not None and want == low and not grow}
+    rows = {name: low for name, _, low, _ in norm}
     spare = total - sum(rows.values())
-    if spare >= 0:
-        if flex is not None:
-            rows[flex] += spare
+    if spare < 0:
+        for pool in ([n for n in rows if n not in fixed], [n for n in rows if n in fixed]):
+            while spare < 0:
+                cands = [n for n in pool if rows[n] > 1]
+                if not cands:
+                    break
+                big = max(cands, key=lambda n: rows[n])
+                rows[big] -= 1
+                spare += 1
         return rows
-    mins = {name: minimum for name, _, minimum in specs}
-    for floor_of in (lambda name: mins[name], lambda name: 1):
-        for name in sorted(rows, key=lambda n: -rows[n]):
-            take = min(max(0, rows[name] - floor_of(name)), -spare)
-            rows[name] -= take
-            spare += take
-            if spare >= 0:
-                return rows
+    while spare > 0:
+        hungry = [name for name, want, _, _ in norm if name not in fixed and (want is None or rows[name] < want)]
+        if not hungry:
+            break
+        for name in hungry:
+            if spare == 0:
+                break
+            rows[name] += 1
+            spare -= 1
+    growers = [name for name, _, _, grow in norm if grow and name not in fixed]
+    for idx in range(spare if growers else 0):
+        rows[growers[idx % len(growers)]] += 1
     return rows
 
 
@@ -110,35 +123,50 @@ def _box_chars() -> dict[str, str]:
     return {"tl": "+", "tr": "+", "bl": "+", "br": "+", "h": "-", "v": "|", "lt": "+", "rt": "+", "bar": "|"}
 
 
-def _card_rule(left: str, title: str, right: str, width: int, *, color: str, bold: bool, info: str = "") -> str:
-    """Card border row with a left title and an optional right-aligned info label (such as 41-50/50)."""
+def _card_rule(
+    left: str, title: str, right: str, width: int, *, color: str, bold: bool, info: str = "",
+    title_color: str | None = None,
+) -> str:
+    """Card border row with a left title and an optional right-aligned info label (such as 41-50/50).
+
+    The border (corners and T-junctions) keeps color; with title_color only the title itself is highlighted.
+    """
     ch = _box_chars()
     inner = max(0, width - 2)
     tail = f" {info} {ch['h']}" if info else ""
-    head = ""
-    if title:
-        head = f"{ch['h']} " + layout_fit(title, max(1, inner - 4 - _vis_w(tail))).rstrip() + " "
+    fitted = layout_fit(title, max(1, inner - 4 - _vis_w(tail))).rstrip() if title else ""
+    head = f"{ch['h']} {fitted} " if title else ""
     fill = ch["h"] * max(0, inner - _vis_w(head) - _vis_w(tail))
-    return theme_paint(left + head + fill + tail + right, color, bold=bold)
+    if not fitted or title_color is None:
+        return theme_paint(left + head + fill + tail + right, color, bold=bold)
+    return (
+        theme_paint(f"{left}{ch['h']} ", color)
+        + theme_paint(fitted, title_color, bold=bold)
+        + theme_paint(f" {fill}{tail}{right}", color)
+    )
 
 
 def render_card(title: str, sections: list[dict[str, object]], width: int, height: int, *, active: bool) -> list[str]:
     """Rounded card of exactly height rows by width columns.
 
-    Each section is {"title", "info", "rows", "height", "active", "bar"}; rows are already windowed to the section
-    height by the caller, so rendering stays O(viewport) however large the underlying text is.
+    Row 0 is the 1-line card header above the box; the first section title is integrated directly into the
+    top border rule so there is never a double top horizontal rule.
     """
     ch = _box_chars()
     border = "accent" if active else "muted"
     edge = theme_paint(ch["v"], border)
     inner = max(1, width - 4)
-    lines = [_card_rule(ch["tl"], title, ch["tr"], width, color=border, bold=active)]
-    for sec in sections:
+    hdr_line = theme_paint(layout_fit(f" {title}", width), "accent" if active else "muted", bold=active)
+    lines = [hdr_line]
+    if not sections:
+        lines.append(_card_rule(ch["tl"], "", ch["tr"], width, color=border, bold=active))
+    for idx, sec in enumerate(sections):
         sec_active = bool(sec.get("active"))
         sec_title = str(sec["title"])
+        left_ch, right_ch = (ch["tl"], ch["tr"]) if idx == 0 else (ch["lt"], ch["rt"])
         lines.append(_card_rule(
-            ch["lt"], sec_title, ch["rt"], width, color="accent" if sec_active else "muted", bold=sec_active,
-            info=str(sec.get("info") or ""),
+            left_ch, sec_title, right_ch, width, color=border, bold=sec_active,
+            info=str(sec.get("info") or ""), title_color="accent" if sec_active else None,
         ))
         bar = theme_paint(ch["bar"], "accent") + " " if sec.get("bar") else ""
         body_w = inner - (2 if bar else 0)
@@ -179,11 +207,21 @@ def pill_text(text: str, tone: str = "pill") -> str:
     return theme_paint(f" {text} ", "dark", _LAYOUT_TONES.get(tone, "accent"), bold=True)
 
 
-def phase_badge(kind: str, *, rc: int | None, duration_s: float | None, running_s: float | None) -> tuple[str, str]:
-    """Phase badge text and tone: START STEP, RUNNING <elapsed>, END STEP · ok|exit <rc> <duration>."""
+def phase_badge(
+    kind: str,
+    *,
+    rc: int | None,
+    duration_s: float | None,
+    running_s: float | None,
+    running_detail: str = "",
+    running_label: str = "",
+) -> tuple[str, str]:
+    """Phase badge text and tone: START STEP, RUNNING [<label> ·] <elapsed> [· detail], END STEP · ok|exit <rc>."""
     dot = "●" if _supports_utf8() else "*"
     if running_s is not None:
-        return f"{dot} RUNNING {format_duration(running_s)}", "info"
+        suffix = f" · {running_detail}" if running_detail else ""
+        lead = f"{running_label} · " if running_label else ""
+        return f"{dot} RUNNING {lead}{format_duration(running_s)}{suffix}", "info"
     if kind == "END STEP":
         status = "ok" if rc == 0 else (f"exit {rc}" if rc is not None else "done")
         dur = f" {format_duration(duration_s)}" if duration_s is not None else ""
@@ -252,10 +290,40 @@ def action_pill_rows(choices: list[tuple[str, str]], selected: str | None, width
     return rows
 
 
-def footer_line(parts: list[str], width: int) -> str:
-    """Single-line key hint footer on a soft background (inverse video only on 16-color terminals)."""
-    row = ANSI_RE.sub("", layout_fit(" " + " · ".join(p for p in parts if p), width))
+def footer_line(
+    parts: list[str],
+    width: int,
+    *,
+    toast: tuple[str, str] | None = None,
+    modal: tuple[str, str] | None = None,
+) -> str:
+    """Single-line footer: full-width modal confirmation, or left key hints + right ephemeral toast."""
     depth = theme_color_depth()
+    if modal is not None:
+        msg, tone = modal
+        btns = "[ Yes (y/Enter) ] [ No (n/Esc) ]"
+        text = f" {msg}  {btns} "
+        row = ANSI_RE.sub("", layout_fit(text, width))
+        if depth == 0:
+            return row
+        bg_name = "err" if tone == "err" else "warn"
+        style = "\x1b[7m" if depth == 4 else theme_sgr(bg_name, bg=True) + theme_sgr("dark") + "\x1b[1m"
+        return f"{style}{row}{_ANSI_RESET}"
+    left_raw = " " + " · ".join(p for p in parts if p)
+    if toast is not None and toast[0]:
+        t_msg, t_tone = toast
+        t_str = f" {t_msg} "
+        t_w = _vis_w(t_str)
+        left_w = max(0, width - t_w)
+        left_plain = ANSI_RE.sub("", layout_fit(left_raw, left_w))
+        t_plain = ANSI_RE.sub("", layout_fit(t_str, min(width, t_w)))
+        if depth == 0:
+            return layout_fit(left_plain + t_plain, width)
+        l_style = "\x1b[7m" if depth == 4 else theme_sgr("footer", bg=True) + theme_sgr("text")
+        fg_name = _LAYOUT_TONES.get(t_tone, "ok")
+        r_style = "\x1b[7m" if depth == 4 else theme_sgr("footer", bg=True) + theme_sgr(fg_name) + "\x1b[1m"
+        return f"{l_style}{left_plain}{r_style}{t_plain}{_ANSI_RESET}"
+    row = ANSI_RE.sub("", layout_fit(left_raw, width))
     if depth == 0:
         return row
     style = "\x1b[7m" if depth == 4 else theme_sgr("footer", bg=True) + theme_sgr("text")

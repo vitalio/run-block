@@ -666,6 +666,28 @@ def format_protocol_reminder_lines(
     return notes, summary_text
 
 
+DONE_MARKER_RE = re.compile(r"^\[([A-Za-z0-9._-]+)\]\s+DONE(?:\s*:\s*(.*?))?\s*$")
+
+
+def extract_done_marker(reply_text: str, default_session: str | None = None) -> dict[str, object] | None:
+    """Recognize a standalone '[<session>] DONE' (or '[<session>] DONE: <note>') marker at the end of a reply."""
+    lines = reply_text.replace("\r\n", "\n").split("\n")
+    last_idx = None
+    for idx in range(len(lines) - 1, -1, -1):
+        if lines[idx].strip():
+            last_idx = idx
+            break
+    if last_idx is None:
+        return None
+    m = DONE_MARKER_RE.match(lines[last_idx])
+    if not m:
+        return None
+    sess = m.group(1) or default_session
+    note = (m.group(2) or "").strip()
+    reasoning = _clean_reply_reasoning(lines[:last_idx])
+    return {"session": sess, "note": note, "reasoning": reasoning}
+
+
 def extract_reply_block(
     reply_text: str,
     default_session: str | None = None,
@@ -836,6 +858,29 @@ def extract_reply_block(
 
     non_empty = [c for c in candidates if str(c.get("payload") or "").strip()]
     if not non_empty:
+        if not candidates:
+            done_info = extract_done_marker(norm, default_session=default_session)
+            if done_info is not None:
+                return {
+                    "ok": True,
+                    "kind": "done",
+                    "session": done_info["session"],
+                    "step": None,
+                    "ref": None,
+                    "payload": "",
+                    "reasoning": done_info["reasoning"],
+                    "note": done_info["note"],
+                    "repaired": False,
+                    "glued_fence": False,
+                    "trailing_prose": "",
+                    "fenced_fallback": False,
+                    "duplicate_count": 0,
+                    "ignored_trailing_blocks": 0,
+                    "ignored_trailing_refs": [],
+                    "candidate_count": 0,
+                    "reply_transport": "api_tool" if reply_transport == "api_tool" else "text",
+                    "had_wrapper": False,
+                }
         if candidates:
             return {"ok": False, "error": "extracted block is empty"}
         return {
@@ -972,6 +1017,8 @@ def clipboard_reply_error(reply_text: str, session: str) -> str | None:
     block_session = extracted.get("session")
     if block_session is not None and str(block_session) != session:
         return f"Clipboard block belongs to session {block_session} (expected {session})"
+    if extracted.get("kind") == "done":
+        return None
     payload, split_err, _ = _reassemble_split_payload_with_meta(str(extracted.get("payload") or ""))
     if split_err:
         return split_err
@@ -1181,6 +1228,21 @@ def cmd_run_reply(
         return 2
 
     kind = str(extracted.get("kind") or "normal")
+    if kind == "done":
+        extracted_sess = str(extracted["session"]) if extracted.get("session") else None
+        session = _resolve_reply_session(session_arg, extracted_sess)
+        base = ensure_base()
+        sdir = base / session
+        sdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        ensure_session_bundle(sdir, sandbox_mode=sandbox_override)
+        note_str = str(extracted.get("note") or "").strip() or None
+        report = str((extract_done_marker(reply_text, default_session=session) or {}).get("reasoning") or "")
+        set_session_completed(sdir, note=note_str, report=report)
+        headless = auto_yes or os.environ.get("RUN_BLOCK_HEADLESS") == "1"
+        sys.stdout.write(f"✓ Model finished work in {session} (no further actions planned)\n")
+        sys.stdout.flush()
+        render_end_session_card(sdir, headless=headless)
+        return 0
     raw_payload = str(extracted.get("payload") or "")
     payload, split_err, split_meta = _reassemble_split_payload_with_meta(raw_payload)
     if split_err:

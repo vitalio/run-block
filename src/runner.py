@@ -926,10 +926,13 @@ class _StepExecution:
         return self.progress.operation_timings(total_chars=sum(len(c) for c in self.log_chunks))
 
     def active_operation(self) -> dict[str, object] | None:
-        """Operation step currently running, as recorded in the script summary."""
+        """Operation step currently running, as recorded in the script summary, plus the operation total."""
         if self.progress is None or self.progress.active_step is None:
             return None
-        return self.progress.step_map.get(self.progress.active_step)
+        info = self.progress.step_map.get(self.progress.active_step)
+        if info is None:
+            return None
+        return {**info, "total": self.progress.total_steps}
 
     def elapsed(self) -> float:
         return max(0.0, time.monotonic() - self.started) if self.started is not None else 0.0

@@ -14,16 +14,18 @@ rules are loaded via `.context.bundle`.
   TUI cards, fullscreen `i(nfo)` inspection, targeted `--fix` patching, and
   clipboard or built-in API agent handoff.
 - Explicit visibility & pre-execution safety: every step is parsed and
-  classified for risk before running (`--plan`), rendered in a 100-column
-  `START STEP` preview card (with operation breakdown, reasoning preview, and
-  explicit `[y/n]` confirmation on safety warnings or step conflicts), and
+  classified for risk before running (`--plan`), rendered in an 80-column
+  (`MAX_CARD_COLS`) `START STEP` preview card (with operation breakdown,
+  reasoning preview, and explicit `[y/n]` confirmation on safety warnings or
+  step conflicts), and
   captured into `<session>/<step>/out` over a shared PTY/pipe descriptor
   preserving interleaved `stdout`/`stderr` order.
 - Embedded execution rules (`agents/run.md` & `agents/run-api.md`): keep both
   embedded rules (`<= 80` columns, injected into `src/header.py` by `build.py`)
   strictly scoped to the in-session `{{cmd:run}}` block/tool execution protocol
-  (`<session>/<step>`, `--fix` / `fix_target`, `--done`, sandbox boundaries, and
-  the untrusted output data boundary) without host operator flags (`-r`, `-c`,
+  (`<session>/<step>`, `--fix` / `fix_target`, the `[<session>] DONE` completion
+  marker, sandbox boundaries, and the untrusted output data boundary) without
+  host operator flags (`-r`, `-c`,
   `--bundle-plan`, `--config`, `| run`) or general workflow rules from
   `agents-rules`. Update both files together whenever step numbering, `--fix`
   constraints, or session completion rules change.
@@ -46,11 +48,15 @@ rules are loaded via `.context.bundle`.
   (`<session>/<step>`, `--fix`, `--retry`), session initialization (`--start` or
   piped bundle), `--config` mutations, and `--sandbox` mutations exit `2`.
   `--done` marks `<session>/meta.json` completed (`completed`, `completed_at`,
-  `completed_note`) and queues a deferred `end_session` card in
-  `<parent_sdir>/<parent_step>/deferred.json` so `END STEP` renders before
-  `END SESSION`. Running a block on a completed session prompts for confirmation
-  (`SESSION COMPLETED`, default `No`, or `-y`/`--yes`) before clearing
-  completion.
+  `completed_note`, `completed_report`) and queues a deferred `end_session`
+  card in `<parent_sdir>/<parent_step>/deferred.json` so `END STEP` renders
+  before `END SESSION`. Running a block on a completed session prompts for
+  confirmation (`SESSION COMPLETED`, default `No`, or `-y`/`--yes`) before
+  clearing completion. Models never call `--done`: a reply ending with a
+  standalone `[<session>] DONE` line and no runnable block
+  (`extract_done_marker()`)
+  completes the session via `run -r` or `Paste reply`, storing the preceding
+  prose as `completed_report` for the `END SESSION` card and TUI `done` pill.
 - Step outcomes & artifacts: persist structured `"outcome"` (`"ok"`, `"failed"`,
   `"syntax-error"`, `"not-run"`, `"aborted"`, `"saved"`), `"exit_code"`,
   `"duration_ms"`, ISO-8601 UTC `"started_at"` / `"completed_at"`, optional
@@ -64,8 +70,11 @@ rules are loaded via `.context.bundle`.
 - Verbatim model replies & `Log` views: `cmd_run_reply()` passes the untouched
   `run -r` / `-rc` / API reply to `cmd_normal()` / `cmd_fix()`, which persist it
   as `<step>/reply.raw` (reset with the step artifacts, never written for manual
-  blocks). The step view `Log` `Request` view reuses `clipboard_payload()`
-  (`src/ui_prompt.py`) so it matches the copied bytes exactly.
+  blocks). The `Output Log` `Raw` tab reuses `step_payload()` /
+  `clipboard_payload()` (`src/ui_prompt.py`) for the current step so it matches
+  the copied bytes exactly; `Term` and `Part` tabs come from the single
+  `term_log_parts()` split, and each Log panel keeps its own tab in
+  `PanelState.log_view` (`PART_LOG_MODES`).
 - Bundle Input Protocol: keep `Bundle-*` transport headers (`Bundle-Name`,
   `Bundle-Command`, `Bundle-Protocol`, `Bundle-Boundary`) in
   `<session>/meta.json` only, forwarding non-transport preamble headers into
@@ -115,9 +124,12 @@ rules are loaded via `.context.bundle`.
   `record_prompt_only_skip()` and `confirm_execution()` returns
   `PROMPT_ONLY_SKIP`, so `run_script()` neither runs nor re-records the step.
   `Execute` with safety findings, `Interrupt (SIGINT)`, `q` / `Ctrl+C`
-  (`quit_key="quit"`), and copies above `LARGE_OUTPUT_WARN_BYTES` require an
-  in-place `[y/N]` confirmation (`view.confirm`); `Esc`, `i`, and EOF never
-  prompt, so line-mode input and card flows keep returning immediately.
+  (`quit_key="quit"`), copies above `LARGE_OUTPUT_WARN_BYTES`, and conflict
+  `Overwrite step` / `Append as` require a modal Bottom Bar confirmation
+  (`view.confirm`, `footer_line(modal=...)`; `y`/`Enter` confirm, other keys
+  cancel), kept apart from expiring toasts (`TOAST_TTL_S`, monotonic deadline)
+  and background `RUNNING` progress; `Esc`, `i`, and EOF never prompt, so
+  line-mode input and card flows keep returning immediately.
 - Terminal colors: `<step>/out`, clipboard copies, and `tool_result` payloads
   stay free of ANSI escapes (`clean_terminal_text()`); `_StepExecution.finish()`
   writes the SGR-only, line-aligned `<step>/out.ansi` only when the child

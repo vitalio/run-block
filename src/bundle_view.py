@@ -77,7 +77,7 @@ HEAVY_WARN_TOK = 10000
 HEAVY_ACCENT_SHARE = 10.0
 HEAVY_ACCENT_TOK = 3000
 _TABLE_ROW_RE = re.compile(
-    r"^\s*(?:\d+\s+)?(\d+(?:\.\d+)?)%\s+\d+\s+\S+\s+(\S+)\s+" + TABLE_TIME_COL_PATTERN + r"\[([a-z0-9_-]+)\]"
+    r"^\s*(?:\d+\s+)?(\d+(?:\.\d+)?)%\s+\S+\s+(\S+)\s+" + TABLE_TIME_COL_PATTERN + r"\[([a-z0-9_-]+)\]"
 )
 _COUNT_RE = re.compile(r"(\d+(?:\.\d+)?)([kKmM]?)")
 
@@ -156,7 +156,9 @@ def _part_extras_suffix(p: dict[str, object]) -> str:
     return f" ({', '.join(extras)})" if extras else ""
 
 
-def _collect_hierarchy_rows(plan: dict[str, object], *, edited: bool = False) -> list[dict[str, object]]:
+def _collect_hierarchy_rows(
+    plan: dict[str, object], *, edited: bool = False, totals: bool = True
+) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     parts = [dict(p) for p in (plan.get("parts") or []) if isinstance(p, dict)]
     hdr = plan.get("header")
@@ -297,7 +299,7 @@ def _collect_hierarchy_rows(plan: dict[str, object], *, edited: bool = False) ->
         part_num="",
         depth=0,
     )
-    return [dict(tot_row), *rows, dict(tot_row)]
+    return [dict(tot_row), *rows, dict(tot_row)] if totals else rows
 
 
 def _render_bundle_table(rows: list[dict[str, object]], max_width: int, indent: str = "  ") -> list[str]:
@@ -308,7 +310,6 @@ def _render_bundle_table(rows: list[dict[str, object]], max_width: int, indent: 
     max_depth = max((int(r.get("depth") or 0) for r in rows), default=0)
     w_pct_col = w_pct_val + max_depth * 2
     w_ch = max(len("CHARS"), *(len(str(r["chars_str"])) for r in rows))
-    w_ln = max(len("LINES"), *(len(str(r["lines_str"])) for r in rows))
     w_tok = max(len(TABLE_TOKENS_HEADER), *(len(str(r["tok_str"])) for r in rows))
     w_kind = max(len("KIND"), *(len(f"[{r['kind']}]") for r in rows))
     has_time = any("time_str" in r for r in rows)
@@ -319,7 +320,7 @@ def _render_bundle_table(rows: list[dict[str, object]], max_width: int, indent: 
 
     pct_hdr = "%".rjust(w_pct_val).ljust(w_pct_col)
     out: list[str] = [
-        f"{indent}{' ' * w_num} {pct_hdr} {'LINES'.rjust(w_ln)} {'CHARS'.rjust(w_ch)} "
+        f"{indent}{' ' * w_num} {pct_hdr} {'CHARS'.rjust(w_ch)} "
         f"{TABLE_TOKENS_HEADER.rjust(w_tok)}  {_time_col('TIME')}{'KIND'.ljust(w_kind)}  SOURCE"
     ]
     for r in rows:
@@ -330,7 +331,6 @@ def _render_bundle_table(rows: list[dict[str, object]], max_width: int, indent: 
         cols_prefix = (
             f"{indent}{num_col} "
             f"{pct_col} "
-            f"{str(r['lines_str']).rjust(w_ln)} "
             f"{str(r['chars_str']).rjust(w_ch)} "
             f"{str(r['tok_str']).rjust(w_tok)}  "
             f"{_time_col(str(r.get('time_str') or ''))}"
@@ -386,8 +386,10 @@ def format_operation_table_lines(
     rows = _collect_operation_rows(ops, total, failed_step=failed_step)
     return _render_bundle_table(rows, max_width=max_width)
 
-def format_bundle_parts_lines(plan: dict[str, object], max_width: int = 120, *, edited: bool = False) -> list[str]:
-    return _render_bundle_table(_collect_hierarchy_rows(plan, edited=edited), max_width=max_width)
+def format_bundle_parts_lines(
+    plan: dict[str, object], max_width: int = 120, *, edited: bool = False, totals: bool = True
+) -> list[str]:
+    return _render_bundle_table(_collect_hierarchy_rows(plan, edited=edited, totals=totals), max_width=max_width)
 
 
 def format_bundle_warning_items(plan: dict[str, object]) -> list[tuple[str, str]]:

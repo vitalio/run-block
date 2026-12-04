@@ -43,13 +43,11 @@ def _human_chars(num_chars: int, *, short: bool = False) -> str:
 
 def format_stats(data: bytes) -> str:
     s = count_tokens(data)
-    lines = int(s["lines"])
     sz = _human_chars(int(s["chars"]))
     lo = min(int(s["gpt"]), int(s["claude"]))
     hi = max(int(s["gpt"]), int(s["claude"]))
     tok_str = f"~{_human_tok(lo)}–{_human_tok(hi)} tokens" if lo != hi else f"~{_human_tok(lo)} tokens"
-    line_lbl = f"{lines} line{'s' if lines != 1 else ''}"
-    return f"{line_lbl} · {sz} · {tok_str}"
+    return f"{sz} · {tok_str}"
 
 
 def _stats_text(data: bytes) -> str | None:
@@ -294,10 +292,10 @@ def _colorize_bundle_lines(lines: list[str]) -> list[str]:
     out: list[str] = []
     tree_re = re.compile(r"^((?:│  |\|  |   )*(?:├─ |└─ |\|- |`- ))(.*)$")
     tab_re = re.compile(
-        r"^(\s*)(\d+\s)?(\s*\S+%\s+\d+\s+\S+\s+\S+\s+" + TABLE_TIME_COL_PATTERN + r")(\[([a-z0-9_-]+)\])(\s+)(.*)$"
+        r"^(\s*)(\d+\s)?(\s*\S+%\s+\S+\s+\S+\s+" + TABLE_TIME_COL_PATTERN + r")(\[([a-z0-9_-]+)\])(\s+)(.*)$"
     )
     hdr_re = re.compile(
-        r"^(\s{2})((?:#\s+|\s+)%\s+LINES\s+CHARS\s+" + re.escape(TABLE_TOKENS_HEADER) + r"\s+(?:TIME\s+)?KIND\s+SOURCE)\s*$"
+        r"^(\s{2})((?:#\s+|\s+)%\s+CHARS\s+" + re.escape(TABLE_TOKENS_HEADER) + r"\s+(?:TIME\s+)?KIND\s+SOURCE)\s*$"
     )
     heavy_colors = {"warn": _WARN_COLOR, "accent": _HIGHLIGHT_COLOR}
     fn_heavy = globals().get("bundle_row_heavy_level")
@@ -391,7 +389,7 @@ def _hr_width() -> int:
     return _term_size()[0]
 
 
-MAX_CARD_COLS = 100
+MAX_CARD_COLS = 80
 STEP_CARD_TITLES = ("START STEP", "END STEP")
 SECTION_PREVIEW_LINES = 6
 STEP_PROMPT_FILE = "prompt.md"
@@ -789,12 +787,11 @@ def _render_block(
     term_rows: int | None = None,
 ) -> tuple[str, int, int]:
     clean_title = title.strip()
-    hdr = clean_title
     cols = card_cols(term_cols)
     rows_limit = term_rows if term_rows is not None else _term_rows()
     if prompt_line is None and term_rows is None:
         rows_limit = max(6, rows_limit - 1)
-    width = max(min(cols, 48), display_width(hdr) + 8)
+    width = cols
     max_content_w = max(1, cols - 2)
     expanded_content = [_expand_tabs(ln) for ln in content_lines]
     aligned_lines = (
@@ -944,7 +941,7 @@ def _extract_last_error_line(out_path: Path, label: str | None = None, max_width
             f"[{label}] SECURITY WARNING:",
         )
     content_w = max_width if max_width is not None else max(24, _hr_width() - 2)
-    max_len = max(24, content_w - 6)
+    max_len = max(24, 2 * content_w - 8)  # up to two card rows; the card wraps and truncates line 2
     last = _last_nonempty_line(out_path, skip_prefixes, max_len)
     if last and not _GENERIC_TAIL_RE.match(last):
         return last
@@ -1016,6 +1013,7 @@ def _build_start_bundle_parts(
     max_width: int | None = None,
     plan: dict[str, object] | None = None,
     edited: bool = False,
+    totals: bool = True,
 ) -> tuple[list[str], list[str]]:
     if plan is None:
         fn_load = globals().get("load_session_bundle_plan")
@@ -1029,7 +1027,7 @@ def _build_start_bundle_parts(
     breakdown: list[str] = []
     if details:
         fn_parts = globals().get("format_bundle_parts_lines")
-        part_lines = fn_parts(plan, max_width=max_row_len, edited=edited) if callable(fn_parts) else []
+        part_lines = fn_parts(plan, max_width=max_row_len, edited=edited, totals=totals) if callable(fn_parts) else []
         if part_lines:
             breakdown.extend(_colorize_bundle_lines(part_lines))
     warnings_sec: list[str] = []
@@ -1038,7 +1036,7 @@ def _build_start_bundle_parts(
     if warn_items:
         whdr = f"Bundle warnings ({len(warn_items)}):"
         warnings_sec.append(f"{_WARN_COLOR}{whdr}{_ANSI_RESET}" if _use_color() else whdr)
-        warnings_sec.extend(_colorize_warning_lines(_wrap_labeled_items(warn_items, max_row_len, indent="  ")))
+        warnings_sec.extend(_colorize_warning_lines(_wrap_labeled_items(warn_items, max_row_len, indent="  ", max_lines=2)))
     return breakdown, warnings_sec
 
 
@@ -1121,15 +1119,15 @@ def carry_sgr_lines(lines: list[str]) -> list[str]:
     return out
 
 
-def step_output_ansi_text(out_path: Path, label: str | None) -> str | None:
-    """Colored Log text from <step>/out.ansi while it is not older than <step>/out (an edited out wins)."""
+def fresh_out_ansi_text(out_path: Path) -> str | None:
+    """Raw <step>/out.ansi text while it is not older than <step>/out (an edited out wins)."""
     ansi = out_path.parent / STEP_OUT_ANSI_FILE
     try:
         if ansi.stat().st_mtime_ns < out_path.stat().st_mtime_ns:
             return None
     except OSError:
         return None
-    return _step_output_from_text(_read_bytes(ansi).decode("utf-8", errors="replace"), label, keep_sgr=True)
+    return _read_bytes(ansi).decode("utf-8", errors="replace")
 
 
 def _step_output_from_text(raw: str, label: str | None, *, keep_sgr: bool = False) -> str:
@@ -1171,7 +1169,7 @@ def _format_output_operation_lines(
         items.append((str(op.get("tag") or "exec"), text))
         nums.append(int(op["step"]))
     lines = _wrap_labeled_items(
-        items, width, indent="  ", step_nums=nums, num_width=len(f"{max(nums)}."), single_line=True
+        items, width, indent="  ", step_nums=nums, num_width=len(f"{max(nums)}."), max_lines=2
     )
     return _colorize_operation_lines(lines)
 
@@ -1189,15 +1187,13 @@ def _build_end_step_lines(
     failed_step: int | None = None,
 ) -> list[str]:
     width = max_width if max_width is not None else max(24, card_cols() - 2)
-    lines = format_session_header_lines(
-        label=label, sdir=sdir, clamp_width=width, include_session_headers=False, align=False
-    )
-    lines.extend(_step_failure_lines(err_src, rc, label, sdir, width))
     out_bytes = _read_bytes(out_path)
     prompt_bytes = _read_bytes(step_prompt_path(err_src))
     stats_ln = _phase_stats_line(out_bytes + prompt_bytes, duration_str, edited)
-    if stats_ln:
-        lines.append(stats_ln)
+    lines = format_session_header_lines(
+        label=label, sdir=sdir, max_width=width, include_session_headers=True, align=True,
+        extra=[*([stats_ln] if stats_ln else []), *_step_failure_lines(err_src, rc, label, sdir, width)],
+    )
     has_prompt = bool(prompt_bytes.strip())
     lines.extend(["", _key_text(_section_label("Output", out_bytes, show_stats=has_prompt))])
     lines.extend(_format_output_operation_lines(out_path, op_timings, failed_step, width))
@@ -1281,11 +1277,9 @@ def build_box_body_lines(
     if has_header or (label is None and sdir is None):
         base_lines = _align_kv_lines(detail_lines)
     else:
-        hdr_lines = format_session_header_lines(label=label, sdir=resolved_sdir, clamp_width=max_width)
-        if detail_lines:
-            base_lines = _align_kv_lines([*hdr_lines, "", *detail_lines])
-        else:
-            base_lines = hdr_lines
+        base_lines = format_session_header_lines(
+            label=label, sdir=resolved_sdir, clamp_width=max_width, extra=detail_lines
+        )
     if is_bundle_box:
         has_stats_line = any(line.startswith("Stats:") for line in base_lines)
         b_breakdown, b_warnings = _build_start_bundle_parts(
@@ -1351,7 +1345,7 @@ def format_clipboard_box(
         failed_step=failed_step,
         title_kind=title_kind,
         bundle_details=bundle_details,
-        max_width=max(24, term_cols - 2),
+        max_width=max(24, card_cols(term_cols) - 2),
     )
     prompt_line = _clipboard_prompt_line(title_kind)
     return _render_block(
@@ -1426,6 +1420,7 @@ def _wrap_labeled_items(
     step_nums: list[int | None] | None = None,
     num_width: int | None = None,
     single_line: bool = False,
+    max_lines: int | None = None,
 ) -> list[str]:
     if not items:
         return []
@@ -1459,6 +1454,11 @@ def _wrap_labeled_items(
             out.append(prefix + _truncate_display_width(v, avail))
             continue
         wrapped = textwrap.wrap(v, width=avail, break_long_words=True, break_on_hyphens=False) or [v]
+        if max_lines is not None and max_lines > 0 and len(wrapped) > max_lines:
+            kept = wrapped[: max_lines - 1]
+            tail = " ".join(wrapped[max_lines - 1 :])
+            kept.append(_truncate_display_width(tail, avail))
+            wrapped = kept
         out.append(prefix + wrapped[0])
         for cont in wrapped[1:]:
             out.append(sub_indent + cont)
@@ -1577,6 +1577,7 @@ def format_session_header_lines(
     clamp_width: int | None = None,
     include_session_headers: bool = True,
     align: bool = True,
+    extra: list[str] | None = None,
 ) -> list[str]:
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label)
     hdr_items = parse_bundle_header_items(resolved_sdir, include_transport=False)
@@ -1585,15 +1586,9 @@ def format_session_header_lines(
     lines: list[str] = []
     if label:
         if "/" in label:
-            sess, step = label.split("/", 1)
-            if step == "0":
-                lines.append(f"Session: {sess}")
-                nxt = hdr_map.get("next-block") or f"{sess}/1"
-                lines.append(f"Next-Block: {nxt}")
-            else:
-                lines.append(f"Step: {label}")
+            lines.append(f"Step: {label}")
         else:
-            lines.append(f"Session: {label}")
+            lines.append(f"Step: {label}/0")
     elif resolved_sdir is not None:
         sess = hdr_map.get("session") or resolved_sdir.name
         lines.append(f"Session: {sess}")
@@ -1617,37 +1612,23 @@ def format_session_header_lines(
         exposed_indices.add(len(lines))
         lines.append(f"{raw_k}: {val}")
 
-    if exposed_indices:
-        eff_width = (
-            clamp_width
-            if clamp_width is not None
-            else (max_width if max_width is not None else max(24, _hr_width() - 2))
-        )
-        key_widths = []
-        for ln in lines:
-            m_kv = _KV_LINE_RE.match(ln)
-            if m_kv:
-                key_widths.append(len(m_kv.group(1)))
-        pad_w = (max(key_widths) + 1) if len(key_widths) >= 2 else 0
-        for idx in sorted(exposed_indices):
-            m_kv = _KV_LINE_RE.match(lines[idx])
-            if not m_kv:
-                continue
-            key_lbl, val_txt = m_kv.group(1), m_kv.group(2).lstrip()
-            prefix_w = max(len(key_lbl) + 1, pad_w)
-            avail_val = max(12, eff_width - prefix_w)
-            clamped = _truncate_display_width(val_txt, avail_val)
-            lines[idx] = f"{key_lbl} {clamped}"
-
+    lines.extend(ln for ln in (extra or []) if ln)
     aligned = _align_kv_lines(lines) if align else list(lines)
-    if max_width is None:
+    eff_width = max_width if max_width is not None else clamp_width
+    if eff_width is None:
         return aligned
     wrapped: list[str] = []
-    for idx, line in enumerate(aligned):
-        if idx not in exposed_indices and display_width(line) > max_width:
-            wrapped.extend(_wrap_box_line(line, max_width))
-        else:
+    for line in aligned:
+        if display_width(line) <= eff_width:
             wrapped.append(line)
+            continue
+        parts = _wrap_box_line(line, eff_width)
+        if len(parts) > 2:
+            _, sub_indent = _detect_box_hanging_indent(line, eff_width)
+            indent_w = display_width(sub_indent)
+            tail = " ".join(p.strip() for p in parts[1:])
+            parts = [parts[0], sub_indent + _truncate_display_width(tail, max(12, eff_width - indent_w))]
+        wrapped.extend(parts)
     return wrapped
 
 
@@ -1741,25 +1722,24 @@ def format_safety_box(
     wdir = str(summary.get("work_dir") or "") if summary else ""
     cd_dirs = list(summary.get("cd_dirs") or []) if summary else []
     sb_mode = str(summary.get("sandbox") or "") if summary else ""
+    resolved_reasoning = _resolve_step_reasoning(reasoning, summary=summary, script_path=script_path)
+    reasoning_bytes = resolved_reasoning.encode("utf-8") if resolved_reasoning else b""
+    script_bytes = _read_bytes(script_path)
+    stats_ln = _phase_stats_line(reasoning_bytes + script_bytes, None, edited)
     content_lines: list[str] = format_session_header_lines(
         label=label,
         sdir=sdir,
         work_dir=wdir or None,
         sandbox_mode=sb_mode or None,
         cd_dirs=cd_dirs,
-        clamp_width=max_row_len,
-        include_session_headers=False,
-        align=False,
+        max_width=max_row_len,
+        include_session_headers=True,
+        align=True,
+        extra=[stats_ln] if stats_ln else None,
     )
     if conflict:
         conflict_line = f"Conflict: {conflict['reason']}; a(ppend) -> {conflict['append_label']}"
         content_lines.insert(1 if content_lines else 0, conflict_line)
-    resolved_reasoning = _resolve_step_reasoning(reasoning, summary=summary, script_path=script_path)
-    reasoning_bytes = resolved_reasoning.encode("utf-8") if resolved_reasoning else b""
-    script_bytes = _read_bytes(script_path)
-    stats_ln = _phase_stats_line(reasoning_bytes + script_bytes, None, edited)
-    if stats_ln:
-        content_lines.append(stats_ln)
     if resolved_reasoning:
         content_lines.append("")
         content_lines.extend(
@@ -1792,7 +1772,7 @@ def format_safety_box(
                         indent=item_indent,
                         step_nums=g_nums,
                         num_width=step_num_w,
-                        single_line=True,
+                        max_lines=2,
                     )
                 )
             content_lines.extend(_colorize_operation_lines(op_lines))
@@ -1804,7 +1784,7 @@ def format_safety_box(
         warn_hdr = f"Safety warnings ({len(findings)}):"
         content_lines.append(f"{_WARN_COLOR}{warn_hdr}{_ANSI_RESET}" if _use_color() else warn_hdr)
         warn_items = [(str(f["category"]), str(f["snippet"])) for f in findings]
-        warn_lines = _wrap_labeled_items(warn_items, max_row_len, indent="  ")
+        warn_lines = _wrap_labeled_items(warn_items, max_row_len, indent="  ", max_lines=2)
         content_lines.extend(_colorize_warning_lines(warn_lines))
 
     if note.strip():

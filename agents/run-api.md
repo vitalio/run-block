@@ -55,13 +55,12 @@ optional `fix_target` when patching a failed step).
   After at most 2 consecutive failed fix attempts on a step (or when
   `STOP --fix` is printed), stop setting `fix_target` on that step and run a
   fresh sequential step instead.
-- Session completion (`--done`): Run
-  `{{cmd:run}} --done [<session>] [-m "<note>"]` inside `script` to mark the
-  session completed (nested `<session>/<step>`, `--fix`, and `--retry` calls
-  inside a running step are rejected). Run `--done` only in a dedicated final
-  step after all commits, pushes, and verification checks have succeeded in
-  earlier steps — never combine `--done` with verification commands, tests, or
-  commits in the same step.
+- Session completion (`[<session>] DONE`): Once all changes, verification
+  checks, and any required commits/pushes have succeeded in earlier steps and
+  no further actions are planned unless requested by the user, do NOT invoke
+  the `{{cmd:run}}` tool or call `--done`. Instead, end your final summary
+  reply with a standalone line `[<session>] DONE` (or
+  `[<session>] DONE: <concise note>`) at column 0.
 - Terminal execution boundary: Scope file mutations and deletions in
   `{{cmd:run}}` steps to `Workdir` (or explicit target workspace repositories
   and mounted session paths); never access `$HOME` secrets (`~/.ssh`,
