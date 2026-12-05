@@ -1,19 +1,18 @@
-# 🎯 [NEXT] F130: Limit inline cards to 70 columns with full 4-sided borders and adaptive narrow-terminal borders
+# 🎯 [NEXT] F130: Limit inline cards to 70 columns with open-right 48-col borders and no inline resize redraw — *reformulated after rolling back cb8062d*
 
 - Depends on: F128
 - Bump: `PATCH`
-- Update inline card rendering (`src/ui.py`, `src/ui_prompt.py`, `src/inspect_cmd.py`) so inline cards (`START SESSION`, `START STEP`, `END STEP`, `END SESSION`, `STEP ALREADY EXISTS`, `SESSION COMPLETED`, `CLEAN SESSIONS`) cap at 70 columns with a full 4-sided frame and degrade gracefully on narrow terminals:
-  - **70-column max width (`MAX_CARD_COLS = 70`):** Reduce `MAX_CARD_COLS` in `src/ui.py` from `80` to `70`.
-  - **Responsive border modes by terminal width (`term_cols`):**
-    - `term_cols >= 70`: Render a closed 4-sided frame (`╭─ Title ───╮`, `│ <padded> │`, `╰───────────╯` and ASCII equivalents `+-` / `|` / `+`) of width `70`, wrapping content to `width - 4` (`66` columns) and padding body, prompt, and post-action status rows (`_prefix_block_line()` / `ui_prompt.py` status redraws) to the right border ` │`.
-    - `50 <= term_cols < 70`: Render a 3-sided open-right frame (`╭─ Title ───`, `│ <content>`, `╰───────────`) of width `term_cols` without the right vertical border or right corners, wrapping content to `term_cols - 2` so narrow terminals do not lose horizontal space to right padding/borders.
-    - `term_cols < 50`: Omit box borders completely (no top rule, no bottom rule, and no leading `│ ` / `| ` prefix on body, prompt, or post-action status rows), rendering plain text lines wrapped to `max(1, term_cols)`.
-  - **Prompt & status line parity (`src/ui_prompt.py`):** Keep `prompt_yes_no_box()`, `confirm_execution()`, `offer_clipboard_copy()`, and `_box_rows_above_prompt()` consistent across all three width regimes when redrawing on resize or writing the final status line and closing bottom rule.
-  - **Docs & tests:** Update `AGENTS.md`, `docs/adr/0004-two-card-tui-layout.md`, and unit tests in `tests/test_ui.py`, `tests/test_safety.py`, `tests/test_bundle.py`, `tests/test_runner.py`, and `tests/test_ui_dialogue.py` for the 70-column cap and `>= 70` / `50..69` / `< 50` border thresholds.
+- Update inline card rendering (`src/ui.py`, `src/ui_prompt.py`, `src/inspect_cmd.py`) so inline cards (`START SESSION`, `START STEP`, `END STEP`, `END SESSION`, `STEP ALREADY EXISTS`, `SESSION COMPLETED`, `CLEAN SESSIONS`, `NOT RUN`, `SYNTAX ERROR`) use a simplified open-right layout without resize redraws:
+  - **70-column max content width (`MAX_CARD_COLS = 70`):** Reduce `MAX_CARD_COLS` in `src/ui.py` from `80` to `70`, wrapping inline card body, prompt, and post-action status lines to `max(1, min(term_cols, MAX_CARD_COLS) - 2)` (up to `68` content columns plus the `│ ` / `| ` prefix, `<= 70` columns total).
+  - **Open-right 3-sided borders only (never draw right border):** Never render a right vertical border, right corner (`╮`, `╯`, right `+`), or right-side padding on body, prompt, or post-action status rows at any terminal width.
+  - **48-column top & bottom rule length:** Size top (`╭─ Title ───` / `+- Title ---`) and bottom (`╰───` / `+---`) horizontal rules from a 48-column target (`min(term_cols, 48)`), regardless of wider terminals, and keep borders on narrow terminals rather than dropping them below 50 columns.
+  - **No inline redraw on terminal resize:** Remove `SIGWINCH` / `"resize"` redraw handling from inline card prompts (`prompt_yes_no_box()`, `confirm_execution()`, `offer_clipboard_copy()`, `read_confirm_key()`, `read_clipboard_key()` in `src/ui_prompt.py`), while keeping `"resize"` handling intact in fullscreen TUI screens (`src/ui_info.py`, `src/ui_pager.py`, `src/ui_sections.py`, `src/ui_editor.py`, `src/ui_viewers.py`). Still redraw inline cards after in-place artifact edits (`edited`).
+  - **Docs & tests:** Update `AGENTS.md`, `docs/adr/0004-two-card-tui-layout.md`, and unit tests in `tests/test_ui.py`, `tests/test_safety.py`, `tests/test_bundle.py`, `tests/test_runner.py`, and `tests/test_ui_dialogue.py` to match the 70-col cap, 48-col open-right rules, no right borders, and no inline resize redraw.
 - Acceptance criteria:
-  - At `term_cols >= 70`, inline cards have width `70` and closed left, right, top, and bottom borders (`╭...╮`, `│...│`, `╰...╯`).
-  - At `50 <= term_cols < 70`, inline cards span `term_cols` with left, top, and bottom borders and no right border.
-  - At `term_cols < 50`, inline cards render without any border characters.
+  - `MAX_CARD_COLS == 70`; inline card lines wrap content within `min(term_cols, 70) - 2` columns (total width `<= 70`).
+  - Inline cards never emit right-side borders or right padding at any terminal width.
+  - Top and bottom horizontal rules are calculated for `min(term_cols, 48)` columns.
+  - Inline prompts do not watch `SIGWINCH` or redraw on terminal resize; fullscreen TUI views continue to handle resize.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
 # 🎯 [NEXT] B23: Replace remaining non-English text and language tags in code, tests, and archive
@@ -234,6 +233,14 @@
   - Two-panel session browser layout: filterable/sortable session list table on the left (session ID, date, workdir, role, task/title, step count, status/completed badge, total tokens/size) and live session preview / step list on the right.
   - Seamless drill-down: pressing `Enter` on any session opens its full-screen Card Ribbon (`Step 0`, `Step #: Input`, `Step #: Output`) to inspect history or resume/continue execution from any step, and returning from the session ribbon goes back to the session catalog.
   - Management actions in the catalog: archive/unarchive, clean/delete with bottom-bar modal confirmation, search/filter (`/`), and sort by recency/size/project.
+
+# ⚪ [NEW] B24: Detect Python 3.9 EOL syntax errors in --fix hint helper
+
+Problem: _fix_syntax_context() in src/fix.py checks for 'unterminated' in SyntaxError.msg (Python 3.10+), missing Python 3.9's 'EOL while scanning string literal'. Context: tests/test_fix.py:100 fails under Python 3.9.6. Impact: Missing RUN_FIX escaping hint and failing test on Python 3.9.
+
+# ⚪ [NEW] B25: Normalize macOS /private/var symlink in Top Bar home-shortening test
+
+Problem: test_borderless_info_home_shortened_title_prompt_and_tab_cursor mocks Path.home to self.tmp (/var/folders/...) while Workdir resolves to /private/var/folders/..., so _shorten_home_path does not shorten Workdir. Context: tests/test_ui.py:1887 fails on macOS because the unshortened path pushes [edited] past the 100-column Top Bar. Impact: False test failure on macOS.
 
 # ⏸️ [HOLD] D9: Design machine-readable runner contract (--json step output and plan/execute handshake) — *Defer external machine-readable runner contract until an external client is needed; built-in API agent mode (D10) runs in-process*
 
