@@ -1,3 +1,21 @@
+# 🎯 [NEXT] F130: Limit inline cards to 70 columns with full 4-sided borders and adaptive narrow-terminal borders
+
+- Depends on: F128
+- Bump: `PATCH`
+- Update inline card rendering (`src/ui.py`, `src/ui_prompt.py`, `src/inspect_cmd.py`) so inline cards (`START SESSION`, `START STEP`, `END STEP`, `END SESSION`, `STEP ALREADY EXISTS`, `SESSION COMPLETED`, `CLEAN SESSIONS`) cap at 70 columns with a full 4-sided frame and degrade gracefully on narrow terminals:
+  - **70-column max width (`MAX_CARD_COLS = 70`):** Reduce `MAX_CARD_COLS` in `src/ui.py` from `80` to `70`.
+  - **Responsive border modes by terminal width (`term_cols`):**
+    - `term_cols >= 70`: Render a closed 4-sided frame (`╭─ Title ───╮`, `│ <padded> │`, `╰───────────╯` and ASCII equivalents `+-` / `|` / `+`) of width `70`, wrapping content to `width - 4` (`66` columns) and padding body, prompt, and post-action status rows (`_prefix_block_line()` / `ui_prompt.py` status redraws) to the right border ` │`.
+    - `50 <= term_cols < 70`: Render a 3-sided open-right frame (`╭─ Title ───`, `│ <content>`, `╰───────────`) of width `term_cols` without the right vertical border or right corners, wrapping content to `term_cols - 2` so narrow terminals do not lose horizontal space to right padding/borders.
+    - `term_cols < 50`: Omit box borders completely (no top rule, no bottom rule, and no leading `│ ` / `| ` prefix on body, prompt, or post-action status rows), rendering plain text lines wrapped to `max(1, term_cols)`.
+  - **Prompt & status line parity (`src/ui_prompt.py`):** Keep `prompt_yes_no_box()`, `confirm_execution()`, `offer_clipboard_copy()`, and `_box_rows_above_prompt()` consistent across all three width regimes when redrawing on resize or writing the final status line and closing bottom rule.
+  - **Docs & tests:** Update `AGENTS.md`, `docs/adr/0004-two-card-tui-layout.md`, and unit tests in `tests/test_ui.py`, `tests/test_safety.py`, `tests/test_bundle.py`, `tests/test_runner.py`, and `tests/test_ui_dialogue.py` for the 70-column cap and `>= 70` / `50..69` / `< 50` border thresholds.
+- Acceptance criteria:
+  - At `term_cols >= 70`, inline cards have width `70` and closed left, right, top, and bottom borders (`╭...╮`, `│...│`, `╰...╯`).
+  - At `50 <= term_cols < 70`, inline cards span `term_cols` with left, top, and bottom borders and no right border.
+  - At `term_cols < 50`, inline cards render without any border characters.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
 # 🎯 [NEXT] B23: Replace remaining non-English text and language tags in code, tests, and archive
 
 - Bump: `PATCH`
@@ -28,7 +46,7 @@
 
 # 🎯 [NEXT] F126: Redesign fullscreen TUI into multi-card state ribbon with f/F panel zoom, modal bottom bar, and persistent fullscreen lifecycle
 
-- Depends on: F125 -> F128
+- Depends on: F125 -> F128 -> F130
 - Bump: `MINOR`
 - Redesign the fullscreen TUI (`src/ui_layout.py`, `src/ui_sections.py`, `src/ui_dialogue.py`, `src/ui_info.py`, `src/ui_pager.py`, `src/ui_history.py`, `src/ui_viewers.py`, `src/ui_prompt.py`, `src/config.py`, `src/runner.py`, `src/inspect_cmd.py`, `docs/adr/0004-two-card-tui-layout.md`) into a unified multi-card state ribbon (`Step 0`, `Step #: Input`, `Step #: Output`) with a persistent alternate-screen lifecycle:
   - **Persistent fullscreen lifecycle, no unconfirmed exits, & interactive inline card handoff on exit**:
