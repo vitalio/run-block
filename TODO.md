@@ -1,3 +1,14 @@
+# 🎯 [NEXT] B23: Replace remaining non-English text and language tags in code, tests, and archive
+
+- Bump: `PATCH`
+- Replace all remaining non-English text, comments, test fixtures, and non-English language tags across `src/reply.py` (comment on `_match_heredoc_terminator()`), `tests/test_bundle.py`, `tests/test_reply.py`, `tests/test_ui.py`, and the `F104` example line in `TODO_ARCHIVE.md`:
+  - Rewrite non-English comments, sample headers (such as `Chat-Lang`), and sample reply prose to English.
+  - Keep multi-byte UTF-8 test cases using short neutral Unicode tokens (for example `café` or `日本語`) rather than non-English prose.
+  - Rebuild `run` via `python3 build.py && python3 build.py --check`.
+- Acceptance criteria:
+  - No non-English prose or non-English language tags remain in `src/`, `run`, `tests/`, `README.md`, `docs/`, `agents/`, `AGENTS.md`, `TODO.md`, or `TODO_ARCHIVE.md`.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
 # 🎯 [NEXT] D4: Design workspace state fingerprinting and drift detection across steps
 
 - Depends on: F92, F93
