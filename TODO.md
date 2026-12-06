@@ -54,6 +54,19 @@
   - **Cloud & enterprise AI gateway compatibility (`resolve_provider_endpoint`, profile `headers` / `auth_header`):** Recognize `/openapi` (e.g. GCP Vertex AI `.../endpoints/openapi`) alongside `/v1` and `/openai` in `resolve_provider_endpoint()` so it appends `/chat/completions` rather than `/v1/chat/completions`, and support optional profile `headers` (dict of custom HTTP headers) and `auth_header` (`"bearer"` or `"x-api-key"`) so Anthropic/OpenAI enterprise gateways (such as `claude-appgw`, LiteLLM, Cloudflare, Portkey, or Vertex proxies) can authenticate with either `x-api-key` or `Authorization: Bearer`.
 - Add unit tests in `tests/test_agent.py` verifying incremental `on_text` and `on_thinking` emission before stream completion, OpenAI vs Anthropic compaction threshold token accounting, `/endpoints/openapi` URL resolution, and custom gateway headers.
 
+# 🎯 [NEXT] F131: Bold Stats line in inline END STEP cards when output exceeds 100k chars
+
+- Depends on: F130
+- Bump: `PATCH`
+- Highlight the `Stats:` line in bold (`\x1b[1m`) in inline `END STEP` cards (`_build_end_step_lines()` / `_colorize_kv_line()` in `src/ui.py`, rendered via `format_clipboard_box()` and `format_info_box("END STEP", ...)`) whenever the step output exceeds `100_000` characters/bytes (`LARGE_OUTPUT_WARN_BYTES`):
+  - **Single threshold constant (`src/ui.py` & `src/ui_prompt.py`):** Move `LARGE_OUTPUT_WARN_BYTES = 100_000` into `src/ui.py` (earlier in `build.py` `MODULE_ORDER`) and reuse it in `src/ui_prompt.py` so both inline cards and the fullscreen TUI large-output guard share one source of truth.
+  - **Bold `Stats:` row on large `END STEP` output (`src/ui.py`):** When building `END STEP` inline card body lines (`_build_end_step_lines()`) and step output exceeds `LARGE_OUTPUT_WARN_BYTES`, render the entire `Stats:` row (key and value, including wrapped continuation rows via `_wrap_box_line()`) in bold (`\x1b[1m`) when terminal colors are enabled, leaving `Stats:` styling unchanged when output is `<= LARGE_OUTPUT_WARN_BYTES` or `NO_COLOR` is active.
+  - **Tests (`tests/test_ui.py`):** Add unit tests covering inline `END STEP` cards with output `<= 100_000` (not bold), `> 100_000` (bold `Stats:` row, including wrapped lines), and `NO_COLOR=1` (no ANSI codes).
+- Acceptance criteria:
+  - `LARGE_OUTPUT_WARN_BYTES` is defined once in `src/ui.py` and referenced by `src/ui_prompt.py`.
+  - In inline `END STEP` cards, the `Stats:` line is rendered in bold (`\x1b[1m`) when step output exceeds `100_000` chars/bytes and color is enabled, and is not bold at or below `100_000` or when `NO_COLOR` is set.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
 # 🎯 [NEXT] F126: Redesign fullscreen TUI into multi-card state ribbon with f/F panel zoom, modal bottom bar, and persistent fullscreen lifecycle
 
 - Depends on: F125 -> F128 -> F130
