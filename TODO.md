@@ -6,6 +6,7 @@
   - Explicitly state that the `{{cmd:run}}` block/tool protocol remains active across all follow-up user messages in the chat: if a later user message requires shell/file actions and does not include a fresh `Next-Block:` header, continue sequential step numbering from `<session>/<last_step + 1>` (leaving `fix_target` unset for normal sequential steps in API mode).
 - Acceptance criteria:
   - `agents/run.md` and `agents/run-api.md` stay aligned (`<= 80` columns) and clearly distinguish ending the current step chain via `[<session>] DONE` from persistent terminal block availability across follow-up turns.
+  - Update contract tests in `tests/test_bundle.py` and `tests/test_agent.py` to verify the follow-up terminal availability rule after `[<session>] DONE` while preserving the ``- Session completion (`[<session>] DONE`):`` prefix.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
 # 🎯 [NEXT] F130: Limit inline cards to 70 columns with open-right 48-col borders and no inline resize redraw — *reformulated after rolling back cb8062d*
