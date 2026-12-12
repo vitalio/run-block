@@ -487,7 +487,13 @@ def normalize_usage_dict(
     *,
     response_at: str | None = None,
 ) -> dict[str, object]:
-    """Normalize provider token usage fields into the canonical 6-key usage dictionary."""
+    """Normalize provider token usage into the canonical 6-key usage dictionary.
+
+    Canonical ``input_tokens`` follow Anthropic semantics (uncached input only):
+    OpenAI-compatible ``prompt_tokens`` already include cache reads (and cache
+    writes when a gateway reports them), so those are subtracted to avoid
+    double-counting; ``usage_context_tokens()`` restores the total prompt size.
+    """
     u = dict(raw_usage or {})
     prompt_details = u.get("prompt_tokens_details")
     details_cached = (
@@ -495,7 +501,6 @@ def normalize_usage_dict(
         if isinstance(prompt_details, dict)
         else None
     )
-    input_tok = int(u.get("input_tokens") or u.get("prompt_tokens") or 0)
     output_tok = int(u.get("output_tokens") or u.get("completion_tokens") or 0)
     cache_read_raw = u.get("cache_read_input_tokens")
     cached_raw = (
@@ -503,18 +508,31 @@ def normalize_usage_dict(
         if u.get("cached_tokens") is not None
         else (details_cached if details_cached is not None else u.get("prompt_cache_hit_tokens"))
     )
-    cache_read = int(cache_read_raw if cache_read_raw is not None else (cached_raw or 0))
-    cache_creation = int(u.get("cache_creation_input_tokens") or 0)
+    cache_read = max(0, int(cache_read_raw if cache_read_raw is not None else (cached_raw or 0)))
+    cache_creation = max(0, int(u.get("cache_creation_input_tokens") or 0))
     cached_tok = int(cached_raw if cached_raw is not None else cache_read)
+    if u.get("input_tokens") is not None:
+        input_tok = int(u.get("input_tokens") or 0)
+    else:
+        input_tok = int(u.get("prompt_tokens") or 0) - cache_read - cache_creation
     ts = str(response_at or u.get("response_at") or _utc_now_iso())
     return {
         "input_tokens": max(0, input_tok),
         "output_tokens": max(0, output_tok),
-        "cache_read_input_tokens": max(0, cache_read),
-        "cache_creation_input_tokens": max(0, cache_creation),
+        "cache_read_input_tokens": cache_read,
+        "cache_creation_input_tokens": cache_creation,
         "cached_tokens": max(0, cached_tok),
         "response_at": ts,
     }
+
+
+def usage_context_tokens(usage: dict[str, object]) -> int:
+    """Total prompt context of one normalized turn: uncached input plus cache reads and writes."""
+    return (
+        int(usage.get("input_tokens") or 0)
+        + int(usage.get("cache_read_input_tokens") or 0)
+        + int(usage.get("cache_creation_input_tokens") or 0)
+    )
 
 
 def _empty_usage_totals() -> dict[str, object]:
@@ -538,7 +556,7 @@ def _accumulate_usage(
     acc["turns"] = int(acc.get("turns") or 0) + 1
     for key in _USAGE_COUNTER_KEYS:
         acc[key] = int(acc.get(key) or 0) + int(norm.get(key) or 0)
-    acc["last_input_tokens"] = int(norm["input_tokens"])
+    acc["last_input_tokens"] = usage_context_tokens(norm)
     acc["last_output_tokens"] = int(norm["output_tokens"])
     acc["response_at"] = norm["response_at"]
     return acc
@@ -701,11 +719,7 @@ def _reported_prompt_tokens(chat_data: dict[str, object]) -> int:
     if isinstance(messages, list):
         for msg in reversed(messages):
             if isinstance(msg, dict) and isinstance(msg.get("usage"), dict):
-                u = msg["usage"]
-                inp = int(u.get("input_tokens") or 0)
-                c_read = int(u.get("cache_read_input_tokens") or 0)
-                c_create = int(u.get("cache_creation_input_tokens") or 0)
-                return max(inp, inp + c_read + c_create)
+                return usage_context_tokens(msg["usage"])
     usage = chat_data.get("usage")
     if isinstance(usage, dict):
         return int(usage.get("last_input_tokens") or 0)
@@ -824,7 +838,7 @@ def append_assistant_turn(
             ),
         })
 
-    prompt_tok = int(usage["input_tokens"]) + int(usage["cache_read_input_tokens"]) + int(usage["cache_creation_input_tokens"])
+    prompt_tok = usage_context_tokens(usage)
     compact_chat_history(chat_data, compact_tokens=compact_tokens, current_input_tokens=prompt_tok)
     record_turn_usage(sdir, usage, step=step, chat_data=chat_data)
     return {
@@ -1130,43 +1144,70 @@ def resolve_provider_endpoint(profile: dict[str, object]) -> str:
     base = raw_base or DEFAULT_PROVIDER_BASE_URLS.get(provider, "http://localhost:11434/v1")
     if base.endswith("/chat/completions"):
         return base
-    if base.endswith("/v1") or base.endswith("/openai"):
+    if base.endswith(("/v1", "/openai", "/openapi")):
         return f"{base}/chat/completions"
     return f"{base}/v1/chat/completions"
 
 
-def iter_sse_events(stream: object) -> list[tuple[str, str]]:
-    """Parse an HTTP SSE stream (yielding bytes or str lines) into (event_type, data_payload) tuples."""
-    events: list[tuple[str, str]] = []
+def build_request_headers(
+    profile: dict[str, object],
+    api_key: str | None,
+    *,
+    provider: str,
+) -> dict[str, str]:
+    """Build streaming request headers: provider defaults, the API key in the profile
+    auth_header style (x-api-key for Anthropic, Authorization: Bearer otherwise), then
+    custom profile headers, which win on conflicts."""
+    headers: dict[str, str] = {
+        "Content-Type": "application/json",
+        "Accept": "text/event-stream",
+    }
+    if provider == "anthropic":
+        headers["anthropic-version"] = ANTHROPIC_API_VERSION
+    auth_style = profile_auth_header(profile, provider)
+    if api_key:
+        if auth_style == "x-api-key":
+            headers["x-api-key"] = api_key
+        else:
+            headers["Authorization"] = f"Bearer {api_key}"
+    headers.update(profile_headers(profile))
+    return headers
+
+
+def _iter_sse_lines(stream: object) -> Iterator[str]:
+    """Yield SSE text lines from bytes, str, or a line-iterable HTTP response as they arrive."""
+    if isinstance(stream, (bytes, bytearray)):
+        yield from stream.decode("utf-8", errors="replace").replace("\r\n", "\n").split("\n")
+        return
+    if isinstance(stream, str):
+        yield from stream.replace("\r\n", "\n").split("\n")
+        return
+    for raw_ln in stream:  # type: ignore[union-attr]
+        text_ln = (
+            raw_ln.decode("utf-8", errors="replace")
+            if isinstance(raw_ln, (bytes, bytearray))
+            else str(raw_ln)
+        )
+        norm_ln = text_ln.replace("\r\n", "\n")
+        if "\n" in norm_ln:
+            parts_ln = norm_ln.split("\n")
+            if parts_ln and parts_ln[-1] == "":
+                parts_ln.pop()
+            yield from parts_ln
+        else:
+            yield norm_ln
+
+
+def iter_sse_events(stream: object) -> Iterator[tuple[str, str]]:
+    """Parse an HTTP SSE stream into (event_type, data_payload) tuples, yielding each
+    event as soon as its terminating blank line arrives."""
     event_name = "message"
     data_lines: list[str] = []
-
-    if isinstance(stream, (bytes, bytearray)):
-        raw_lines = stream.decode("utf-8", errors="replace").replace("\r\n", "\n").split("\n")
-    elif isinstance(stream, str):
-        raw_lines = stream.replace("\r\n", "\n").split("\n")
-    else:
-        raw_lines = []
-        for raw_ln in stream:  # type: ignore[union-attr]
-            text_ln = (
-                raw_ln.decode("utf-8", errors="replace")
-                if isinstance(raw_ln, (bytes, bytearray))
-                else str(raw_ln)
-            )
-            norm_ln = text_ln.replace("\r\n", "\n")
-            if "\n" in norm_ln:
-                parts_ln = norm_ln.split("\n")
-                if parts_ln and parts_ln[-1] == "":
-                    parts_ln.pop()
-                raw_lines.extend(parts_ln)
-            else:
-                raw_lines.append(norm_ln)
-
-    for raw_line in raw_lines:
+    for raw_line in _iter_sse_lines(stream):
         line = raw_line.rstrip("\r\n")
         if not line:
             if data_lines:
-                events.append((event_name, "\n".join(data_lines)))
+                yield event_name, "\n".join(data_lines)
                 event_name = "message"
                 data_lines = []
             continue
@@ -1181,10 +1222,8 @@ def iter_sse_events(stream: object) -> list[tuple[str, str]]:
             event_name = value.strip() or "message"
         elif field == "data":
             data_lines.append(value)
-
     if data_lines:
-        events.append((event_name, "\n".join(data_lines)))
-    return events
+        yield event_name, "\n".join(data_lines)
 
 
 def _open_sse_request(
@@ -1195,7 +1234,9 @@ def _open_sse_request(
     provider: str,
     timeout: float = 300.0,
     urlopen: object = None,
-) -> list[tuple[str, str]]:
+) -> Iterator[tuple[str, str]]:
+    """POST a streaming request and yield SSE events live while the response is open;
+    callers close the generator (contextlib.closing) to release the connection early."""
     import http.client
     import urllib.error
     import urllib.request
@@ -1206,7 +1247,7 @@ def _open_sse_request(
     try:
         resp_ctx = opener(req, timeout=timeout)
         with contextlib.closing(resp_ctx) if not hasattr(resp_ctx, "__enter__") else resp_ctx as resp:
-            return iter_sse_events(resp)
+            yield from iter_sse_events(resp)
     except urllib.error.HTTPError as exc:
         err_body = ""
         try:
@@ -1235,6 +1276,7 @@ def stream_anthropic_messages(
     session: str | None = None,
     cache_mode: str | None = None,
     on_text: object = None,
+    on_thinking: object = None,
     timeout: float = 300.0,
     urlopen: object = None,
 ) -> dict[str, object]:
@@ -1242,13 +1284,7 @@ def stream_anthropic_messages(
     key = api_key if api_key is not None else resolve_api_key(profile)
     url = resolve_provider_endpoint({**profile, "provider": "anthropic"})
     payload = build_anthropic_request(chat_data, profile, cache_mode=cache_mode)
-    headers: dict[str, str] = {
-        "Content-Type": "application/json",
-        "Accept": "text/event-stream",
-        "anthropic-version": ANTHROPIC_API_VERSION,
-    }
-    if key:
-        headers["x-api-key"] = key
+    headers = build_request_headers(profile, key, provider="anthropic")
 
     events = _open_sse_request(
         url,
@@ -1267,80 +1303,85 @@ def stream_anthropic_messages(
     raw_usage: dict[str, object] = {}
     stop_reason: str | None = None
 
-    for event_name, data_str in events:
-        if not data_str or data_str.strip() == "[DONE]":
-            continue
-        try:
-            data = json.loads(data_str)
-        except ValueError:
-            continue
-        if not isinstance(data, dict):
-            continue
-        ev_type = str(data.get("type") or event_name)
-        if ev_type == "error":
-            err_obj = data.get("error")
-            err_msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj or data)
-            raise AgentAPIError(f"anthropic stream error: {err_msg}", provider="anthropic", body=data_str)
-        if ev_type == "message_start":
-            msg_obj = data.get("message")
-            if isinstance(msg_obj, dict) and isinstance(msg_obj.get("usage"), dict):
-                raw_usage.update(msg_obj["usage"])
-        elif ev_type == "content_block_start":
-            idx = int(data.get("index") or 0)
-            cb = data.get("content_block")
-            if isinstance(cb, dict):
-                cb_type = str(cb.get("type") or "")
-                entry: dict[str, object] = {"type": cb_type}
-                if cb_type == "text":
-                    init_txt = str(cb.get("text") or "")
-                    if init_txt:
-                        text_chunks.append(init_txt)
-                        if callable(on_text):
-                            on_text(init_txt)
-                elif cb_type == "thinking":
-                    init_th = str(cb.get("thinking") or "")
-                    if init_th:
-                        thinking_chunks.append(init_th)
-                    if cb.get("signature"):
-                        thinking_signature = str(cb["signature"])
-                elif cb_type == "tool_use":
-                    entry["id"] = str(cb.get("id") or f"toolu_{idx}")
-                    entry["name"] = str(cb.get("name") or RUN_TOOL_NAME)
-                    init_input = cb.get("input")
-                    entry["initial_input"] = dict(init_input) if isinstance(init_input, dict) and init_input else None
-                    entry["json_parts"] = []
-                    tool_order.append(idx)
-                blocks_by_index[idx] = entry
-        elif ev_type == "content_block_delta":
-            idx = int(data.get("index") or 0)
-            delta = data.get("delta")
-            if isinstance(delta, dict):
-                d_type = str(delta.get("type") or "")
-                if d_type == "text_delta":
-                    txt = str(delta.get("text") or "")
-                    if txt:
-                        text_chunks.append(txt)
-                        if callable(on_text):
-                            on_text(txt)
-                elif d_type == "thinking_delta":
-                    th = str(delta.get("thinking") or "")
-                    if th:
-                        thinking_chunks.append(th)
-                elif d_type == "signature_delta":
-                    sig = str(delta.get("signature") or "")
-                    if sig:
-                        thinking_signature += sig
-                elif d_type == "input_json_delta":
-                    part_json = str(delta.get("partial_json") or "")
-                    blk = blocks_by_index.get(idx)
-                    if isinstance(blk, dict) and isinstance(blk.get("json_parts"), list):
-                        blk["json_parts"].append(part_json)
-        elif ev_type == "message_delta":
-            delta = data.get("delta")
-            if isinstance(delta, dict) and delta.get("stop_reason"):
-                stop_reason = str(delta["stop_reason"])
-            if isinstance(data.get("usage"), dict):
-                raw_usage.update(data["usage"])
+    with contextlib.closing(events):
+        for event_name, data_str in events:
+            if not data_str or data_str.strip() == "[DONE]":
+                continue
+            try:
+                data = json.loads(data_str)
+            except ValueError:
+                continue
+            if not isinstance(data, dict):
+                continue
+            ev_type = str(data.get("type") or event_name)
+            if ev_type == "error":
+                err_obj = data.get("error")
+                err_msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj or data)
+                raise AgentAPIError(f"anthropic stream error: {err_msg}", provider="anthropic", body=data_str)
+            if ev_type == "message_start":
+                msg_obj = data.get("message")
+                if isinstance(msg_obj, dict) and isinstance(msg_obj.get("usage"), dict):
+                    raw_usage.update(msg_obj["usage"])
+            elif ev_type == "content_block_start":
+                idx = int(data.get("index") or 0)
+                cb = data.get("content_block")
+                if isinstance(cb, dict):
+                    cb_type = str(cb.get("type") or "")
+                    entry: dict[str, object] = {"type": cb_type}
+                    if cb_type == "text":
+                        init_txt = str(cb.get("text") or "")
+                        if init_txt:
+                            text_chunks.append(init_txt)
+                            if callable(on_text):
+                                on_text(init_txt)
+                    elif cb_type == "thinking":
+                        init_th = str(cb.get("thinking") or "")
+                        if init_th:
+                            thinking_chunks.append(init_th)
+                            if callable(on_thinking):
+                                on_thinking(init_th)
+                        if cb.get("signature"):
+                            thinking_signature = str(cb["signature"])
+                    elif cb_type == "tool_use":
+                        entry["id"] = str(cb.get("id") or f"toolu_{idx}")
+                        entry["name"] = str(cb.get("name") or RUN_TOOL_NAME)
+                        init_input = cb.get("input")
+                        entry["initial_input"] = dict(init_input) if isinstance(init_input, dict) and init_input else None
+                        entry["json_parts"] = []
+                        tool_order.append(idx)
+                    blocks_by_index[idx] = entry
+            elif ev_type == "content_block_delta":
+                idx = int(data.get("index") or 0)
+                delta = data.get("delta")
+                if isinstance(delta, dict):
+                    d_type = str(delta.get("type") or "")
+                    if d_type == "text_delta":
+                        txt = str(delta.get("text") or "")
+                        if txt:
+                            text_chunks.append(txt)
+                            if callable(on_text):
+                                on_text(txt)
+                    elif d_type == "thinking_delta":
+                        th = str(delta.get("thinking") or "")
+                        if th:
+                            thinking_chunks.append(th)
+                            if callable(on_thinking):
+                                on_thinking(th)
+                    elif d_type == "signature_delta":
+                        sig = str(delta.get("signature") or "")
+                        if sig:
+                            thinking_signature += sig
+                    elif d_type == "input_json_delta":
+                        part_json = str(delta.get("partial_json") or "")
+                        blk = blocks_by_index.get(idx)
+                        if isinstance(blk, dict) and isinstance(blk.get("json_parts"), list):
+                            blk["json_parts"].append(part_json)
+            elif ev_type == "message_delta":
+                delta = data.get("delta")
+                if isinstance(delta, dict) and delta.get("stop_reason"):
+                    stop_reason = str(delta["stop_reason"])
+                if isinstance(data.get("usage"), dict):
+                    raw_usage.update(data["usage"])
 
     raw_tool_calls: list[dict[str, object]] = []
     for idx in tool_order:
@@ -1394,6 +1435,7 @@ def stream_openai_chat(
     api_key: str | None = None,
     session: str | None = None,
     on_text: object = None,
+    on_thinking: object = None,
     timeout: float = 300.0,
     urlopen: object = None,
 ) -> dict[str, object]:
@@ -1402,12 +1444,7 @@ def stream_openai_chat(
     key = api_key if api_key is not None else resolve_api_key(profile)
     url = resolve_provider_endpoint(profile)
     payload = build_openai_request(chat_data, profile)
-    headers: dict[str, str] = {
-        "Content-Type": "application/json",
-        "Accept": "text/event-stream",
-    }
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
+    headers = build_request_headers(profile, key, provider=provider)
 
     events = _open_sse_request(
         url,
@@ -1424,62 +1461,65 @@ def stream_openai_chat(
     raw_usage: dict[str, object] = {}
     finish_reason: str | None = None
 
-    for _, data_str in events:
-        stripped = data_str.strip()
-        if not stripped or stripped == "[DONE]":
-            continue
-        try:
-            chunk = json.loads(stripped)
-        except ValueError:
-            continue
-        if not isinstance(chunk, dict):
-            continue
-        if isinstance(chunk.get("error"), dict):
-            err_msg = chunk["error"].get("message") or str(chunk["error"])
-            raise AgentAPIError(f"{provider} stream error: {err_msg}", provider=provider, body=stripped)
-        if isinstance(chunk.get("usage"), dict):
-            raw_usage.update(chunk["usage"])
-        choices = chunk.get("choices")
-        if not isinstance(choices, list):
-            continue
-        for choice in choices:
-            if not isinstance(choice, dict):
+    with contextlib.closing(events):
+        for _, data_str in events:
+            stripped = data_str.strip()
+            if not stripped or stripped == "[DONE]":
                 continue
-            if choice.get("finish_reason"):
-                finish_reason = str(choice["finish_reason"])
-            delta = choice.get("delta")
-            if not isinstance(delta, dict):
-                delta = choice.get("message") if isinstance(choice.get("message"), dict) else {}
-            if not isinstance(delta, dict):
+            try:
+                chunk = json.loads(stripped)
+            except ValueError:
                 continue
-            content_piece = delta.get("content")
-            if isinstance(content_piece, str) and content_piece:
-                text_chunks.append(content_piece)
-                if callable(on_text):
-                    on_text(content_piece)
-            reasoning_piece = delta.get("reasoning_content") or delta.get("reasoning")
-            if isinstance(reasoning_piece, str) and reasoning_piece:
-                reasoning_chunks.append(reasoning_piece)
-            tc_deltas = delta.get("tool_calls")
-            if isinstance(tc_deltas, list):
-                for pos, tc_delta in enumerate(tc_deltas):
-                    if not isinstance(tc_delta, dict):
-                        continue
-                    tc_idx = int(tc_delta.get("index") if tc_delta.get("index") is not None else pos)
-                    builder = tool_builders.setdefault(
-                        tc_idx,
-                        {"id": "", "name": "", "arg_parts": []},
-                    )
-                    if tc_delta.get("id"):
-                        builder["id"] = str(tc_delta["id"])
-                    fn = tc_delta.get("function")
-                    if isinstance(fn, dict):
-                        if fn.get("name"):
-                            builder["name"] = str(fn["name"])
-                        if isinstance(fn.get("arguments"), str):
-                            arg_parts = builder["arg_parts"]
-                            assert isinstance(arg_parts, list)
-                            arg_parts.append(fn["arguments"])
+            if not isinstance(chunk, dict):
+                continue
+            if isinstance(chunk.get("error"), dict):
+                err_msg = chunk["error"].get("message") or str(chunk["error"])
+                raise AgentAPIError(f"{provider} stream error: {err_msg}", provider=provider, body=stripped)
+            if isinstance(chunk.get("usage"), dict):
+                raw_usage.update(chunk["usage"])
+            choices = chunk.get("choices")
+            if not isinstance(choices, list):
+                continue
+            for choice in choices:
+                if not isinstance(choice, dict):
+                    continue
+                if choice.get("finish_reason"):
+                    finish_reason = str(choice["finish_reason"])
+                delta = choice.get("delta")
+                if not isinstance(delta, dict):
+                    delta = choice.get("message") if isinstance(choice.get("message"), dict) else {}
+                if not isinstance(delta, dict):
+                    continue
+                content_piece = delta.get("content")
+                if isinstance(content_piece, str) and content_piece:
+                    text_chunks.append(content_piece)
+                    if callable(on_text):
+                        on_text(content_piece)
+                reasoning_piece = delta.get("reasoning_content") or delta.get("reasoning")
+                if isinstance(reasoning_piece, str) and reasoning_piece:
+                    reasoning_chunks.append(reasoning_piece)
+                    if callable(on_thinking):
+                        on_thinking(reasoning_piece)
+                tc_deltas = delta.get("tool_calls")
+                if isinstance(tc_deltas, list):
+                    for pos, tc_delta in enumerate(tc_deltas):
+                        if not isinstance(tc_delta, dict):
+                            continue
+                        tc_idx = int(tc_delta.get("index") if tc_delta.get("index") is not None else pos)
+                        builder = tool_builders.setdefault(
+                            tc_idx,
+                            {"id": "", "name": "", "arg_parts": []},
+                        )
+                        if tc_delta.get("id"):
+                            builder["id"] = str(tc_delta["id"])
+                        fn = tc_delta.get("function")
+                        if isinstance(fn, dict):
+                            if fn.get("name"):
+                                builder["name"] = str(fn["name"])
+                            if isinstance(fn.get("arguments"), str):
+                                arg_parts = builder["arg_parts"]
+                                assert isinstance(arg_parts, list)
+                                arg_parts.append(fn["arguments"])
 
     raw_tool_calls: list[dict[str, object]] = []
     for idx in sorted(tool_builders):
@@ -1543,6 +1583,7 @@ def request_model_turn(
     cache_mode: str | None = None,
     compact_tokens: int | None = None,
     on_text: object = None,
+    on_thinking: object = None,
     timeout: float = 300.0,
     urlopen: object = None,
 ) -> dict[str, object]:
@@ -1564,6 +1605,7 @@ def request_model_turn(
             session=sdir.name,
             cache_mode=cache_mode,
             on_text=on_text,
+            on_thinking=on_thinking,
             timeout=timeout,
             urlopen=urlopen,
         )
@@ -1574,6 +1616,7 @@ def request_model_turn(
             api_key=api_key,
             session=sdir.name,
             on_text=on_text,
+            on_thinking=on_thinking,
             timeout=timeout,
             urlopen=urlopen,
         )

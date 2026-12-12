@@ -124,6 +124,26 @@ class TestConfigSettings(RunBlockTestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.mod.resolve_profile(override=bad)
 
+    def test_profile_gateway_fields_set_validate_and_redact(self):
+        self.mod.set_config_value("profiles.gw.headers", '{"cf-aig-authorization": "Bearer t", "X-Org": "acme"}')
+        self.mod.set_config_value("profiles.gw.auth_header", "X-API-Key")
+        prof = self.mod.config_profiles()["gw"]
+        self.assertEqual(prof["headers"], {"cf-aig-authorization": "Bearer t", "X-Org": "acme"})
+        self.assertEqual(prof["auth_header"], "x-api-key")
+        for key, raw in (
+            ("profiles.gw.headers", "not json"),
+            ("profiles.gw.headers", '["X-A"]'),
+            ("profiles.gw.headers", '{"X-A": 1}'),
+            ("profiles.gw.auth_header", "basic"),
+        ):
+            with self.subTest(key=key, raw=raw):
+                with self.assertRaises(ValueError):
+                    self.mod.set_config_value(key, raw)
+        self.assertEqual(self.mod.config_profiles()["gw"], prof)
+        redacted = {"cf-aig-authorization": "<redacted>", "X-Org": "<redacted>"}
+        self.assertEqual(self.mod.redact_config_value("headers", prof["headers"]), redacted)
+        self.assertEqual(self.mod.redact_config_value("profiles.gw.headers", prof["headers"]), redacted)
+
     def test_api_key_resolution_in_parent_memory(self):
         import shlex
         import sys

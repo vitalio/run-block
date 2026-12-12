@@ -22,7 +22,7 @@ Previously, transporting prompts and replies between `run` and an LLM required e
 
 - Keep `run` strictly free of third-party Python dependencies. Implement the HTTP/SSE streaming client in `src/agent.py` on top of Python's standard library (`urllib.request`, `http.client`, `ssl`, `json`) supporting two canonical wire protocols:
   - **Anthropic Messages API** (`/v1/messages`, `anthropic-version: 2023-06-01`, SSE events `message_start`, `content_block_start`, `content_block_delta`, `message_delta`, `message_stop`).
-  - **OpenAI-Compatible Chat Completions API** (`/v1/chat/completions` with `stream: true`, `stream_options: {"include_usage": true}` covering OpenAI, Google Gemini OpenAI-compatible endpoints, OpenRouter, DeepSeek, Ollama, vLLM, and llama.cpp).
+  - **OpenAI-Compatible Chat Completions API** (`/v1/chat/completions` with `stream: true`, `stream_options: {"include_usage": true}` covering OpenAI, Google Gemini OpenAI-compatible endpoints, GCP Vertex AI `.../endpoints/openapi`, OpenRouter, DeepSeek, Ollama, vLLM, llama.cpp, and enterprise gateways such as LiteLLM, Cloudflare, or Portkey via profile `headers` / `auth_header`).
 - Place `src/agent.py` in `MODULE_ORDER` (`build.py`) between `runner.py` and `bundle.py`, keeping `src/runner.py` focused on local step execution (`F93`).
 
 ### 2. Minimal Single `run` Tool Schema (No Separate `edits` or `done` JSON Fields)
@@ -67,7 +67,7 @@ Previously, transporting prompts and replies between `run` and an LLM required e
 ### 3. Model Profiles, Role Routing, and Unconditional API Key Isolation
 
 - **Profiles and role mapping (`$XDG_CONFIG_HOME/run-block/config.json` and `RUN_BLOCK_MODEL*`):**
-  - Support named model profiles in `~/.config/run-block/config.json` (`default_profile`, `profiles.<name>.{provider, model, base_url, api_key_env, api_key_cmd, max_tokens, thinking, cache}`) and zero-config environment variables (`RUN_BLOCK_MODEL`, `RUN_BLOCK_MODEL_<ROLE>`, `RUN_BLOCK_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`).
+  - Support named model profiles in `~/.config/run-block/config.json` (`default_profile`, `profiles.<name>.{provider, model, base_url, api_key_env, api_key_cmd, max_tokens, thinking, cache, headers, auth_header}`) and zero-config environment variables (`RUN_BLOCK_MODEL`, `RUN_BLOCK_MODEL_<ROLE>`, `RUN_BLOCK_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`).
   - Map bundle `Role:` headers (`plan`, `design`, `work`, `review`, `law`) to default model profiles and execution modes (`roles.<role>.{profile, mode, max_steps}`), allowing a `plan` session on a reasoning model to hand off to a `work` session on a fast coding model and then to a `review` session on an independent reviewer model.
   - **Explicit CLI profile override (`--profile <name>` / `-P`):** Override role-based (`roles.<role>.profile`) and default (`default_profile`) model resolution on session start or step execution (`context | run --profile opus-plan`, `run --step s1 --propose --profile local-qwen`), avoiding short-flag collision with `run --done -m "<note>"`. Persist the resolved profile name in `<session>/meta.json` (`"profile"`) so subsequent turns and `run --continue` use the same model unless explicitly overridden.
 - **Unconditional secret scrubbing (`scrub_child_env()` in `src/config.py` / `src/runner.py`):**
@@ -96,8 +96,8 @@ Previously, transporting prompts and replies between `run` and an LLM required e
     4. Latest completed `user` (`tool_result` `<session>/<step>/out`) turn.
   - In `system` mode (`RUN_BLOCK_CACHE=system`), place `cache_control` only on `system` (avoiding `1.25x` history write charges when human pauses between steps regularly exceed the 5-minute TTL); in `off` mode, omit `cache_control`.
 - **Append-only step history and threshold compaction:**
-  - Persist conversation turns and per-turn provider usage (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cached_tokens`, `response_at`) in `<session>/chat.json`, `<session>/<step>/meta.json`, and accumulated `<session>/meta.json`.
-  - Keep turn history strictly append-only across steps so prior turns stay cache-valid. Compact older intermediate `tool_result` payloads in a single batch only when total input tokens exceed `RUN_BLOCK_COMPACT_TOKENS` (default `120000`).
+  - Persist conversation turns and per-turn provider usage (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cached_tokens`, `response_at`) in `<session>/chat.json`, `<session>/<step>/meta.json`, and accumulated `<session>/meta.json`. Canonical `input_tokens` exclude cache reads and writes for every provider (OpenAI-compatible `prompt_tokens` minus `cached_tokens`), and `last_input_tokens` stores the total prompt context.
+  - Keep turn history strictly append-only across steps so prior turns stay cache-valid. Compact older intermediate `tool_result` payloads in a single batch only when the total prompt context (uncached input plus cache reads and writes) exceeds `RUN_BLOCK_COMPACT_TOKENS` (default `120000`).
   - Surface provider token usage, cache hit percentage, and remaining Anthropic cache TTL in `Stats:` across `END STEP` and `END SESSION` while keeping fast offline `count_tokens()` estimation for pre-flight cards.
 
 ### 5. Step State Machine, Safe Autopilot, and Supervisor-Session Control (`run --step`)

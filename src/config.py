@@ -47,9 +47,14 @@ PROVIDER_API_KEY_ENV = {
 GENERIC_API_KEY_ENV = "RUN_BLOCK_API_KEY"
 PROVIDER_API_KEY_ENV_VARS = (*PROVIDER_API_KEY_ENV.values(), GENERIC_API_KEY_ENV)
 ROLE_NAMES = ("plan", "design", "work", "review", "law")
-PROFILE_FIELDS = ("provider", "model", "base_url", "api_key_env", "api_key_cmd", "max_tokens", "thinking", "cache")
+PROFILE_FIELDS = (
+    "provider", "model", "base_url", "api_key_env", "api_key_cmd",
+    "max_tokens", "thinking", "cache", "headers", "auth_header",
+)
+PROFILE_AUTH_HEADERS = ("bearer", "x-api-key")
 ROLE_FIELDS = ("profile", "mode", "max_steps")
 CACHE_MODES = ("auto", "system", "off")
+_HTTP_HEADER_NAME_RE = re.compile(r"[A-Za-z0-9!#$%&'*+.^_|~-]+")
 _FALSY_TOKENS = ("0", "false", "no", "off")
 _PROFILE_NAME_RE = re.compile(r"[A-Za-z0-9_-]+")
 _SECRET_CONFIG_KEY_RE = re.compile(r"(?:^|_)(?:api_key|api_key_cmd|secret|password|token|credentials?)$", re.I)
@@ -409,6 +414,40 @@ def resolve_api_key(profile: dict[str, object]) -> str | None:
     return None
 
 
+def profile_headers(profile: dict[str, object]) -> dict[str, str]:
+    """Returns validated custom HTTP headers of a profile (empty when unset)."""
+    raw = profile.get("headers")
+    if raw in (None, ""):
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("profile headers must be a JSON object of header names to string values")
+    out: dict[str, str] = {}
+    for name, value in raw.items():
+        if (
+            not isinstance(name, str)
+            or not _HTTP_HEADER_NAME_RE.fullmatch(name)
+            or not isinstance(value, str)
+            or "\r" in value
+            or "\n" in value
+        ):
+            raise ValueError(
+                f"invalid profile header {name!r}: names must be HTTP tokens and values single-line strings"
+            )
+        out[name] = value
+    return out
+
+
+def profile_auth_header(profile: dict[str, object], provider: str) -> str:
+    """Returns the API key header style: auth_header, else x-api-key for Anthropic and bearer otherwise."""
+    raw = profile.get("auth_header")
+    if raw in (None, ""):
+        return "x-api-key" if provider == "anthropic" else "bearer"
+    style = str(raw).strip().lower()
+    if style not in PROFILE_AUTH_HEADERS:
+        raise ValueError(f"invalid auth_header {raw!r} (expected one of: {', '.join(PROFILE_AUTH_HEADERS)})")
+    return style
+
+
 def provider_secret_env_names() -> frozenset[str]:
     """Provider API key variables always stripped from child step environments."""
     names = set(PROVIDER_API_KEY_ENV_VARS)
@@ -420,6 +459,8 @@ def provider_secret_env_names() -> frozenset[str]:
 
 
 def redact_config_value(key: str, value: object) -> object:
+    if isinstance(value, dict) and key.rsplit(".", 1)[-1] == "headers":
+        return {name: "<redacted>" for name in value}
     if value not in (None, "") and _SECRET_CONFIG_KEY_RE.search(key):
         return "<redacted>"
     return value
@@ -467,6 +508,19 @@ def _parse_config_value(raw: str) -> object:
     return raw
 
 
+def _parse_profile_field(key: str, field: str, raw_value: str) -> object:
+    if field == "auth_header":
+        return profile_auth_header({"auth_header": raw_value.strip()}, "")
+    try:
+        headers = json.loads(raw_value)
+    except ValueError:
+        raise ValueError(
+            f"invalid value for {key}: expected a JSON object of header names to string values"
+        ) from None
+    profile_headers({"headers": headers})
+    return headers
+
+
 def write_user_config(data: dict[str, object]) -> Path:
     path = config_file_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -485,6 +539,8 @@ def set_config_value(key: str, raw_value: str) -> Path:
     """Sets (or with an empty/null value removes) a key in the user config.json (mode 0600)."""
     parts = _config_key_path(key)
     value = _parse_config_value(raw_value) if raw_value.strip() else None
+    if value is not None and parts[0] == "profiles" and parts[2] in ("headers", "auth_header"):
+        value = _parse_profile_field(key, parts[2], raw_value)
     if value is not None and len(parts) == 1 and parts[0] in _SETTING_SPECS:
         scalar = _config_scalar(value)
         if scalar is None or _SETTING_SPECS[parts[0]][2](scalar) is None:
