@@ -1,76 +1,95 @@
-# ADR 0004: Two-Card Fullscreen Layout with Top Bar and Content-Aware Sections
+# ADR 0004: Card Ribbon Fullscreen Layout with a Held Alternate Screen
 
 - **Status:** Accepted
-- **Date:** 2026-12-03
-- **Task:** F125 (revised by F128, 2026-12-05)
+- **Date:** 2026-12-03 (revised 2026-12-12)
+- **Task:** F125 (revised by F128 and F126)
 
 ## Context
 
-The step view stacked six full-width panels under a one-line artifact-path
-title. Panels grew and shrank as `Log` or `Prompt` content appeared, so the
-whole page scrolled (`ov_scroll`) and the dialogue moved on screen. The bulky
-`Headers` table used the top third of the terminal, `Esc` and `q` left the TUI
-without warning, and every keypress rebuilt and formatted all sections, which
-stalled on multi-MB outputs. Terminal colors from the child were stripped
-before the TUI could show them.
+The step view first stacked six full-width panels, then (F125/F128) showed
+two fixed cards for one step under a Top Bar. `START SESSION` used a separate
+pager, history keys left and re-entered the view, and every `Copy`, `Paste`,
+or `Execute` turn left the alternate screen: the terminal flickered and the
+main buffer collected orphaned inline `START STEP` boxes.
 
 ## Decision
 
-1. Layout: a 2-line Top Bar (session pills, phase badge, context/token meter)
-   above two rounded cards: `From Model · Input` (`Reasoning`, `Input` table,
-   `Input Log`) and `To Model · Output` (`Output` table, `Output Log`,
-   `Prompt`, `Actions`). Cards stack below 80 columns. Each card renders a
-   header row above its box (`[<step>] <Card> · <size> · ~<tokens>`) and
-   puts its first panel title into the top border, so there is no double top
-   rule; only the focused panel title is accented, the border keeps the card
-   color. `START SESSION` uses one full-width `To Model · Initial Bundle`
-   card with real parts `#1..#N` (no `[total]` rows) above a `Bundle` /
-   `Part` log. `Headers` opens only fullscreen (`h`).
-2. Content-aware geometry: `allocate_section_rows()` fills each section up to
-   its wrapped content, gives leftover rows to grow sections (logs,
-   `Reasoning`, `Prompt`), and keeps `Actions` at exactly its button rows
-   (shrunk last); each section scrolls internally with its `a-b/N` position
-   on the divider.
-3. Separation: `src/ui_layout.py` renders (theme, cards, pills, footer),
-   `src/ui_sections.py` builds sections and runs the view loop, and
-   `src/ui_dialogue.py` owns choices, confirmations, and phase transitions.
-4. Actions: horizontal buttons move with `Left`/`Right`; `Up`/`Down` and the
-   wheel (which arrives as arrow keys under `?1007h`) scroll the active log,
-   because wheel and arrow input cannot be told apart.
-5. Performance: sections are cached by `_sections_key()` (step file stats,
-   live `revision`, log views, width); cards slice rows before formatting and
-   fullscreen wrapping is cached per line list.
-6. Colors: the runner keeps a line-aligned SGR-only `<step>/out.ansi` next to
-   the clean `out`; the TUI shows it while it is not older than `out`.
-7. Log tabs: `Input Log` `Script` / `Part` / `Raw` and `Output Log` `Term` /
-   `Part` / `Raw`, kept per panel in `PanelState.log_view`. `Term` and `Part`
-   share one `term_log_parts()` split of the full step log (operation headers,
-   unindexed lines kept); `Raw` is the reply or the exact outbound payload.
-   `L` cycles tabs, focusing the parts table selects `Part`, `Esc` restores.
-8. Feedback channels: background progress lives in the Top Bar badge and the
-   running card header; toasts sit on the Bottom Bar right and expire after
-   `TOAST_TTL_S` by a monotonic deadline; modal confirmations take over the
-   Bottom Bar with `Yes (y/Enter)` / `No (n/Esc)` buttons.
+1. Card ribbon: the session is an ordered ribbon of full-height cards:
+   `Step 0` (`b(undle)`, `l(og)` `Bundle` / `Part`, `p(rompt)`,
+   `a(ctions)`), `Step #: Input` (`r(easoning)`, `s(cript)`, `l(og)`
+   `Script` / `Part` / `Raw`, `a(ctions)`), and `Step #: Output`
+   (`r(esult)`, `l(og)` `Term` / `Part` / `Raw`, `p(rompt)`, `a(ctions)`).
+   Each card header (`[<slot>] Step <n>[: <role>] [LATEST|DONE] · <status>
+   · <size>`) sits above its box, and the first panel title is in the top
+   border. A 1-2 line Session Panel shows identity on the left and telemetry
+   on the right (badge, `sandbox:<mode>`, numeric `context:` usage).
+2. Width and navigation: `K = max(1, (cols + 1) // (card_min_cols + 1))`
+   cards share the width (`card_min_cols` / `RUN_BLOCK_CARD_MIN_COLS`,
+   default 80). `1..K` / `Tab` pick a slot, `[` / `]` shift the window by one
+   card keeping the slot, and `{` / `}` jump to an end; a resize keeps the
+   active card visible. A pasted or executed step appends its card and
+   focuses it.
+3. Panels: single-letter hotkeys focus panels of the active card. `Esc`
+   leaves the zoom, then returns a table focus (restoring its log's full tab)
+   or any panel to `Actions`, then resets the selected button. `f` zooms a
+   panel to the card and `F` to the whole screen; tables share the zoom
+   50/50 with `l(og)`.
+4. Content-aware geometry: `allocate_section_rows()` fills panels up to their
+   wrapped content, gives spare rows to `Reasoning` / `Log` / `Prompt`, keeps
+   `Actions` at its button rows at the bottom, and collapses empty panels to
+   their divider (a prose-only Input card is all `Reasoning`; an Output card
+   without results is all `Prompt`).
+5. Actions: `Step 0` offers `Copy to clipboard` / `Paste from clipboard`;
+   Input offers `Execute script` / `Copy prompt only`, or on conflicts
+   `Copy existing` / `Append as <step>` / `Overwrite step` / `Cancel` next
+   to the existing step's `Output` card; Output offers
+   `Stop execution (SIGINT)` while running, then `Copy to clipboard` /
+   `Copy prompt only` / `Paste from clipboard`. Copies happen in place.
+   There is no `End session`: a pasted `[<session>] DONE` reply marks the
+   last card `DONE`.
+6. Held alternate screen: `alt_screen_enter()` / `alt_screen_release()` own
+   `?1049h`. A `fullscreen_handoff()` result (a paste, a conflict `Append` /
+   `Overwrite`) keeps it held while the next step is prepared; inline cards
+   write through `main_screen_write()`, which keeps only the line closing the
+   card under the TUI and makes the next card open the TUI directly (a
+   conflict decided there reruns with `auto_start`). `i` never leaves the
+   TUI; `q` / `Ctrl+C` ask `Leave fullscreen TUI?`, and leaving prints the
+   kept line and redraws the head's live inline card (`START SESSION`,
+   `START STEP`, or `END STEP`, also after `run -i`).
+7. Separation and performance: `src/ui_layout.py` renders, `src/ui_ribbon.py`
+   models cards and runs the loop, `src/ui_sections.py` builds sections, and
+   `src/ui_dialogue.py` owns choices and transitions. Head sections are
+   cached by `_sections_key()`, Step 0 and history cards per label in
+   `RibbonState.cache`, and only visible rows are formatted.
+8. Colors and logs (unchanged from F128): the runner keeps a line-aligned
+   SGR-only `<step>/out.ansi`; `Term` and `Part` share one `term_log_parts()`
+   split; each log keeps its tab in `PanelState.log_view`.
+9. Feedback channels: background progress lives in the Session Panel badge
+   and the running card header; toasts sit on the Bottom Bar right and expire
+   after `TOAST_TTL_S`; modal confirmations take over the Bottom Bar with
+   `Yes (y/Enter)` / `No (n/Esc)` buttons.
 
 ## Rejected Alternatives
 
-- Fixed section heights (F125): short tables reserved blank rows while long
-  `Reasoning` or `Prompt` text had to scroll.
-- Keeping full-width stacked panels with a bigger cap: content still shifted
-  the dialogue, and the scrolled page hid `Actions`.
-- Mouse tracking to separate wheel from arrow keys: it breaks native text
-  selection (see ADR 0002).
-- Rendering ANSI directly from `out`: clipboard and `tool_result` payloads
-  must stay clean, and a second source of truth would drift on edits.
-- A third-party TUI toolkit: the project is standard-library only.
+- Two fixed cards per step (F125/F128): history needed separate views and the
+  bundle a separate pager.
+- Leaving the alternate screen on every turn: it flickers and leaves orphaned
+  inline boxes in the main buffer.
+- Queueing every inline card printed while the screen is held: on exit the
+  main buffer would show a trail of stale boxes instead of the live head card.
+- Fixed section heights, mouse tracking, rendering ANSI directly from `out`,
+  and a third-party TUI toolkit (blank reserved rows, broken text selection,
+  dirty clipboard payloads, and the standard-library-only rule).
 
 ## Consequences
 
-- Narrow terminals truncate section titles; positions stay visible on the
-  divider and full text is one `Enter` (fullscreen) away.
-- Any new per-frame input of `build_step_sections()` must join the cache key,
-  or the view shows stale content.
-- History tests read the phase badge and pills instead of the old title line.
+- Inline card text written while the screen is held is dropped except for the
+  closing line; the head card is redrawn on exit instead.
+- Any new per-frame input of `build_step_sections()` must join
+  `_sections_key()`, and the Step 0 / history caches must key on the files
+  they read.
+- Raw `i` returns `info` from `_read_pager_key()`; line-mode input keeps its
+  fallbacks.
 
 ## Inline cards
 

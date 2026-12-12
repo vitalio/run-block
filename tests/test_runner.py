@@ -245,9 +245,9 @@ class TestRunner(RunBlockTestCase):
         self.assertEqual(pending_dirs(), [])
 
         # 3b. i(nfo) on the conflict shows the existing Output next to the candidate Script
-        rc_info, tty_info = run_conflict("s154/8", "echo nope\n", "i\nq\nn\n")
+        rc_info, tty_info = run_conflict("s154/8", "echo nope\n", "i\n]\nq\nn\n")
         self.assertEqual(rc_info, 2)
-        self.assertTrue(re.search(r"Output \(\d+ chars? · ", tty_info))
+        self.assertTrue(re.search(r"r\(esult\) \(\d+ chars? · ", tty_info))
         self.assertFalse((s154 / "9").exists())
 
         # 4. Editing the pending block in i(nfo) and pressing a(ppend) runs the edited block as s154/9
@@ -680,10 +680,9 @@ class TestRunner(RunBlockTestCase):
         fake_stdout = io.StringIO()
         fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
         tty_w = _KeepOpenStringIO()
-        # Press 'i' to open i(nfo), 'e' twice to edit (creating block.orig.sh once), 's' twice to focus and fullscreen
-        # the Script panel, 'q' to leave fullscreen, 'q' to leave the parts table (Log back to Script), 'q' to
-        # return to START STEP (now [y/n]), then 'y' to approve.
-        tty_r = io.StringIO("i\ne\ne\ns\ns\nq\nq\nq\ny\n")
+        # Press 'i' to open i(nfo), 'e' twice to edit (creating block.orig.sh once), 's' to focus the Script
+        # panel, 'q' to return to START STEP (now [y/n]), then 'y' to approve.
+        tty_r = io.StringIO("i\ne\ne\ns\nq\ny\n")
         with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
              unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, tty_r)), \
              unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=fake_editor), \
@@ -700,7 +699,7 @@ class TestRunner(RunBlockTestCase):
 
         tty_out = tty_w.getvalue()
         self.assertEqual(tty_out.count("╭─ START STEP "), 2)
-        self.assertEqual(tty_out.count("● START STEP"), 7)
+        self.assertEqual(tty_out.count("[1] Step 1: Input"), 4)
         self.assertIn("Original Plan (block.orig.sh):", tty_out)
         self.assertIn("-> Execute this block? [Y/n] · i(nfo):", tty_out)
         self.assertIn("-> Execute this block? [y/n] · i(nfo):", tty_out)
@@ -711,7 +710,7 @@ class TestRunner(RunBlockTestCase):
 
         self.assertIn("[edited]", tty_out)
         self.assertNotIn("Original Plan (block.orig.sh):\n  Script:", tty_out.replace("\r", ""))
-        self.assertIn("Input (54 chars", tty_out)
+        self.assertIn("s(cript) (54 chars", tty_out)
         self.assertRegex(tty_out, r"Stats:\s+54 chars")
 
         # --show notes the original backup
@@ -757,7 +756,7 @@ class TestRunner(RunBlockTestCase):
             self.assertIn("-> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:", end_box)
             self.assertRegex(end_box, r"Error:\s+noisy stderr line")
 
-        # 2. Inside END STEP i(nfo), e(dit) creates out.orig and e(dit) in the fullscreen Output column preserves it;
+        # 2. Inside END STEP i(nfo), e(dit) creates out.orig and e(dit) in the focused r(esult) panel preserves it;
         #    recomputes stats_line(), re-extracts Error: from edited out,
         #    refreshes resolve_clipboard_target(), and redraws END STEP with (edited)
         attach_file = self.tmp / "attached_report.txt"
@@ -779,7 +778,7 @@ class TestRunner(RunBlockTestCase):
         fake_stdout = io.StringIO()
         fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
         tty_w = _KeepOpenStringIO()
-        tty_r = io.StringIO("i\ne\no\ns\ne\nq\nq\n\n")
+        tty_r = io.StringIO("i\ne\nr\ne\nq\n\n")
         with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
              unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
              unittest.mock.patch.object(self.mod, "clipboard_command", side_effect=lambda p: (["pbcopy"], f"pbcopy < {p}")), \
@@ -798,7 +797,7 @@ class TestRunner(RunBlockTestCase):
 
         tty_out = tty_w.getvalue()
         self.assertEqual(tty_out.count("╭─ END STEP "), 2)
-        self.assertEqual(tty_out.count("● END STEP"), 6)
+        self.assertEqual(tty_out.count("[1] Step 1: Output [LATEST]"), 4)
         self.assertRegex(tty_out, r"Error:\s+noisy stderr line")
         self.assertIn("cleaned failure reason", tty_out)
         self.assertRegex(tty_out, r"Error:\s+" + self.mod.re.escape("updated final error"))
@@ -1509,23 +1508,47 @@ class TestStepExecution(RunBlockTestCase):
         self.assertEqual(exe.active_operation()["desc"], "second")
         self.assertEqual(exe.live_text().count("__RB_STEP__"), 0)
 
-    def test_run_script_in_place_run_skips_inline_end_card(self):
+    def test_conflict_decided_in_fullscreen_runs_the_step_in_place(self):
+        sdir = self.mod.start_session("s1")
+        (sdir / "1").mkdir()
+        (sdir / "1" / "block.sh").write_text("echo old\n", encoding="utf-8")
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        calls: list[dict[str, object]] = []
+        for held in (True, False):
+            with self.subTest(held=held):
+                self.mod._ALT_SCREEN.update(held=held, closer=None)
+                with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+                     unittest.mock.patch.object(self.mod, "_resolve_step_conflict", return_value=("overwrite", "echo new\n")), \
+                     unittest.mock.patch.object(self.mod, "run_script", side_effect=lambda *a, **k: calls.append(k) or 0), \
+                     unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+                    self.assertEqual(self.mod.cmd_normal("s1/1", "echo new\n"), 0)
+                self.assertEqual((calls[-1]["auto_start"], calls[-1]["auto_yes"]), (held, not held))
+        self.mod._ALT_SCREEN.update(held=False, closer=None)
+
+    def test_run_script_in_place_run_offers_inline_end_card_unless_pasted(self):
         script, out = self._step("echo inplace\n")
+        reasons = iter(["", self.mod.PASTE_HANDOFF])
 
         def fake_confirm(_label, _text, **kwargs):
             live = kwargs["executor"]()
             while live.read_chunk():
                 pass
             live.finish()
-            return True, ""
+            return True, next(reasons)
 
         buf = io.StringIO()
         with unittest.mock.patch.object(self.mod, "confirm_execution", side_effect=fake_confirm), \
              unittest.mock.patch.object(self.mod, "offer_clipboard_copy") as offer, \
              contextlib.redirect_stdout(buf):
             rc = self.mod.run_script("s1/1", script, out, auto_yes=False)
-        self.assertEqual(rc, 0)
-        offer.assert_not_called()
+            self.assertEqual(offer.call_count, 1)
+            self.assertEqual(offer.call_args[0], ("s1/1", out))
+            self.assertEqual(offer.call_args[1]["rc"], 0)
+            out.unlink()
+            rc_paste = self.mod.run_script("s1/1", script, out, auto_yes=False)
+        self.assertEqual((rc, rc_paste), (0, 0))
+        self.assertEqual(offer.call_count, 1)
         self.assertEqual(buf.getvalue().count("END STEP"), 0)
         self.assertEqual(out.read_text(encoding="utf-8").count("inplace"), 1)
 

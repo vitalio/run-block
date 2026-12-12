@@ -1,25 +1,28 @@
 # Fullscreen step dialogue: Actions choices, in-place confirmations, clipboard copy/paste, prompt-only
 # skips, the large-output guard, and the in-place execution transitions (START STEP -> RUNNING -> END STEP).
-RUNNING_CHOICES = (("interrupt", "Interrupt (SIGINT)"),)
+RUNNING_CHOICES = (("interrupt", "Stop execution (SIGINT)"),)
 LIVE_TICK_S = 0.5
 LIVE_PUMP_BUDGET_S = 0.05
-LIVE_LEAVE_HINT = "Block is running; wait for it to finish or choose Interrupt (SIGINT)"
-PROMPT_CHOICE = ("prompt", "Write prompt")
+LIVE_LEAVE_HINT = "Script is running; wait for it to finish or choose Stop execution (SIGINT)"
 PROMPT_ONLY_CHOICE = ("prompt_only", "Copy prompt only")
-END_STEP_CHOICES = (
-    ("copy", "Copy output"),
-    PROMPT_ONLY_CHOICE,
-    ("paste", "Paste reply"),
-    PROMPT_CHOICE,
-    ("done", "End session"),
-)
+COPY_CHOICE = ("copy", "Copy to clipboard")
+PASTE_CHOICE = ("paste", "Paste from clipboard")
+SESSION_CHOICES = (COPY_CHOICE, PASTE_CHOICE)
+END_STEP_CHOICES = (COPY_CHOICE, PROMPT_ONLY_CHOICE, PASTE_CHOICE)
 DIALOGUE_HINT = "Left/Right Enter: choose"
-DONE_NOTE_PROMPT = "End-session note (optional; Enter: end session, Esc: cancel): "
 LEAVE_CONFIRM = "Leave fullscreen TUI?"
 SAFETY_CONFIRM = "Safety warning detected. Execute anyway?"
-INTERRUPT_CONFIRM = "Interrupt running block (SIGINT)?"
+INTERRUPT_CONFIRM = "Stop the running script (SIGINT)?"
 DELETE_CONFIRM = "Delete prompt?"
+FULLSCREEN_HANDOFF_DECISIONS = frozenset({"append", "overwrite"})
 _PAYLOAD_STATS: dict[Path, tuple[tuple[int, int, int, int], int, int]] = {}
+
+
+def fullscreen_handoff(res: dict[str, object]) -> bool:
+    """True when a fullscreen result continues in the next view: a pasted reply or an in-place conflict run."""
+    return res.get("action") == "paste" or (
+        res.get("action") == "decision" and res.get("decision") in FULLSCREEN_HANDOFF_DECISIONS
+    )
 
 
 def _stat_sig(path: Path) -> tuple[int, int]:
@@ -62,7 +65,10 @@ def conflict_confirm(view: InfoViewState, choice: str) -> str:
 
 
 def dialogue_choices(view: InfoViewState) -> list[tuple[str, str]]:
-    """Dialogue choices of the Actions panel: START STEP decisions or the END STEP next-step menu."""
+    """Dialogue choices of the Actions panel: START SESSION copy/paste, START STEP decisions, or the END STEP
+    next-step menu."""
+    if view.dialogue == "session":
+        return list(SESSION_CHOICES)
     if view.dialogue == "end":
         return list(END_STEP_CHOICES)
     if view.dialogue == "running":
@@ -71,13 +77,12 @@ def dialogue_choices(view: InfoViewState) -> list[tuple[str, str]]:
         return []
     conflict = view.conflict
     if not conflict:
-        return [("yes", "Execute block"), PROMPT_CHOICE, PROMPT_ONLY_CHOICE]
+        return [("yes", "Execute script"), PROMPT_ONLY_CHOICE]
     return [
-        *([("copy", "Copy existing result")] if conflict.get("copy_path") else []),
+        *([("copy", "Copy existing")] if conflict.get("copy_path") else []),
         ("append", f"Append as {conflict['append_label']}"),
         *([("overwrite", "Overwrite step")] if conflict.get("allow_overwrite") else []),
         ("no", "Cancel"),
-        PROMPT_CHOICE,
     ]
 
 
@@ -102,7 +107,7 @@ def action_diagnostics(view: InfoViewState, cols: int) -> list[str]:
         report = str(sess_meta.get("completed_report") or sess_meta.get("completed_note") or "").strip()
         lines.append("✓ Session completed" + (f": {report.splitlines()[0]}" if report else ""))
     out = view.out_path
-    if out is not None and out.is_file():
+    if out is not None and out.is_file() and view.kind != "START SESSION":
         meta = read_step_meta(out.parent)
         if meta.get("renumbered_from"):
             lines.append(f"Renumbered: from {meta['renumbered_from']}")
@@ -123,7 +128,7 @@ def action_diagnostics(view: InfoViewState, cols: int) -> list[str]:
 
 
 def _dialogue_hotkey(choice_ids: list[str], key: str) -> str | None:
-    picked = {"prompt": "prompt", "paste": "paste", "copy": "copy" if "copy" in choice_ids else "yes"}.get(key)
+    picked = {"paste": "paste", "copy": "copy" if "copy" in choice_ids else "yes"}.get(key)
     return picked if picked in choice_ids else None
 
 
@@ -177,27 +182,12 @@ def _paste_from_clipboard(view: InfoViewState) -> dict[str, object] | None:
     return {"action": "paste", "reply": reply_text, "session": session, "edited": view.any_edited}
 
 
-def _complete_session(view: InfoViewState) -> dict[str, object] | None:
-    sdir = view.resolved_sdir
-    if sdir is None:
-        return None
-    if is_session_completed(sdir):
-        view.status = [f"✓ Session {sdir.name} is already completed"]
-        return None
-    note = _prompt_footer_input(view.tty_r, view.tty_w, prefix=DONE_NOTE_PROMPT)
-    if note is None:
-        view.status = ["✗ End session canceled"]
-        return None
-    set_session_completed(sdir, note=note.strip() or None)
-    return {"action": "done", "session": sdir.name, "edited": view.any_edited}
-
-
 def _confirm_choice(view: InfoViewState, action: str) -> None:
     """Apply a confirmed Actions choice: interrupt the running block or copy the full step output."""
     if action == "interrupt":
         if view.live is not None:
             view.live.interrupt()
-            view.status = ["✗ Interrupt (SIGINT) sent to the running block"]
+            view.status = ["✗ SIGINT sent to the running script"]
         return
     if view.out_path is not None:
         view.status = [copy_step_result(view.out_path)]
@@ -205,7 +195,7 @@ def _confirm_choice(view: InfoViewState, action: str) -> None:
 
 
 def _skip_with_prompt(view: InfoViewState, state: PanelState) -> None:
-    """START STEP Copy prompt only: record the step as not run, copy it with prompt.md, then offer Paste reply."""
+    """START STEP Copy prompt only: record the step as not run, copy it with prompt.md, then offer Paste from clipboard."""
     prompt = _ensure_prompt(view)
     if prompt is None:
         return
@@ -215,17 +205,30 @@ def _skip_with_prompt(view: InfoViewState, state: PanelState) -> None:
     view.status = [status]
 
 
+def _copy_bundle(view: InfoViewState) -> None:
+    """START SESSION Copy to clipboard: copy <session>/0 in place and move the dialogue to Paste."""
+    bundle = view.out_path
+    clip = clipboard_command(bundle) if bundle is not None and bundle.is_file() else None
+    if clip is None:
+        view.status = ["✗ No clipboard command found"]
+        return
+    cmd, cmd_str = clip
+    copied = copy_file_to_clipboard(cmd, bundle)
+    view.status = [_copied_status(bundle, ()) if copied else f"✗ Clipboard copy failed; run: {cmd_str}"]
+    view.choice = "paste"
+
+
 def _activate_choice(view: InfoViewState, choice: str) -> dict[str, object] | None:
     """Run a dialogue choice; returns the view result when the choice leaves the step view."""
-    if choice == "prompt":
-        _edit_dialogue_prompt(view)
-        return None
     if view.dialogue == "running":
         if choice == "interrupt" and view.live is not None:
             view.confirm = ("interrupt", INTERRUPT_CONFIRM)
         return None
     if view.dialogue == "start":
         return {"action": "decision", "decision": choice, "edited": view.any_edited}
+    if choice == "copy" and view.dialogue == "session":
+        _copy_bundle(view)
+        return None
     if choice == "copy":
         size = payload_stats(view.out_path)[0] if view.out_path is not None else 0
         if size > LARGE_OUTPUT_WARN_BYTES:
@@ -240,8 +243,6 @@ def _activate_choice(view: InfoViewState, choice: str) -> dict[str, object] | No
         return None
     if choice == "paste":
         return _paste_from_clipboard(view)
-    if choice == "done":
-        return _complete_session(view)
     return None
 
 
@@ -340,7 +341,7 @@ def _enter_end_step(
 
 
 def _finish_live(view: InfoViewState, state: PanelState) -> None:
-    """Turn the finished in-place run into END STEP (step overview) with the dialogue on Copy output."""
+    """Turn the finished in-place run into END STEP (step overview) with the dialogue on Copy to clipboard."""
     live = view.live
     view.live = None
     live.finish()

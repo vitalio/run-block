@@ -11,7 +11,11 @@ def _parse_pager_line(line: str) -> str:
         return "down"
     if ans in ("k", "up"):
         return "up"
-    if ans in ("pgdn", "pagedown", "f", "space"):
+    if raw == "F":
+        return "zoom_full"
+    if ans in ("f", "zoom"):
+        return "zoom"
+    if ans in ("pgdn", "pagedown", "space"):
         return "pgdn"
     if ans in ("pgup", "pageup"):
         return "pgup"
@@ -45,8 +49,8 @@ def _parse_pager_line(line: str) -> str:
         return "cycle_log"
     if ans in ("l", "log"):
         return "log"
-    if ans in ("1", "2", "3", "4", "5"):
-        return f"log_{ans}"
+    if len(ans) == 1 and ans in "123456789":
+        return f"slot_{ans}"
     if ans in ("d", "delete"):
         return "delete"
     if ans in ("m", "meta"):
@@ -57,8 +61,6 @@ def _parse_pager_line(line: str) -> str:
         return "next_part"
     if ans in ("/", "search"):
         return "search"
-    if raw in _RESIZE_KEYS:
-        return _RESIZE_KEYS[raw]
     if ans in ("", "enter"):
         return "enter"
     if ans in ("y", "yes", "c", "copy"):
@@ -72,7 +74,53 @@ def _parse_pager_line(line: str) -> str:
 
 _ALT_SCROLL_ON = "\033[?1007h"
 _ALT_SCROLL_OFF = "\033[?1007l"
-_RESIZE_KEYS = {"+": "grow", "-": "shrink"}
+_ALT_SCREEN: dict[str, object] = {"held": False, "closer": None}
+
+
+def alt_screen_enter(tty_w) -> None:
+    """Switch to the alternate screen unless a fullscreen view already holds it (Paste turns keep it)."""
+    if not _ALT_SCREEN["held"]:
+        tty_w.write("\033[?1049h\033[?25l" + _ALT_SCROLL_ON)
+        tty_w.flush()
+    _ALT_SCREEN["held"] = True
+
+
+def alt_screen_release(tty_w=None) -> None:
+    """Leave a held alternate screen, then close the inline card left open under it (no-op when not held)."""
+    if not _ALT_SCREEN["held"]:
+        return
+    text = _ALT_SCROLL_OFF + "\033[?25h\033[?1049l" + str(_ALT_SCREEN["closer"] or "")
+    _ALT_SCREEN.update(held=False, closer=None)
+    if tty_w is not None and not getattr(tty_w, "closed", False):
+        tty_w.write(text)
+        tty_w.flush()
+        return
+    try:
+        w, r = open_tty()
+    except OSError:
+        return
+    with w, r:
+        w.write(text)
+        w.flush()
+
+
+def alt_screen_held() -> bool:
+    """True while a fullscreen view holds the alternate screen (also across Paste / conflict handoffs)."""
+    return bool(_ALT_SCREEN["held"])
+
+
+def main_screen_write(tty_w, text: str) -> bool:
+    """Write inline card text to the main screen; False while fullscreen is held, keeping only the first write
+    (the status line closing the card under the TUI) for alt_screen_release()."""
+    if _ALT_SCREEN["held"]:
+        if _ALT_SCREEN["closer"] is None:
+            _ALT_SCREEN["closer"] = text
+        return False
+    tty_w.write(text)
+    tty_w.flush()
+    return True
+
+
 _PAGER_ESC_KEYS = {
     b"[A": "up", b"OA": "up", b"[B": "down", b"OB": "down",
     b"[5~": "pgup", b"[6~": "pgdn",
@@ -160,8 +208,8 @@ def _read_pager_key(
 ) -> str:
     """Read one pager key; "resize" on SIGWINCH, "wake" when wake_fd is readable, "tick" when timeout elapses.
 
-    Raw q / Ctrl-C return ``quit_key`` so the fullscreen step views can confirm before leaving; i and end of
-    input always return "back".
+    Raw q / Ctrl-C return ``quit_key`` so the fullscreen step views can confirm before leaving; i returns "info"
+    (fullscreen views never exit on it) and end of input returns "back".
     """
     if flush:
         flush_tty_input(tty_r)
@@ -234,16 +282,18 @@ def _read_pager_key(
                     return "log"
                 if ch == b"L":
                     return "cycle_log"
-                if ch in (b"1", b"2", b"3", b"4", b"5"):
-                    return "log_" + ch.decode("ascii")
+                if b"1" <= ch <= b"9":
+                    return "slot_" + ch.decode("ascii")
+                if ch == b"f":
+                    return "zoom"
+                if ch == b"F":
+                    return "zoom_full"
                 if ch in (b"d", b"D"):
                     return "delete"
                 if ch in (b"m", b"M"):
                     return "meta"
                 if ch == b"/":
                     return "search"
-                if ch.decode("latin1") in _RESIZE_KEYS:
-                    return _RESIZE_KEYS[ch.decode("latin1")]
                 if ch == b"n":
                     return "next_part"
                 if ch == b"N":
@@ -251,7 +301,7 @@ def _read_pager_key(
                 if ch in (b"q", b"Q", b"\x03"):
                     return quit_key
                 if ch in (b"i", b"I"):
-                    return "back"
+                    return "info"
                 if ch == b"\x1b":
                     rlist, _, _ = select.select([fd], [], [], 0.05)
                     if not rlist:

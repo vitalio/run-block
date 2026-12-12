@@ -129,15 +129,8 @@ def _step_outcome(sdir: Path, stem: str) -> dict[str, object]:
 
 def _step_status(sdir: Path, stem: str) -> str:
     info = _step_outcome(sdir, stem)
-    outcome, rc, dur = info["outcome"], info["exit_code"], info["duration"]
-    dur_s = f" ({dur})" if dur else ""
-    if outcome == "ok":
-        return f"ok{dur_s}"
-    if outcome == "failed":
-        return f"exit {rc}{dur_s}" if rc is not None else f"failed{dur_s}"
-    if outcome == "syntax-error":
-        return f"syntax-error (exit {rc})" if rc is not None else "syntax-error"
-    return str(outcome)
+    ms = info["duration_ms"]
+    return format_step_status(str(info["outcome"]), info["exit_code"], ms / 1000.0 if isinstance(ms, int) else None)
 
 
 def _find_latest_step(session: str | None = None) -> tuple[str, str]:
@@ -346,11 +339,25 @@ def cmd_info_view(ref: str | None = None) -> int:
         state = _show_info_fullscreen(
             tty_r=tty_r, tty_w=tty_w, allow_copy=has_out, dialogue="end" if has_out else None, **kwargs
         )
-    if state.get("action") in ("paste", "done"):
-        sys.stdout.write(apply_dialogue_exit(state) + "\n")
-        if state.get("action") == "done":
-            render_end_session_card(sdir)
+    if state.get("action") == "paste":
+        main_screen_write(sys.stdout, apply_dialogue_exit(state) + "\n")
+    elif state.get("action") == "back":
+        _offer_head_card(sdir)
     return 0
+
+
+def _offer_head_card(sdir: Path) -> None:
+    """After leaving run -i, continue in the inline card of the session head: START SESSION or its last END STEP."""
+    labels = session_history_labels(sdir)
+    if not labels:
+        return
+    head = labels[-1]
+    if head.endswith("/0"):
+        render_start_session_card(sdir)
+        return
+    out = history_view_kwargs(sdir, head).get("out_path")
+    if isinstance(out, Path):
+        offer_clipboard_copy(head, out, rc=_existing_step_info(out).get("rc"), sdir=sdir)
 
 
 def _find_latest_session() -> str:

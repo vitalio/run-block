@@ -1014,7 +1014,7 @@ class TestBundle(RunBlockTestCase):
         self.assertNotIn("│ Summary:", tty_out)
         self.assertIn("\033[?1049h", tty_out)
         self.assertIn("\033[?1049l", tty_out)
-        self.assertIn("● START SESSION", tty_out)
+        self.assertIn("[1] Step 0 [LATEST]", tty_out)
         self.assertNotIn("╭─ INFO", tty_out)
         self.assertNotIn("Parts (7 parts):", tty_out)
         self.assertNotIn("[total]", tty_out)
@@ -1742,10 +1742,10 @@ class TestBundle(RunBlockTestCase):
             self.assertNotIn("Tab: parts", frame_step)
 
             buf = io.StringIO()
-            # Tab enters cursor mode at #1 (header), down moves to #2 (injected rule), down moves to #3 (r1),
-            # Enter ("copy") opens PART, next_part moves to #4 (p1), back returns to cursor mode, tab exits cursor mode, back exits info
+            # b focuses the parts table at #1 (header), down moves to r1, Enter opens PART, next_part moves to
+            # p1, back returns to the ribbon, and back leaves the TUI
             steps_to_r1 = idx["r1"] - 1
-            keys = iter(["tab", *(["down"] * steps_to_r1), "copy", "next_part", "back", "tab", "back"])
+            keys = iter(["hist_bundle", *(["down"] * steps_to_r1), "enter", "next_part", "back", "back"])
             with unittest.mock.patch.object(
                 self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys)
             ), unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
@@ -1762,7 +1762,6 @@ class TestBundle(RunBlockTestCase):
             self.assertEqual(out["action"], "back")
             shown = buf.getvalue()
             self.assertIn("Enter: open part", shown)
-            self.assertIn("Tab/Esc: exit parts", shown)
             self.assertIn(f"PART {idx['r1']}/{total}", shown)
             self.assertIn("line a", shown)
             self.assertIn(f"PART {idx['p1']}/{total}", shown)

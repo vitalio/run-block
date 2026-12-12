@@ -113,6 +113,17 @@ def _norm_cache(raw: str) -> str | None:
     return val if val in CACHE_MODES else None
 
 
+CARD_MIN_COLS_FLOOR = 20
+
+
+def _norm_card_cols(raw: str) -> str | None:
+    try:
+        val = int(raw.strip())
+    except ValueError:
+        return None
+    return str(val) if val >= CARD_MIN_COLS_FLOOR else None
+
+
 # key -> (environment variable, default, normalizer, empty env value counts as set)
 _SETTING_SPECS: dict[str, tuple] = {
     "base_dir": ("RUN_BLOCK_DIR", None, _norm_path, False),
@@ -136,6 +147,7 @@ _SETTING_SPECS: dict[str, tuple] = {
     "cache": ("RUN_BLOCK_CACHE", "auto", _norm_cache, False),
     "compact_tokens": ("RUN_BLOCK_COMPACT_TOKENS", "120000", _norm_nonneg_int, False),
     "max_steps": ("RUN_BLOCK_MAX_STEPS", "", _norm_nonneg_int, False),
+    "card_min_cols": ("RUN_BLOCK_CARD_MIN_COLS", "80", _norm_card_cols, False),
 }
 SETTING_KEYS = tuple(_SETTING_SPECS)
 # Repository-local .run-block.json may only tune non-privileged behavior: no hooks,
@@ -153,6 +165,7 @@ PROJECT_SETTING_ALLOWLIST = frozenset({
     "cache",
     "compact_tokens",
     "max_steps",
+    "card_min_cols",
 })
 PROJECT_CONFIG_ALLOWLIST = PROJECT_SETTING_ALLOWLIST | frozenset({"default_profile", "roles"})
 
@@ -638,6 +651,11 @@ def _git_toplevel_or_cwd() -> Path:
                 cur = cur.parent
         return top
     return cwd
+
+
+def card_min_cols() -> int:
+    """Minimum fullscreen card width (card_min_cols / RUN_BLOCK_CARD_MIN_COLS)."""
+    return int(get_setting("card_min_cols")[0])
 
 
 def clipboard_mode() -> str:
