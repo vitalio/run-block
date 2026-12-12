@@ -1,4 +1,4 @@
-# 🔎 [REVIEW] F126: Redesign fullscreen TUI into multi-card state ribbon with f/F panel zoom, modal bottom bar, and persistent fullscreen lifecycle — *card ribbon (Step 0, Input, Output), Session Panel, f/F zoom, held alternate screen across copy/paste/execute/conflicts, q->y handoff to the head inline card*
+# 🎯 [NEXT] F126: Redesign fullscreen TUI into multi-card state ribbon with f/F panel zoom, modal bottom bar, and persistent fullscreen lifecycle — *changes requested: Session Panel colons, in-TUI DONE card & edited/fix in-place runs, unconfirmed y/c exits, run -i & q->y head card handoff, non-head card actions/state, legacy START SESSION cleanup*
 
 - Depends on: F125 -> F128 -> F130
 - Bump: `MINOR`
@@ -52,6 +52,24 @@
     session`); in-TUI paste materializing the next Input / DONE card; persistent `?1049h`
     lifecycle (`i` never exits, no inline START STEP leakage); conflict `Overwrite` / `Append`
     in place; `q -> y` handoff to the head inline card; ADR 0004 / README / AGENTS sync.
+
+- Review (720cdd5 — changes requested):
+  - Delivered & verified:
+    - `card_min_cols` / `RUN_BLOCK_CARD_MIN_COLS` configuration setting (`CARD_MIN_COLS_FLOOR = 20`, project config allowlist, `--help` and `README.md` tables).
+    - Ribbon geometry and card border rendering in `src/ui_layout.py` (`ribbon_visible_count()`, `ribbon_card_widths()`, `ribbon_clamp()`, `ribbon_shift()`, `ribbon_card_title()`, `context_usage_text()`, `session_panel_lines()`, and `render_card()` outer accent frame with muted internal dividers).
+    - Multi-card ribbon model and loop in `src/ui_ribbon.py` (`Step 0`, `Step #: Input`, `Step #: Output`, content-fitted panel row allocation with empty-panel collapse, `f`/`F` zoom modes, `1..9`/`Tab`/`[ ] { }` navigation, and `Esc` hierarchy) plus held alternate screen helpers in `src/ui_pager.py` (`alt_screen_enter()`, `alt_screen_release()`, `alt_screen_held()`, `main_screen_write()`).
+  - To fix:
+    1. `src/ui_ribbon.py` (`session_panel_fields()`): format preamble header items on the left of the `Session Panel` with colons (`f"{k}: {v}"`, producing `Role: <role>   Task: <task>   Title: <title>`) instead of `f"{k} {v}"` (`Role <role>`).
+    2. `src/ui_dialogue.py` (`_paste_from_clipboard()`), `src/ui_sections.py` (`build_step_sections()`), `src/ui_ribbon.py` (`render_ribbon()`), `src/ui_history.py` (`session_history_labels()`): when `Paste from clipboard` receives a model reply ending with `[<session>] DONE`, materialize and focus the completion card on the ribbon (showing the model's full `completed_report` reasoning with empty `s(cript)` and `l(og)` collapsed to 1-line headers above `a(ctions)`) rather than staying on the previous `Output` card with only the truncated first line in `action_diagnostics()`; compute card header `stats` from the card's actual content (including `reasoning` on prose-only / `DONE` `Input` cards and `prompt.md` on prompt-only `Output` cards).
+    3. `src/runner.py` (`run_script()`, `_execute_in_place()`), `src/fix.py` (`cmd_fix()`), `AGENTS.md`, `README.md`: re-validate syntax and execute scripts edited inside the TUI (`e(dit)`) directly in place inside the fullscreen ribbon instead of returning `None` from `_execute_in_place()`, dropping `\033[?1049h` without confirmation, and running inline; in `cmd_fix()`, check `alt_screen_held()` after conflict resolution (`Overwrite step` / `Append as sN/k_m`) and pass `auto_start=True` to `run_script()` (matching `cmd_normal()`) so `--fix` conflicts resolved in TUI run in place rather than printing inline output over the held alternate screen.
+    4. `src/ui_ribbon.py` (`_run_sections()`), `README.md`: remove the unconfirmed fullscreen exit on `elif key == "copy" and view.allow_copy: return {"action": "copy", ...}` when a non-head card is focused or `view.dialogue` is `None`; `y` / `c` inside the TUI must copy in place with a toast and keep `\033[?1049h` active so only `q` or `Ctrl+C` (outside text editing) can trigger `Leave fullscreen TUI? [y/N]`.
+    5. `src/inspect_cmd.py` (`cmd_info_view()`, `_offer_head_card()`), `src/ui_prompt.py` (`_existing_step_info()`, `confirm_execution()`), `src/runner.py` (`run_script()`):
+       - In `cmd_info_view()`, always bind the active dialogue to the session's true head card (`dialogue="session"` when head is `Step 0`, `dialogue="start"` when head is an unexecuted `Step #: Input`, `dialogue="end"` when head is a finished `Step #: Output`, focusing the requested `ref` card on entry when a specific non-head `<session>/<step>` was passed) and populate `duration_s`, `op_timings`, `failed_step`, and `title_kind` from `<step>/meta.json` in `_existing_step_info()`.
+       - In `_offer_head_card()` and `confirm_execution()` / `run_script()`, ensure `q -> y` always transitions cleanly to the live interactive inline card of the current head state (`START SESSION` for `Step 0`, `START STEP` for an unexecuted `Step #: Input`, or `END STEP` / `NOT RUN` `offer_clipboard_copy` for a finished or prompt-only-skipped step) without printing an inline `START STEP` box to the main screen for a pasted step that was already executed or skipped in place inside the TUI.
+    6. `src/ui_ribbon.py` (`RibbonState`, `_run_sections()`, `render_ribbon()`):
+       - Allow `Enter` on `b(undle)` / `s(cript)` / `r(esult)` (`_open_part_viewer()` / `_open_operation_viewer()`), `e(dit)` on `Step 0` `p(rompt)` and bundle artifacts (calling `refresh_bundle_meta()`), and `m(eta)` on `Step 0` and history cards even when `act_label != view.label` (`not is_head_label`).
+       - Key `RibbonState.states` by card `(label, role)` (or isolate per-role focus/cursor state) so switching between `Step N: Input` and `Step N: Output` via `Tab` / `Shift+Tab` / `1..K` preserves each card's focused panel (`Reasoning`, `Prompt`, etc.) and does not auto-focus `s(cript)` or flip `Input Log` to `Part` when moving from `r(esult)` on `Output` to `Input`; ignore `f` (card-level zoom) when `a(ctions)` is focused so `Esc` is not consumed by a no-op zoom state.
+    7. `src/ui_info.py` (`_show_info_view()`, `_build_info_screen()`), `src/ui_viewers.py` (`bundle_log_rows()`), `src/ui_sections.py` (`SectionLayout.set_cap()`): remove the dead legacy `START SESSION` pager branches, `bundle_log_rows()`, and `SectionLayout.set_cap()` left behind after moving `Step 0` to `_run_sections()` (folded from canceled `F133`) and update unit tests to exercise the live ribbon paths.
 
 # 🎯 [NEXT] F132: Add Bundle-Filter output post-processing hook for start bundle (<session>/0) and step output (<step>/out)
 
@@ -277,10 +295,6 @@
   - Two-panel session browser layout: filterable/sortable session list table on the left (session ID, date, workdir, role, task/title, step count, status/completed badge, total tokens/size) and live session preview / step list on the right.
   - Seamless drill-down: pressing `Enter` on any session opens its full-screen Card Ribbon (`Step 0`, `Step #: Input`, `Step #: Output`) to inspect history or resume/continue execution from any step, and returning from the session ribbon goes back to the session catalog.
   - Management actions in the catalog: archive/unarchive, clean/delete with bottom-bar modal confirmation, search/filter (`/`), and sort by recency/size/project.
-
-# ⚪ [NEW] F133: Remove legacy START SESSION pager paths left after the card ribbon
-
-START SESSION now renders through the card ribbon (`_run_sections()` in `src/ui_ribbon.py`), but `_show_info_view()` still carries the legacy pager branches for it (part cursor, `Tab: parts`), and `_build_info_screen()` START SESSION table rows, `bundle_log_rows()`, and `SectionLayout.set_cap()` survive only for direct test calls. Impact: dead UI code paths and tests that exercise behavior users no longer reach.
 
 # ⏸️ [HOLD] D9: Design machine-readable runner contract (--json step output and plan/execute handshake) — *Defer external machine-readable runner contract until an external client is needed; built-in API agent mode (D10) runs in-process*
 

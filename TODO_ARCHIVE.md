@@ -1,3 +1,7 @@
+# ❌ [CANCELED] F133: Remove legacy START SESSION pager paths left after the card ribbon — *2026-12-12, folded into F126 review remediation*
+
+START SESSION now renders through the card ribbon (`_run_sections()` in `src/ui_ribbon.py`), but `_show_info_view()` still carries the legacy pager branches for it (part cursor, `Tab: parts`), and `_build_info_screen()` START SESSION table rows, `bundle_log_rows()`, and `SectionLayout.set_cap()` survive only for direct test calls. Impact: dead UI code paths and tests that exercise behavior users no longer reach.
+
 # ✅ [DONE] B20: Fix buffered SSE streaming, OpenAI cached prompt token double-counting, and AI gateway/Vertex endpoint & header support — *2026-12-12, Verified live SSE streaming with on_thinking, cache-aware prompt context token accounting, Vertex /openapi resolution, and profile headers/auth_header*
 
 - Depends on: F102
