@@ -389,7 +389,8 @@ def _hr_width() -> int:
     return _term_size()[0]
 
 
-MAX_CARD_COLS = 80
+MAX_CARD_COLS = 70
+RULE_COLS = 48
 STEP_CARD_TITLES = ("START STEP", "END STEP")
 SECTION_PREVIEW_LINES = 6
 STEP_PROMPT_FILE = "prompt.md"
@@ -400,6 +401,11 @@ STEP_OUT_ANSI_FILE = "out.ansi"
 def card_cols(term_cols: int | None = None) -> int:
     cols = term_cols if term_cols is not None else _hr_width()
     return max(1, min(cols, MAX_CARD_COLS))
+
+
+def rule_cols(term_cols: int | None = None) -> int:
+    cols = term_cols if term_cols is not None else _hr_width()
+    return max(1, min(cols, RULE_COLS))
 
 
 def _term_rows() -> int:
@@ -791,7 +797,7 @@ def _render_block(
     rows_limit = term_rows if term_rows is not None else _term_rows()
     if prompt_line is None and term_rows is None:
         rows_limit = max(6, rows_limit - 1)
-    width = cols
+    width = rule_cols(term_cols)
     max_content_w = max(1, cols - 2)
     expanded_content = [_expand_tabs(ln) for ln in content_lines]
     aligned_lines = (

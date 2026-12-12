@@ -71,3 +71,25 @@ before the TUI could show them.
 - Any new per-frame input of `build_step_sections()` must join the cache key,
   or the view shows stale content.
 - History tests read the phase badge and pills instead of the old title line.
+
+## Inline cards
+
+Inline cards (`START SESSION`, `START STEP`, `END STEP`, `END SESSION`,
+`STEP ALREADY EXISTS`, `SESSION COMPLETED`, `CLEAN SESSIONS`, `NOT RUN`,
+`SYNTAX ERROR`) use a simplified open-right layout, separate from the
+fullscreen two-card view:
+
+- Body, prompt, and status rows wrap to `min(term_cols, MAX_CARD_COLS) - 2`
+  content columns (`MAX_CARD_COLS = 70`, so a row is at most 70 columns).
+- Only the top and bottom rules and the left bar are drawn; there is never a
+  right border, right corner, or right padding at any terminal width.
+- Top and bottom rules are `min(term_cols, RULE_COLS)` columns wide
+  (`RULE_COLS = 48`), independent of how wide the terminal is.
+- Inline prompts do not watch `SIGWINCH` and do not redraw on resize. A card
+  is redrawn only after an in-place artifact edit (`edited`). Fullscreen
+  views (`src/ui_info.py`, `src/ui_pager.py`, `src/ui_sections.py`,
+  `src/ui_editor.py`, `src/ui_viewers.py`) keep handling `"resize"`.
+
+Rejected: redrawing the inline card in place on every resize. It needs
+cursor math over wrapped rows and a `SIGWINCH` watcher in every prompt; a
+capped, open-right card that does not depend on terminal width avoids both.
