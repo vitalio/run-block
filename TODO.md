@@ -1,3 +1,22 @@
+# 🎯 [NEXT] B28: Wrap inline card status lines to card width before closing bottom border
+
+- Depends on: F130
+⚬ Depends on: F130
+⚬ Bump: PATCH
+⚬ Wrap the closing status_line in inline confirmation and clipboard cards (offer_clipboard_copy(), confirm_execution(), and _prompt_yes_no_box() in src/ui_prompt.py) to max(1, card_cols(term_cols) - 2) via _wrap_box_line() before prefixing with _prefix_block_line() and drawing the bottom rule:
+  ⚬ Currently offer_clipboard_copy() writes \r\033[K{prefixed_status}\n\r\033[K{bottom}\n without wrapping status_line, so long paths (e.g. ✓ Copied /Users/.../out to clipboard.) overflow the terminal width, overwrite the ╰ character of the existing bottom border on the next row, and leave a duplicate ╰─── rule below.
+  ⚬ Apply the same wrapped status rendering helper across offer_clipboard_copy(), confirm_execution(), and _prompt_yes_no_box() using current _term_size() width.
+⚬ Tests (tests/test_ui.py):
+  ⚬ Add unit tests verifying that long status_line values in offer_clipboard_copy() and confirm_execution() wrap cleanly to card_cols(term_cols) - 2 with │ prefixes and a single intact ╰─── bottom border on narrow terminals.
+⚬ Acceptance criteria:
+  ⚬ Confirming offer_clipboard_copy(), confirm_execution(), or _prompt_yes_no_box() with a path/status longer than card_cols(term_cols) wraps cleanly inside │ borders without overwriting or duplicating the ╰─── bottom border.
+  ⚬ python3 build.py && python3 build.py --check and python3 -m unittest discover -s tests pass cleanly.
+    EOF
+    printf '%s\n' '__RB_STEP__:2'
+    todo --check
+    printf '%s\n' '__RB_STEP__:3'
+    git status -sb
+
 # 🎯 [NEXT] F126: Redesign fullscreen TUI into multi-card state ribbon with f/F panel zoom, modal bottom bar, and persistent fullscreen lifecycle — *changes requested: Session Panel colons, in-TUI DONE card & edited/fix in-place runs, unconfirmed y/c exits, run -i & q->y head card handoff, non-head card actions/state, legacy START SESSION cleanup*
 
 - Depends on: F125 -> F128 -> F130
@@ -166,19 +185,6 @@
 - Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py`.
 - Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in `src/ui.py` (`START STEP` / `END STEP`), and classified as mutating vs read-only in `src/safety.py` and `tests/test_runner.py` and `tests/test_safety.py`.
 
-# 🎯 [NEXT] F131: Bold Stats line in inline END STEP cards when output exceeds 100k chars
-
-- Depends on: F130
-- Bump: `PATCH`
-- Highlight the `Stats:` line in bold (`\x1b[1m`) in inline `END STEP` cards (`_build_end_step_lines()` / `_colorize_kv_line()` in `src/ui.py`, rendered via `format_clipboard_box()` and `format_info_box("END STEP", ...)`) whenever the step output exceeds `100_000` characters/bytes (`LARGE_OUTPUT_WARN_BYTES`):
-  - **Single threshold constant (`src/ui.py` & `src/ui_prompt.py`):** Move `LARGE_OUTPUT_WARN_BYTES = 100_000` into `src/ui.py` (earlier in `build.py` `MODULE_ORDER`) and reuse it in `src/ui_prompt.py` so both inline cards and the fullscreen TUI large-output guard share one source of truth.
-  - **Bold `Stats:` row on large `END STEP` output (`src/ui.py`):** When building `END STEP` inline card body lines (`_build_end_step_lines()`) and step output exceeds `LARGE_OUTPUT_WARN_BYTES`, render the entire `Stats:` row (key and value, including wrapped continuation rows via `_wrap_box_line()`) in bold (`\x1b[1m`) when terminal colors are enabled, leaving `Stats:` styling unchanged when output is `<= LARGE_OUTPUT_WARN_BYTES` or `NO_COLOR` is active.
-  - **Tests (`tests/test_ui.py`):** Add unit tests covering inline `END STEP` cards with output `<= 100_000` (not bold), `> 100_000` (bold `Stats:` row, including wrapped lines), and `NO_COLOR=1` (no ANSI codes).
-- Acceptance criteria:
-  - `LARGE_OUTPUT_WARN_BYTES` is defined once in `src/ui.py` and referenced by `src/ui_prompt.py`.
-  - In inline `END STEP` cards, the `Stats:` line is rendered in bold (`\x1b[1m`) when step output exceeds `100_000` chars/bytes and color is enabled, and is not bold at or below `100_000` or when `NO_COLOR` is set.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
 # 🎯 [NEXT] F103: Add proposed step state machine, safe autopilot, and supervisor-session CLI (run --step)
 
 - Depends on: F93
@@ -197,6 +203,19 @@
   - Add `run --step <target_session> --propose | --approve [--propose] | --reject "<reason>" [--propose] | --reply "<message>" [--propose] | --autopilot` (and `--profile <name>` / `-P`, `--autopilot` CLI flags) allowing a supervisor session (`IN_RUN_BLOCK=1`, when `<target_session>` is a distinct worker session initialized outside `IN_RUN_BLOCK=1`) or external orchestrator to inspect, approve, reject, reply to, or autopilot a worker session (surfacing `awaiting_reply` distinctly from `[<session>] DONE` `completed`).
   - Implement safe autopilot pausing automatically whenever `src/safety.py` reports risk findings, `RUN_BLOCK_APPROVE_CMD` prompts/rejects, the model enters `awaiting_reply`, the model reports `[<session>] DONE`, or `max_steps` / consecutive failure limits are reached.
   - Add unit tests in `tests/test_agent.py` and `tests/test_runner.py` covering `proposed`, `[<session>] DONE` completion, and `awaiting_reply` lifecycle, 1:1 `chat.json` step materialization, `--continue`, supervisor `--step` commands, active-session guards, and safe autopilot pause triggers.
+
+# 🎯 [NEXT] F131: Bold Stats line in inline END STEP cards when output exceeds 100k chars
+
+- Depends on: B28
+- Bump: `PATCH`
+- Highlight the `Stats:` line in bold (`\x1b[1m`) in inline `END STEP` cards (`_build_end_step_lines()` / `_colorize_kv_line()` in `src/ui.py`, rendered via `format_clipboard_box()` and `format_info_box("END STEP", ...)`) whenever the step output exceeds `100_000` characters/bytes (`LARGE_OUTPUT_WARN_BYTES`):
+  - **Single threshold constant (`src/ui.py` & `src/ui_prompt.py`):** Move `LARGE_OUTPUT_WARN_BYTES = 100_000` into `src/ui.py` (earlier in `build.py` `MODULE_ORDER`) and reuse it in `src/ui_prompt.py` so both inline cards and the fullscreen TUI large-output guard share one source of truth.
+  - **Bold `Stats:` row on large `END STEP` output (`src/ui.py`):** When building `END STEP` inline card body lines (`_build_end_step_lines()`) and step output exceeds `LARGE_OUTPUT_WARN_BYTES`, render the entire `Stats:` row (key and value, including wrapped continuation rows via `_wrap_box_line()`) in bold (`\x1b[1m`) when terminal colors are enabled, leaving `Stats:` styling unchanged when output is `<= LARGE_OUTPUT_WARN_BYTES` or `NO_COLOR` is active.
+  - **Tests (`tests/test_ui.py`):** Add unit tests covering inline `END STEP` cards with output `<= 100_000` (not bold), `> 100_000` (bold `Stats:` row, including wrapped lines), and `NO_COLOR=1` (no ANSI codes).
+- Acceptance criteria:
+  - `LARGE_OUTPUT_WARN_BYTES` is defined once in `src/ui.py` and referenced by `src/ui_prompt.py`.
+  - In inline `END STEP` cards, the `Stats:` line is rendered in bold (`\x1b[1m`) when step output exceeds `100_000` chars/bytes and color is enabled, and is not bold at or below `100_000` or when `NO_COLOR` is set.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
 # 🎯 [NEXT] B27: Recover run blocks prefixed by inline prose/backtick without matching inline or nested examples
 
