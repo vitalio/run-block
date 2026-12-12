@@ -1,3 +1,38 @@
+# 🎯 [NEXT] F132: Add Bundle-Filter output post-processing hook for start bundle (<session>/0) and step output (<step>/out)
+
+- Bump: `MINOR`
+- Support the `Bundle-Filter: <shell_cmd>` session output post-processing hook from `context-bundle-protocol` across `src/session_meta.py`, `src/bundle.py`, `src/runner.py`, `README.md`, and `AGENTS.md`:
+  - **Session metadata & header extraction (`src/session_meta.py`)**:
+    - Define `BUNDLE_FILTER_HEADER = "bundle-filter"` and add helper `get_session_filter(sdir: Path | None = None, *, headers: list[tuple[str, str]] | None = None) -> str | None` reading `Bundle-Filter` from `stdin_headers` or `<session>/meta.json` `headers` (keeping `Bundle-Filter` hidden from `<session>/0` exposed headers as a `Bundle-*` transport/system header).
+  - **Filter execution helper & fail-closed safety (`src/runner.py` / `src/bundle.py`)**:
+    - Run the filter command via `[shell_bin, "-c", filter_cmd]` with `cwd=work_dir`, `stdin` fed with the UTF-8 text to filter, merged `stdout` captured, `stderr` captured for diagnostics, and environment scrubbed via `scrub_child_env()`.
+    - **Fail-closed behavior**: if the filter command exits with a non-zero status or raises an `OSError`, never write or expose the unfiltered text; replace the filtered payload with a diagnostic error notice (`[<label>] FILTER ERROR (exit <rc>): output suppressed by Bundle-Filter (<stderr_summary>)`) so secrets cannot leak when a filter fails.
+  - **Start bundle (`<session>/0`) filtering (`src/bundle.py`)**:
+    - In `format_start_bundle()`, when `Bundle-Filter` is present in `stdin_headers`, pass `clean_body` (and fragment payload lines before `reconcile_bundle_plan()` / token counting) through the filter hook before assembling `full_text` (`<session>/0`), computing `total_lines` / `total_chars` / `total_tokens`, scanning for warnings, or copying/sending `<session>/0` to the model.
+  - **Step output (`<session>/<step>/out` & `<step>/out.ansi`) filtering (`src/runner.py`)**:
+    - In `_StepExecution.finish()`, when `get_session_filter(self.sdir)` is configured, pass the captured child output through the filter hook before wrapping with `[<session>/<step>] START` / `END`, writing `<step>/out` and `<step>/out.ansi`, and constructing the clipboard / API `tool_result` payload.
+- Add unit tests in `tests/test_bundle.py` and `tests/test_runner.py` verifying secret redaction/line removal in `<session>/0` and `<step>/out`, `<step>/out.ansi` consistency, `meta.json` persistence across steps, and fail-closed suppression on non-zero filter exit codes.
+
+# 🎯 [NEXT] B25: Normalize macOS /private/var symlink in Top Bar home-shortening test
+
+- Bump: `PATCH`
+- Normalize resolved symlink paths in `_shorten_home_path()` (`src/ui.py`) and `test_borderless_info_home_shortened_title_prompt_and_tab_cursor` (`tests/test_ui.py`) so macOS `/var/folders/...` -> `/private/var/folders/...` symlink resolution in `format_start_bundle()` (`Workdir: {work_dir.resolve()}`) matches `Path.home()` and shortens `Workdir` to `~`:
+  - In `_shorten_home_path()` (`src/ui.py`), fall back to comparing resolved paths (`Path(home).resolve()` / `Path(s).resolve()`) when the raw string prefix does not match `home` directly.
+  - In `tests/test_ui.py`, add a unit test verifying `_shorten_home_path()` when `Path.home()` is a symlinked path (such as `/var/...` vs resolved `/private/var/...`) and ensure `test_borderless_info_home_shortened_title_prompt_and_tab_cursor` passes on macOS.
+- Acceptance criteria:
+  - `_shorten_home_path()` shortens paths under `Path.home()` to `~` even when either the input path or `Path.home()` traverses a symlink (such as macOS `/var` -> `/private/var`).
+  - `test_borderless_info_home_shortened_title_prompt_and_tab_cursor` in `tests/test_ui.py` keeps `[edited]` visible in the 100-column Top Bar on both Linux and macOS.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
+# 🎯 [NEXT] B24: Detect Python 3.9 EOL syntax errors in --fix hint helper
+
+- Bump: `PATCH`
+- Update `_fix_syntax_context()` in `src/fix.py` to recognize Python 3.9's `"EOL while scanning string literal"` (`"EOL"`) alongside `"unterminated"`, `"continuation"`, `"unicode"`, `"unexpected character"`, and `"EOF"` in `SyntaxError.msg`, so the `RUN_FIX` heredoc escaping hint is emitted consistently across Python 3.9 and 3.10+.
+- Acceptance criteria:
+  - `_fix_syntax_context()` emits the `Hint: the RUN_FIX heredoc passes text literally...` line when `SyntaxError.msg` contains `"EOL"` (Python 3.9) as well as `"unterminated"` (Python 3.10+).
+  - Add an explicit unit test assertion in `tests/test_fix.py` (`test_fix_payload_shell_script_and_syntax_context`) verifying `_fix_syntax_context()` hint detection across both Python 3.9 and 3.10+ syntax error messages.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
 # 🎯 [NEXT] B26: Clarify in agents/run.md and run-api.md that terminal blocks stay active after DONE
 
 - Bump: `PATCH`
@@ -257,14 +292,6 @@
   - Two-panel session browser layout: filterable/sortable session list table on the left (session ID, date, workdir, role, task/title, step count, status/completed badge, total tokens/size) and live session preview / step list on the right.
   - Seamless drill-down: pressing `Enter` on any session opens its full-screen Card Ribbon (`Step 0`, `Step #: Input`, `Step #: Output`) to inspect history or resume/continue execution from any step, and returning from the session ribbon goes back to the session catalog.
   - Management actions in the catalog: archive/unarchive, clean/delete with bottom-bar modal confirmation, search/filter (`/`), and sort by recency/size/project.
-
-# ⚪ [NEW] B24: Detect Python 3.9 EOL syntax errors in --fix hint helper
-
-Problem: _fix_syntax_context() in src/fix.py checks for 'unterminated' in SyntaxError.msg (Python 3.10+), missing Python 3.9's 'EOL while scanning string literal'. Context: tests/test_fix.py:100 fails under Python 3.9.6. Impact: Missing RUN_FIX escaping hint and failing test on Python 3.9.
-
-# ⚪ [NEW] B25: Normalize macOS /private/var symlink in Top Bar home-shortening test
-
-Problem: test_borderless_info_home_shortened_title_prompt_and_tab_cursor mocks Path.home to self.tmp (/var/folders/...) while Workdir resolves to /private/var/folders/..., so _shorten_home_path does not shorten Workdir. Context: tests/test_ui.py:1887 fails on macOS because the unshortened path pushes [edited] past the 100-column Top Bar. Impact: False test failure on macOS.
 
 # ⏸️ [HOLD] D9: Design machine-readable runner contract (--json step output and plan/execute handshake) — *Defer external machine-readable runner contract until an external client is needed; built-in API agent mode (D10) runs in-process*
 
