@@ -1,3 +1,31 @@
+# ✅ [DONE] B20: Fix buffered SSE streaming, OpenAI cached prompt token double-counting, and AI gateway/Vertex endpoint & header support — *2026-12-12, Verified live SSE streaming with on_thinking, cache-aware prompt context token accounting, Vertex /openapi resolution, and profile headers/auth_header*
+
+- Depends on: F102
+- Depends on: F118 -> F125
+- Bump: `PATCH`
+- Fix `F102` review findings, add incremental `on_thinking` streaming callbacks, and add cloud/enterprise AI gateway compatibility in `src/agent.py` and `src/config.py`:
+  - **Incremental SSE streaming & `on_thinking` callback (`iter_sse_events`, `_open_sse_request`, `stream_anthropic_messages`, `stream_openai_chat`, `request_model_turn`):** Yield `(event_name, data_str)` tuples incrementally as lines arrive from the HTTP response stream inside the `with` context instead of buffering the entire response into a `list` before returning from `_open_sse_request()`, so `on_text` and `on_thinking` (for Anthropic `thinking_delta` / initial `thinking` and OpenAI `reasoning_content` / `reasoning` deltas) callbacks fire live during streaming.
+  - **Accurate total input context tokens across Anthropic and OpenAI-compatible providers (`normalize_usage_dict`, `_accumulate_usage`, `_reported_prompt_tokens`, `append_assistant_turn`):** Account for provider semantics where Anthropic `input_tokens` excludes `cache_read_input_tokens + cache_creation_input_tokens` whereas OpenAI-compatible `prompt_tokens` already includes `cached_tokens` (copied to `cache_read_input_tokens`), avoiding double-counting cached tokens when checking `RUN_BLOCK_COMPACT_TOKENS` and recording `last_input_tokens`.
+  - **Cloud & enterprise AI gateway compatibility (`resolve_provider_endpoint`, profile `headers` / `auth_header`):** Recognize `/openapi` (e.g. GCP Vertex AI `.../endpoints/openapi`) alongside `/v1` and `/openai` in `resolve_provider_endpoint()` so it appends `/chat/completions` rather than `/v1/chat/completions`, and support optional profile `headers` (dict of custom HTTP headers) and `auth_header` (`"bearer"` or `"x-api-key"`) so Anthropic/OpenAI enterprise gateways (such as `claude-appgw`, LiteLLM, Cloudflare, Portkey, or Vertex proxies) can authenticate with either `x-api-key` or `Authorization: Bearer`.
+- Add unit tests in `tests/test_agent.py` verifying incremental `on_text` and `on_thinking` emission before stream completion, OpenAI vs Anthropic compaction threshold token accounting, `/endpoints/openapi` URL resolution, and custom gateway headers.
+
+# ✅ [DONE] F130: Limit inline cards to 70 columns with open-right 48-col borders and no inline resize redraw — *2026-12-12, Verified 70-col inline card cap, open-right 48-col rules, no right borders, and no inline SIGWINCH resize redraw*
+
+- Depends on: F128
+- Bump: `PATCH`
+- Update inline card rendering (`src/ui.py`, `src/ui_prompt.py`, `src/inspect_cmd.py`) so inline cards (`START SESSION`, `START STEP`, `END STEP`, `END SESSION`, `STEP ALREADY EXISTS`, `SESSION COMPLETED`, `CLEAN SESSIONS`, `NOT RUN`, `SYNTAX ERROR`) use a simplified open-right layout without resize redraws:
+  - **70-column max content width (`MAX_CARD_COLS = 70`):** Reduce `MAX_CARD_COLS` in `src/ui.py` from `80` to `70`, wrapping inline card body, prompt, and post-action status lines to `max(1, min(term_cols, MAX_CARD_COLS) - 2)` (up to `68` content columns plus the `│ ` / `| ` prefix, `<= 70` columns total).
+  - **Open-right 3-sided borders only (never draw right border):** Never render a right vertical border, right corner (`╮`, `╯`, right `+`), or right-side padding on body, prompt, or post-action status rows at any terminal width.
+  - **48-column top & bottom rule length:** Size top (`╭─ Title ───` / `+- Title ---`) and bottom (`╰───` / `+---`) horizontal rules from a 48-column target (`min(term_cols, 48)`), regardless of wider terminals, and keep borders on narrow terminals rather than dropping them below 50 columns.
+  - **No inline redraw on terminal resize:** Remove `SIGWINCH` / `"resize"` redraw handling from inline card prompts (`prompt_yes_no_box()`, `confirm_execution()`, `offer_clipboard_copy()`, `read_confirm_key()`, `read_clipboard_key()` in `src/ui_prompt.py`), while keeping `"resize"` handling intact in fullscreen TUI screens (`src/ui_info.py`, `src/ui_pager.py`, `src/ui_sections.py`, `src/ui_editor.py`, `src/ui_viewers.py`). Still redraw inline cards after in-place artifact edits (`edited`).
+  - **Docs & tests:** Update `AGENTS.md`, `docs/adr/0004-two-card-tui-layout.md`, and unit tests in `tests/test_ui.py`, `tests/test_safety.py`, `tests/test_bundle.py`, `tests/test_runner.py`, and `tests/test_ui_dialogue.py` to match the 70-col cap, 48-col open-right rules, no right borders, and no inline resize redraw.
+- Acceptance criteria:
+  - `MAX_CARD_COLS == 70`; inline card lines wrap content within `min(term_cols, 70) - 2` columns (total width `<= 70`).
+  - Inline cards never emit right-side borders or right padding at any terminal width.
+  - Top and bottom horizontal rules are calculated for `min(term_cols, 48)` columns.
+  - Inline prompts do not watch `SIGWINCH` or redraw on terminal resize; fullscreen TUI views continue to handle resize.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
 # ✅ [DONE] F128: Unify 80-col inline cards, add 3-tab terminal log with line wrapping, separate progress/toast/modal channels, and replace model --done with [<session>] DONE marker — *2026-12-05, verified 80-col unified cards, 3-tab Term/Part/Raw logs with Step 0 Bundle/Part, content-aware panel rows, separated progress/toast/modal channels, and [<session>] DONE completion report*
 
 - Depends on: F125
