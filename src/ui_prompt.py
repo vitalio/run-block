@@ -108,7 +108,7 @@ class _SigwinchWatcher:
 
 
 def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
-    """Wait for a single key: returns 'copy', 'skip', 'prompt', 'info', 'resize', or a history key."""
+    """Wait for a single key: returns 'copy', 'skip', 'prompt', 'info', or a history key."""
     if flush:
         flush_tty_input(tty_r)
     if not HAS_PTY or termios is None or tty is None:
@@ -134,38 +134,27 @@ def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
         return "skip" if ans in ("n", "no", "q", "quit", "esc", "\x1b") else "copy"
     try:
         tty.setraw(fd, termios.TCSANOW)
-        with _SigwinchWatcher() as win_fd:
-            while True:
-                if win_fd is not None:
-                    try:
-                        rlist, _, _ = select.select([fd, win_fd], [], [])
-                    except (InterruptedError, OSError):
-                        continue
-                    if win_fd in rlist:
-                        _drain_and_debounce_sigwinch(win_fd)
-                        return "resize"
-                    if fd not in rlist:
-                        continue
-                ch = os.read(fd, 1)
-                if not ch:
-                    return "skip"
-                if ch in (b"i", b"I", b"d", b"D"):
-                    return "info"
-                if ch in (b"p", b"P"):
-                    return "prompt"
-                if ch.decode("latin1").lower() in HISTORY_KEYS:
-                    return HISTORY_KEYS[ch.decode("latin1").lower()]
-                if ch in (b"\r", b"\n", b"y", b"Y"):
-                    return "copy"
-                if ch in (b"n", b"N", b"q", b"Q", b"\x03", b"\x04"):
-                    return "skip"
-                if ch == b"\x1b":
-                    # Distinguish standalone Esc from multi-byte escape sequences (like arrow keys)
-                    rlist, _, _ = select.select([fd], [], [], 0.05)
-                    if rlist:
-                        os.read(fd, 32)
-                        continue
-                    return "skip"
+        while True:
+            ch = os.read(fd, 1)
+            if not ch:
+                return "skip"
+            if ch in (b"i", b"I", b"d", b"D"):
+                return "info"
+            if ch in (b"p", b"P"):
+                return "prompt"
+            if ch.decode("latin1").lower() in HISTORY_KEYS:
+                return HISTORY_KEYS[ch.decode("latin1").lower()]
+            if ch in (b"\r", b"\n", b"y", b"Y"):
+                return "copy"
+            if ch in (b"n", b"N", b"q", b"Q", b"\x03", b"\x04"):
+                return "skip"
+            if ch == b"\x1b":
+                # Distinguish standalone Esc from multi-byte escape sequences (like arrow keys)
+                rlist, _, _ = select.select([fd], [], [], 0.05)
+                if rlist:
+                    os.read(fd, 32)
+                    continue
+                return "skip"
     finally:
         try:
             termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
@@ -261,27 +250,23 @@ def prompt_yes_no_box(
                     flush=first_read,
                 )
                 first_read = False
-                if action in ("resize", "info"):
-                    edited = False
-                    if action == "info":
-                        info_state = _show_info_fullscreen(
-                            title_kind=title.strip(),
-                            label=label or title.strip(),
-                            sdir=sdir,
-                            out_path=out_path if has_output else None,
-                            script_path=script_path if has_script else None,
-                            edit_target=out_path if has_output else (script_path if has_script else None),
-                            sandbox_mode=sandbox_mode,
-                            extra_lines=_lines(),
-                            tty_r=tty_r,
-                            tty_w=tty_w,
-                            allow_copy=False,
-                        )
-                        edited = bool(info_state.get("edited"))
-                    new_cols, new_rows = _term_size()
-                    if edited or (new_cols, new_rows) != (prev_cols, prev_rows):
+                if action == "info":
+                    info_state = _show_info_fullscreen(
+                        title_kind=title.strip(),
+                        label=label or title.strip(),
+                        sdir=sdir,
+                        out_path=out_path if has_output else None,
+                        script_path=script_path if has_script else None,
+                        edit_target=out_path if has_output else (script_path if has_script else None),
+                        sandbox_mode=sandbox_mode,
+                        extra_lines=_lines(),
+                        tty_r=tty_r,
+                        tty_w=tty_w,
+                        allow_copy=False,
+                    )
+                    if info_state.get("edited"):
+                        new_cols, new_rows = _term_size()
                         up_rows = _box_rows_above_prompt(box, new_cols)
-                        prev_cols, prev_rows = new_cols, new_rows
                         box, rule_width, cursor_offset = _render(new_cols, new_rows)
                         bottom = _format_bottom_rule(rule_width, border_color=border_col)
                         move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
@@ -364,7 +349,7 @@ def read_confirm_key(
     allow_yes: bool = True,
     flush: bool = True,
 ) -> str:
-    """Reads a single key: returns 'yes', 'no', 'resize', or an extra_keys action."""
+    """Reads a single key: returns 'yes', 'no', or an extra_keys action."""
     if flush:
         flush_tty_input(tty_r)
     if not HAS_PTY or termios is None or tty is None:
@@ -390,42 +375,31 @@ def read_confirm_key(
         )
     try:
         tty.setraw(fd, termios.TCSANOW)
-        with _SigwinchWatcher() as win_fd:
-            while True:
-                if win_fd is not None:
-                    try:
-                        rlist, _, _ = select.select([fd, win_fd], [], [])
-                    except (InterruptedError, OSError):
-                        continue
-                    if win_fd in rlist:
-                        _drain_and_debounce_sigwinch(win_fd)
-                        return "resize"
-                    if fd not in rlist:
-                        continue
-                ch = os.read(fd, 1)
-                if not ch:
-                    return "no"
-                ch_str = ch.decode("latin1")
-                if case_sensitive_keys and ch_str in case_sensitive_keys:
-                    return case_sensitive_keys[ch_str]
-                ch_low = ch_str.lower()
-                if extra_keys and ch_low in extra_keys:
-                    return extra_keys[ch_low]
-                if allow_yes and ch in (b"y", b"Y"):
+        while True:
+            ch = os.read(fd, 1)
+            if not ch:
+                return "no"
+            ch_str = ch.decode("latin1")
+            if case_sensitive_keys and ch_str in case_sensitive_keys:
+                return case_sensitive_keys[ch_str]
+            ch_low = ch_str.lower()
+            if extra_keys and ch_low in extra_keys:
+                return extra_keys[ch_low]
+            if allow_yes and ch in (b"y", b"Y"):
+                return "yes"
+            if ch in (b"\r", b"\n"):
+                if default_yes:
                     return "yes"
-                if ch in (b"\r", b"\n"):
-                    if default_yes:
-                        return "yes"
-                    if default_no:
-                        return "no"
-                if ch in (b"n", b"N", b"q", b"Q", b"\x03", b"\x04"):
+                if default_no:
                     return "no"
-                if ch == b"\x1b":
-                    rlist, _, _ = select.select([fd], [], [], 0.05)
-                    if rlist:
-                        os.read(fd, 32)
-                        continue
-                    return "no"
+            if ch in (b"n", b"N", b"q", b"Q", b"\x03", b"\x04"):
+                return "no"
+            if ch == b"\x1b":
+                rlist, _, _ = select.select([fd], [], [], 0.05)
+                if rlist:
+                    os.read(fd, 32)
+                    continue
+                return "no"
     finally:
         try:
             termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
@@ -549,29 +523,6 @@ def confirm_execution(
                         flush=first_read,
                     )
                 first_read = False
-                if action == "resize":
-                    new_cols, new_rows = _term_size()
-                    if (new_cols, new_rows) != (prev_cols, prev_rows):
-                        up_rows = _box_rows_above_prompt(box, new_cols)
-                        prev_cols, prev_rows = new_cols, new_rows
-                        box, rule_width, cursor_offset = format_safety_box(
-                            label,
-                            findings,
-                            default_yes=default_yes,
-                            summary=summary,
-                            note=note,
-                            script_path=script_path,
-                            edited=is_edited,
-                            term_cols=new_cols,
-                            term_rows=new_rows,
-                            reasoning=reasoning,
-                            conflict=conflict,
-                        )
-                        bottom = _format_bottom_rule(rule_width, border_color=border_col)
-                        move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
-                        tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
-                        tty_w.flush()
-                    continue
                 if action == "info" or action in HISTORY_NAV:
                     ce_sdir = _resolve_session_dir(label, script_path)
 
@@ -639,9 +590,8 @@ def confirm_execution(
                             return False, PROMPT_ONLY_SKIP
                         return True, note
                     new_cols, new_rows = _term_size()
-                    if info_state.get("edited") or (new_cols, new_rows) != (prev_cols, prev_rows):
+                    if info_state.get("edited"):
                         up_rows = _box_rows_above_prompt(box, new_cols)
-                        prev_cols, prev_rows = new_cols, new_rows
                         box, rule_width, cursor_offset = format_safety_box(
                             label,
                             findings,
@@ -1102,10 +1052,9 @@ def offer_clipboard_copy(
                 return {"edited": is_edited}
 
             def _redraw_box() -> None:
-                nonlocal box, rule_width, cursor_offset, bottom, prev_cols, prev_rows
+                nonlocal box, rule_width, cursor_offset, bottom
                 new_cols, new_rows = _term_size()
                 up_rows = _box_rows_above_prompt(box, new_cols)
-                prev_cols, prev_rows = new_cols, new_rows
                 box, rule_width, cursor_offset = format_clipboard_box(
                     label,
                     copy_target,
@@ -1133,33 +1082,6 @@ def offer_clipboard_copy(
             while True:
                 action = read_clipboard_key(tty_r, flush=first_read)
                 first_read = False
-                if action == "resize":
-                    new_cols, new_rows = _term_size()
-                    if (new_cols, new_rows) != (prev_cols, prev_rows):
-                        up_rows = _box_rows_above_prompt(box, new_cols)
-                        prev_cols, prev_rows = new_cols, new_rows
-                        box, rule_width, cursor_offset = format_clipboard_box(
-                            label,
-                            copy_target,
-                            rc=rc,
-                            stats=stats_line(copy_target),
-                            title_kind=title_kind,
-                            extra_lines=extra_lines,
-                            edited=is_edited,
-                            error_source=edit_target,
-                            duration_s=duration_s,
-                            op_timings=op_timings,
-                            failed_step=failed_step,
-                            bundle_details=False,
-                            sdir=sdir,
-                            term_cols=new_cols,
-                            term_rows=max(6, new_rows - 1),
-                        )
-                        bottom = _format_bottom_rule(rule_width, border_color=border_col)
-                        move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
-                        tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
-                        tty_w.flush()
-                    continue
                 if action == "info" or action in HISTORY_NAV:
                     info_state = _show_info_fullscreen(
                         title_kind=title_kind,
@@ -1189,10 +1111,9 @@ def offer_clipboard_copy(
                         action = "copy"
                     else:
                         new_cols, new_rows = _term_size()
-                        if info_state.get("edited") or (new_cols, new_rows) != (prev_cols, prev_rows):
+                        if info_state.get("edited"):
                             is_edited = _is_file_edited(edit_target, orig_path)
                             up_rows = _box_rows_above_prompt(box, new_cols)
-                            prev_cols, prev_rows = new_cols, new_rows
                             box, rule_width, cursor_offset = format_clipboard_box(
                                 label,
                                 copy_target,

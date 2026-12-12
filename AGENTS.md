@@ -14,9 +14,10 @@ rules are loaded via `.context.bundle`.
   TUI cards, fullscreen `i(nfo)` inspection, targeted `--fix` patching, and
   clipboard or built-in API agent handoff.
 - Explicit visibility & pre-execution safety: every step is parsed and
-  classified for risk before running (`--plan`), rendered in an 80-column
-  (`MAX_CARD_COLS`) `START STEP` preview card (with operation breakdown,
-  reasoning preview, and explicit `[y/n]` confirmation on safety warnings or
+  classified for risk before running (`--plan`), rendered in an open-right
+  inline `START STEP` preview card (`MAX_CARD_COLS`, `RULE_COLS`; with
+  operation breakdown, reasoning preview, and explicit `[y/n]` confirmation on
+  safety warnings or
   step conflicts), and
   captured into `<session>/<step>/out` over a shared PTY/pipe descriptor
   preserving interleaved `stdout`/`stderr` order.
@@ -140,6 +141,14 @@ rules are loaded via `.context.bundle`.
   before formatting and `_run_sections()` rebuilds sections only when
   `_sections_key()` changes (step files, live `revision`, log views, width), so
   any new per-frame input of `build_step_sections()` must join that key
+  (`docs/adr/0004-two-card-tui-layout.md`).
+- Inline cards: `MAX_CARD_COLS = 70` caps wrapped body, prompt, and status
+  rows at `min(term_cols, 70) - 2` content columns, while `RULE_COLS = 48`
+  sizes the top and bottom rules (`rule_cols()`). Inline cards never draw a
+  right border, right corner, or right padding, and inline prompts
+  (`prompt_yes_no_box()`, `confirm_execution()`, `offer_clipboard_copy()`)
+  never watch `SIGWINCH`: they redraw only after an in-place artifact edit.
+  Fullscreen TUI views keep handling resize
   (`docs/adr/0004-two-card-tui-layout.md`).
 
 ## Verification

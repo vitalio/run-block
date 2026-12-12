@@ -172,8 +172,11 @@ Every block runs with these variables in its environment:
 ## Interactive TUI & Keyboard Shortcuts
 
 All inline TUI cards clamp overflowing sections to the visible terminal height
-(`... +N more`), wrap long lines with `│ ` borders, and automatically redraw in
-place on terminal resize (`SIGWINCH`). Bracketed prompts highlight the `Enter`
+(`... +N more`) and wrap long lines at up to 70 columns behind an open-right
+`│ ` left bar (top and bottom rules are at most 48 columns wide; no right
+border is drawn). Inline cards do not redraw on terminal resize (`SIGWINCH`);
+they redraw only after an in-place edit, while fullscreen views keep reflowing.
+Bracketed prompts highlight the `Enter`
 default in uppercase (`[Y/n]`, `[y/N]`), while `START STEP` safety warnings use
 lowercase `[y/n]` and require an explicit `y` or `n`.
 

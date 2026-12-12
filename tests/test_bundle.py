@@ -470,10 +470,10 @@ class TestBundle(RunBlockTestCase):
             )
         expected_up = self.mod._box_rows_above_prompt(initial_box, 84)
         self.assertIn(f"\r\033[{expected_up}A\033[J╭─ START SESSION ", tty_out)
-        self.assertIn("╭─ START SESSION " + "─" * 31, tty_out)
+        self.assertIn("╭─ START SESSION " + "─" * 31 + "\n", tty_out)
         self.assertIn("╰" + "─" * 47, tty_out)
 
-        # Terminal resize during i(nfo) -> e(dit) recalculates border width and final bottom rule
+        # Terminal width is re-read only after i(nfo) -> e(dit); top rules stay capped at 48 columns
         tty_w_resize = _KeepOpenStringIO()
         tty_r_resize = io.StringIO("i\ne\nq\nesc\n")
         sizes = [
@@ -497,8 +497,8 @@ class TestBundle(RunBlockTestCase):
                 extra_lines=[f"Bundle: {bundle_file}"],
             )
         resize_out = tty_w_resize.getvalue()
-        self.assertIn("╭─ START SESSION " + "─" * 27, resize_out)
-        self.assertIn("╭─ START SESSION " + "─" * 31, resize_out)
+        self.assertIn("╭─ START SESSION " + "─" * 27 + "\n", resize_out)
+        self.assertIn("╭─ START SESSION " + "─" * 31 + "\n", resize_out)
         self.assertRegex(resize_out, r"\r\033\[K│ Skipped clipboard copy\.\n\r\033\[K╰─+\n\Z")
 
         # Unchanged <session>/0 does not trigger refresh_bundle_meta; hook in refresh_bundle_meta runs when changed
