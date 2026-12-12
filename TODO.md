@@ -1,3 +1,20 @@
+# 🔎 [REVIEW] F130: Limit inline cards to 70 columns with open-right 48-col borders and no inline resize redraw — *Inline cards capped at 70 columns, open-right 48-column rules, no inline resize redraw*
+
+- Depends on: F128
+- Bump: `PATCH`
+- Update inline card rendering (`src/ui.py`, `src/ui_prompt.py`, `src/inspect_cmd.py`) so inline cards (`START SESSION`, `START STEP`, `END STEP`, `END SESSION`, `STEP ALREADY EXISTS`, `SESSION COMPLETED`, `CLEAN SESSIONS`, `NOT RUN`, `SYNTAX ERROR`) use a simplified open-right layout without resize redraws:
+  - **70-column max content width (`MAX_CARD_COLS = 70`):** Reduce `MAX_CARD_COLS` in `src/ui.py` from `80` to `70`, wrapping inline card body, prompt, and post-action status lines to `max(1, min(term_cols, MAX_CARD_COLS) - 2)` (up to `68` content columns plus the `│ ` / `| ` prefix, `<= 70` columns total).
+  - **Open-right 3-sided borders only (never draw right border):** Never render a right vertical border, right corner (`╮`, `╯`, right `+`), or right-side padding on body, prompt, or post-action status rows at any terminal width.
+  - **48-column top & bottom rule length:** Size top (`╭─ Title ───` / `+- Title ---`) and bottom (`╰───` / `+---`) horizontal rules from a 48-column target (`min(term_cols, 48)`), regardless of wider terminals, and keep borders on narrow terminals rather than dropping them below 50 columns.
+  - **No inline redraw on terminal resize:** Remove `SIGWINCH` / `"resize"` redraw handling from inline card prompts (`prompt_yes_no_box()`, `confirm_execution()`, `offer_clipboard_copy()`, `read_confirm_key()`, `read_clipboard_key()` in `src/ui_prompt.py`), while keeping `"resize"` handling intact in fullscreen TUI screens (`src/ui_info.py`, `src/ui_pager.py`, `src/ui_sections.py`, `src/ui_editor.py`, `src/ui_viewers.py`). Still redraw inline cards after in-place artifact edits (`edited`).
+  - **Docs & tests:** Update `AGENTS.md`, `docs/adr/0004-two-card-tui-layout.md`, and unit tests in `tests/test_ui.py`, `tests/test_safety.py`, `tests/test_bundle.py`, `tests/test_runner.py`, and `tests/test_ui_dialogue.py` to match the 70-col cap, 48-col open-right rules, no right borders, and no inline resize redraw.
+- Acceptance criteria:
+  - `MAX_CARD_COLS == 70`; inline card lines wrap content within `min(term_cols, 70) - 2` columns (total width `<= 70`).
+  - Inline cards never emit right-side borders or right padding at any terminal width.
+  - Top and bottom horizontal rules are calculated for `min(term_cols, 48)` columns.
+  - Inline prompts do not watch `SIGWINCH` or redraw on terminal resize; fullscreen TUI views continue to handle resize.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
 # 🎯 [NEXT] F132: Add Bundle-Filter output post-processing hook for start bundle (<session>/0) and step output (<step>/out)
 
 - Bump: `MINOR`
@@ -42,23 +59,6 @@
 - Acceptance criteria:
   - `agents/run.md` and `agents/run-api.md` stay aligned (`<= 80` columns) and clearly distinguish ending the current step chain via `[<session>] DONE` from persistent terminal block availability across follow-up turns.
   - Update contract tests in `tests/test_bundle.py` and `tests/test_agent.py` to verify the follow-up terminal availability rule after `[<session>] DONE` while preserving the ``- Session completion (`[<session>] DONE`):`` prefix.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
-# 🎯 [NEXT] F130: Limit inline cards to 70 columns with open-right 48-col borders and no inline resize redraw — *reformulated after rolling back cb8062d*
-
-- Depends on: F128
-- Bump: `PATCH`
-- Update inline card rendering (`src/ui.py`, `src/ui_prompt.py`, `src/inspect_cmd.py`) so inline cards (`START SESSION`, `START STEP`, `END STEP`, `END SESSION`, `STEP ALREADY EXISTS`, `SESSION COMPLETED`, `CLEAN SESSIONS`, `NOT RUN`, `SYNTAX ERROR`) use a simplified open-right layout without resize redraws:
-  - **70-column max content width (`MAX_CARD_COLS = 70`):** Reduce `MAX_CARD_COLS` in `src/ui.py` from `80` to `70`, wrapping inline card body, prompt, and post-action status lines to `max(1, min(term_cols, MAX_CARD_COLS) - 2)` (up to `68` content columns plus the `│ ` / `| ` prefix, `<= 70` columns total).
-  - **Open-right 3-sided borders only (never draw right border):** Never render a right vertical border, right corner (`╮`, `╯`, right `+`), or right-side padding on body, prompt, or post-action status rows at any terminal width.
-  - **48-column top & bottom rule length:** Size top (`╭─ Title ───` / `+- Title ---`) and bottom (`╰───` / `+---`) horizontal rules from a 48-column target (`min(term_cols, 48)`), regardless of wider terminals, and keep borders on narrow terminals rather than dropping them below 50 columns.
-  - **No inline redraw on terminal resize:** Remove `SIGWINCH` / `"resize"` redraw handling from inline card prompts (`prompt_yes_no_box()`, `confirm_execution()`, `offer_clipboard_copy()`, `read_confirm_key()`, `read_clipboard_key()` in `src/ui_prompt.py`), while keeping `"resize"` handling intact in fullscreen TUI screens (`src/ui_info.py`, `src/ui_pager.py`, `src/ui_sections.py`, `src/ui_editor.py`, `src/ui_viewers.py`). Still redraw inline cards after in-place artifact edits (`edited`).
-  - **Docs & tests:** Update `AGENTS.md`, `docs/adr/0004-two-card-tui-layout.md`, and unit tests in `tests/test_ui.py`, `tests/test_safety.py`, `tests/test_bundle.py`, `tests/test_runner.py`, and `tests/test_ui_dialogue.py` to match the 70-col cap, 48-col open-right rules, no right borders, and no inline resize redraw.
-- Acceptance criteria:
-  - `MAX_CARD_COLS == 70`; inline card lines wrap content within `min(term_cols, 70) - 2` columns (total width `<= 70`).
-  - Inline cards never emit right-side borders or right padding at any terminal width.
-  - Top and bottom horizontal rules are calculated for `min(term_cols, 48)` columns.
-  - Inline prompts do not watch `SIGWINCH` or redraw on terminal resize; fullscreen TUI views continue to handle resize.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
 # 🎯 [NEXT] B23: Replace remaining non-English text and language tags in code, tests, and archive

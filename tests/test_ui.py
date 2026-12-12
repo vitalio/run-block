@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""TUI boxes, ASCII fallback, colors, wrapping, height clamping, altscreen details, and SIGWINCH redraw."""
+"""TUI boxes, ASCII fallback, colors, wrapping, height clamping, altscreen details, and inline card resize rules."""
 
 from __future__ import annotations
 
@@ -85,7 +85,7 @@ class TestUi(RunBlockTestCase):
         self.assertIn("6 chars · ~2 tokens", s)
         with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((84, 24))):
             box, c_w, c_off = self.mod.format_clipboard_box("s2/1", f, stats=s)
-        self.assertEqual(c_w, self.mod.MAX_CARD_COLS)
+        self.assertEqual(c_w, self.mod.RULE_COLS)
         self.assertEqual(c_off, len("│ -> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:"))
         self.assertIn("╭─ END STEP ────", box)
         self.assertRegex(box, r"│ Step:\s+s2/1")
@@ -99,10 +99,10 @@ class TestUi(RunBlockTestCase):
         self.assertIn("│ -> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:", box)
         lines = box.splitlines()
         self.assertEqual(len(lines), 10)
-        self.assertEqual(len(lines[0]), self.mod.MAX_CARD_COLS)
+        self.assertEqual(len(lines[0]), self.mod.RULE_COLS)
         self.assertTrue(lines[0].startswith("╭─ END STEP ────"))
         self.assertEqual(lines[-2], "│ -> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:")
-        self.assertEqual(lines[-1], "╰" + "─" * (self.mod.MAX_CARD_COLS - 1))
+        self.assertEqual(lines[-1], "╰" + "─" * (self.mod.RULE_COLS - 1))
         self.assertEqual(self.mod.resolve_clipboard_target(Path("/tmp/fallback.txt"), f"Bundle: {f}\n"), f)
 
         with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))):
@@ -119,10 +119,10 @@ class TestUi(RunBlockTestCase):
             info_box = self.mod.format_info_box("START SESSION", ["Session: s1", "Next-Block: s1/1"])
         info_lines = info_box.splitlines()
         self.assertTrue(info_lines[0].startswith("╭─ START SESSION ────"))
-        self.assertEqual(len(info_lines[0]), 76)
+        self.assertEqual(len(info_lines[0]), self.mod.RULE_COLS)
         self.assertEqual(info_lines[1], "│ Session:    s1")
         self.assertEqual(info_lines[2], "│ Next-Block: s1/1")
-        self.assertEqual(info_lines[-1], "╰" + "─" * 75)
+        self.assertEqual(info_lines[-1], "╰" + "─" * (self.mod.RULE_COLS - 1))
 
         # Interactive conflict declines do not emit duplicate NOT RUN / END boxes
         with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
@@ -224,10 +224,10 @@ class TestUi(RunBlockTestCase):
                 ascii_box = self.mod.format_info_box("START SESSION", ["Session: s1", "Next-Block: s1/1"])
         a_lines = ascii_box.splitlines()
         self.assertTrue(a_lines[0].startswith("+- START SESSION ----"))
-        self.assertEqual(len(a_lines[0]), 76)
+        self.assertEqual(len(a_lines[0]), self.mod.RULE_COLS)
         self.assertEqual(a_lines[1], "| Session:    s1")
         self.assertEqual(a_lines[2], "| Next-Block: s1/1")
-        self.assertEqual(a_lines[-1], "+" + "-" * 75)
+        self.assertEqual(a_lines[-1], "+" + "-" * (self.mod.RULE_COLS - 1))
 
         # 2. TTY-aware ANSI colors enabled on TTY without NO_COLOR, disabled with NO_COLOR or non-TTY
         tty_stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
@@ -799,7 +799,51 @@ class TestUi(RunBlockTestCase):
             if saved_cwd_env is not None:
                 os.environ["RUN_BLOCK_CWD"] = saved_cwd_env
 
-    def test_sigwinch_in_place_box_redraw(self):
+    def test_inline_key_readers_ignore_sigwinch(self):
+        import pty
+        import signal
+        import threading
+        import time
+
+        if not (self.mod.HAS_PTY and hasattr(signal, "SIGWINCH")):
+            self.skipTest("POSIX PTY and SIGWINCH required")
+        calls: list[int] = []
+
+        def prev_handler(signum, _frame):
+            calls.append(signum)
+
+        orig_handler = signal.getsignal(signal.SIGWINCH)
+        signal.signal(signal.SIGWINCH, prev_handler)
+        try:
+            for name, reader, expected in (
+                ("read_confirm_key", lambda r: self.mod.read_confirm_key(r, default_yes=True), "yes"),
+                ("read_clipboard_key", self.mod.read_clipboard_key, "copy"),
+            ):
+                with self.subTest(reader=name):
+                    calls.clear()
+                    m_fd, s_fd = pty.openpty()
+                    try:
+                        with os.fdopen(os.dup(s_fd), "r", encoding="utf-8", errors="replace") as tty_r:
+                            def _drive() -> None:
+                                time.sleep(0.05)
+                                os.kill(os.getpid(), signal.SIGWINCH)
+                                time.sleep(0.05)
+                                os.write(m_fd, b"y")
+
+                            driver = threading.Thread(target=_drive, daemon=True)
+                            driver.start()
+                            action = reader(tty_r)
+                            driver.join(timeout=1.0)
+                        self.assertEqual(action, expected)
+                        self.assertEqual(calls, [signal.SIGWINCH])
+                        self.assertIs(signal.getsignal(signal.SIGWINCH), prev_handler)
+                    finally:
+                        os.close(m_fd)
+                        os.close(s_fd)
+        finally:
+            signal.signal(signal.SIGWINCH, orig_handler)
+
+    def test_inline_prompt_box_not_redrawn_on_resize(self):
         import pty
         import signal
         import threading
@@ -812,222 +856,44 @@ class TestUi(RunBlockTestCase):
             def close(self) -> None:
                 pass
 
-        # 1. read_clipboard_key & read_confirm_key detect SIGWINCH via self-pipe,
-        #    debounce rapid bursts (~25ms), and restore previous SIGWINCH handler on exit
-        prev_calls: list[int] = []
-        orig_handler = signal.getsignal(signal.SIGWINCH)
-
-        def custom_prev_handler(signum, _frame):
-            prev_calls.append(signum)
-
-        signal.signal(signal.SIGWINCH, custom_prev_handler)
-        try:
-            m_fd, s_fd = pty.openpty()
-            try:
-                tty_r = os.fdopen(os.dup(s_fd), "r", encoding="utf-8", errors="replace")
-                with tty_r:
-                    def _fire_burst() -> None:
-                        deadline = time.monotonic() + 0.5
-                        while signal.getsignal(signal.SIGWINCH) is custom_prev_handler and time.monotonic() < deadline:
-                            time.sleep(0.002)
-                        os.kill(os.getpid(), signal.SIGWINCH)
-                        while len(prev_calls) < 1 and time.monotonic() < deadline:
-                            time.sleep(0.001)
-                        os.kill(os.getpid(), signal.SIGWINCH)
-
-                    t1 = threading.Thread(target=_fire_burst, daemon=True)
-                    t1.start()
-                    try:
-                        act1 = self.mod.read_clipboard_key(tty_r)
-                    finally:
-                        t1.join(timeout=1.0)
-                    self.assertEqual(act1, "resize")
-                    self.assertIs(signal.getsignal(signal.SIGWINCH), custom_prev_handler)
-                    self.assertEqual(len(prev_calls), 2)
-
-                tty_r2 = os.fdopen(os.dup(s_fd), "r", encoding="utf-8", errors="replace")
-                with tty_r2:
-                    t3 = threading.Timer(0.01, lambda: os.kill(os.getpid(), signal.SIGWINCH))
-                    t3.start()
-                    try:
-                        act2 = self.mod.read_confirm_key(tty_r2, default_yes=True)
-                    finally:
-                        t3.join(timeout=1.0)
-                    self.assertEqual(act2, "resize")
-                    self.assertIs(signal.getsignal(signal.SIGWINCH), custom_prev_handler)
-            finally:
-                os.close(m_fd)
-                os.close(s_fd)
-        finally:
-            signal.signal(signal.SIGWINCH, orig_handler)
-
-        # 2. offer_clipboard_copy redraws START SESSION in place on shrink (96 -> 52) & widen (52 -> 96),
-        #    and subsequent i(nfo) -> e(dit) redraws stay aligned
-        os.environ["RUN_BLOCK_CWD"] = str(self.tmp)
-        sdir = self.tmp / "s59"
-        sdir.mkdir(parents=True, exist_ok=True)
-        b0 = sdir / "0"
-        b0.write_text(
-            "Session: s59\nNext-Block: s59/1\n"
-            f"Workdir: {self.tmp}\nSandbox: off\nDate: 2026-11-18 18:00 UTC\n"
-            "Title: Long session title that clamps cleanly when terminal shrinks and expands on widen\n\n"
-            "Initial bundle body\n",
-            encoding="utf-8",
-        )
-        fake_stdout = io.StringIO()
-        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
         cur_cols = [96]
 
         def fake_term_size(_fallback=(80, 24)):
             return os.terminal_size((cur_cols[0], 24))
 
-        def fake_edit(p: Path, _r, _w) -> None:
-            p.write_text(p.read_text(encoding="utf-8") + "Edited line\n", encoding="utf-8")
-
-        def _wait_box(tw, marker: str, count: int) -> None:
-            deadline = time.monotonic() + 1.5
-            while time.monotonic() < deadline:
-                if (
-                    tw.getvalue().count(marker) >= count
-                    and getattr(signal.getsignal(signal.SIGWINCH), "__name__", "") == "_on_sigwinch"
-                ):
-                    time.sleep(0.003)
-                    return
-                time.sleep(0.002)
-
-        m_fd2, s_fd2 = pty.openpty()
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        m_fd, s_fd = pty.openpty()
         try:
-            tty_w2 = _KeepOpenStringIO()
-            tty_r2 = os.fdopen(os.dup(s_fd2), "r", encoding="utf-8", errors="replace")
-            with tty_r2:
-                def _shrink_then_widen_then_edit():
-                    _wait_box(tty_w2, "╭─ START SESSION ", 1)
-                    cur_cols[0] = 52
-                    os.kill(os.getpid(), signal.SIGWINCH)
-                    _wait_box(tty_w2, "╭─ START SESSION ", 2)
-                    cur_cols[0] = 96
-                    os.kill(os.getpid(), signal.SIGWINCH)
-                    _wait_box(tty_w2, "╭─ START SESSION ", 3)
-                    os.write(m_fd2, b"i")
-                    _wait_box(tty_w2, "\033[?1049h", 1)
-                    os.write(m_fd2, b"e")
-                    _wait_box(tty_w2, "(edited)", 1)
-                    os.write(m_fd2, b"i")
-                    _wait_box(tty_w2, "╭─ START SESSION ", 4)
-                    os.write(m_fd2, b"\x1b")
-
-                driver = threading.Thread(target=_shrink_then_widen_then_edit, daemon=True)
-                with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-                     unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
-                     unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["pbcopy"], f"pbcopy < {b0}")), \
-                     unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w2, tty_r2)), \
-                     unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=fake_edit), \
-                     unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", side_effect=fake_term_size), \
-                     unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-                    driver.start()
-                    self.mod.offer_clipboard_copy("s59/0", b0, title_kind="START SESSION", sdir=sdir)
-                    driver.join(timeout=2.0)
-
-            rendered_b = tty_w2.getvalue()
-            # Initial (96) + shrink (52) + widen (96) + e(dit) (96) = 4 START SESSION renders
-            self.assertEqual(rendered_b.count("╭─ START SESSION "), 4)
-            self.assertIn("\033[J╭─ START SESSION ", rendered_b)
-            self.assertIn("Title:      Long session title that clamps", rendered_b)
-            self.assertIn("(edited)", rendered_b)
-            self.assertIn("│ Skipped clipboard copy.\n", rendered_b)
-        finally:
-            os.close(m_fd2)
-            os.close(s_fd2)
-
-        # 3. confirm_execution redraws START STEP in place on shrink (96 -> 50) and keeps subsequent i(nfo) -> e(dit) aligned
-        step1 = sdir / "1"
-        step1.mkdir(parents=True, exist_ok=True)
-        sc1 = step1 / "block.sh"
-        sc1.write_text("cat " + "/".join(["segment"] * 10) + "/file.txt\n", encoding="utf-8")
-        sum1 = self.mod.summarize_script_actions(sc1.read_text(encoding="utf-8"), work_dir=self.tmp)
-        cur_cols[0] = 96
-
-        m_fd3, s_fd3 = pty.openpty()
-        try:
-            tty_w3 = _KeepOpenStringIO()
-            tty_r3 = os.fdopen(os.dup(s_fd3), "r", encoding="utf-8", errors="replace")
-            with tty_r3:
-                def _plan_resize_and_edit():
-                    _wait_box(tty_w3, "╭─ START STEP ", 1)
-                    cur_cols[0] = 50
-                    os.kill(os.getpid(), signal.SIGWINCH)
-                    _wait_box(tty_w3, "╭─ START STEP ", 2)
-                    os.write(m_fd3, b"i")
-                    _wait_box(tty_w3, "\033[?1049h", 1)
-                    os.write(m_fd3, b"E")
-                    _wait_box(tty_w3, "(edited)", 1)
-                    os.write(m_fd3, b"i")
-                    _wait_box(tty_w3, "╭─ START STEP ", 3)
-                    os.write(m_fd3, b"n")
-
-                driver3 = threading.Thread(target=_plan_resize_and_edit, daemon=True)
-                with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-                     unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w3, tty_r3)), \
-                     unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=lambda p, _r, _w: p.write_text("ls -la\n", encoding="utf-8")), \
-                     unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", side_effect=fake_term_size), \
-                     unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-                    driver3.start()
-                    approved, reason = self.mod.confirm_execution(
-                        "s59/1", sc1.read_text(encoding="utf-8"), summary=sum1, script_path=sc1
-                    )
-                    driver3.join(timeout=2.0)
-
-            self.assertFalse(approved)
-            self.assertEqual(reason, "USER_ABORTED")
-            rendered_p = tty_w3.getvalue()
-            # Initial (96) + shrink (50) + e(dit) (50) = 3 START STEP renders
-            self.assertEqual(rendered_p.count("╭─ START STEP "), 3)
-            self.assertIn("1. [read]  ls -la", rendered_p)
-            self.assertIn("(edited)", rendered_p)
-            self.assertIn("│ ✗ Aborted (--retry s59/1)\n", rendered_p)
-        finally:
-            os.close(m_fd3)
-            os.close(s_fd3)
-
-        # 4. prompt_yes_no_box redraws confirmation box in place on shrink (96 -> 48) and widen (48 -> 96)
-        cur_cols[0] = 96
-        m_fd4, s_fd4 = pty.openpty()
-        try:
-            tty_w4 = _KeepOpenStringIO()
-            tty_r4 = os.fdopen(os.dup(s_fd4), "r", encoding="utf-8", errors="replace")
-            with tty_r4:
-                def _confirm_resize():
-                    _wait_box(tty_w4, "╭─ SESSION COMPLETED ", 1)
+            tty_w = _KeepOpenStringIO()
+            with os.fdopen(os.dup(s_fd), "r", encoding="utf-8", errors="replace") as tty_r:
+                def _drive() -> None:
+                    time.sleep(0.05)
                     cur_cols[0] = 48
                     os.kill(os.getpid(), signal.SIGWINCH)
-                    _wait_box(tty_w4, "╭─ SESSION COMPLETED ", 2)
-                    cur_cols[0] = 96
-                    os.kill(os.getpid(), signal.SIGWINCH)
-                    _wait_box(tty_w4, "╭─ SESSION COMPLETED ", 3)
-                    os.write(m_fd4, b"y")
+                    time.sleep(0.05)
+                    os.write(m_fd, b"y")
 
-                driver4 = threading.Thread(target=_confirm_resize, daemon=True)
+                driver = threading.Thread(target=_drive, daemon=True)
                 with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", side_effect=fake_term_size), \
                      unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-                    driver4.start()
-                    res_yn = self.mod.prompt_yes_no_box(
+                    driver.start()
+                    confirmed = self.mod.prompt_yes_no_box(
                         "SESSION COMPLETED",
-                        ["Block:   s59/1", "Title:   Very long title that clamps at 48 cols and restores at 96 cols"],
+                        ["Block:   s59/1"],
                         "Reopen session s59?",
                         default_yes=False,
-                        tty_streams=(tty_w4, tty_r4),
+                        tty_streams=(tty_w, tty_r),
                     )
-                    driver4.join(timeout=2.0)
-
-            self.assertIs(res_yn, True)
-            rendered_yn = tty_w4.getvalue()
-            self.assertEqual(rendered_yn.count("╭─ SESSION COMPLETED "), 3)
-            self.assertIn("Title: Very long title that clamps at 48 cols…", rendered_yn)
-            self.assertIn("Title: Very long title that clamps at 48 cols and restores at 96 cols", rendered_yn)
-            self.assertIn("│ ✓ Confirmed by user.\n", rendered_yn)
+                    driver.join(timeout=2.0)
+            self.assertIs(confirmed, True)
+            rendered = tty_w.getvalue()
+            self.assertEqual(rendered.count("╭─ SESSION COMPLETED "), 1)
+            self.assertNotIn("\033[J", rendered)
+            self.assertIn("│ ✓ Confirmed by user.\n", rendered)
         finally:
-            os.close(m_fd4)
-            os.close(s_fd4)
+            os.close(m_fd)
+            os.close(s_fd)
 
     def test_tui_box_wrapping_and_hanging_indents(self):
         def _assert_box_fits(box: str, max_cols: int, context: str) -> None:
@@ -1496,129 +1362,30 @@ class TestUi(RunBlockTestCase):
         self.assertIn("\033[?1049l", copy_out)
         self.assertIn(f"Copied {b0} to clipboard.", copy_out)
 
-        # 4. SIGWINCH height-only changes (rows: 24 -> 11 -> 24, cols fixed at 80) reflow PLAN, END, and confirm dialogs
-        if self.mod.HAS_PTY and hasattr(signal, "SIGWINCH"):
-            cur_size = [80, 24]
-
-            def _h_size(_fallback=(80, 24)):
-                return os.terminal_size((cur_size[0], cur_size[1]))
-
-            def _wait_h_box(tw, marker: str, count: int) -> None:
-                deadline = time.monotonic() + 1.5
-                while time.monotonic() < deadline:
-                    if (
-                        tw.getvalue().count(marker) >= count
-                        and getattr(signal.getsignal(signal.SIGWINCH), "__name__", "") == "_on_sigwinch"
-                    ):
-                        time.sleep(0.003)
-                        return
-                    time.sleep(0.002)
-
-            # 4a. confirm_execution height shrink & restore
-            m_fd1, s_fd1 = pty.openpty()
-            try:
-                tw1 = _KeepOpenStringIO()
-                tr1 = os.fdopen(os.dup(s_fd1), "r", encoding="utf-8", errors="replace")
-                with tr1:
-                    def _drv1():
-                        _wait_h_box(tw1, "╭─ START STEP ", 1)
-                        cur_size[1] = 11
-                        os.kill(os.getpid(), signal.SIGWINCH)
-                        _wait_h_box(tw1, "╭─ START STEP ", 2)
-                        cur_size[1] = 24
-                        os.kill(os.getpid(), signal.SIGWINCH)
-                        _wait_h_box(tw1, "╭─ START STEP ", 3)
-                        os.write(m_fd1, b"n")
-
-                    t1 = threading.Thread(target=_drv1, daemon=True)
-                    with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-                         unittest.mock.patch.object(self.mod, "open_tty", return_value=(tw1, tr1)), \
-                         unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", side_effect=_h_size), \
-                         unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-                        t1.start()
-                        self.mod.confirm_execution("s_b11/1", scr.read_text(encoding="utf-8"), summary=sum_many, script_path=scr)
-                        t1.join(timeout=2.0)
-                out1 = tw1.getvalue()
-                self.assertEqual(out1.count("╭─ START STEP "), 3)
-                self.assertIn("... +", out1)
-            finally:
-                os.close(m_fd1)
-                os.close(s_fd1)
-
-            # 4b. prompt_yes_no_box height shrink & restore
-            cur_size[1] = 24
-            m_fd2, s_fd2 = pty.openpty()
-            try:
-                tw2 = _KeepOpenStringIO()
-                tr2 = os.fdopen(os.dup(s_fd2), "r", encoding="utf-8", errors="replace")
-                with tr2:
-                    def _drv2():
-                        _wait_h_box(tw2, "╭─ CLEAN SESSIONS ", 1)
-                        cur_size[1] = 10
-                        os.kill(os.getpid(), signal.SIGWINCH)
-                        _wait_h_box(tw2, "╭─ CLEAN SESSIONS ", 2)
-                        cur_size[1] = 24
-                        os.kill(os.getpid(), signal.SIGWINCH)
-                        _wait_h_box(tw2, "╭─ CLEAN SESSIONS ", 3)
-                        os.write(m_fd2, b"y")
-
-                    t2 = threading.Thread(target=_drv2, daemon=True)
-                    with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", side_effect=_h_size), \
-                         unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-                        t2.start()
-                        self.mod.prompt_yes_no_box(
-                            "CLEAN SESSIONS",
-                            [f"Session item {i}" for i in range(18)],
-                            "Delete sessions?",
-                            tty_streams=(tw2, tr2),
-                        )
-                        t2.join(timeout=2.0)
-                out2 = tw2.getvalue()
-                self.assertEqual(out2.count("╭─ CLEAN SESSIONS "), 3)
-                self.assertIn("... +", out2)
-            finally:
-                os.close(m_fd2)
-                os.close(s_fd2)
-
-            # 4c. offer_clipboard_copy height shrink & restore
-            cur_size[1] = 24
-            m_fd3, s_fd3 = pty.openpty()
-            try:
-                tw3 = _KeepOpenStringIO()
-                tr3 = os.fdopen(os.dup(s_fd3), "r", encoding="utf-8", errors="replace")
-                with tr3:
-                    def _drv3():
-                        _wait_h_box(tw3, "╭─ END STEP ", 1)
-                        cur_size[1] = 11
-                        os.kill(os.getpid(), signal.SIGWINCH)
-                        _wait_h_box(tw3, "╭─ END STEP ", 2)
-                        cur_size[1] = 24
-                        os.kill(os.getpid(), signal.SIGWINCH)
-                        _wait_h_box(tw3, "╭─ END STEP ", 3)
-                        os.write(m_fd3, b"\x1b")
-
-                    t3 = threading.Thread(target=_drv3, daemon=True)
-                    with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-                         unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
-                         unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["pbcopy"], f"pbcopy < {out_p}")), \
-                         unittest.mock.patch.object(self.mod, "open_tty", return_value=(tw3, tr3)), \
-                         unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", side_effect=_h_size), \
-                         unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-                        t3.start()
-                        self.mod.offer_clipboard_copy(
-                            "s_b11/1",
-                            out_p,
-                            title_kind="END STEP",
-                            extra_lines=[f"Output row {i}" for i in range(18)],
-                            sdir=sdir,
-                        )
-                        t3.join(timeout=2.0)
-                out3 = tw3.getvalue()
-                self.assertEqual(out3.count("╭─ END STEP "), 3)
-                self.assertIn("... +", out3)
-            finally:
-                os.close(m_fd3)
-                os.close(s_fd3)
+        # 4. Row clamping is computed per render for START STEP, CLEAN SESSIONS, and END STEP cards
+        with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((80, 24))):
+            small_cards = {
+                "start": self.mod.format_safety_box(
+                    "s_b11/1", [], summary=sum_many, script_path=scr, term_rows=11
+                )[0],
+                "clean": self.mod.format_prompt_box(
+                    "CLEAN SESSIONS",
+                    [f"Session item {i}" for i in range(18)],
+                    "-> Delete sessions? [y/N]:",
+                    term_rows=10,
+                )[0],
+                "end": self.mod.format_clipboard_box(
+                    "s_b11/1",
+                    out_p,
+                    title_kind="END STEP",
+                    extra_lines=[f"Output row {i}" for i in range(18)],
+                    sdir=sdir,
+                    term_rows=10,
+                )[0],
+            }
+        for name, small in small_cards.items():
+            with self.subTest(card=name):
+                self.assertIn("... +", small)
 
     def test_end_drops_steps_and_info_viewer(self):
         old_base = os.environ.get("RUN_BLOCK_DIR")
@@ -2312,7 +2079,7 @@ class TestTerminalTextColors(RunBlockTestCase):
                 label="s1", sdir=sdir, max_width=60, extra=["Stats: 1.0 KB · ~250", long_err]
             )
             box, width, _ = self.mod._render_block("END SESSION", lines, term_cols=120, term_rows=40)
-            narrow, narrow_w, _ = self.mod._render_block("END SESSION", lines, term_cols=60, term_rows=40)
+            narrow, narrow_w, _ = self.mod._render_block("END SESSION", lines, term_cols=40, term_rows=40)
         self.assertEqual(lines[0].startswith("Step:"), True)
         value_cols = {ln.index(ln.split(":", 1)[1].strip()) for ln in lines if ln[:1].isalpha()}
         self.assertEqual(len(value_cols), 1)
@@ -2320,10 +2087,31 @@ class TestTerminalTextColors(RunBlockTestCase):
         self.assertEqual(len(err_rows), 2)
         self.assertTrue(err_rows[1].startswith(" " * next(iter(value_cols))))
         self.assertLessEqual(max(self.mod.display_width(ln) for ln in lines), 60)
-        self.assertEqual((width, narrow_w), (self.mod.MAX_CARD_COLS, 60))
+        self.assertEqual((width, narrow_w), (self.mod.RULE_COLS, 40))
         rules = [ln for ln in box.splitlines() if ln.startswith(("╭", "╰"))]
-        self.assertEqual([self.mod.display_width(ln) for ln in rules], [self.mod.MAX_CARD_COLS] * 2)
+        self.assertEqual([self.mod.display_width(ln) for ln in rules], [self.mod.RULE_COLS] * 2)
         self.assertEqual(narrow.splitlines()[0].count("END SESSION"), 1)
+
+    def test_inline_card_open_right_borders_and_width_caps(self):
+        self.assertEqual((self.mod.MAX_CARD_COLS, self.mod.RULE_COLS), (70, 48))
+        body = ["Title: " + "word " * 60]
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=False):
+            for cols in (30, 48, 70, 120):
+                with self.subTest(cols=cols):
+                    box, width, _ = self.mod._render_block(
+                        "START STEP", body, prompt_line="-> Go? [Y/n]:", term_cols=cols, term_rows=40
+                    )
+                    rows = box.splitlines()
+                    self.assertEqual(width, min(cols, self.mod.RULE_COLS))
+                    self.assertEqual(self.mod.display_width(rows[0]), width)
+                    self.assertEqual(rows[-1], "╰" + "─" * (width - 1))
+                    widest = max(self.mod.display_width(ln) for ln in rows)
+                    self.assertLessEqual(widest, min(cols, self.mod.MAX_CARD_COLS))
+                    for ln in rows[1:-1]:
+                        self.assertTrue(ln.startswith("│"), msg=ln)
+                        self.assertFalse(ln.endswith("│") and len(ln) > 1, msg=ln)
+                    self.assertFalse(any(ch in box for ch in "╮╯┐┘"))
+
 
 
 if __name__ == "__main__":

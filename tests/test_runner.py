@@ -359,7 +359,7 @@ class TestRunner(RunBlockTestCase):
         end_stop_rendered = buf_end_stop.getvalue()
         self.assertRegex(end_stop_rendered, r"Error:\s+" + self.mod.re.escape("boom"))
         self.assertRegex(
-            end_stop_rendered,
+            re.sub(r"\n│\s+", " ", end_stop_rendered),
             r"Fix:\s+" + self.mod.re.escape("STOP --fix (2/2 failed attempts; emit a fresh s1/3 block instead)"),
         )
 
