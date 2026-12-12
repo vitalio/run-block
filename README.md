@@ -155,7 +155,7 @@ variables override `.run-block.json` and `config.json` values:
 | `RUN_BLOCK_MODEL` | *(none)* | Model profile name (or `<provider>:<model>`) for all sessions |
 | `RUN_BLOCK_MODEL_<ROLE>` | *(none)* | Model profile for one role (`PLAN`, `DESIGN`, `WORK`, `REVIEW`, `LAW`) |
 | `RUN_BLOCK_CACHE` | `auto` | Prompt cache breakpoint mode for API sessions (`auto`, `system`, `off`) |
-| `RUN_BLOCK_COMPACT_TOKENS` | `120000` | Input token threshold for API history compaction |
+| `RUN_BLOCK_COMPACT_TOKENS` | `120000` | Prompt context threshold for API history compaction (uncached input plus cache reads and writes, so OpenAI cached tokens are not counted twice) |
 | `RUN_BLOCK_MAX_STEPS` | *(none)* | Step limit for API autopilot sessions |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY` | *(none)* | Provider API keys, read only by `run` and never exported to steps |
 
@@ -402,8 +402,9 @@ Every setting resolves from the environment first, then the project
 ```
 
 Profile fields: `provider`, `model`, `base_url`, `api_key_env`,
-`api_key_cmd`, `max_tokens`, `thinking`, `cache`. Role fields (roles `plan`,
-`design`, `work`, `review`, `law`): `profile`, `mode`, `max_steps`.
+`api_key_cmd`, `max_tokens`, `thinking`, `cache`, `headers`, `auth_header`.
+Role fields (roles `plan`, `design`, `work`, `review`, `law`): `profile`,
+`mode`, `max_steps`.
 
 The active profile is the first one found in this order: `-P`/`--profile
 NAME`, `RUN_BLOCK_MODEL_<ROLE>`, `RUN_BLOCK_MODEL`, `roles.<role>.profile`
@@ -420,6 +421,17 @@ variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
 `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY`, and every
 profile `api_key_env`) are always removed from step environments, in every
 sandbox mode.
+
+Enterprise gateways and cloud proxies (LiteLLM, Cloudflare AI Gateway,
+Portkey, GCP Vertex AI) are reached through `base_url`: a base ending in
+`/v1`, `/openai`, or `/openapi` (Vertex `.../endpoints/openapi`) gets
+`/chat/completions` appended, any other base gets `/v1/chat/completions`
+(Anthropic: `/v1/messages`). `auth_header` sends the API key as `x-api-key`
+or `Authorization: Bearer` (`"x-api-key"` or `"bearer"`; default `x-api-key`
+for `anthropic` and `bearer` otherwise). `headers` adds custom HTTP headers
+that override the defaults: a JSON object of single-line strings, set with
+`run --config 'profiles.gw.headers={"X-Org": "acme"}'`; `run --config`
+redacts header values.
 
 ## License
 

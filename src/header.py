@@ -7,6 +7,7 @@ if __doc__ is None:
     raise SystemExit("missing usage documentation")
 
 import ast
+import contextlib
 import difflib
 import hashlib
 import json
@@ -23,6 +24,7 @@ import tempfile
 import textwrap
 import time
 import unicodedata
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 
