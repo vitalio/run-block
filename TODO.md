@@ -1,31 +1,3 @@
-# 🔎 [REVIEW] F130: Limit inline cards to 70 columns with open-right 48-col borders and no inline resize redraw — *Inline cards capped at 70 columns, open-right 48-column rules, no inline resize redraw*
-
-- Depends on: F128
-- Bump: `PATCH`
-- Update inline card rendering (`src/ui.py`, `src/ui_prompt.py`, `src/inspect_cmd.py`) so inline cards (`START SESSION`, `START STEP`, `END STEP`, `END SESSION`, `STEP ALREADY EXISTS`, `SESSION COMPLETED`, `CLEAN SESSIONS`, `NOT RUN`, `SYNTAX ERROR`) use a simplified open-right layout without resize redraws:
-  - **70-column max content width (`MAX_CARD_COLS = 70`):** Reduce `MAX_CARD_COLS` in `src/ui.py` from `80` to `70`, wrapping inline card body, prompt, and post-action status lines to `max(1, min(term_cols, MAX_CARD_COLS) - 2)` (up to `68` content columns plus the `│ ` / `| ` prefix, `<= 70` columns total).
-  - **Open-right 3-sided borders only (never draw right border):** Never render a right vertical border, right corner (`╮`, `╯`, right `+`), or right-side padding on body, prompt, or post-action status rows at any terminal width.
-  - **48-column top & bottom rule length:** Size top (`╭─ Title ───` / `+- Title ---`) and bottom (`╰───` / `+---`) horizontal rules from a 48-column target (`min(term_cols, 48)`), regardless of wider terminals, and keep borders on narrow terminals rather than dropping them below 50 columns.
-  - **No inline redraw on terminal resize:** Remove `SIGWINCH` / `"resize"` redraw handling from inline card prompts (`prompt_yes_no_box()`, `confirm_execution()`, `offer_clipboard_copy()`, `read_confirm_key()`, `read_clipboard_key()` in `src/ui_prompt.py`), while keeping `"resize"` handling intact in fullscreen TUI screens (`src/ui_info.py`, `src/ui_pager.py`, `src/ui_sections.py`, `src/ui_editor.py`, `src/ui_viewers.py`). Still redraw inline cards after in-place artifact edits (`edited`).
-  - **Docs & tests:** Update `AGENTS.md`, `docs/adr/0004-two-card-tui-layout.md`, and unit tests in `tests/test_ui.py`, `tests/test_safety.py`, `tests/test_bundle.py`, `tests/test_runner.py`, and `tests/test_ui_dialogue.py` to match the 70-col cap, 48-col open-right rules, no right borders, and no inline resize redraw.
-- Acceptance criteria:
-  - `MAX_CARD_COLS == 70`; inline card lines wrap content within `min(term_cols, 70) - 2` columns (total width `<= 70`).
-  - Inline cards never emit right-side borders or right padding at any terminal width.
-  - Top and bottom horizontal rules are calculated for `min(term_cols, 48)` columns.
-  - Inline prompts do not watch `SIGWINCH` or redraw on terminal resize; fullscreen TUI views continue to handle resize.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
-# 🔎 [REVIEW] B20: Fix buffered SSE streaming, OpenAI cached prompt token double-counting, and AI gateway/Vertex endpoint & header support — *Live SSE streaming with on_thinking, cache-aware prompt token accounting, Vertex /openapi and gateway headers/auth_header*
-
-- Depends on: F102
-- Depends on: F118 -> F125
-- Bump: `PATCH`
-- Fix `F102` review findings, add incremental `on_thinking` streaming callbacks, and add cloud/enterprise AI gateway compatibility in `src/agent.py` and `src/config.py`:
-  - **Incremental SSE streaming & `on_thinking` callback (`iter_sse_events`, `_open_sse_request`, `stream_anthropic_messages`, `stream_openai_chat`, `request_model_turn`):** Yield `(event_name, data_str)` tuples incrementally as lines arrive from the HTTP response stream inside the `with` context instead of buffering the entire response into a `list` before returning from `_open_sse_request()`, so `on_text` and `on_thinking` (for Anthropic `thinking_delta` / initial `thinking` and OpenAI `reasoning_content` / `reasoning` deltas) callbacks fire live during streaming.
-  - **Accurate total input context tokens across Anthropic and OpenAI-compatible providers (`normalize_usage_dict`, `_accumulate_usage`, `_reported_prompt_tokens`, `append_assistant_turn`):** Account for provider semantics where Anthropic `input_tokens` excludes `cache_read_input_tokens + cache_creation_input_tokens` whereas OpenAI-compatible `prompt_tokens` already includes `cached_tokens` (copied to `cache_read_input_tokens`), avoiding double-counting cached tokens when checking `RUN_BLOCK_COMPACT_TOKENS` and recording `last_input_tokens`.
-  - **Cloud & enterprise AI gateway compatibility (`resolve_provider_endpoint`, profile `headers` / `auth_header`):** Recognize `/openapi` (e.g. GCP Vertex AI `.../endpoints/openapi`) alongside `/v1` and `/openai` in `resolve_provider_endpoint()` so it appends `/chat/completions` rather than `/v1/chat/completions`, and support optional profile `headers` (dict of custom HTTP headers) and `auth_header` (`"bearer"` or `"x-api-key"`) so Anthropic/OpenAI enterprise gateways (such as `claude-appgw`, LiteLLM, Cloudflare, Portkey, or Vertex proxies) can authenticate with either `x-api-key` or `Authorization: Bearer`.
-- Add unit tests in `tests/test_agent.py` verifying incremental `on_text` and `on_thinking` emission before stream completion, OpenAI vs Anthropic compaction threshold token accounting, `/endpoints/openapi` URL resolution, and custom gateway headers.
-
 # 🎯 [NEXT] F132: Add Bundle-Filter output post-processing hook for start bundle (<session>/0) and step output (<step>/out)
 
 - Bump: `MINOR`
@@ -144,6 +116,25 @@
     - Three panel display modes: normal card layout, `f` (full-card zoom: collapses other panels in the active card to 1-line headers, preserving full-card zoom when switching panels; for `bundle`/`script`/`result`, `f` splits the card ~50/50 with `l(og)` so `l(og)` never collapses), and `F` (full-screen zoom across the entire terminal width between `Session Panel` and `Bottom Bar`, also pairing `bundle`/`script`/`result` 50/50 with `l(og)`).
 - Add unit tests in `tests/test_ui.py`, `tests/test_ui_layout.py`, `tests/test_ui_sections.py`, `tests/test_ui_dialogue.py`, `tests/test_ui_history.py`, and `tests/test_config.py`.
 
+# 🎯 [NEXT] F103: Add proposed step state machine, safe autopilot, and supervisor-session CLI (run --step)
+
+- Depends on: F93
+- Depends on: F101 -> F102 -> B20
+- Depends on: L1 -> F104
+- Depends on: B17
+- Depends on: F128
+- Bump: `MINOR`
+- Implement the step proposal state machine (`outcome: "proposed"`), `[<session>] DONE` model completion handling vs strict `awaiting_reply` handling, session continuation (`--continue`), safe autopilot, and supervisor-session CLI in `src/agent.py`, `src/runner.py`, `src/cli.py`, and `docs/adr/0001-built-in-api-agent-mode.md`:
+  - Normalize tool-call `run(script, fix_target?)` (`reply_transport="api_tool"`) and plain-text fallback replies (`reply_transport="text"`) via `extract_reply_block()` (stripping accidental fence/heredoc wrappers, passing the transport mode to step execution so `api_tool` steps only emit the API wrapper reminder if `script` was wrapped in fences/heredocs while plain-text fallback uses the text-block reminder from `F104`, and converting misplaced shell scripts in `fix_target` to sequential steps).
+  - When the model returns plain prose without a `run` tool call or runnable block:
+    - If the reply ends with the session completion marker `[<session>] DONE` (from `F128`), record the turn as model-completed (`set_session_completed(sdir, note=...)`), save the completion report, and inform the user that the model has finished its work in `<session>` without spawning a dummy bash step.
+    - Otherwise (no `run` block/tool call and no `[<session>] DONE` marker), record `outcome: "awaiting_reply"` rather than auto-closing the session via heuristics.
+  - Persist all valid candidate steps under `<session>/<step>/` (`block.sh` or `fix.py`, `plan.md` reasoning, and `meta.json` with `"outcome": "proposed"`, keeping declined `aborted` / `not-run` steps materialized on disk so filesystem artifacts stay 1:1 synchronized with `tool_use` / `tool_result` turns in `<session>/chat.json`).
+  - Add `run --continue [session]` (keeping `-c` exclusively for `--clipboard`) to resume an open API session directly from `<session>/chat.json` (opening `START STEP` if a step is `proposed`, sending pending `<step>/out` `tool_result` if completed but unsent, or prompting on `awaiting_reply` / completed state).
+  - Add `run --step <target_session> --propose | --approve [--propose] | --reject "<reason>" [--propose] | --reply "<message>" [--propose] | --autopilot` (and `--profile <name>` / `-P`, `--autopilot` CLI flags) allowing a supervisor session (`IN_RUN_BLOCK=1`, when `<target_session>` is a distinct worker session initialized outside `IN_RUN_BLOCK=1`) or external orchestrator to inspect, approve, reject, reply to, or autopilot a worker session (surfacing `awaiting_reply` distinctly from `[<session>] DONE` `completed`).
+  - Implement safe autopilot pausing automatically whenever `src/safety.py` reports risk findings, `RUN_BLOCK_APPROVE_CMD` prompts/rejects, the model enters `awaiting_reply`, the model reports `[<session>] DONE`, or `max_steps` / consecutive failure limits are reached.
+  - Add unit tests in `tests/test_agent.py` and `tests/test_runner.py` covering `proposed`, `[<session>] DONE` completion, and `awaiting_reply` lifecycle, 1:1 `chat.json` step materialization, `--continue`, supervisor `--step` commands, active-session guards, and safe autopilot pause triggers.
+
 # 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
 
 - Depends on: F102
@@ -233,25 +224,6 @@
 - Align the parent-step DAG and time-travel model with the multi-card state ribbon (`Step 0`, `Step #: Input`, `Step #: Output`) from `F126`:
   - Support two distinct branching points on the card ribbon: pre-execution branching from `Step #: Input` (`parent_step = k - 1`: re-generating, editing, or patching a proposed `Reasoning` + `Script` reply against the post-`k-1` workspace state) and post-execution branching from `Step #: Output` (`parent_step = k`: forking from a completed step `k`'s `Result`/`Output` by editing or adding a user `Prompt` in `p(rompt)` or reverting the workspace snapshot).
   - Define how branch lineage is inspected in `--list` / `--show` and navigated via `[`/`]` and `{`/`}` across the card ribbon in the TUI, and how it is verified in `tests/test_runner.py` and `tests/test_cli.py`.
-
-# 🎯 [NEXT] F103: Add proposed step state machine, safe autopilot, and supervisor-session CLI (run --step)
-
-- Depends on: F93
-- Depends on: F101 -> F102 -> B20
-- Depends on: L1 -> F104
-- Depends on: B17
-- Depends on: F128
-- Bump: `MINOR`
-- Implement the step proposal state machine (`outcome: "proposed"`), `[<session>] DONE` model completion handling vs strict `awaiting_reply` handling, session continuation (`--continue`), safe autopilot, and supervisor-session CLI in `src/agent.py`, `src/runner.py`, `src/cli.py`, and `docs/adr/0001-built-in-api-agent-mode.md`:
-  - Normalize tool-call `run(script, fix_target?)` (`reply_transport="api_tool"`) and plain-text fallback replies (`reply_transport="text"`) via `extract_reply_block()` (stripping accidental fence/heredoc wrappers, passing the transport mode to step execution so `api_tool` steps only emit the API wrapper reminder if `script` was wrapped in fences/heredocs while plain-text fallback uses the text-block reminder from `F104`, and converting misplaced shell scripts in `fix_target` to sequential steps).
-  - When the model returns plain prose without a `run` tool call or runnable block:
-    - If the reply ends with the session completion marker `[<session>] DONE` (from `F128`), record the turn as model-completed (`set_session_completed(sdir, note=...)`), save the completion report, and inform the user that the model has finished its work in `<session>` without spawning a dummy bash step.
-    - Otherwise (no `run` block/tool call and no `[<session>] DONE` marker), record `outcome: "awaiting_reply"` rather than auto-closing the session via heuristics.
-  - Persist all valid candidate steps under `<session>/<step>/` (`block.sh` or `fix.py`, `plan.md` reasoning, and `meta.json` with `"outcome": "proposed"`, keeping declined `aborted` / `not-run` steps materialized on disk so filesystem artifacts stay 1:1 synchronized with `tool_use` / `tool_result` turns in `<session>/chat.json`).
-  - Add `run --continue [session]` (keeping `-c` exclusively for `--clipboard`) to resume an open API session directly from `<session>/chat.json` (opening `START STEP` if a step is `proposed`, sending pending `<step>/out` `tool_result` if completed but unsent, or prompting on `awaiting_reply` / completed state).
-  - Add `run --step <target_session> --propose | --approve [--propose] | --reject "<reason>" [--propose] | --reply "<message>" [--propose] | --autopilot` (and `--profile <name>` / `-P`, `--autopilot` CLI flags) allowing a supervisor session (`IN_RUN_BLOCK=1`, when `<target_session>` is a distinct worker session initialized outside `IN_RUN_BLOCK=1`) or external orchestrator to inspect, approve, reject, reply to, or autopilot a worker session (surfacing `awaiting_reply` distinctly from `[<session>] DONE` `completed`).
-  - Implement safe autopilot pausing automatically whenever `src/safety.py` reports risk findings, `RUN_BLOCK_APPROVE_CMD` prompts/rejects, the model enters `awaiting_reply`, the model reports `[<session>] DONE`, or `max_steps` / consecutive failure limits are reached.
-  - Add unit tests in `tests/test_agent.py` and `tests/test_runner.py` covering `proposed`, `[<session>] DONE` completion, and `awaiting_reply` lifecycle, 1:1 `chat.json` step materialization, `--continue`, supervisor `--step` commands, active-session guards, and safe autopilot pause triggers.
 
 # 🎯 [NEXT] F88: Integrate interactive TUI API agent loop, live awaiting_reply SSE streaming, and provider cache stats
 
