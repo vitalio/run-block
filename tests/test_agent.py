@@ -8,6 +8,7 @@ import json
 import os
 import urllib.error
 from pathlib import Path
+from unittest import mock
 
 try:
     from tests.helpers import ROOT, SCRIPT, RunBlockTestCase
@@ -32,6 +33,29 @@ class _FakeSSEResponse:
 
     def close(self) -> None:
         pass
+
+
+class _LiveSSEResponse:
+    """SSE response stub counting consumed lines so tests observe callbacks firing mid-stream."""
+
+    def __init__(self, lines: list[str]) -> None:
+        self._raw = [ln.encode("utf-8") for ln in lines]
+        self.consumed = 0
+        self.closed = False
+
+    def __iter__(self):
+        for raw in self._raw:
+            self.consumed += 1
+            yield raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self.closed = True
 
 
 def _build_boundary_bundle(
@@ -469,7 +493,9 @@ class TestAgentProtocolAndClients(RunBlockTestCase):
         self.assertEqual(turn["primary_call"]["input"], {"script": "git status -sb\n"})
         self.assertEqual(len(turn["rejected_calls"]), 1)
         self.assertEqual(turn["rejected_calls"][0]["id"], "call_b")
-        self.assertEqual(turn["usage"]["input_tokens"], 2000)
+        self.assertEqual(turn["usage"]["input_tokens"], 400)
+        self.assertEqual(self.mod.usage_context_tokens(turn["usage"]), 2000)
+        self.assertEqual(self.mod.read_session_chat(sdir)["usage"]["last_input_tokens"], 2000)
         self.assertEqual(turn["usage"]["output_tokens"], 55)
         self.assertEqual(turn["usage"]["cached_tokens"], 1600)
         self.assertEqual(turn["usage"]["cache_read_input_tokens"], 1600)
@@ -565,6 +591,203 @@ class TestAgentProtocolAndClients(RunBlockTestCase):
         self.assertIn("compacted", tr1["content"])
         self.assertTrue(tr1["content"].strip().endswith("[s1/1] END (15ms)"))
         self.assertEqual(tr3["content"], out3)
+
+    def test_sse_text_and_thinking_callbacks_stream_live(self) -> None:
+        sdir = self._init_session_from_bundle("s1", _build_boundary_bundle())
+        (sdir / "1").mkdir(parents=True, exist_ok=True)
+        anth_lines = [
+            "event: message_start\n",
+            'data: {"type":"message_start","message":{"usage":{"input_tokens":10}}}\n',
+            "\n",
+            "event: content_block_start\n",
+            'data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"Plan."}}\n',
+            "\n",
+            "event: content_block_delta\n",
+            'data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":" More."}}\n',
+            "\n",
+            "event: content_block_start\n",
+            'data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}\n',
+            "\n",
+            "event: content_block_delta\n",
+            'data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Hello"}}\n',
+            "\n",
+            "event: message_delta\n",
+            'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}\n',
+            "\n",
+            "event: message_stop\n",
+            'data: {"type":"message_stop"}\n',
+            "\n",
+        ]
+        anth_resp = _LiveSSEResponse(anth_lines)
+        seen: list[tuple[str, str, int]] = []
+        turn = self.mod.request_model_turn(
+            sdir,
+            profile={"name": "a", "provider": "anthropic", "model": "claude-test"},
+            step="1",
+            on_text=lambda piece: seen.append(("text", piece, anth_resp.consumed)),
+            on_thinking=lambda piece: seen.append(("thinking", piece, anth_resp.consumed)),
+            urlopen=lambda req, timeout=300.0: anth_resp,
+        )
+        self.assertEqual(seen, [("thinking", "Plan.", 6), ("thinking", " More.", 9), ("text", "Hello", 15)])
+        self.assertEqual(anth_resp.consumed, len(anth_lines))
+        self.assertTrue(anth_resp.closed)
+        self.assertEqual(turn["content"], "Hello")
+        self.assertEqual(turn["thinking"], {"thinking": "Plan. More."})
+
+        oai_lines = [
+            'data: {"choices":[{"index":0,"delta":{"reasoning_content":"Think."}}]}\n',
+            "\n",
+            'data: {"choices":[{"index":0,"delta":{"reasoning":" Again."}}]}\n',
+            "\n",
+            'data: {"choices":[{"index":0,"delta":{"content":"Hi"}}]}\n',
+            "\n",
+            'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":2}}\n',
+            "\n",
+            "data: [DONE]\n",
+            "\n",
+        ]
+        oai_resp = _LiveSSEResponse(oai_lines)
+        oai_seen: list[tuple[str, str, int]] = []
+        oai_turn = self.mod.stream_openai_chat(
+            self.mod.read_session_chat(sdir),
+            {"provider": "openai", "model": "gpt-test"},
+            api_key="k",
+            on_text=lambda piece: oai_seen.append(("text", piece, oai_resp.consumed)),
+            on_thinking=lambda piece: oai_seen.append(("thinking", piece, oai_resp.consumed)),
+            urlopen=lambda req, timeout=300.0: oai_resp,
+        )
+        self.assertEqual(oai_seen, [("thinking", "Think.", 2), ("thinking", " Again.", 4), ("text", "Hi", 6)])
+        self.assertTrue(oai_resp.closed)
+        self.assertEqual(oai_turn["thinking"], {"thinking": "Think. Again."})
+
+    def test_sse_stream_error_stops_reading_and_closes_response(self) -> None:
+        sdir = self._init_session_from_bundle("s1", _build_boundary_bundle())
+        lines = [
+            'data: {"choices":[{"index":0,"delta":{"content":"A"}}]}\n',
+            "\n",
+            'data: {"error":{"message":"boom"}}\n',
+            "\n",
+            'data: {"choices":[{"index":0,"delta":{"content":"never"}}]}\n',
+            "\n",
+        ]
+        resp = _LiveSSEResponse(lines)
+        streamed: list[str] = []
+        with self.assertRaises(self.mod.AgentAPIError) as ctx:
+            self.mod.stream_openai_chat(
+                self.mod.read_session_chat(sdir),
+                {"provider": "openai", "model": "gpt-test"},
+                api_key="k",
+                on_text=streamed.append,
+                urlopen=lambda req, timeout=300.0: resp,
+            )
+        self.assertIn("boom", str(ctx.exception))
+        self.assertEqual(streamed, ["A"])
+        self.assertEqual(resp.consumed, 4)
+        self.assertTrue(resp.closed)
+
+    def test_usage_context_tokens_and_compaction_threshold_accounting(self) -> None:
+        oai_raw = {"prompt_tokens": 2000, "completion_tokens": 5, "prompt_tokens_details": {"cached_tokens": 1500}}
+        anth_raw = {
+            "input_tokens": 450,
+            "output_tokens": 7,
+            "cache_read_input_tokens": 1200,
+            "cache_creation_input_tokens": 300,
+        }
+        oai = self.mod.normalize_usage_dict(oai_raw)
+        self.assertEqual(
+            (oai["input_tokens"], oai["cache_read_input_tokens"], oai["cached_tokens"]),
+            (500, 1500, 1500),
+        )
+        self.assertEqual(self.mod.usage_context_tokens(oai), 2000)
+        self.assertEqual(self.mod.normalize_usage_dict(oai)["input_tokens"], 500)
+        anth = self.mod.normalize_usage_dict(anth_raw)
+        self.assertEqual(anth["input_tokens"], 450)
+        self.assertEqual(self.mod.usage_context_tokens(anth), 1950)
+        clamped = self.mod.normalize_usage_dict({"prompt_tokens": 100, "cache_read_input_tokens": 300})
+        self.assertEqual(clamped["input_tokens"], 0)
+
+        sdir = self._init_session_from_bundle("s1", _build_boundary_bundle())
+        thresholds: list[object] = []
+        real_compact = self.mod.compact_chat_history
+
+        def spy_compact(chat_data, **kwargs):
+            thresholds.append(kwargs.get("current_input_tokens"))
+            return real_compact(chat_data, **kwargs)
+
+        with mock.patch.object(self.mod, "compact_chat_history", spy_compact):
+            self.mod.append_assistant_turn(sdir, {"content": "a", "usage": oai_raw}, compact_tokens=2500)
+            chat = self.mod.read_session_chat(sdir)
+            self.assertEqual(chat["usage"]["last_input_tokens"], 2000)
+            self.assertEqual(self.mod._reported_prompt_tokens(chat), 2000)
+            self.mod.append_assistant_turn(sdir, {"content": "b", "usage": anth_raw}, compact_tokens=2500)
+        self.assertEqual(thresholds, [2000, 1950])
+        chat = self.mod.read_session_chat(sdir)
+        self.assertEqual(chat["usage"]["last_input_tokens"], 1950)
+        self.assertEqual(chat["usage"]["input_tokens"], 950)
+
+    def test_gateway_endpoint_resolution_and_auth_headers(self) -> None:
+        vertex = "https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/endpoints/openapi"
+        for base in (vertex, vertex + "/"):
+            with self.subTest(base=base):
+                self.assertEqual(
+                    self.mod.resolve_provider_endpoint({"provider": "openai", "base_url": base}),
+                    vertex + "/chat/completions",
+                )
+
+        sdir = self._init_session_from_bundle("s1", _build_boundary_bundle())
+        chat = self.mod.read_session_chat(sdir)
+        captured: list[object] = []
+
+        def fake_urlopen(req, timeout=300.0):
+            captured.append(req)
+            return _FakeSSEResponse(["data: [DONE]\n", "\n"])
+
+        self.mod.stream_openai_chat(
+            chat,
+            {
+                "provider": "openai",
+                "model": "m",
+                "base_url": vertex,
+                "auth_header": "x-api-key",
+                "headers": {"cf-aig-authorization": "Bearer gw", "X-Org": "acme"},
+            },
+            api_key="k1",
+            urlopen=fake_urlopen,
+        )
+        self.mod.stream_anthropic_messages(
+            chat,
+            {
+                "provider": "anthropic",
+                "model": "c",
+                "base_url": "https://gw.example/anthropic",
+                "auth_header": "bearer",
+                "headers": {"X-Team": "core"},
+            },
+            api_key="k2",
+            urlopen=fake_urlopen,
+        )
+        oai_req, anth_req = captured
+        self.assertEqual(oai_req.full_url, vertex + "/chat/completions")
+        self.assertEqual(oai_req.get_header("X-api-key"), "k1")
+        self.assertIsNone(oai_req.get_header("Authorization"))
+        self.assertEqual(oai_req.get_header("Cf-aig-authorization"), "Bearer gw")
+        self.assertEqual(oai_req.get_header("X-org"), "acme")
+        self.assertEqual(anth_req.full_url, "https://gw.example/anthropic/v1/messages")
+        self.assertEqual(anth_req.get_header("Authorization"), "Bearer k2")
+        self.assertIsNone(anth_req.get_header("X-api-key"))
+        self.assertEqual(anth_req.get_header("Anthropic-version"), "2023-06-01")
+        self.assertEqual(anth_req.get_header("X-team"), "core")
+
+        for bad in (
+            {"auth_header": "basic"},
+            {"headers": ["X-A"]},
+            {"headers": {"X-A": "a\nb"}},
+            {"headers": {"bad name": "v"}},
+            {"headers": {"X-N": 1}},
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    self.mod.build_request_headers(bad, "k", provider="openai")
 
     def test_http_error_wrapped_in_agent_api_error(self) -> None:
         sdir = self._init_session_from_bundle("s1", _build_boundary_bundle())
