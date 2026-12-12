@@ -1,21 +1,15 @@
 # 🎯 [NEXT] B28: Wrap inline card status lines to card width before closing bottom border
 
 - Depends on: F130
-⚬ Depends on: F130
-⚬ Bump: PATCH
-⚬ Wrap the closing status_line in inline confirmation and clipboard cards (offer_clipboard_copy(), confirm_execution(), and _prompt_yes_no_box() in src/ui_prompt.py) to max(1, card_cols(term_cols) - 2) via _wrap_box_line() before prefixing with _prefix_block_line() and drawing the bottom rule:
-  ⚬ Currently offer_clipboard_copy() writes \r\033[K{prefixed_status}\n\r\033[K{bottom}\n without wrapping status_line, so long paths (e.g. ✓ Copied /Users/.../out to clipboard.) overflow the terminal width, overwrite the ╰ character of the existing bottom border on the next row, and leave a duplicate ╰─── rule below.
-  ⚬ Apply the same wrapped status rendering helper across offer_clipboard_copy(), confirm_execution(), and _prompt_yes_no_box() using current _term_size() width.
-⚬ Tests (tests/test_ui.py):
-  ⚬ Add unit tests verifying that long status_line values in offer_clipboard_copy() and confirm_execution() wrap cleanly to card_cols(term_cols) - 2 with │ prefixes and a single intact ╰─── bottom border on narrow terminals.
-⚬ Acceptance criteria:
-  ⚬ Confirming offer_clipboard_copy(), confirm_execution(), or _prompt_yes_no_box() with a path/status longer than card_cols(term_cols) wraps cleanly inside │ borders without overwriting or duplicating the ╰─── bottom border.
-  ⚬ python3 build.py && python3 build.py --check and python3 -m unittest discover -s tests pass cleanly.
-    EOF
-    printf '%s\n' '__RB_STEP__:2'
-    todo --check
-    printf '%s\n' '__RB_STEP__:3'
-    git status -sb
+- Bump: `PATCH`
+- Wrap the closing `status_line` in inline confirmation and clipboard cards (`offer_clipboard_copy()`, `confirm_execution()`, and `_prompt_yes_no_box()` in `src/ui_prompt.py`) to `max(1, card_cols(term_cols) - 2)` via `_wrap_box_line()` before prefixing with `_prefix_block_line()` and drawing the bottom rule:
+  - Currently `offer_clipboard_copy()` writes `\r\033[K{prefixed_status}\n\r\033[K{bottom}\n` without wrapping `status_line`, so long paths (e.g. `✓ Copied /Users/.../out to clipboard.`) overflow the terminal width, overwrite the `╰` character of the existing bottom border on the next row, and leave a duplicate `╰───` rule below.
+  - Apply the same wrapped status rendering helper across `offer_clipboard_copy()`, `confirm_execution()`, and `_prompt_yes_no_box()` using current `_term_size()` width.
+- Tests (`tests/test_ui.py`):
+  - Add unit tests verifying that long `status_line` values in `offer_clipboard_copy()` and `confirm_execution()` wrap cleanly to `card_cols(term_cols) - 2` with `│` prefixes and a single intact `╰───` bottom border on narrow terminals.
+- Acceptance criteria:
+  - Confirming `offer_clipboard_copy()`, `confirm_execution()`, or `_prompt_yes_no_box()` with a path/status longer than `card_cols(term_cols)` wraps cleanly inside `│` borders without overwriting or duplicating the `╰───` bottom border.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
 # 🎯 [NEXT] F126: Redesign fullscreen TUI into multi-card state ribbon with f/F panel zoom, modal bottom bar, and persistent fullscreen lifecycle — *changes requested: Session Panel colons, in-TUI DONE card & edited/fix in-place runs, unconfirmed y/c exits, run -i & q->y head card handoff, non-head card actions/state, legacy START SESSION cleanup*
 
