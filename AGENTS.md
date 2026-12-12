@@ -56,8 +56,9 @@ rules are loaded via `.context.bundle`.
   clearing completion. Models never call `--done`: a reply ending with a
   standalone `[<session>] DONE` line and no runnable block
   (`extract_done_marker()`)
-  completes the session via `run -r` or `Paste reply`, storing the preceding
-  prose as `completed_report` for the `END SESSION` card and TUI `done` pill.
+  completes the session via `run -r` or `Paste from clipboard`, storing the
+  preceding prose as `completed_report` for the `END SESSION` card and the
+  `DONE` ribbon mark.
 - Step outcomes & artifacts: persist structured `"outcome"` (`"ok"`, `"failed"`,
   `"syntax-error"`, `"not-run"`, `"aborted"`, `"saved"`), `"exit_code"`,
   `"duration_ms"`, ISO-8601 UTC `"started_at"` / `"completed_at"`, optional
@@ -104,15 +105,25 @@ rules are loaded via `.context.bundle`.
   drop it when the artifact ends unchanged
   (`docs/adr/0002-inline-editor-and-editor-handoff.md`).
 - Fullscreen step dialogue: `Actions` dialogue choices come only from an
-  explicit `dialogue` argument (`start` from `confirm_execution()`, `end` from
-  the `END STEP` card and `run -i`), never from history views. `START STEP`
-  choices return `{"action": "decision"}` to `confirm_execution()`; validated
-  pastes (`clipboard_reply_error()` in `src/reply.py`) are queued with
+  explicit `dialogue` argument (`session` from the `START SESSION` card,
+  `start` from `confirm_execution()`, `end` from the `END STEP` card and
+  `run -i`), never from history views. `START STEP` choices return
+  `{"action": "decision"}` to `confirm_execution()`; validated pastes
+  (`clipboard_reply_error()` in `src/reply.py`) are queued with
   `queue_pasted_reply()` and run by the `main()` loop after the current step
   (never recursively from the finished step), opening the next `START STEP`
   directly in the dialogue.
+- Held alternate screen (`src/ui_pager.py`): only `alt_screen_enter()` /
+  `alt_screen_release()` switch `?1049h`. `fullscreen_handoff()` results (a
+  paste, a conflict `Append` / `Overwrite`) keep it held across the main
+  loop; inline cards write through `main_screen_write()`, which keeps only
+  the first write (the line closing the card under the TUI) and makes
+  `confirm_execution()` / `offer_clipboard_copy()` open the TUI directly.
+  Leaving (`q` -> `y`) prints that line and redraws the head's inline card,
+  `cli.main()` releases the screen in `finally`, and `i` never leaves the TUI
+  (`docs/adr/0004-two-card-tui-layout.md`).
 - In-place fullscreen execution: `confirm_execution()` hands the
-  `run_script()` executor to the `START STEP` view; `Execute block` starts a
+  `run_script()` executor to the `START STEP` view; `Execute script` starts a
   `_StepExecution(live=True)` (detached session, `stdin` from `/dev/null`, no
   stdout echo) that `_run_sections()` pumps through
   `_read_pager_key(wake_fd=..., timeout=...)` and turns into `END STEP` via
@@ -120,11 +131,13 @@ rules are loaded via `.context.bundle`.
   card from re-offering the executed step. Inline and in-place runs share
   `_StepExecution` as the single spawn/persist path; a script edited in the view
   defers to the inline run (`docs/adr/0003-in-place-fullscreen-execution.md`).
+  A conflict decided in the view runs via `run_script(auto_start=True)`, and an
+  in-place run left with `q` -> `y` continues in the inline `END STEP` card.
 - Dialogue confirmations & skips (`src/ui_dialogue.py`): `START STEP` has no
   skip choice; `Copy prompt only` records `not-run` via
   `record_prompt_only_skip()` and `confirm_execution()` returns
   `PROMPT_ONLY_SKIP`, so `run_script()` neither runs nor re-records the step.
-  `Execute` with safety findings, `Interrupt (SIGINT)`, `q` / `Ctrl+C`
+  `Execute` with safety findings, `Stop execution (SIGINT)`, `q` / `Ctrl+C`
   (`quit_key="quit"`), copies above `LARGE_OUTPUT_WARN_BYTES`, and conflict
   `Overwrite step` / `Append as` require a modal Bottom Bar confirmation
   (`view.confirm`, `footer_line(modal=...)`; `y`/`Enter` confirm, other keys
@@ -137,11 +150,13 @@ rules are loaded via `.context.bundle`.
   emitted SGR (deleting a stale copy otherwise), and the TUI uses it only while
   it is not older than `out`.
 - Fullscreen layout & caching: `src/ui_layout.py` is pure rendering (theme,
-  Top Bar, cards, pills, footer); `render_overview()` windows each section
-  before formatting and `_run_sections()` rebuilds sections only when
-  `_sections_key()` changes (step files, live `revision`, log views, width), so
-  any new per-frame input of `build_step_sections()` must join that key
-  (`docs/adr/0004-two-card-tui-layout.md`).
+  Session Panel, cards, pills, footer, ribbon geometry); `src/ui_ribbon.py`
+  models the card ribbon (`Step 0`, `Step #: Input`, `Step #: Output`) and
+  runs `_run_sections()`, which rebuilds head sections only when
+  `_sections_key()` changes (step files, live `revision`, log views, width)
+  and caches Step 0 / history card panels per label in `RibbonState.cache`
+  keyed on the files they read, so any new per-frame input must join those
+  keys (`docs/adr/0004-two-card-tui-layout.md`).
 - Inline cards: `MAX_CARD_COLS = 70` caps wrapped body, prompt, and status
   rows at `min(term_cols, 70) - 2` content columns, while `RULE_COLS = 48`
   sizes the top and bottom rules (`rule_cols()`). Inline cards never draw a

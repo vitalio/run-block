@@ -237,6 +237,7 @@ def prompt_yes_no_box(
             tty_w, tty_r = open_tty()
             close_after = True
         try:
+            alt_screen_release(tty_w)
             tty_w.write(f"{box}\r\033[1A\033[{cursor_offset}C")
             tty_w.flush()
             result = False
@@ -443,6 +444,7 @@ def confirm_execution(
     reasoning: str | None = None,
     conflict: dict[str, object] | None = None,
     executor=None,
+    auto_start: bool = False,
 ) -> tuple[bool, str]:
     if in_run_block():
         return True, ""
@@ -495,8 +497,7 @@ def confirm_execution(
     try:
         tty_w, tty_r = open_tty()
         with tty_w, tty_r:
-            tty_w.write(f"{box}\r\033[1A\033[{cursor_offset}C")
-            tty_w.flush()
+            box_shown = main_screen_write(tty_w, f"{box}\r\033[1A\033[{cursor_offset}C")
             first_read = True
             choice = ""
             info_extra_keys = {
@@ -509,7 +510,7 @@ def confirm_execution(
                     info_extra_keys["c"] = "copy"
                 if conflict.get("allow_overwrite"):
                     info_extra_keys["o"] = "overwrite"
-            open_info = _consume_open_info()
+            open_info = _consume_open_info() or not box_shown or auto_start
             while True:
                 if open_info:
                     action, open_info = "info", False
@@ -557,6 +558,7 @@ def confirm_execution(
                         history_start=action if action in HISTORY_NAV else None,
                         dialogue="start",
                         executor=executor if conflict is None else None,
+                        autostart=auto_start and conflict is None,
                         conflict=conflict,
                         choice=None,
                         label=label,
@@ -574,21 +576,20 @@ def confirm_execution(
                         on_edit_callback=_on_start_step_edit,
                         **_existing_step_info(copy_out),
                     )
+                    if not box_shown and not fullscreen_handoff(info_state):
+                        alt_screen_release(tty_w)
+                        box_shown = main_screen_write(tty_w, f"{box}\r\033[1A\033[{cursor_offset}C")
                     if info_state.get("reject_msg"):
                         reject_msg = str(info_state["reject_msg"])
                         prefixed_rej = _prefix_block_line(f"✗ {reject_msg}", border_color=border_col)
-                        tty_w.write(f"\r\033[K{prefixed_rej}\n\r\033[K{bottom}\n")
-                        tty_w.flush()
+                        main_screen_write(tty_w, f"\r\033[K{prefixed_rej}\n\r\033[K{bottom}\n")
                         return False, reject_msg
                     if info_state.get("reopen"):
                         prefixed_ran = _prefix_block_line(_in_place_status(label, info_state), border_color=border_col)
-                        tty_w.write(f"\r\033[K{prefixed_ran}\n\r\033[K{bottom}\n")
-                        tty_w.flush()
-                        if info_state.get("action") == "done" and ce_sdir is not None:
-                            render_end_session_card(ce_sdir)
+                        main_screen_write(tty_w, f"\r\033[K{prefixed_ran}\n\r\033[K{bottom}\n")
                         if info_state["reopen"].get("title_kind") == "NOT RUN":
                             return False, PROMPT_ONLY_SKIP
-                        return True, note
+                        return True, (PASTE_HANDOFF if info_state.get("action") == "paste" else note)
                     new_cols, new_rows = _term_size()
                     if info_state.get("edited"):
                         up_rows = _box_rows_above_prompt(box, new_cols)
@@ -636,8 +637,7 @@ def confirm_execution(
                 run_target = str(script_path) if script_path is not None else label
                 status_line = f"✓ Running {run_target} ..." if approved else f"✗ Aborted (--retry {label})"
             prefixed_status = _prefix_block_line(status_line, border_color=border_col)
-            tty_w.write(f"\r\033[K{prefixed_status}\n\r\033[K{bottom}\n")
-            tty_w.flush()
+            main_screen_write(tty_w, f"\r\033[K{prefixed_status}\n\r\033[K{bottom}\n")
             if conflict is not None:
                 return approved, choice
             return approved, ("" if approved else "USER_ABORTED")
@@ -815,17 +815,15 @@ def _consume_open_info() -> bool:
 
 
 def apply_dialogue_exit(state: dict[str, object]) -> str:
-    """Queue a pasted reply (or acknowledge --done) from an END STEP dialogue result and return its status line."""
+    """Queue the pasted reply of a fullscreen dialogue result and return its status line."""
     session = str(state.get("session") or "")
-    if state.get("action") == "paste":
-        queue_pasted_reply(session, str(state.get("reply") or ""))
-        return f"✓ Pasted the next {session} block from clipboard."
-    return f"✓ Session {session} marked completed (--done)."
+    queue_pasted_reply(session, str(state.get("reply") or ""))
+    return f"✓ Pasted the next {session} block from clipboard."
 
 
 def _in_place_status(label: str, state: dict[str, object]) -> str:
     """Inline status line after a step executed in place inside the fullscreen view."""
-    if state.get("action") in ("paste", "done"):
+    if state.get("action") == "paste":
         return apply_dialogue_exit(state)
     reopen = state.get("reopen")
     if isinstance(reopen, dict) and reopen.get("title_kind") == "NOT RUN":
@@ -861,6 +859,7 @@ def copy_step_result(out_path: Path) -> str:
 LARGE_OUTPUT_WARN_BYTES = 100_000
 LARGE_OUTPUT_WARN_LABEL = f"{LARGE_OUTPUT_WARN_BYTES // 1000} KB"
 PROMPT_ONLY_SKIP = "PROMPT_ONLY"
+PASTE_HANDOFF = "PASTE_HANDOFF"
 STEP_SKIP_REASON = "skipped by user; see prompt below."
 STEP_SKIP_EXIT_CODE = 130
 
@@ -1027,8 +1026,7 @@ def offer_clipboard_copy(
     try:
         tty_w, tty_r = open_tty()
         with tty_w, tty_r:
-            tty_w.write(f"\n{box}\r\033[1A\033[{cursor_offset}C")
-            tty_w.flush()
+            box_shown = main_screen_write(tty_w, f"\n{box}\r\033[1A\033[{cursor_offset}C")
 
             def _on_clip_edit(edited_path: Path) -> dict[str, object]:
                 nonlocal copy_target, cmd, cmd_str, is_edited
@@ -1077,16 +1075,18 @@ def offer_clipboard_copy(
                 tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
                 tty_w.flush()
 
-            exit_state: dict[str, object] = {}
             first_read = True
             while True:
-                action = read_clipboard_key(tty_r, flush=first_read)
-                first_read = False
+                if box_shown:
+                    action = read_clipboard_key(tty_r, flush=first_read)
+                    first_read = False
+                else:
+                    action = "info"
                 if action == "info" or action in HISTORY_NAV:
                     info_state = _show_info_fullscreen(
                         title_kind=title_kind,
                         history_start=action if action in HISTORY_NAV else None,
-                        dialogue="end" if is_end_box else None,
+                        dialogue="end" if is_end_box else ("session" if is_start_bundle else None),
                         label=label,
                         tty_r=tty_r,
                         tty_w=tty_w,
@@ -1103,10 +1103,12 @@ def offer_clipboard_copy(
                         allow_copy=True,
                         on_edit_callback=_on_clip_edit,
                     )
-                    if info_state.get("action") in ("paste", "done"):
-                        exit_state = info_state
+                    if info_state.get("action") == "paste":
                         status_line = apply_dialogue_exit(info_state)
                         break
+                    if not box_shown:
+                        alt_screen_release(tty_w)
+                        box_shown = main_screen_write(tty_w, f"\n{box}\r\033[1A\033[{cursor_offset}C")
                     if info_state.get("action") == "copy":
                         action = "copy"
                     else:
@@ -1155,10 +1157,7 @@ def offer_clipboard_copy(
                     status_line = "Skipped clipboard copy."
                 break
             prefixed_status = _prefix_block_line(status_line, border_color=border_col)
-            tty_w.write(f"\r\033[K{prefixed_status}\n\r\033[K{bottom}\n")
-            tty_w.flush()
-        if exit_state.get("action") == "done" and resolved_sdir is not None:
-            render_end_session_card(resolved_sdir)
+            main_screen_write(tty_w, f"\r\033[K{prefixed_status}\n\r\033[K{bottom}\n")
     except OSError:
         sys.stdout.write(f"[{label}] clipboard: {cmd_str}\n")
         sys.stdout.flush()

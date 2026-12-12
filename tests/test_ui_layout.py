@@ -148,6 +148,81 @@ class TestUiLayout(RunBlockTestCase):
         bare, _ = self.mod.phase_badge("START STEP", rc=None, duration_s=None, running_s=2.0)
         self.assertEqual(bare.count(" · "), 0)
 
+    def test_render_card_paints_outer_frame_and_mutes_internal_dividers(self):
+        self._env(color=True, env={"COLORTERM": "", "TERM": "xterm"})
+        muted, accent = self.mod.theme_sgr("muted"), self.mod.theme_sgr("accent")
+        sections = [
+            {"title": "Result", "rows": ["x"], "height": 1},
+            {"title": "Log", "rows": [], "height": 0, "active": True},
+        ]
+        card = self.mod.render_card("T", sections, 30, 5, active=True)
+        top, divider, bottom = card[1], card[3], card[-1]
+        self.assertTrue(top.startswith(accent))
+        self.assertIn(muted + "Result", top)
+        self.assertTrue(divider.startswith(accent + "├"))
+        self.assertIn(muted + " ─", divider)
+        self.assertEqual(divider.count(accent), 3)
+        self.assertTrue(self.mod.ANSI_RE.sub("", divider).endswith("┤"))
+        self.assertTrue(card[2].startswith(accent))
+        self.assertTrue(bottom.startswith(accent))
+        self.assertEqual(self._widths(card), {30})
+
+    def test_allocate_section_rows_collapses_empty_panels_to_headers(self):
+        alloc = self.mod.allocate_section_rows
+        specs = [("Script", 0, 0), ("Log", 0, 0), ("Reasoning", None, 1), ("Actions", 2, 2)]
+        self.assertEqual(alloc(10, specs), {"Script": 0, "Log": 0, "Reasoning": 8, "Actions": 2})
+        self._env(color=False)
+        card = self.mod.render_card("T", [{"title": "Script", "rows": ["hidden"], "height": 0},
+                                          {"title": "Reasoning", "rows": ["r"], "height": 1}], 30, 5, active=True)
+        self.assertTrue(card[1].startswith("╭─ Script ─"))
+        self.assertTrue(card[2].startswith("├─ Reasoning ─"))
+
+    def test_ribbon_geometry_counts_widths_and_window(self):
+        count, widths = self.mod.ribbon_visible_count, self.mod.ribbon_card_widths
+        self.assertEqual([count(c, 80) for c in (10, 80, 160, 161, 243)], [1, 1, 1, 2, 3])
+        self.assertEqual(count(100, 40), 2)
+        self.assertEqual(widths(161, 2), [80, 80])
+        self.assertEqual(widths(100, 3), [33, 33, 32])
+        self.assertEqual(widths(2, 3), [1, 1, 1])
+        clamp = self.mod.ribbon_clamp
+        self.assertEqual(clamp(6, 3, 3, 2), (3, 2))
+        self.assertEqual(clamp(6, 1, 3, 2), (5, 0))
+        self.assertEqual(clamp(6, 3, 5, 0), (3, 2))
+        self.assertEqual(clamp(2, 3, 0, 1), (0, 1))
+        self.assertEqual(clamp(0, 3, 4, 2), (0, 0))
+        shift = self.mod.ribbon_shift
+        self.assertEqual(shift(6, 3, 2, 1, 1), (3, 1))
+        self.assertEqual(shift(6, 3, 3, 1, 1), (3, 1))
+        self.assertEqual(shift(6, 3, 0, 0, -1), (0, 0))
+        self.assertEqual(shift(6, 3, 1, 2, 6), (3, 2))
+        self.assertEqual(shift(6, 3, 3, 2, -6), (0, 2))
+        self.assertEqual(self.mod.join_card_row([["a", "b"], ["c", "d"], ["e", "f"]]), ["a c e", "b d f"])
+        self.assertEqual(self.mod.ribbon_card_title(1, "0"), "[1] Step 0")
+        self.assertEqual(
+            self.mod.ribbon_card_title(3, "2", "Output", "1.2 KB · ~300 tok", "LATEST"),
+            "[3] Step 2: Output [LATEST] · 1.2 KB · ~300 tok",
+        )
+
+    def test_session_panel_fits_one_row_or_wraps_to_two(self):
+        self._env(color=False)
+        usage = self.mod.context_usage_text
+        self.assertEqual(usage(36_000, 120_000), "context: ~36.0k / 120.0k (30%)")
+        self.assertEqual(usage(900, 0), "context: ~900")
+        ident = ["s1", "/w", "Role: work"]
+        tele = ["✓ DONE", "sandbox:off", usage(36_000, 120_000)]
+        wide = self.mod.session_panel_lines(ident, tele, 120)
+        self.assertEqual(len(wide), 1)
+        self.assertEqual(self._widths(wide), {120})
+        self.assertTrue(wide[0].startswith("s1   /w   Role: work "))
+        self.assertTrue(wide[0].endswith("(30%)"))
+        narrow = self.mod.session_panel_lines(ident, tele, 60)
+        self.assertEqual(len(narrow), 2)
+        self.assertEqual(self._widths(narrow), {60})
+        self.assertTrue(narrow[0].startswith("s1   /w"))
+        self.assertTrue(narrow[1].endswith("(30%)"))
+        self.assertEqual(len(self.mod.session_panel_lines(ident, [], 10)), 1)
+        self.assertEqual("".join(wide + narrow).count("▰"), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

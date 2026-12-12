@@ -31,6 +31,7 @@ MODULE_ORDER = [
     "ui_viewers.py",
     "ui_layout.py",
     "ui_sections.py",
+    "ui_ribbon.py",
     "ui_dialogue.py",
     "ui_history.py",
     "ui_prompt.py",

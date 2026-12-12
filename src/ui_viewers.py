@@ -310,17 +310,41 @@ def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, di
             return row_no, None
 
 
-def bundle_log_rows(sdir: Path | None, bundle_path: Path, part_cursor: int | None, width: int) -> list[str]:
-    """Step 0 Log: Bundle tab (the full <session>/0 payload) or Part tab (the selected table row's fragments)."""
+def bundle_log_source(sdir: Path | None, bundle_path: Path | None, part_cursor: int | None) -> tuple[list[str], bytes]:
+    """Step 0 Log text and plain bytes: the full <session>/0 payload, or the fragments of table row part_cursor."""
     if part_cursor is None:
         data = _read_bytes(bundle_path)
-        lines = data.decode("utf-8", errors="replace").splitlines()
-        tab = "[Bundle] Part"
-    else:
-        part = bundle_row_part(sdir, bundle_path, part_cursor)
-        lines = list(part["lines"]) or [str(part["error"] or "(empty part)")]
-        data = "\n".join(ANSI_RE.sub("", ln) for ln in lines).encode("utf-8")
-        tab = f"Bundle [Part] · #{part_cursor}"
+        return data.decode("utf-8", errors="replace").splitlines(), data
+    part = bundle_row_part(sdir, bundle_path, part_cursor)
+    lines = list(part["lines"]) or [str(part["error"] or "(empty part)")]
+    return lines, "\n".join(ANSI_RE.sub("", ln) for ln in lines).encode("utf-8")
+
+
+def bundle_prompt_lines(sdir: Path | None, bundle_path: Path | None) -> list[str]:
+    """Lines of the trailing root user Prompt fragment of <session>/0 (chain [], name "Prompt"), or []."""
+    fn_extract = globals().get("extract_bundle_part")
+    plan, _ = _info_table_rows(sdir, bundle_path)
+    if not callable(fn_extract) or not isinstance(plan, dict) or bundle_path is None:
+        return []
+    parts = list(plan.get("parts") or [])
+    idx = next(
+        (i for i in range(len(parts), 0, -1)
+         if isinstance(parts[i - 1], dict) and parts[i - 1].get("name") == "Prompt" and not parts[i - 1].get("chain")),
+        None,
+    )
+    if idx is None:
+        return []
+    try:
+        _, chunk = fn_extract(plan, bundle_path.read_text(encoding="utf-8", errors="replace"), idx)
+    except (ValueError, OSError):
+        return []
+    return chunk.splitlines()
+
+
+def bundle_log_rows(sdir: Path | None, bundle_path: Path, part_cursor: int | None, width: int) -> list[str]:
+    """Step 0 Log: Bundle tab (the full <session>/0 payload) or Part tab (the selected table row's fragments)."""
+    lines, data = bundle_log_source(sdir, bundle_path, part_cursor)
+    tab = "[Bundle] Part" if part_cursor is None else f"Bundle [Part] · #{part_cursor}"
     stats = _stats_text(data) if data else ""
     title = f"Log · {tab}" + (f" ({stats})" if stats else "")
     rule_ch = "─" if _supports_utf8() else "-"

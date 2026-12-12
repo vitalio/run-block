@@ -30,11 +30,9 @@ class TestUiViewers(RunBlockTestCase):
         common = dict(sdir=sdir, out_path=out, script_path=script, rc=0, op_timings=timings, allow_copy=True)
 
         buf = io.StringIO()
-        # s -> focus Script (Input Log switches to its Part tab) with the cursor on op 1, down -> op 2,
-        # Enter / Enter -> script slice PART 2/3,
-        # n -> PART 3/3, back -> panel, s -> fullscreen, tab -> full text, tab -> parts, back -> overview,
-        # back -> leave the parts table (Log back to Script), back -> exit
-        keys = iter(["script", "down", "enter", "enter", "next_part", "back", "script", "tab", "tab", "back", "back", "back"])
+        # [ -> the Input card, s -> focus Script (Log switches to its Part tab) with the cursor on op 1,
+        # down -> op 2, Enter / Enter -> script slice PART 2/3, n -> PART 3/3, back -> the card, back -> exit
+        keys = iter(["hist_prev", "script", "down", "enter", "enter", "next_part", "back", "back"])
         with unittest.mock.patch.object(
             self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys)
         ), unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
@@ -47,24 +45,20 @@ class TestUiViewers(RunBlockTestCase):
             )
         self.assertEqual(res["action"], "back")
         frames = [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
-        self.assertEqual(frames[1].count("Part 1/3"), 1)
-        self.assertEqual(frames[1].count("Enter: open part"), 1)
-        self.assertEqual(frames[2].count("Input Log · Script [Part] Raw"), 1)
-        self.assertEqual(frames[2].count("print(1)"), 1)
-        self.assertEqual(sum("Tab: full" in fr for fr in frames), 2)
+        self.assertEqual(frames[2].count("Part 1/3"), 1)
+        self.assertEqual(frames[2].count("Enter: open part"), 1)
+        self.assertEqual(frames[3].count("l(og) · Script [Part] Raw"), 1)
+        self.assertEqual(frames[3].count("print(1)"), 1)
         part2 = next(fr for fr in frames if "PART 2/3 · s9/1" in fr)
         self.assertEqual(part2.count("Command: [python] 1 line"), 1)
         self.assertEqual(part2.count("Script-Range: lines 2-4 of"), 1)
         self.assertEqual(part2.count("Range: lines"), 1)
         self.assertEqual(part2.count("print(1)"), 1)
         self.assertEqual(sum("PART 3/3 · s9/1" in fr for fr in frames), 1)
-        full = [fr for fr in frames if "Tab: parts" in fr]
-        self.assertEqual(len(full), 1)
-        self.assertEqual(full[0].count("  print(1)"), 1)
 
-        # o -> focus the Output column with the Parts cursor, down -> op 2, Enter -> output slice PART 2/3
+        # r -> focus r(esult) of the Output card with the Parts cursor, down -> op 2, Enter -> output slice PART 2/3
         buf_out = io.StringIO()
-        keys_out = iter(["output", "down", "enter", "enter", "back", "back", "back", "back"])
+        keys_out = iter(["reasoning", "down", "enter", "enter", "back", "back", "back", "back"])
         with unittest.mock.patch.object(
             self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys_out)
         ), unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
@@ -95,7 +89,7 @@ class TestUiViewers(RunBlockTestCase):
 
         buf_edit = io.StringIO()
         keys_edit = iter(
-            ["output", "edit", "left", "edit", "down", "enter", "enter", "meta", "back", "back", "back"]
+            ["reasoning", "edit", "esc", "hist_prev", "script", "edit", "down", "enter", "enter", "meta", "back", "back", "back"]
         )
         with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_edit_step),              unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys_edit)),              unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
             res_edit = self.mod._show_info_fullscreen(
@@ -109,7 +103,7 @@ class TestUiViewers(RunBlockTestCase):
         self.assertEqual(opened_meta, [meta_path])
         shown_edit = self.mod.ANSI_RE.sub("", buf_edit.getvalue())
         self.assertIn("[edited]", shown_edit)
-        self.assertIn("Input (64 chars", shown_edit)
+        self.assertIn("s(cript) (64 chars", shown_edit)
         self.assertIn("Script-Range: lines 2-5 of", shown_edit)
         self.assertIn("line2_expanded_output_text", shown_edit)
 
@@ -137,7 +131,7 @@ class TestUiViewers(RunBlockTestCase):
             opened_b_meta.append(target)
 
         buf_b = io.StringIO()
-        keys_b = iter(["tab", "down", "down", "copy", "meta", "next_part", "meta", "back", "esc", "back"])
+        keys_b = iter(["hist_bundle", "down", "down", "enter", "meta", "next_part", "meta", "back", "back"])
         with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_open_b_meta),              unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys_b)),              unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
             self.mod._show_info_fullscreen(
                 title_kind="START SESSION",
@@ -243,7 +237,7 @@ class TestUiViewers(RunBlockTestCase):
         sdir = self.mod.start_session("s1")
         bundle = sdir / "0"
         bundle.write_text("Session: s1\nNext-Block: s1/1\n\nBODY-LINE-" + "x" * 150 + "\n", encoding="utf-8")
-        keys = iter(["tab", "tab", "back"])
+        keys = iter(["cycle_log", "cycle_log", "back"])
         buf = io.StringIO()
         with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys)), \
              unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True), \
@@ -254,8 +248,8 @@ class TestUiViewers(RunBlockTestCase):
             )
         frames = [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
         self.assertEqual(res["action"], "back")
-        self.assertEqual([fr.count("Log · [Bundle] Part") for fr in frames[:3]], [1, 0, 1])
-        self.assertEqual(frames[1].count("Log · Bundle [Part] · #1"), 1)
+        self.assertEqual([fr.count("l(og) · [Bundle] Part") for fr in frames[:3]], [1, 0, 1])
+        self.assertRegex(frames[1], r"l\(og\) · Bundle \[Part\].* · #1 ")
         self.assertEqual(sum(fr.count("[total]") for fr in frames), 0)
         self.assertGreaterEqual(frames[0].count("BODY-LINE-"), 1)
         self.assertLessEqual(max(self.mod.display_width(ln) for ln in frames[0].split("\r\n")), 100)

@@ -263,6 +263,18 @@ def update_session_stats(
     update_session_meta(session_dir, stats=stats)
 
 
+def format_step_status(outcome: str, exit_code: int | None, duration_s: float | None) -> str:
+    """Human step status: ok (<duration>), exit <rc> (<duration>), syntax-error (exit <rc>), not-run, ..."""
+    dur = f" ({format_duration(duration_s)})" if duration_s is not None else ""
+    if outcome == "ok":
+        return f"ok{dur}"
+    if outcome == "failed":
+        return f"exit {exit_code}{dur}" if exit_code is not None else f"failed{dur}"
+    if outcome == "syntax-error":
+        return f"syntax-error (exit {exit_code})" if exit_code is not None else "syntax-error"
+    return outcome
+
+
 def format_duration(seconds: float) -> str:
     secs = max(0.0, float(seconds))
     ms = int(round(secs * 1000.0))
