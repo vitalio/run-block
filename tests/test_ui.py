@@ -1339,13 +1339,13 @@ class TestUi(RunBlockTestCase):
         self.assertEqual(scroll_out.count("╭─ START SESSION "), 1)
         self.assertEqual(scroll_out.count("\033[?1049h"), 1)
         self.assertEqual(scroll_out.count("\033[?1049l"), 1)
-        self.assertIn("Lines 1-", scroll_out)
-        self.assertIn("Lines 2-", scroll_out)
+        self.assertIn("l(og) · [Bundle] Part", scroll_out)
+        self.assertIn(" 2-3/", scroll_out)
         self.assertIn("Skipped clipboard copy.", scroll_out)
 
-        # Enter inside fullscreen details copies to clipboard and exits cleanly
+        # Enter inside fullscreen copies the bundle in place; leaving the TUI keeps the inline card
         tty_w_copy = _KeepOpenStringIO()
-        tty_r_copy = io.StringIO("i\n\n")
+        tty_r_copy = io.StringIO("i\n\nq\nesc\n")
         with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
              unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
              unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["pbcopy"], f"pbcopy < {b0}")), \
@@ -1361,6 +1361,7 @@ class TestUi(RunBlockTestCase):
         self.assertIn("\033[?1049h", copy_out)
         self.assertIn("\033[?1049l", copy_out)
         self.assertIn(f"Copied {b0} to clipboard.", copy_out)
+        self.assertIn("Skipped clipboard copy.", copy_out)
 
         # 4. Row clamping is computed per render for START STEP, CLEAN SESSIONS, and END STEP cards
         with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((80, 24))):
@@ -1588,8 +1589,8 @@ class TestUi(RunBlockTestCase):
             p.write_text("Appended from info screen\n", encoding="utf-8")
 
         tty_w = _KeepOpenStringIO()
-        # p -> append prompt, then tab -> enter cursor mode, down -> move cursor, Enter -> open part, q -> back to cursor, Esc -> exit cursor, q -> exit info
-        keys = iter(["prompt", "tab", "down", "copy", "back", "esc", "back"])
+        # p focuses Prompt and e appends a prompt; b focuses the parts table, down + Enter open part 2, i leaves
+        keys = iter(["prompt", "edit", "hist_bundle", "down", "enter", "back", "back"])
         cb_paths: list[Path] = []
 
         def on_edit(p: Path) -> dict[str, object]:
@@ -1654,10 +1655,10 @@ class TestUi(RunBlockTestCase):
             p.write_text(txt.replace("Rule 1 line", "Rule 1 edited keeping boundary"), encoding="utf-8")
 
         tty_w_folder = _KeepOpenStringIO()
-        # tab -> row 1, down -> row 2, down -> row 3 (pkg (2) folder), copy (Enter) -> open BUNDLE 3/7,
+        # b -> parts table at row 1, down -> row 2, down -> row 3 (pkg (2) folder), Enter -> open BUNDLE 3/7,
         # next_part -> row 4 (sub (2) folder, BUNDLE 4/7), next_part -> row 5 (PART 3/5 pkg:r1),
         # edit -> edits raw boundary-marked bundle, back -> exit info
-        keys_folder = iter(["tab", "down", "down", "copy", "next_part", "next_part", "edit", "back"])
+        keys_folder = iter(["hist_bundle", "down", "down", "enter", "next_part", "next_part", "edit", "back"])
         with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_raw_editor), \
              unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys_folder)), \
              unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 28)):
@@ -1970,8 +1971,6 @@ class TestInfoSessionHeaders(RunBlockTestCase):
         # 2. A taken paste opens the next START STEP directly in the dialogue exactly once
         self.assertEqual(self.mod.apply_dialogue_exit({"action": "paste", "session": "s1", "reply": "R"}),
                          "✓ Pasted the next s1 block from clipboard.")
-        self.assertEqual(self.mod.apply_dialogue_exit({"action": "done", "session": "s1"}),
-                         "✓ Session s1 marked completed (--done).")
         self.assertEqual(self.mod.take_pasted_reply(), ("s1", "R"))
         self.assertIsNone(self.mod.take_pasted_reply())
         decision, mock_info = confirm("", {"action": "decision", "decision": "yes"})

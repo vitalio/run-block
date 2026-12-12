@@ -49,6 +49,7 @@ _TRACKED_ENV_KEYS = (
     "RUN_BLOCK_TOKEN_STATS",
     "RUN_BLOCK_PROGRESS",
     "RUN_BLOCK_PAGER",
+    "RUN_BLOCK_CARD_MIN_COLS",
     "PAGER",
     "GIT_PAGER",
     "GH_PAGER",
@@ -111,6 +112,8 @@ class RunBlockTestCase(unittest.TestCase):
         self.addCleanup(tty_guard.stop)
         if hasattr(self.mod, "_STATE_WARNED_DIRS"):
             self.mod._STATE_WARNED_DIRS.clear()
+        self.mod._PASTE_STATE.update(replies=[], open_info=False)
+        self.mod._ALT_SCREEN.update(held=False, closer=None)
         for cache_name in ("_CONFIG_JSON_CACHE", "_PROJECT_ROOT_CACHE"):
             cache = getattr(self.mod, cache_name, None)
             if cache is not None:

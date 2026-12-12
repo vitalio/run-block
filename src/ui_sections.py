@@ -1,5 +1,6 @@
 INPUT_LOG = "Input Log"
 OUTPUT_LOG = "Output Log"
+BUNDLE_LOG = "Bundle Log"
 PANELS = (
     ("Headers", "headers", ("Session Headers", "Step Headers")),
     ("Reasoning", "reasoning", ("Reasoning",)),
@@ -9,9 +10,8 @@ PANELS = (
     ("Prompt", "prompt_panel", ("Prompt",)),
     ("Actions", "actions", ("Actions",)),
 )
-PANEL_KEYS = {key: name for name, key, _ in PANELS}
-PANEL_HOTKEYS_HINT = "h/r/s/o/l/a"
-FULLSCREEN_PANELS = frozenset(name for name, _, _ in PANELS if name != "Actions")
+PANEL_HOTKEYS_HINT = "b/r/s/l/p/a"
+FULLSCREEN_PANELS = frozenset({*(name for name, _, _ in PANELS if name != "Actions"), BUNDLE_LOG})
 HEADER_SECTIONS = PANELS[0][2]
 PARTS_PANEL = "Script"
 SECTION_TITLES = {"Script": "Input"}
@@ -35,12 +35,14 @@ LOG_VIEWS = (
     ("output", "Term", "(no output)"),
     ("part_out", "Part", "(no part selected)"),
     ("request", "Raw", "(no model request recorded)"),
+    ("bundle", "Bundle", "(empty bundle)"),
+    ("part_bundle", "Part", "(no part selected)"),
 )
 LOG_VIEW_ORDER = tuple(key for key, _, _ in LOG_VIEWS)
-LOG_VIEW_KEYS = {f"log_{idx}": key for idx, key in enumerate(("input", "response", "output", "request"), 1)}
 LOG_PANELS = {
     INPUT_LOG: ("input", "part_in", "response"),
     OUTPUT_LOG: ("output", "part_out", "request"),
+    BUNDLE_LOG: ("bundle", "part_bundle"),
 }
 PART_LOG_MODES = frozenset(modes[1] for modes in LOG_PANELS.values())
 LOG_VIEW_HINT = "L Left/Right: log tab"
@@ -80,7 +82,7 @@ class PanelState:
         self.parts = 0
         self.fullscreen = None
         self.full_view = False
-        self.log_view = {INPUT_LOG: "input", OUTPUT_LOG: "output"}
+        self.log_view = {INPUT_LOG: "input", OUTPUT_LOG: "output", BUNDLE_LOG: "bundle"}
         self.full_return: str | None = None
         self.wrap_cache: dict[tuple[str, int], tuple[list[str], int, list[str]]] = {}
 
@@ -302,7 +304,7 @@ def _card_section(
     state.scroll[name] = top
     state.heights[name] = height
     shown = src[top : top + height]
-    info = f"{top + 1}-{top + len(shown)}/{len(src)}" if len(src) > height else ""
+    info = f"{top + 1}-{top + len(shown)}/{len(src)}" if 0 < height < len(src) else ""
     return {"title": title, "info": info, "rows": shown, "height": height, "active": active, "bar": bar}
 
 
@@ -316,98 +318,6 @@ def _compact_rows(lines: list[str], count: int, width: int) -> list[str]:
     else:
         rows = [*lines[: count - 1], f"(+{len(lines) - count}) {lines[-1]}"]
     return rows + [""] * (count - len(rows))
-
-
-def overview_geometry(cols: int, rows: int) -> tuple[bool, int, int, int, int]:
-    """(split, left width, right width, left height, right height) of the two step cards."""
-    body_h = max(8, rows - LAYOUT_TOP_ROWS - LAYOUT_FOOTER_ROWS)
-    split = cols >= LAYOUT_SPLIT_MIN_COLS
-    lw = (cols - 1) // 2 if split else cols
-    rw = cols - 1 - lw if split else cols
-    lh, rh = (body_h, body_h) if split else (body_h // 2, body_h - body_h // 2)
-    return split, lw, rw, lh, rh
-
-
-def render_overview(
-    view: InfoViewState,
-    state: PanelState,
-    lay: SectionLayout,
-    by_name: dict[str, dict[str, object]],
-    choices: list[tuple[str, str]],
-    cols: int,
-    rows: int,
-) -> list[str]:
-    """From Model (Reasoning, Input table, Input Log) and To Model (Output table, Output Log, Prompt, Actions).
-
-    Panel rows follow their wrapped content: tables and short texts never reserve blank rows, Actions keeps
-    exactly its button rows, and spare rows go to the Log, Reasoning, and Prompt panels.
-    """
-    split, lw, rw, lh, rh = overview_geometry(cols, rows)
-    focus = state.focus
-    in_sec, out_sec = by_name[PARTS_PANEL]["subs"]
-    columns = [[str(ln) for ln in in_sec["lines"]], [str(ln) for ln in out_sec["lines"]]]
-    sub = state.sub_index(by_name[PARTS_PANEL])
-    sel = _mark_parts(columns, sub, state, (lw - 4, rw - 4), active=focus == PARTS_PANEL)
-
-    def one(name: str) -> tuple[str, list[str]]:
-        sec = by_name[name]["subs"][0]
-        return str(sec["title"]), sec["lines"]
-
-    def want(name: str, lines: list[str], width: int) -> int:
-        return lay.caps.get(name, max(1, len(_wrapped_rows(state, (f"ov:{name}", 0), lines, width))))
-
-    lw_in = max(1, lw - 4)
-    rw_in = max(1, rw - 4)
-    p_w = max(1, rw_in - 2)
-    r_title, r_lines = one("Reasoning")
-    in_title, in_lines = one(INPUT_LOG)
-    out_title, out_lines = one(OUTPUT_LOG)
-    p_title, p_lines = one("Prompt")
-    tbl_cap = lay.caps.get(PARTS_PANEL)
-    left_rows = allocate_section_rows(lh - 5, [
-        ("Reasoning", want("Reasoning", r_lines, lw_in), 1, True),
-        (PARTS_PANEL, tbl_cap or max(1, len(columns[0])), 1),
-        (INPUT_LOG, want(INPUT_LOG, in_lines, lw_in), SECTION_MIN_ROWS, True),
-    ])
-    pills = action_pill_rows(choices, view.choice, rw_in) or ["History view (no step dialogue)"]
-    diag = [str(ln) for ln in by_name["Actions"]["subs"][0]["lines"]]
-    actions_rows = [*(_compact_rows(diag, min(len(diag), ACTIONS_DIAG_ROWS), rw_in) if diag else []), *pills]
-    right_rows = allocate_section_rows(rh - 6, [
-        ("Output", tbl_cap or max(1, len(columns[1])), 1),
-        (OUTPUT_LOG, want(OUTPUT_LOG, out_lines, rw_in), SECTION_MIN_ROWS, True),
-        ("Prompt", want("Prompt", p_lines, p_w), 1, True),
-        ("Actions", len(actions_rows), len(actions_rows)),
-    ])
-
-    left_active = focus in ("Reasoning", INPUT_LOG) or (focus == PARTS_PANEL and sub == 0)
-    left = [
-        _card_section(state, "Reasoning", r_title, r_lines, left_rows["Reasoning"], active=focus == "Reasoning", wrap_w=lw_in),
-        _card_section(state, PARTS_PANEL, str(in_sec["title"]), columns[0], left_rows[PARTS_PANEL],
-                      active=focus == PARTS_PANEL and sub == 0, sel=sel if sub == 0 else None),
-        _card_section(state, INPUT_LOG, in_title, in_lines, left_rows[INPUT_LOG], active=focus == INPUT_LOG, wrap_w=lw_in),
-    ]
-    right = [
-        _card_section(state, "Output", str(out_sec["title"]), columns[1], right_rows["Output"],
-                      active=focus == PARTS_PANEL and sub == 1, sel=sel if sub == 1 else None),
-        _card_section(state, OUTPUT_LOG, out_title, out_lines, right_rows[OUTPUT_LOG], active=focus == OUTPUT_LOG, wrap_w=rw_in),
-        _card_section(state, "Prompt", p_title, p_lines, right_rows["Prompt"], active=focus == "Prompt", bar=True, wrap_w=p_w),
-        _card_section(state, "Actions", "Actions", actions_rows, right_rows["Actions"], active=focus == "Actions"),
-    ]
-    left_title = _card_title(view.label, "From Model · Input", str(in_sec.get("stats") or ""))
-    right_title = _card_title(view.label, "To Model · Output", str(out_sec.get("stats") or ""))
-    if view.live is not None:
-        dot = "●" if _supports_utf8() else "*"
-        detail = live_status_line(view.live)
-        right_title += f" · {dot} RUNNING {view.label} · {format_duration(view.live.elapsed())}"
-        right_title += f" · {detail}" if detail else ""
-    left_card = render_card(left_title, left, lw, lh, active=left_active)
-    right_card = render_card(right_title, right, rw, rh, active=not left_active)
-    return join_cards(left_card, right_card) if split else [*left_card, *right_card]
-
-
-def _card_title(label: str, name: str, stats: str) -> str:
-    """Card header row text: [<step>] <Card Title> · <size> · ~<tokens>."""
-    return f"[{label}] {name}" + (f" · {stats}" if stats else "")
 
 
 def step_panels(sections: list[dict[str, object]]) -> list[dict[str, object]]:
@@ -440,7 +350,7 @@ def _section(
     if duration_s is not None:
         dur = format_duration(duration_s).replace(" ", "")
         title = f"{title[:-1]} · {dur})" if title.endswith(")") else f"{title} ({dur})"
-    return {"name": name, "title": title, "lines": lines, "edit": edit_path, "full": full}
+    return {"name": name, "title": title, "lines": lines, "edit": edit_path, "full": full, "empty": not data}
 
 
 def build_step_sections(
@@ -487,7 +397,7 @@ def build_step_sections(
     )
     script = _resolve_info_step_script(label, resolved_sdir, script_path, out_path)
     has_out = out_path is not None and out_path.is_file()
-    step_dir = script.parent if script is not None else (out_path.parent if has_out and out_path is not None else None)
+    step_dir = out_path.parent if has_out and out_path is not None else (script.parent if script is not None else None)
     reasoning = _resolve_step_reasoning(summary=summary, script_path=script, step_dir=step_dir)
     prompt_path = step_dir / STEP_PROMPT_FILE if step_dir is not None else None
     prompt_bytes = _read_bytes(prompt_path)
@@ -555,7 +465,7 @@ def build_step_sections(
             ))
         else:
             text = prompt_bytes.decode("utf-8", errors="replace")
-            lines = [f"  {ln}" for ln in text.splitlines()] or ["  (empty · p: write prompt)"]
+            lines = [f"  {ln}" for ln in text.splitlines()] or ["  (empty · e: write prompt)"]
             sections.append(_section(name, prompt_bytes, lines, prompt_path))
     return sections
 
@@ -782,12 +692,7 @@ def part_log_section(view: InfoViewState, state: PanelState, script: Path | None
 
 
 def _log_panel_of(mode: str) -> str:
-    return OUTPUT_LOG if mode in LOG_PANELS[OUTPUT_LOG] else INPUT_LOG
-
-
-def _active_log(view: InfoViewState) -> str:
-    """Log panel that Actions scrolls: Input Log while a START STEP awaits execution, Output Log otherwise."""
-    return INPUT_LOG if view.kind == "START STEP" and view.live is None else OUTPUT_LOG
+    return next((panel for panel, modes in LOG_PANELS.items() if mode in modes), INPUT_LOG)
 
 
 def _set_log_view(state: PanelState, mode: str) -> None:
@@ -872,14 +777,6 @@ def _select_panel(state: PanelState, name: str, sub: int | None = None) -> None:
             state.fullscreen = name if name in FULLSCREEN_PANELS else None
     if sub is not None:
         state.subs[name] = sub
-    state.full_view = False
-
-
-def _cycle_focus(state: PanelState, order: list[str], step: int) -> None:
-    idx = order.index(state.focus) if state.focus in order else 0
-    state.focus = order[(idx + step) % len(order)]
-    if state.fullscreen is not None:
-        state.fullscreen = state.focus if state.focus in FULLSCREEN_PANELS else None
     state.full_view = False
 
 
@@ -996,27 +893,6 @@ def _scroll_name(state: PanelState, cur: dict[str, object]) -> str:
     return state.focus
 
 
-def _overview_tail(
-    view: InfoViewState, state: PanelState, choices: list[tuple[str, str]], actions: list[tuple[str, str]], parts_on: bool
-) -> list[str]:
-    """Overview footer hints, most important first since the footer is truncated to the terminal width."""
-    tail: list[str] = []
-    if state.focus == "Actions" and choices:
-        tail.extend([DIALOGUE_HINT, "Up/Down: scroll log"])
-    elif parts_on:
-        tail.extend([f"Part {state.cursor}/{state.parts}", "Up/Down: select part", "Enter: open part", "Left/Right: column"])
-    elif state.focus in LOG_PANELS:
-        tail.extend([LOG_VIEW_HINT, "Enter: fullscreen"])
-    elif state.focus in FULLSCREEN_PANELS:
-        tail.append("Enter: fullscreen")
-    if view.live is None:
-        tail.append("q: quit")
-    tail.append(f"Tab/{PANEL_HOTKEYS_HINT}: panel")
-    tail.extend(hint for hint, _ in actions if hint != HISTORY_HINT)
-    tail.append(HISTORY_HINT)
-    return tail
-
-
 def _build_view_sections(
     view: InfoViewState, state: PanelState, script_now: Path | None, content_w: int
 ) -> list[dict[str, object]]:
@@ -1045,315 +921,3 @@ def _build_view_sections(
     return [part_log_section(view, state, script_now, str(s["name"])) if s["name"] in part_panels else s for s in sections]
 
 
-def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
-    state = PanelState()
-    lay = SectionLayout()
-    search = PagerSearch()
-    first = True
-    follow_log = False
-    meter_sig: tuple[object, ...] | None = None
-    meter = ""
-    is_edited = False
-    sections_key: tuple[object, ...] | None = None
-    cached_sections: list[dict[str, object]] = []
-    toast_key: object = None
-    toast_until: float | None = None
-    last_parts_focus: int | None = None
-    if view.status is None:
-        view.status = []
-    while True:
-        if view.live is not None and view.live.fileno() is None:
-            _finish_live(view, state)
-            follow_log = False
-        if view.live is not None and follow_log:
-            state.scroll[OUTPUT_LOG] = 10**9
-        parts_focus = state.subs.get(PARTS_PANEL, 0) if state.focus == PARTS_PANEL else None
-        if parts_focus != last_parts_focus:
-            last_parts_focus = parts_focus
-            if parts_focus is not None:
-                _set_log_part(state, OUTPUT_LOG if parts_focus == 1 else INPUT_LOG)
-        cols, rows = _term_size()
-        overview = state.fullscreen is None
-        content_w = max(20, overview_geometry(cols, rows)[1] - 4) if overview else cols
-        script_now = _resolve_info_step_script(view.label, view.resolved_sdir, view.script_path, view.out_path)
-        key_now = _sections_key(view, state, script_now, content_w)
-        if key_now != sections_key:
-            sections_key = key_now
-            cached_sections = _build_view_sections(view, state, script_now, content_w)
-        sections = list(cached_sections)
-        panels = step_panels(sections)
-        if focus is not None:
-            _focus_from_section(state, panels, focus)
-            focus = None
-        by_name = {str(p["name"]): p for p in panels}
-        cur_sec = by_name[state.focus]["subs"][state.sub_index(by_name[state.focus])] if state.focus in by_name else None
-        sec_name = str(cur_sec["name"]) if cur_sec is not None else None
-        sec_edit = cur_sec.get("edit") if cur_sec is not None else None
-        target = view.edit_target if view.edit_target is not None and view.edit_target.is_file() else None
-        edit_path = (sec_edit if sec_edit.is_file() else None) if isinstance(sec_edit, Path) else target
-        meta_file = _info_meta_path(view.kind, view.resolved_sdir, script_now, view.out_path)
-        prompt_file = _dialogue_prompt_path(view)
-        has_prompt = prompt_file is not None and bool(_read_bytes(prompt_file).strip())
-        actions = _action_items(view, sec_name, edit_path, meta_file, has_prompt)
-        choices = dialogue_choices(view)
-        choice_ids = [cid for cid, _ in choices]
-        if choice_ids and view.choice not in choice_ids:
-            view.choice = default_choice(view, choice_ids)
-        panels.append({"name": "Actions", "key": "actions", "subs": [actions_section(diagnostics=action_diagnostics(view, content_w))]})
-        by_name["Actions"] = panels[-1]
-        if state.focus not in by_name:
-            state.focus = "Actions"
-        order = [str(p["name"]) for p in panels if p["name"] != "Headers"]
-        cur = by_name[state.focus]
-        if state.fullscreen is not None and (state.fullscreen != state.focus or state.fullscreen not in by_name):
-            state.fullscreen = None
-        if state.fullscreen is None:
-            state.full_view = False
-        sig = (
-            view.kind, str(view.out_path), view.live is None, view.any_edited, view.cur_edited,
-            *(_stat_sig(f) if f is not None else None for f in (prompt_file, view.out_path, script_now)),
-        )
-        if sig != meter_sig:
-            meter_sig, meter = sig, _meter_line(view)
-            is_edited = _info_title_line(
-                view.kind, view.label, sdir=view.resolved_sdir, out_path=view.out_path, script_path=script_now,
-                edit_target=view.edit_target, rc=view.rc, edited=view.cur_edited,
-            )[2]
-        badge = phase_badge(
-            view.kind, rc=view.rc, duration_s=view.duration_s,
-            running_s=view.live.elapsed() if view.live is not None else None,
-            running_detail=live_status_line(view.live) if view.live is not None else "",
-            running_label=view.label if view.live is not None else "",
-        )
-        top = top_bar_lines(_top_bar_pills(view, edited=is_edited), badge, meter, cols)
-        split_focus = len(cur["subs"]) == 2
-        has_full = state.fullscreen == PARTS_PANEL and any(isinstance(s.get("full"), list) for s in cur["subs"])
-        now = time.monotonic()
-        st_key = (id(view.status), tuple(view.status)) if view.status else None
-        if st_key != toast_key:
-            toast_key, toast_until = st_key, (now + TOAST_TTL_S if st_key is not None else None)
-        if toast_until is not None and now >= toast_until:
-            view.status = []
-            toast_key = toast_until = None
-        toast_msg: tuple[str, str] | None = None
-        if view.status:
-            last_st = str(view.status[-1])
-            t_tone = "err" if last_st.startswith("✗") else ("ok" if last_st.startswith("✓") else "info")
-            toast_msg = (last_st, t_tone)
-        modal_msg: tuple[str, str] | None = None
-        if view.confirm is not None:
-            m_tone = "err" if view.confirm[0] in ("delete", "interrupt", "safety", "decision:overwrite") else "warn"
-            modal_msg = (view.confirm[1], m_tone)
-        if state.fullscreen is None:
-            body = render_overview(view, state, lay, by_name, choices, cols, rows)
-            parts_on = state.focus == PARTS_PANEL and state.parts > 0
-            tail = _overview_tail(view, state, choices, actions, parts_on)
-            ftr = footer_line(tail, cols, toast=toast_msg, modal=modal_msg)
-            frame = "\033[H" + "\r\n".join(f"{ln}\033[K" for ln in [*top, *body, ftr])
-            height = state.heights.get(_scroll_name(state, cur), 1)
-        else:
-            rule, items, sel = render_panel(cur, cols, state, active=True, wrap=True)
-            parts_on = state.focus == PARTS_PANEL and state.parts > 0
-            tail = ["Esc: overview", *(["Enter: open part"] if parts_on else [])]
-            tail.append(("Tab: parts" if state.full_view else "Tab: full") if has_full else f"Tab/{PANEL_HOTKEYS_HINT}: panel")
-            if split_focus:
-                tail.append("Left/Right: column")
-            elif state.focus in LOG_PANELS:
-                tail.append(LOG_VIEW_HINT)
-            tail.extend(hint for hint, _ in actions)
-            frame_kw = {
-                "scroll_hint": "Up/Down j/k: select part" if parts_on else "Up/Down j/k PgUp/PgDn: scroll",
-                "position_label": f"Part {state.cursor}/{state.parts}" if parts_on else None,
-                "always_hint": parts_on,
-            }
-            header = [*top, rule]
-            split_h: int | None = None
-            if state.fullscreen == PARTS_PANEL:
-                log_name = INPUT_LOG if state.sub_index(cur) == 0 else OUTPUT_LOG
-                _, _, vp_probe = _compose_pager_frame(header, [], cols, rows, 0, tail, **frame_kw)
-                log_h = max(SECTION_MIN_ROWS, min(lay.cap_for(log_name, rows), vp_probe // 2))
-                split_h = max(1, vp_probe - log_h - 1)
-                rule, top_rows, _ = render_panel(cur, cols, state, height=split_h, active=True, wrap=True)
-                header = [*top, rule]
-                log_rule, log_rows, _ = render_panel(by_name[log_name], cols, state, height=log_h, wrap=True)
-                items = [*top_rows, *[""] * (split_h - len(top_rows)), log_rule, *log_rows]
-                sel = None
-            if split_h is not None:
-                scroll = 0
-            else:
-                scroll = _follow_row(state.scroll.get(state.focus, 0), sel, max(1, rows - len(header) - 1), len(items))
-            frame, scroll, vp_rows = _compose_pager_frame(
-                header, items, cols, rows, scroll, tail, **frame_kw, search=search, toast=toast_msg, modal=modal_msg,
-            )
-            if split_h is not None:
-                height = split_h
-            else:
-                state.scroll[state.focus] = scroll
-                height = vp_rows
-        view.tty_w.write(frame)
-        view.tty_w.flush()
-        live_fd = view.live.fileno() if view.live is not None else None
-        toast_left = max(0.05, toast_until - time.monotonic()) if toast_until is not None else None
-        waits = [w for w in (LIVE_TICK_S if view.live is not None else None, toast_left) if w is not None]
-        wait_timeout = min(waits) if waits else None
-        key = _read_pager_key(
-            view.tty_r, flush=first, wake_fd=live_fd, timeout=wait_timeout,
-            quit_key="quit",
-        )
-        first = False
-        if key in ("resize", "tick", "wake"):
-            if key == "wake" and view.live is not None:
-                _pump_live(view.live)
-            continue
-        if view.confirm is not None:
-            pending, view.confirm = view.confirm[0], None
-            if key not in ("copy", "enter"):
-                continue
-            if pending == "delete" and sec_name == "Prompt" and edit_path is not None:
-                edit_path.unlink(missing_ok=True)
-                view.any_edited = True
-            elif pending == "leave":
-                return {"action": "back", "edited": view.any_edited}
-            elif pending.startswith("decision:"):
-                return {"action": "decision", "decision": pending.split(":", 1)[1], "edited": view.any_edited}
-            elif pending == "safety":
-                if not _begin_live(view, state):
-                    return {"action": "decision", "decision": "yes", "edited": view.any_edited}
-                follow_log = True
-            else:
-                _confirm_choice(view, pending)
-            continue
-        if state.fullscreen is not None and _handle_search_key(search, key, view.tty_r, view.tty_w):
-            continue
-        if key == "search":
-            state.focus = state.focus if state.focus in FULLSCREEN_PANELS else _active_log(view)
-            state.fullscreen = state.focus
-            state.full_view = False
-            _handle_search_key(search, key, view.tty_r, view.tty_w)
-            continue
-        if view.live is not None and (key in HISTORY_NAV or key in ("back", "quit")):
-            view.status = [LIVE_LEAVE_HINT]
-            continue
-        if key in HISTORY_NAV:
-            return {"action": "history", "nav": key, "edited": view.any_edited}
-        actions_focus = state.focus == "Actions"
-        if choices and actions_focus and key in ("left", "right"):
-            idx = choice_ids.index(str(view.choice))
-            view.choice = choice_ids[(idx + (1 if key == "right" else -1)) % len(choice_ids)]
-            continue
-        picked = _dialogue_hotkey(choice_ids, key) if choices else None
-        if picked is None and choices and actions_focus and key == "enter":
-            picked = str(view.choice)
-        if picked is not None:
-            if picked == "yes" and view.dialogue == "start":
-                if view.cur_findings:
-                    view.confirm = ("safety", SAFETY_CONFIRM)
-                elif _begin_live(view, state):
-                    follow_log = True
-                else:
-                    return {"action": "decision", "decision": "yes", "edited": view.any_edited}
-                continue
-            if picked in ("overwrite", "append") and view.dialogue == "start":
-                view.confirm = (f"decision:{picked}", conflict_confirm(view, picked))
-                continue
-            if picked == "prompt_only" and view.dialogue == "start":
-                _skip_with_prompt(view, state)
-                continue
-            res = _activate_choice(view, picked)
-            if res is not None:
-                return res
-            continue
-        if actions_focus and key in SCROLL_KEYS:
-            log_name = _active_log(view)
-            new_scroll = _apply_pager_scroll(key, state.scroll.get(log_name, 0), state.heights.get(log_name, 1))
-            if new_scroll is not None:
-                state.scroll[log_name] = new_scroll
-                if log_name == OUTPUT_LOG:
-                    follow_log = key == "bottom"
-            continue
-        parts_log = INPUT_LOG if state.sub_index(cur) == 0 else OUTPUT_LOG
-        if parts_on and key in ("esc", "back") and state.fullscreen is None:
-            _set_log_view(state, LOG_PANELS[parts_log][0])
-            state.focus = "Actions"
-            continue
-        if parts_on and key in ("down", "up", "top", "bottom"):
-            state.cursor = {"down": state.cursor + 1, "up": max(1, state.cursor - 1), "top": 1, "bottom": state.parts}[key]
-            _set_log_part(state, parts_log)
-            continue
-        if parts_on and key == "enter":
-            source = "output" if state.sub_index(cur) == 1 else "script"
-            state.cursor, cb = _open_operation_viewer(view, state.cursor, source)
-            rej = _reject(view, cb)
-            if rej:
-                return rej
-            continue
-        if key == "cycle_log":
-            left_now = state.focus in ("Reasoning", INPUT_LOG) or (state.focus == PARTS_PANEL and state.sub_index(cur) == 0)
-            _cycle_log_tab(state, INPUT_LOG if left_now else OUTPUT_LOG, 1)
-            continue
-        if key in LOG_VIEW_KEYS:
-            _set_log_view(state, LOG_VIEW_KEYS[key])
-            continue
-        if key in ("left", "right") and state.focus in LOG_PANELS:
-            _cycle_log_tab(state, state.focus, 1 if key == "right" else -1)
-            continue
-        if key == "log":
-            _select_panel(state, OUTPUT_LOG if state.focus == INPUT_LOG else INPUT_LOG)
-            continue
-        if key == "prompt":
-            _edit_dialogue_prompt(view)
-            continue
-        if key in PANEL_KEYS or key == "output":
-            name = PANEL_KEYS.get(key, PARTS_PANEL)
-            if name in by_name:
-                _select_panel(state, name, 1 if key == "output" else None)
-                continue
-        if key == "tab" and has_full:
-            state.full_view = not state.full_view
-            state.scroll[state.focus] = 0
-            continue
-        if key in ("tab", "shift_tab"):
-            _cycle_focus(state, order, 1 if key == "tab" else -1)
-            continue
-        if key in ("left", "right"):
-            if split_focus:
-                state.subs[state.focus] = 0 if key == "left" else 1
-            continue
-        if key == "enter" and state.fullscreen is None and state.focus in FULLSCREEN_PANELS:
-            state.fullscreen = state.focus
-            continue
-        if state.fullscreen is None and key in ("grow", "shrink"):
-            if state.focus in ("Reasoning", PARTS_PANEL, "Prompt"):
-                grown = state.heights.get(_scroll_name(state, cur), 1) + (1 if key == "grow" else -1)
-                lay.set_cap(state.focus, grown, rows)
-            continue
-        if key == "delete" and sec_name == "Prompt" and edit_path is not None:
-            view.confirm = ("delete", DELETE_CONFIRM)
-            continue
-        scroll_name = _scroll_name(state, cur)
-        new_scroll = _apply_pager_scroll(key, state.scroll.get(scroll_name, 0), height)
-        if new_scroll is not None:
-            state.scroll[scroll_name] = new_scroll
-            if scroll_name == OUTPUT_LOG:
-                follow_log = key == "bottom"
-        elif key in ("edit", "edit_external") and edit_path is not None:
-            rej = _reject(view, _edit_for_key(view, edit_path, key))
-            if rej:
-                return rej
-        elif key == "meta":
-            _open_meta(view, meta_file)
-        elif key == "copy" and view.allow_copy:
-            return {"action": "copy", "edited": view.any_edited}
-        elif key == "quit":
-            view.confirm = ("leave", LEAVE_CONFIRM)
-        elif key == "back" and state.fullscreen is None:
-            return {"action": "back", "edited": view.any_edited}
-        elif key in ("back", "esc") and state.fullscreen is not None:
-            if state.fullscreen in LOG_PANELS and state.full_return in by_name:
-                state.focus = state.fullscreen = str(state.full_return)
-            else:
-                state.fullscreen = None
-                if state.focus == "Headers":
-                    state.focus = "Actions"
-            state.full_return = None
-            state.full_view = False

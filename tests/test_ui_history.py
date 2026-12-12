@@ -12,11 +12,9 @@ import unittest.mock
 from helpers import RunBlockTestCase
 
 
-def _frame_title(frame: str) -> str:
-    """'KIND · label' of a frame: the step top bar pills and phase badge, or a START SESSION title line."""
-    first = frame.split("\r\n", 1)[0]
-    m = re.match(r"^\[(\S+)\](?: \[step (\S+)\])?.*\[● ([A-Z ]+?)(?: · [^\]]*)?\]", first)
-    return f"{m.group(3)} · {m.group(1)}/{m.group(2) or '0'}" if m else first
+def _card_titles(frame: str) -> list[str]:
+    """Card header titles of a ribbon frame: [<slot>] Step <step>[: <Role>][ [<mark>]]."""
+    return re.findall(r"\[\d+\] Step \w+(?:: \w+)?(?: \[\w+\])?", frame)
 
 
 class TestUiHistory(RunBlockTestCase):
@@ -63,33 +61,43 @@ class TestUiHistory(RunBlockTestCase):
         self.assertIsNone(views["s1/2"]["out_path"])
         self.assertEqual(views["s1/2"]["edit_target"], sdir / "2" / "block.sh")
 
-    def test_info_history_navigation_returns_to_origin(self):
+    def test_ribbon_shift_keys_move_the_window_across_session_cards(self):
         sdir = self._session()
-        keys = iter(["hist_prev", "hist_prev", "back", "hist_bundle", "back", "hist_last", "back", "back"])
-        buf = io.StringIO()
-        with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys)), \
-             unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
-            res = self.mod._show_info_fullscreen(
-                title_kind="END STEP", label="s1/1_1", tty_r=io.StringIO(), tty_w=buf,
-                sdir=sdir, out_path=sdir / "1_1" / "out", edit_target=sdir / "1_1" / "out", rc=0, allow_copy=True,
-            )
+
+        def run(keys, cols):
+            it = iter(keys)
+            buf = io.StringIO()
+            with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(it)), \
+                 unittest.mock.patch.object(self.mod, "_term_size", return_value=(cols, 30)):
+                res = self.mod._show_info_fullscreen(
+                    title_kind="END STEP", label="s1/1_1", tty_r=io.StringIO(), tty_w=buf,
+                    sdir=sdir, out_path=sdir / "1_1" / "out", edit_target=sdir / "1_1" / "out", rc=0, allow_copy=True,
+                )
+            return res, [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
+
+        res, frames = run(["hist_prev", "hist_prev", "hist_first", "hist_last", "hist_next", "back"], 100)
         self.assertEqual(res["action"], "back")
-        frames = [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
-        titles = [_frame_title(fr) for fr in frames]
         self.assertEqual(
-            titles,
+            [_card_titles(fr) for fr in frames],
             [
-                "END STEP · s1/1_1",
-                "END STEP · s1/1",
-                "START SESSION · s1/0",
-                "END STEP · s1/1_1",
-                "START SESSION · s1/0",
-                "END STEP · s1/1_1",
-                "END STEP · s1/10",
-                "END STEP · s1/1_1",
+                ["[1] Step 1_1: Output"],
+                ["[1] Step 1_1: Input"],
+                ["[1] Step 1: Output"],
+                ["[1] Step 0"],
+                ["[1] Step 10: Output [LATEST]"],
+                ["[1] Step 10: Output [LATEST]"],
             ],
         )
-        self.assertEqual(frames[0].count(self.mod.HISTORY_HINT), 1)
+        _, wide = run(["slot_1", "tab", "hist_last", "back"], 161)
+        self.assertEqual(
+            [_card_titles(fr) for fr in wide],
+            [
+                ["[1] Step 1_1: Input", "[2] Step 1_1: Output"],
+                ["[1] Step 1_1: Input", "[2] Step 1_1: Output"],
+                ["[1] Step 1_1: Input", "[2] Step 1_1: Output"],
+                ["[1] Step 10: Input", "[2] Step 10: Output [LATEST]"],
+            ],
+        )
 
     def test_card_history_keys_open_history_and_return_to_card(self):
         sdir = self._session()
@@ -110,10 +118,7 @@ class TestUiHistory(RunBlockTestCase):
             )
         self.assertEqual(res["action"], "back")
         frames = [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
-        self.assertEqual(
-            [_frame_title(fr) for fr in frames],
-            ["END STEP · s1/1_1", "START STEP · s1/2"],
-        )
+        self.assertEqual([_card_titles(fr) for fr in frames], [["[1] Step 1_1: Output"], ["[1] Step 2: Input"]])
 
         fake_stdout = io.StringIO()
         fake_stdout.isatty = lambda: True  # type: ignore[method-assign]

@@ -1,8 +1,7 @@
-# Fullscreen TUI layout: theme colors (TrueColor, 256, 16, NO_COLOR), the 2-line top bar (session pills,
-# phase badge, context/token meter), rounded cards with fixed section heights, Actions pill buttons, and the
-# single-line footer. Pure rendering only; ui_sections.py owns view state, dialogue, and keys.
-LAYOUT_SPLIT_MIN_COLS = 80
-LAYOUT_TOP_ROWS = 2
+# Fullscreen TUI layout: theme colors (TrueColor, 256, 16, NO_COLOR), the Session Panel and top bar, card
+# ribbon geometry (visible slots, widths, window/slot), rounded cards with content-fitted panels, Actions
+# pill buttons, and the single-line footer. Pure rendering only; ui_ribbon.py owns the view loop and keys,
+# ui_sections.py builds sections, and ui_dialogue.py owns the dialogue.
 LAYOUT_FOOTER_ROWS = 1
 LAYOUT_METER_CELLS = 10
 THEME_PALETTE = {
@@ -125,11 +124,12 @@ def _box_chars() -> dict[str, str]:
 
 def _card_rule(
     left: str, title: str, right: str, width: int, *, color: str, bold: bool, info: str = "",
-    title_color: str | None = None,
+    title_color: str | None = None, fill_color: str | None = None,
 ) -> str:
     """Card border row with a left title and an optional right-aligned info label (such as 41-50/50).
 
-    The border (corners and T-junctions) keeps color; with title_color only the title itself is highlighted.
+    The frame ends (corners and T-junctions) keep color; fill_color paints the horizontal rule between them
+    (internal dividers) and title_color highlights only the title itself.
     """
     ch = _box_chars()
     inner = max(0, width - 2)
@@ -137,12 +137,17 @@ def _card_rule(
     fitted = layout_fit(title, max(1, inner - 4 - _vis_w(tail))).rstrip() if title else ""
     head = f"{ch['h']} {fitted} " if title else ""
     fill = ch["h"] * max(0, inner - _vis_w(head) - _vis_w(tail))
-    if not fitted or title_color is None:
+    rule_color = fill_color or color
+    if rule_color == color and (not fitted or title_color is None):
         return theme_paint(left + head + fill + tail + right, color, bold=bold)
+    if not fitted:
+        return theme_paint(left, color) + theme_paint(head + fill + tail, rule_color) + theme_paint(right, color)
     return (
-        theme_paint(f"{left}{ch['h']} ", color)
-        + theme_paint(fitted, title_color, bold=bold)
-        + theme_paint(f" {fill}{tail}{right}", color)
+        theme_paint(left, color)
+        + theme_paint(f"{ch['h']} ", rule_color)
+        + theme_paint(fitted, title_color or rule_color, bold=bold)
+        + theme_paint(f" {fill}{tail}", rule_color)
+        + theme_paint(right, color)
     )
 
 
@@ -150,7 +155,9 @@ def render_card(title: str, sections: list[dict[str, object]], width: int, heigh
     """Rounded card of exactly height rows by width columns.
 
     Row 0 is the 1-line card header above the box; the first section title is integrated directly into the
-    top border rule so there is never a double top horizontal rule.
+    top border rule so there is never a double top horizontal rule. The outer frame (top, sides, divider
+    T-junctions, bottom) takes the card color, internal divider rules stay muted, and only the active panel
+    title is accented (bold); a section of height 0 collapses to its 1-line divider.
     """
     ch = _box_chars()
     border = "accent" if active else "muted"
@@ -166,7 +173,8 @@ def render_card(title: str, sections: list[dict[str, object]], width: int, heigh
         left_ch, right_ch = (ch["tl"], ch["tr"]) if idx == 0 else (ch["lt"], ch["rt"])
         lines.append(_card_rule(
             left_ch, sec_title, right_ch, width, color=border, bold=sec_active,
-            info=str(sec.get("info") or ""), title_color="accent" if sec_active else None,
+            info=str(sec.get("info") or ""), title_color="accent" if sec_active else "muted",
+            fill_color=None if idx == 0 else "muted",
         ))
         bar = theme_paint(ch["bar"], "accent") + " " if sec.get("bar") else ""
         body_w = inner - (2 if bar else 0)
@@ -193,9 +201,50 @@ def box_rows(title: str, rows: list[str], width: int, *, active: bool = True) ->
     ]
 
 
-def join_cards(left: list[str], right: list[str]) -> list[str]:
-    """Place two equally tall cards side by side with a one-column gap."""
-    return [f"{lft} {rgt}" for lft, rgt in zip(left, right)]
+def join_card_row(cards: list[list[str]]) -> list[str]:
+    """Place equally tall cards side by side with one-column gaps."""
+    return [" ".join(row) for row in zip(*cards)]
+
+
+def ribbon_visible_count(cols: int, card_min_cols: int) -> int:
+    """Side-by-side card slots K = max(1, (cols + 1) // (card_min_cols + 1)) (one gap column per card)."""
+    return max(1, (max(0, cols) + 1) // (max(1, card_min_cols) + 1))
+
+
+def ribbon_card_widths(cols: int, count: int) -> list[int]:
+    """Widths of count cards spanning cols with one-column gaps; the leftmost cards take the remainder."""
+    count = max(1, count)
+    base, extra = divmod(max(count, cols - (count - 1)), count)
+    return [base + (1 if idx < extra else 0) for idx in range(count)]
+
+
+def ribbon_clamp(total: int, visible: int, window_start: int, active_slot: int) -> tuple[int, int]:
+    """(window_start W, active_slot S) clamped so the active card A = W + S exists and stays on screen.
+
+    Used after a resize or ribbon change: W moves only as far as needed to keep A among the shown cards.
+    """
+    if total <= 0:
+        return 0, 0
+    shown = max(1, min(visible, total))
+    active = max(0, min(total - 1, window_start + active_slot))
+    start = max(active - shown + 1, min(active, max(0, min(window_start, total - shown))))
+    return start, active - start
+
+
+def ribbon_shift(total: int, visible: int, window_start: int, active_slot: int, delta: int) -> tuple[int, int]:
+    """Shift the window by delta cards keeping the active slot S; stops at either end ({ / } pass -/+total)."""
+    if total <= 0:
+        return 0, 0
+    shown = max(1, min(visible, total))
+    start = max(0, min(total - shown, window_start + delta))
+    return start, max(0, min(shown - 1, active_slot))
+
+
+def ribbon_card_title(slot: int, step: str, role: str = "", stats: str = "", mark: str = "") -> str:
+    """Card header row text: [<slot>] Step <step>[: <role>][ [<mark>]][ · <stats>]."""
+    text = f"[{slot}] Step {step}" + (f": {role}" if role else "")
+    text += f" [{mark}]" if mark else ""
+    return text + (f" · {stats}" if stats else "")
 
 
 def pill_text(text: str, tone: str = "pill") -> str:
@@ -242,6 +291,24 @@ def top_bar_lines(pills: list[tuple[str, str]], badge: tuple[str, str], meter: s
         left = layout_fit(left, room).rstrip()
     line1 = left + " " * max(1, width - _vis_w(left) - _vis_w(right)) + right
     return [layout_fit(line1, width), layout_fit(meter, width)]
+
+
+def context_usage_text(used: int, limit: int) -> str:
+    """Numeric context usage for the Session Panel: context: ~<used> / <limit> (<pct>%) or context: ~<used>."""
+    if limit > 0:
+        return f"context: ~{_human_tok(used)} / {_human_tok(limit)} ({int(round(used * 100 / limit))}%)"
+    return f"context: ~{_human_tok(used)}"
+
+
+def session_panel_lines(identity: list[str], telemetry: list[str], width: int) -> list[str]:
+    """Session Panel: identity fields left and telemetry right on one row, wrapping to at most 2 rows."""
+    gap = "   "
+    left = gap.join(p for p in identity if p)
+    right = gap.join(p for p in telemetry if p)
+    pad = width - _vis_w(left) - _vis_w(right)
+    if pad >= len(gap) or not right:
+        return [layout_fit(left + " " * max(0, pad) + right, width)]
+    return [layout_fit(left, width), layout_fit(" " * max(0, width - _vis_w(right)) + right, width)]
 
 
 def context_meter_text(

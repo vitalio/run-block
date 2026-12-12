@@ -29,8 +29,6 @@ class TestUiPager(RunBlockTestCase):
             ("N\n", "prev_part"),
             ("/\n", "search"),
             ("search\n", "search"),
-            ("+\n", "grow"),
-            ("-\n", "shrink"),
             ("a\n", "actions"),
             ("left\n", "left"),
             ("right\n", "right"),
@@ -43,7 +41,7 @@ class TestUiPager(RunBlockTestCase):
                 self.assertEqual(self.mod._parse_pager_line(raw), key)
 
     def test_read_pager_key_quit_key_applies_only_to_raw_q_and_ctrl_c(self):
-        cases = ((b"q", "quit", "quit"), (b"\x03", "quit", "quit"), (b"i", "quit", "back"), (b"q", "back", "back"))
+        cases = ((b"q", "quit", "quit"), (b"\x03", "quit", "quit"), (b"i", "quit", "info"), (b"q", "back", "back"))
         for data, quit_key, expected in cases:
             with self.subTest(data=data, quit_key=quit_key):
                 master, slave = pty.openpty()
@@ -185,6 +183,21 @@ class TestUiPager(RunBlockTestCase):
             with self.subTest(data=data):
                 os.write(w_fd, data)
                 self.assertEqual(self.mod._read_text_key(r_fd), want)
+
+    def test_alt_screen_hold_keeps_only_the_closing_line_until_release(self):
+        out = io.StringIO()
+        self.mod.alt_screen_enter(out)
+        self.mod.alt_screen_enter(out)
+        self.assertEqual(out.getvalue().count("\033[?1049h"), 1)
+        self.assertFalse(self.mod.main_screen_write(out, "CLOSE\n"))
+        self.assertFalse(self.mod.main_screen_write(out, "BOX\n"))
+        self.assertNotIn("CLOSE", out.getvalue())
+        self.mod.alt_screen_release(out)
+        self.assertEqual(out.getvalue().split("\033[?1049l", 1)[1], "CLOSE\n")
+        self.mod.alt_screen_release(out)
+        self.assertEqual(out.getvalue().count("\033[?1049l"), 1)
+        self.assertTrue(self.mod.main_screen_write(out, "LIVE\n"))
+        self.assertTrue(out.getvalue().endswith("CLOSE\nLIVE\n"))
 
     def test_prompt_footer_input_line_mode(self):
         with unittest.mock.patch.object(self.mod, "_term_size", return_value=(80, 24)):

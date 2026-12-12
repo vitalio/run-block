@@ -881,27 +881,27 @@ class TestCli(RunBlockTestCase):
                  unittest.mock.patch.object(self.mod.sys, "stdout", tty_out), \
                  unittest.mock.patch.object(self.mod, "open_tty", return_value=(io.StringIO(), io.StringIO())), \
                  unittest.mock.patch.object(self.mod, "_show_info_fullscreen", return_value=result) as mock_info, \
-                 unittest.mock.patch.object(self.mod, "render_end_session_card") as mock_end:
+                 unittest.mock.patch.object(self.mod, "offer_clipboard_copy") as mock_offer:
                 rc = self.mod.cmd_info_view(ref)
-            return rc, mock_info.call_args[1], mock_end
+            return rc, mock_info.call_args[1], mock_offer
 
-        # 1. Default ref opens the latest END STEP of the latest session in the step dialogue
-        rc, kw, mock_end = open_view(None, {"action": "back"})
+        # 1. Default ref opens the latest END STEP of the latest session in the step dialogue; leaving continues in
+        #    the head's inline END STEP card
+        rc, kw, mock_offer = open_view(None, {"action": "back"})
         self.assertEqual(rc, 0)
         self.assertEqual(
             (kw["title_kind"], kw["label"], kw["out_path"], kw["allow_copy"], kw["dialogue"]),
             ("END STEP", "s1/1", out, True, "end"),
         )
-        mock_end.assert_not_called()
+        mock_offer.assert_called_once_with("s1/1", out, rc=None, sdir=sdir)
         self.assertEqual(tty_out.getvalue(), "")
 
-        # 2. A pasted reply is queued for the main loop; --done renders the END SESSION card
-        open_view("s1/1", {"action": "paste", "session": "s1", "reply": "R"})
+        # 2. A pasted reply is queued for the main loop
+        _, _, mock_offer = open_view("s1/1", {"action": "paste", "session": "s1", "reply": "R"})
+        mock_offer.assert_not_called()
         self.assertEqual(self.mod.take_pasted_reply(), ("s1", "R"))
         self.assertTrue(self.mod._consume_open_info())
         self.assertEqual(tty_out.getvalue().count("✓ Pasted the next s1 block from clipboard."), 1)
-        _, _, mock_end = open_view("s1/1", {"action": "done", "session": "s1"})
-        mock_end.assert_called_once_with(sdir)
 
         # 3. The bundle opens START SESSION without a dialogue; a bare session selects its latest step
         rc, kw, _ = open_view("s1/0", {"action": "back"})

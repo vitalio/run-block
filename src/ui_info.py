@@ -1,4 +1,5 @@
 _STEP_INFO_KINDS = ("START STEP", "END STEP", "SYNTAX ERROR", "NOT RUN")
+_RIBBON_INFO_KINDS = (*_STEP_INFO_KINDS, "START SESSION")
 
 
 def _info_operation_steps(
@@ -837,6 +838,7 @@ def _show_info_view(
     conflict: dict[str, object] | None = None,
     choice: str | None = None,
     executor=None,
+    autostart: bool = False,
 ) -> dict[str, object]:
     kind = title_kind.strip()
     scroll_top = 0
@@ -870,13 +872,15 @@ def _show_info_view(
         choice=choice,
         status=[],
         executor=executor,
+        autostart=autostart,
     )
 
-    tty_w.write("\033[?1049h\033[?25l" + _ALT_SCROLL_ON)
-    tty_w.flush()
+    alt_screen_enter(tty_w)
+    handoff = False
     try:
-        if kind in _STEP_INFO_KINDS:
+        if kind in _RIBBON_INFO_KINDS:
             res = _run_sections(view, focus_section)
+            handoff = fullscreen_handoff(res)
             return {**res, "reopen": view.reopen} if view.reopen is not None else res
         first_read = True
         leave_pending = False
@@ -988,5 +992,5 @@ def _show_info_view(
             elif key == "back":
                 return {"action": "back", "edited": view.any_edited}
     finally:
-        tty_w.write(_ALT_SCROLL_OFF + "\033[?25h\033[?1049l")
-        tty_w.flush()
+        if not handoff:
+            alt_screen_release(tty_w)
