@@ -109,6 +109,15 @@
          - Remove the redundant `b/r/s/l/p/a: panel` hint from `ribbon_footer_tail()` since panel hotkeys are already shown in every panel title (`b(undle)`, `r(easoning)`, `s(cript)`, `r(esult)`, `l(og)`, `p(rompt)`, `a(ctions)`).
        - **External editor handoff (`m(eta)` / `e(dit)`)**: include `\033[0m` (`_ANSI_RESET`) before `\033[2J` in `_EDITOR_HANDOFF_ENTER` (and switch out of `?1049h` cleanly or reset terminal background attributes before clearing) so opening `meta.json` or artifacts in `$VISUAL`/`$EDITOR` does not paint the editor over a leftover dark SGR background.
 
+11. `src/ui_ribbon.py` (`session_panel_fields()`, `_run_sections()`), `src/ui_layout.py` (`footer_line()`), `src/ui_dialogue.py`:
+       - Move the live session workflow status badge out of `session_panel_fields()` (where `● RUNNING ...` sits wedged between a long `Title:` and `sandbox:<mode>   context: ...` and shifts the Top `Session Panel` between 1 and 2 lines as operation descriptions change) into the right side of the `Bottom Bar` (`footer_line()`):
+         - Keep the Top `Session Panel` strictly for stable session identity pills on the left and `edited` / `sandbox:<mode>` / `context: ...` pills on the right.
+         - On the right side of the `Bottom Bar`, display a clear status pill reflecting the current session phase (temporarily yielded to 3-second action toasts such as `✓ Copied ...` when active):
+           - `● RUNNING <step> · <elapsed> [· [k/N] [<tag>] <desc>]` while a script is executing;
+           - `● AWAITING EXECUTION` when the head is an unexecuted `Step #: Input`;
+           - `● AWAITING SEND TO MODEL` on `Step 0` / `Step #: Output` before the bundle/output is copied or sent, switching to `● AWAITING MODEL REPLY` once copied to clipboard (`view.choice == "paste"`) or while awaiting a model reply;
+           - `✓ DONE` once the session is completed.
+
 # 🎯 [NEXT] F132: Add Bundle-Filter output post-processing hook for start bundle (<session>/0) and step output (<step>/out)
 
 - Bump: `MINOR`
