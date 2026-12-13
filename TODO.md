@@ -1,3 +1,14 @@
+# 🎯 [NEXT] B29: Match wrapped 70-column Workdir lines in inline card tests on macOS
+
+- Depends on: F130
+- Bump: `PATCH`
+- Update `tests/test_ui.py` assertions that expect `Workdir:` on a single unwrapped line inside 70-column inline `START STEP` cards (`MAX_CARD_COLS = 70`), where longer macOS temporary paths (`/var/folders/...` and `/private/var/folders/...`) wrap onto a continuation line:
+  - In `test_visual_hierarchy_border_colors_and_block_plan_highlights` (`tests/test_ui.py`), match the wrapped `Workdir:` line (with yellow ANSI highlight on `other_dir` across wrapped continuation lines or unwrapped visible text) instead of requiring an unwrapped single-line `f"\x1b[2mWorkdir:\x1b[0m \x1b[1;33m{other_dir}\x1b[0m"`.
+  - In `test_end_not_run_syntax_error_headers_with_step_meta` (`tests/test_ui.py`), match `Workdir:` and `str(proj.resolve())` across wrapped card lines (`│            ...`) instead of `r"Workdir:\s+" + re.escape(str(proj.resolve()))`.
+- Acceptance criteria:
+  - Both `test_visual_hierarchy_border_colors_and_block_plan_highlights` and `test_end_not_run_syntax_error_headers_with_step_meta` pass on both Linux (`/tmp/...`) and macOS (`/var/folders/...`, `/private/var/folders/...`).
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
 # 🎯 [NEXT] B28: Wrap inline card status lines to card width before closing bottom border
 
 - Depends on: F130
@@ -115,6 +126,9 @@
            - `● AWAITING EXECUTION` when the head is an unexecuted `Step #: Input`;
            - `● AWAITING SEND TO MODEL` on `Step 0` / `Step #: Output` before the bundle/output is copied or sent, switching to `● AWAITING MODEL REPLY` once copied to clipboard (`view.choice == "paste"`) or while awaiting a model reply;
            - `✓ DONE` once the session is completed.
+
+12. `tests/test_ui.py` (`test_height_clamping_altscreen_details_and_display_width`):
+       - Update the `l(og)` scroll-range assertion on the 14-row terminal `Step 0` ribbon card from `" 2-3/"` to `" 2-2/"` (matching the 1-line `l(og)` viewport height under the card ribbon layout).
 
 # 🎯 [NEXT] F132: Add Bundle-Filter output post-processing hook for start bundle (<session>/0) and step output (<step>/out)
 
