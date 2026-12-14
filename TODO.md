@@ -130,20 +130,23 @@
 12. `tests/test_ui.py` (`test_height_clamping_altscreen_details_and_display_width`):
        - Update the `l(og)` scroll-range assertion on the 14-row terminal `Step 0` ribbon card from `" 2-3/"` to `" 2-2/"` (matching the 1-line `l(og)` viewport height under the card ribbon layout).
 
-# 🎯 [NEXT] F132: Add Bundle-Filter output post-processing hook for start bundle (<session>/0) and step output (<step>/out)
+# 🎯 [NEXT] F132: Add Bundle-Pre-Run shell prologue hook and Bundle-Post-Run output filter hook for sessions and steps
 
 - Bump: `MINOR`
-- Support the `Bundle-Filter: <shell_cmd>` session output post-processing hook from `context-bundle-protocol` across `src/session_meta.py`, `src/bundle.py`, `src/runner.py`, `README.md`, and `AGENTS.md`:
+- Support the `Bundle-Pre-Run: <shell_cmd>` pre-execution shell prologue hook and `Bundle-Post-Run: <shell_cmd>` output post-processing filter hook from `context-bundle-protocol` across `src/session_meta.py`, `src/bundle.py`, `src/runner.py`, `README.md`, and `AGENTS.md`:
   - **Session metadata & header extraction (`src/session_meta.py`)**:
-    - Define `BUNDLE_FILTER_HEADER = "bundle-filter"` and add helper `get_session_filter(sdir: Path | None = None, *, headers: list[tuple[str, str]] | None = None) -> str | None` reading `Bundle-Filter` from `stdin_headers` or `<session>/meta.json` `headers` (keeping `Bundle-Filter` hidden from `<session>/0` exposed headers as a `Bundle-*` transport/system header).
-  - **Filter execution helper & fail-closed safety (`src/runner.py` / `src/bundle.py`)**:
-    - Run the filter command via `[shell_bin, "-c", filter_cmd]` with `cwd=work_dir`, `stdin` fed with the UTF-8 text to filter, merged `stdout` captured, `stderr` captured for diagnostics, and environment scrubbed via `scrub_child_env()`.
-    - **Fail-closed behavior**: if the filter command exits with a non-zero status or raises an `OSError`, never write or expose the unfiltered text; replace the filtered payload with a diagnostic error notice (`[<label>] FILTER ERROR (exit <rc>): output suppressed by Bundle-Filter (<stderr_summary>)`) so secrets cannot leak when a filter fails.
-  - **Start bundle (`<session>/0`) filtering (`src/bundle.py`)**:
-    - In `format_start_bundle()`, when `Bundle-Filter` is present in `stdin_headers`, pass `clean_body` (and fragment payload lines before `reconcile_bundle_plan()` / token counting) through the filter hook before assembling `full_text` (`<session>/0`), computing `total_lines` / `total_chars` / `total_tokens`, scanning for warnings, or copying/sending `<session>/0` to the model.
-  - **Step output (`<session>/<step>/out` & `<step>/out.ansi`) filtering (`src/runner.py`)**:
-    - In `_StepExecution.finish()`, when `get_session_filter(self.sdir)` is configured, pass the captured child output through the filter hook before wrapping with `[<session>/<step>] START` / `END`, writing `<step>/out` and `<step>/out.ansi`, and constructing the clipboard / API `tool_result` payload.
-- Add unit tests in `tests/test_bundle.py` and `tests/test_runner.py` verifying secret redaction/line removal in `<session>/0` and `<step>/out`, `<step>/out.ansi` consistency, `meta.json` persistence across steps, and fail-closed suppression on non-zero filter exit codes.
+    - Define `BUNDLE_PRE_RUN_HEADER = "bundle-pre-run"` and `BUNDLE_POST_RUN_HEADER = "bundle-post-run"` and add helpers `get_session_pre_run(sdir: Path | None = None, *, headers: list[tuple[str, str]] | None = None) -> str | None` and `get_session_post_run(sdir: Path | None = None, *, headers: list[tuple[str, str]] | None = None) -> str | None` reading `Bundle-Pre-Run` and `Bundle-Post-Run` from `stdin_headers` or `<session>/meta.json` `headers` (keeping both hidden from `<session>/0` exposed headers as `Bundle-*` transport/system headers).
+  - **`Bundle-Pre-Run` shell prologue execution (`src/runner.py`)**:
+    - When `get_session_pre_run(self.sdir)` is configured, execute the `Bundle-Pre-Run` command inside the step's shell process in `work_dir` before running the step's script commands so environment exports (`export BUILD=APP`), sourced shell libraries (`source /usr/local/bin/jtools_functions.sh && sb 1`), and shell options persist across all operations in the step.
+    - Suppress routine `stdout` produced by `Bundle-Pre-Run` (`>/dev/null`) so environment setup chatter does not clutter operation output, while capturing `stderr` and failing fast (`[<session>/<step>] PRE-RUN ERROR (exit <rc>)`) if `Bundle-Pre-Run` exits with a non-zero status.
+  - **`Bundle-Post-Run` filter execution helper & fail-closed safety (`src/runner.py` / `src/bundle.py`)**:
+    - Run the `Bundle-Post-Run` command via `[shell_bin, "-c", post_run_cmd]` with `cwd=work_dir`, `stdin` fed with the UTF-8 text to filter, merged `stdout` captured, `stderr` captured for diagnostics, and environment scrubbed via `scrub_child_env()`.
+    - **Fail-closed behavior**: if the `Bundle-Post-Run` command exits with a non-zero status or raises an `OSError`, never write or expose the unfiltered text; replace the filtered payload with a diagnostic error notice (`[<label>] POST-RUN ERROR (exit <rc>): output suppressed by Bundle-Post-Run (<stderr_summary>)`) so secrets cannot leak when a filter fails.
+  - **Start bundle (`<session>/0`) post-run filtering (`src/bundle.py`)**:
+    - In `format_start_bundle()`, when `Bundle-Post-Run` is present in `stdin_headers`, pass `clean_body` (and fragment payload lines before `reconcile_bundle_plan()` / token counting) through the `Bundle-Post-Run` hook before assembling `full_text` (`<session>/0`), computing `total_lines` / `total_chars` / `total_tokens`, scanning for warnings, or copying/sending `<session>/0` to the model.
+  - **Step output (`<session>/<step>/out` & `<step>/out.ansi`) post-run filtering (`src/runner.py`)**:
+    - In `_StepExecution.finish()`, when `get_session_post_run(self.sdir)` is configured, pass the captured child output through the `Bundle-Post-Run` hook before wrapping with `[<session>/<step>] START` / `END`, writing `<step>/out` and `<step>/out.ansi`, and constructing the clipboard / API `tool_result` payload.
+- Add unit tests in `tests/test_bundle.py` and `tests/test_runner.py` verifying `Bundle-Pre-Run` environment/function persistence and non-zero fail-fast behavior, `Bundle-Post-Run` secret redaction/line removal in `<session>/0` and `<step>/out`, `<step>/out.ansi` consistency, `meta.json` persistence across steps, and fail-closed suppression on non-zero filter exit codes.
 
 # 🎯 [NEXT] B25: Normalize macOS /private/var symlink in Top Bar home-shortening test
 
