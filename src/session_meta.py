@@ -69,6 +69,8 @@ HIDDEN_SESSION_HEADER_KEYS = frozenset({
 
 BUNDLE_WORKDIR_HEADER = "bundle-workdir"
 BUNDLE_MOUNT_HEADER = "bundle-mount"
+BUNDLE_PRE_RUN_HEADER = "bundle-pre-run"
+BUNDLE_POST_RUN_HEADER = "bundle-post-run"
 SANDBOX_SECRET_REL_SUBPATHS = (".ssh", ".aws", ".gnupg", ".kube", ".config/gh", ".config/gcloud")
 SANDBOX_PROTECTED_NAMES = (".context.bundle", ".run-block.json")
 
@@ -546,6 +548,40 @@ def get_session_mounts(
             continue
         mounts.append(cand)
     return mounts
+
+
+def _get_session_hook_header(
+    header_key: str,
+    sdir: Path | None = None,
+    *,
+    headers: list[tuple[str, str]] | None = None,
+) -> str | None:
+    items = headers if headers is not None else _parse_meta_header_items(sdir)
+    val: str | None = None
+    for k, v in items:
+        norm = re.sub(r"\s+", "-", str(k).strip().lower())
+        if norm == header_key:
+            stripped = str(v).strip()
+            val = stripped if stripped else None
+    return val
+
+
+def get_session_pre_run(
+    sdir: Path | None = None,
+    *,
+    headers: list[tuple[str, str]] | None = None,
+) -> str | None:
+    """Returns the Bundle-Pre-Run shell prologue command from headers or <session>/meta.json."""
+    return _get_session_hook_header(BUNDLE_PRE_RUN_HEADER, sdir, headers=headers)
+
+
+def get_session_post_run(
+    sdir: Path | None = None,
+    *,
+    headers: list[tuple[str, str]] | None = None,
+) -> str | None:
+    """Returns the Bundle-Post-Run output filter command from headers or <session>/meta.json."""
+    return _get_session_hook_header(BUNDLE_POST_RUN_HEADER, sdir, headers=headers)
 
 
 def get_sandbox_mode(session_dir: Path | None = None, override: str | None = None) -> str:

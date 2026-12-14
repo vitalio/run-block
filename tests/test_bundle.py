@@ -2403,5 +2403,82 @@ class TestSessionMounts(RunBlockTestCase):
         self.assertEqual(fmt("off", 3), "off")
 
 
+class TestBundleHooksAndPostRunFiltering(RunBlockTestCase):
+    def test_pre_and_post_run_headers_persist_in_meta_and_stay_hidden_from_bundle_0(self):
+        sdir = self.tmp / "s1"
+        stdin_text = (
+            "Bundle-Pre-Run: export BUILD=APP\n"
+            "Bundle-Post-Run: sed 's/SECRET_TOKEN/REDACTED/g'\n"
+            "Role: work\n\n"
+            "===== Prompt =====\n"
+            "Deploy with SECRET_TOKEN\n"
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_start(["--session", "s1"], stdin_text=stdin_text), 0)
+        b0 = (sdir / "0").read_text(encoding="utf-8")
+        self.assertEqual(b0.count("Bundle-Pre-Run"), 0)
+        self.assertEqual(b0.count("Bundle-Post-Run"), 0)
+        self.assertEqual(b0.count("SECRET_TOKEN"), 0)
+        self.assertEqual(b0.count("Deploy with REDACTED"), 1)
+        self.assertEqual(self.mod.get_session_pre_run(sdir), "export BUILD=APP")
+        self.assertEqual(self.mod.get_session_post_run(sdir), "sed 's/SECRET_TOKEN/REDACTED/g'")
+        self.assertIsNone(self.mod.get_session_pre_run(headers=[("Bundle-Pre-Run", "   ")]))
+        self.assertIsNone(self.mod.get_session_post_run(headers=[]))
+
+    def test_format_start_bundle_post_run_redacts_secrets_and_updates_plan_and_warnings(self):
+        nonce = "postrun_bnd"
+        secret_val = "sk-proj-1234567890abcdefghijklmnop"
+        stdin_text = (
+            f"Bundle-Boundary: {nonce}\n"
+            f"Bundle-Post-Run: sed 's/{secret_val}/REDACTED/g' | grep -v DROP_LINE\n"
+            "Role: work\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind": "file", "name": ".env"}} -->\n'
+            "===== File: .env =====\n"
+            "KEEP_VAR=hello\n"
+            "DROP_LINE=gone\n"
+            f"OPENAI_API_KEY={secret_val}\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f'<!-- bundle:{nonce}:part {{"kind": "prompt", "name": "Prompt"}} -->\n'
+            "===== Prompt =====\n"
+            f"Check key {secret_val}\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+        )
+        res = self.mod.format_start_bundle("s1", stdin_body=stdin_text, work_dir=self.tmp)
+        full = str(res["full"])
+        raw_full = str(res["raw_full"])
+        plan = res["bundle_plan"]
+        self.assertEqual(full.count(secret_val), 0)
+        self.assertEqual(raw_full.count(secret_val), 0)
+        self.assertEqual(full.count("DROP_LINE"), 0)
+        self.assertEqual(full.count("OPENAI_API_KEY=REDACTED"), 1)
+        self.assertEqual(full.count("Check key REDACTED"), 1)
+        warn_codes = [w["code"] for w in plan["warnings"]]
+        self.assertNotIn("secret_detected", warn_codes)
+        by_name = {p.get("name"): p for p in plan["parts"]}
+        _, env_part = self.mod.extract_bundle_part(plan, full, by_name[".env"]["index"])
+        self.assertEqual(env_part, "===== File: .env =====\nKEEP_VAR=hello\nOPENAI_API_KEY=REDACTED\n")
+        self.assertEqual(res["total_lines"], len(full.splitlines()))
+        self.assertEqual(res["total_chars"], len(full))
+
+    def test_format_start_bundle_post_run_fails_closed_on_nonzero_exit(self):
+        secret_val = "TOP_SECRET_BUNDLE_VALUE"
+        stdin_text = (
+            "Bundle-Boundary: bnd_fail\n"
+            "Bundle-Post-Run: echo 'redactor crashed' >&2; exit 4\n\n"
+            '<!-- bundle:bnd_fail:part {"kind": "prompt", "name": "Prompt"} -->\n'
+            f"===== Prompt =====\n{secret_val}\n"
+            "<!-- bundle:bnd_fail:end -->\n"
+        )
+        res = self.mod.format_start_bundle("s1", stdin_body=stdin_text, work_dir=self.tmp)
+        full = str(res["full"])
+        raw_full = str(res["raw_full"])
+        self.assertEqual(full.count(secret_val), 0)
+        self.assertEqual(raw_full.count(secret_val), 0)
+        self.assertIn(
+            "[s1/0] POST-RUN ERROR (exit 4): output suppressed by Bundle-Post-Run (redactor crashed)",
+            full,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
