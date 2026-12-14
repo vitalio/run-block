@@ -1585,5 +1585,153 @@ class TestStepOutputColors(RunBlockTestCase):
         self.assertFalse((self.tmp / "s1/2" / self.mod.STEP_OUT_ANSI_FILE).exists())
 
 
+class TestBundlePreRunAndPostRunStepHooks(RunBlockTestCase):
+    def test_bundle_pre_run_persists_env_functions_and_shell_options_across_steps(self):
+        lib = self.tmp / "jtools_functions.sh"
+        lib.write_text(
+            "echo 'jtools loading chatter'\n"
+            "sb() { export SB_LEVEL=\"$1\"; printf 'sb chatter %s\\n' \"$1\"; }\n"
+            "helper_tag() { printf 'tag:%s:%s\\n' \"$BUILD\" \"$SB_LEVEL\"; }\n",
+            encoding="utf-8",
+        )
+        stdin_bundle = (
+            f"Bundle-Pre-Run: export BUILD=APP && source {self.mod.shlex.quote(str(lib))} && sb 1 && set -u\n"
+            "Role: work\n\n"
+            "===== Prompt =====\n"
+            "Run build steps\n"
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_start(["--session", "s1"], stdin_text=stdin_bundle), 0)
+            rc1 = self.mod.cmd_normal(
+                "s1/1",
+                "helper_tag\nprintf 'opts:%s\\n' \"$-\"\n",
+                auto_yes=True,
+            )
+            rc2 = self.mod.cmd_normal(
+                "s1/2",
+                "printf 'step2:%s:%s\\n' \"$BUILD\" \"$SB_LEVEL\"\n",
+                auto_yes=True,
+            )
+        self.assertEqual((rc1, rc2), (0, 0))
+        out1 = (self.tmp / "s1/1/out").read_text(encoding="utf-8")
+        out2 = (self.tmp / "s1/2/out").read_text(encoding="utf-8")
+        self.assertEqual(out1.count("jtools loading chatter"), 0)
+        self.assertEqual(out1.count("sb chatter"), 0)
+        self.assertEqual(out1.count("tag:APP:1"), 1)
+        self.assertRegex(out1, r"opts:[A-Za-z]*u[A-Za-z]*")
+        self.assertEqual(out2.count("step2:APP:1"), 1)
+
+    def test_bundle_pre_run_nonzero_exit_fails_fast_and_captures_stderr(self):
+        for pre_cmd, expected_rc, err_token in (
+            ("echo 'routine stdout'; echo 'missing profile' >&2; false", 1, "missing profile"),
+            ("echo 'hidden stdout'; echo 'fatal init' >&2; exit 7", 7, "fatal init"),
+        ):
+            with self.subTest(pre_cmd=pre_cmd):
+                sess = f"s_pre_{expected_rc}"
+                stdin_bundle = f"Bundle-Pre-Run: {pre_cmd}\n\n===== Prompt =====\nTest\n"
+                marker_file = self.tmp / f"ran_{expected_rc}"
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(self.mod.cmd_start(["--session", sess], stdin_text=stdin_bundle), 0)
+                    rc = self.mod.cmd_normal(
+                        f"{sess}/1",
+                        f"touch {self.mod.shlex.quote(str(marker_file))}\necho 'BODY_RAN'\n",
+                        auto_yes=True,
+                    )
+                self.assertEqual(rc, expected_rc)
+                self.assertFalse(marker_file.exists())
+                out = (self.tmp / sess / "1/out").read_text(encoding="utf-8")
+                self.assertEqual(out.count("routine stdout"), 0)
+                self.assertEqual(out.count("hidden stdout"), 0)
+                self.assertEqual(out.count("BODY_RAN"), 0)
+                self.assertEqual(out.count(err_token), 1)
+                self.assertEqual(out.count(f"[{sess}/1] PRE-RUN ERROR (exit {expected_rc})"), 1)
+                meta = self.mod.read_step_meta(self.tmp / sess / "1")
+                self.assertEqual((meta["outcome"], meta["exit_code"]), ("failed", expected_rc))
+
+    def test_bundle_post_run_filters_step_out_and_out_ansi_and_scrubs_env(self):
+        stdin_bundle = (
+            'Bundle-Post-Run: sed "s/SECRET_VAL/REDACTED:${OPENAI_API_KEY:-SCRUBBED}/g" | grep -v "^DROP:"\n\n'
+            "===== Prompt =====\nFilter output\n"
+        )
+        os.environ["OPENAI_API_KEY"] = "sk-parent-should-be-scrubbed"
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.mod.cmd_start(["--session", "s1"], stdin_text=stdin_bundle), 0)
+                rc1 = self.mod.cmd_normal(
+                    "s1/1",
+                    "printf '\033[32mKEEP: token=SECRET_VAL\033[0m\nDROP: SECRET_VAL\n'\n",
+                    auto_yes=True,
+                )
+                rc2 = self.mod.cmd_normal(
+                    "s1/2",
+                    "printf 'plain=SECRET_VAL\n'\n",
+                    auto_yes=True,
+                )
+        finally:
+            os.environ.pop("OPENAI_API_KEY", None)
+        self.assertEqual((rc1, rc2), (0, 0))
+        out1_path = self.tmp / "s1/1/out"
+        ansi1_path = self.tmp / "s1/1" / self.mod.STEP_OUT_ANSI_FILE
+        out1 = out1_path.read_text(encoding="utf-8")
+        ansi1 = ansi1_path.read_text(encoding="utf-8")
+        self.assertEqual(out1.count("SECRET_VAL"), 0)
+        self.assertEqual(out1.count("sk-parent-should-be-scrubbed"), 0)
+        self.assertEqual(out1.count("DROP:"), 0)
+        self.assertEqual(out1.count("KEEP: token=REDACTED:SCRUBBED"), 1)
+        self.assertEqual(ansi1.count("SECRET_VAL"), 0)
+        self.assertEqual(ansi1.count("\x1b[32mKEEP: token=REDACTED:SCRUBBED\x1b[0m"), 1)
+        self.assertEqual(self.mod.ANSI_RE.sub("", ansi1), out1)
+        payload1 = self.mod.step_payload(out1_path).decode("utf-8")
+        self.assertEqual(payload1.count("SECRET_VAL"), 0)
+        self.assertEqual(payload1.count("KEEP: token=REDACTED:SCRUBBED"), 1)
+        out2 = (self.tmp / "s1/2/out").read_text(encoding="utf-8")
+        self.assertEqual(out2.count("SECRET_VAL"), 0)
+        self.assertEqual(out2.count("plain=REDACTED:SCRUBBED"), 1)
+        self.assertFalse((self.tmp / "s1/2" / self.mod.STEP_OUT_ANSI_FILE).exists())
+
+    def test_bundle_post_run_fails_closed_on_nonzero_filter_exit_and_suppresses_out_ansi(self):
+        stdin_bundle = (
+            "Bundle-Post-Run: echo 'filter failure detail' >&2; exit 5\n\n"
+            "===== Prompt =====\nFail closed\n"
+        )
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(self.mod.cmd_start(["--session", "s1"], stdin_text=stdin_bundle), 0)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = self.mod.cmd_normal(
+                "s1/1",
+                "printf '\033[31mLEAKED_SECRET_123\033[0m\n'\n",
+                auto_yes=True,
+            )
+        self.assertEqual(rc, 0)
+        out_path = self.tmp / "s1/1/out"
+        ansi_path = self.tmp / "s1/1" / self.mod.STEP_OUT_ANSI_FILE
+        out = out_path.read_text(encoding="utf-8")
+        self.assertEqual(out.count("LEAKED_SECRET_123"), 0)
+        self.assertEqual(buf.getvalue().count("LEAKED_SECRET_123"), 0)
+        self.assertFalse(ansi_path.exists())
+        self.assertIn(
+            "[s1/1] POST-RUN ERROR (exit 5): output suppressed by Bundle-Post-Run (filter failure detail)",
+            out,
+        )
+        payload = self.mod.step_payload(out_path).decode("utf-8")
+        self.assertEqual(payload.count("LEAKED_SECRET_123"), 0)
+        self.assertIn("POST-RUN ERROR (exit 5)", payload)
+
+    def test_bundle_post_run_fails_closed_on_oserror(self):
+        out, ok = self.mod.run_bundle_post_run_filter(
+            "UNFILTERED_SECRET_TEXT\n",
+            "cat",
+            label="s1/1",
+            work_dir=self.tmp,
+            shell_bin="/nonexistent_shell_binary_xyz",
+        )
+        self.assertFalse(ok)
+        self.assertEqual(out.count("UNFILTERED_SECRET_TEXT"), 0)
+        self.assertIn("[s1/1] POST-RUN ERROR (exit ", out)
+        self.assertIn("output suppressed by Bundle-Post-Run (", out)
+
+
 if __name__ == "__main__":
     unittest.main()

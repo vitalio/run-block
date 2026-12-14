@@ -26,10 +26,6 @@ def format_start_bundle(
             f"{prog_name()}: unsupported Bundle-Protocol: {protocol} "
             f"(supported: {', '.join(SUPPORTED_BUNDLE_PROTOCOLS)})\n"
         )
-    raw_body = inject_embedded_block_rule(raw_body, boundary=boundary)
-    raw_body = inject_embedded_prompt(raw_body, prompt=prompt, boundary=boundary)
-    clean_body, bundle_plan = parse_bundle_fragments(raw_body, boundary=boundary)
-    exposed_headers = filter_exposed_headers(stdin_headers)
     if work_dir is not None:
         wdir = work_dir.resolve()
     else:
@@ -40,6 +36,34 @@ def format_start_bundle(
             hdr_wdir = _workdir_from_header_map(hdr_map)
         wdir = (hdr_wdir if hdr_wdir is not None else get_work_dir()).resolve()
     sb_mode = get_sandbox_mode(override=sandbox_mode)
+    raw_body = inject_embedded_block_rule(raw_body, boundary=boundary)
+    raw_body = inject_embedded_prompt(raw_body, prompt=prompt, boundary=boundary)
+    post_run_cmd = get_session_post_run(headers=stdin_headers)
+    eff_boundary = boundary
+    if post_run_cmd:
+        raw_body, post_run_ok = run_bundle_post_run_filter(
+            raw_body,
+            post_run_cmd,
+            label=f"{session_name}/0",
+            work_dir=wdir,
+            sandbox_mode=sb_mode,
+        )
+        if not post_run_ok:
+            eff_boundary = None
+        elif eff_boundary:
+            esc_b = re.escape(eff_boundary.strip())
+            marker_pat = re.compile(
+                rf"^\s*<!--\s*bundle:{esc_b}:(?:part(?:\s+\{{.*\}})?|end)\s*-->\s*$",
+                re.MULTILINE,
+            )
+            if not marker_pat.search(raw_body):
+                raw_body = re.sub(
+                    rf"<!--\s*bundle:{esc_b}:(?:part(?:\s+\{{.*\}})?|end)\s*-->",
+                    "",
+                    raw_body,
+                )
+    clean_body, bundle_plan = parse_bundle_fragments(raw_body, boundary=eff_boundary)
+    exposed_headers = filter_exposed_headers(stdin_headers)
     sb_hdr = format_sandbox_header(sb_mode, len(get_session_mounts(headers=stdin_headers)))
     dt_utc = now.astimezone(timezone.utc) if now is not None else datetime.now(timezone.utc)
     ts = dt_utc.strftime("%Y-%m-%d %H:%M UTC")
