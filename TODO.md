@@ -1,27 +1,3 @@
-# 🎯 [NEXT] B29: Match wrapped 70-column Workdir lines in inline card tests on macOS
-
-- Depends on: F130
-- Bump: `PATCH`
-- Update `tests/test_ui.py` assertions that expect `Workdir:` on a single unwrapped line inside 70-column inline `START STEP` cards (`MAX_CARD_COLS = 70`), where longer macOS temporary paths (`/var/folders/...` and `/private/var/folders/...`) wrap onto a continuation line:
-  - In `test_visual_hierarchy_border_colors_and_block_plan_highlights` (`tests/test_ui.py`), match the wrapped `Workdir:` line (with yellow ANSI highlight on `other_dir` across wrapped continuation lines or unwrapped visible text) instead of requiring an unwrapped single-line `f"\x1b[2mWorkdir:\x1b[0m \x1b[1;33m{other_dir}\x1b[0m"`.
-  - In `test_end_not_run_syntax_error_headers_with_step_meta` (`tests/test_ui.py`), match `Workdir:` and `str(proj.resolve())` across wrapped card lines (`│            ...`) instead of `r"Workdir:\s+" + re.escape(str(proj.resolve()))`.
-- Acceptance criteria:
-  - Both `test_visual_hierarchy_border_colors_and_block_plan_highlights` and `test_end_not_run_syntax_error_headers_with_step_meta` pass on both Linux (`/tmp/...`) and macOS (`/var/folders/...`, `/private/var/folders/...`).
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
-# 🎯 [NEXT] B28: Wrap inline card status lines to card width before closing bottom border
-
-- Depends on: F130
-- Bump: `PATCH`
-- Wrap the closing `status_line` in inline confirmation and clipboard cards (`offer_clipboard_copy()`, `confirm_execution()`, and `_prompt_yes_no_box()` in `src/ui_prompt.py`) to `max(1, card_cols(term_cols) - 2)` via `_wrap_box_line()` before prefixing with `_prefix_block_line()` and drawing the bottom rule:
-  - Currently `offer_clipboard_copy()` writes `\r\033[K{prefixed_status}\n\r\033[K{bottom}\n` without wrapping `status_line`, so long paths (e.g. `✓ Copied /Users/.../out to clipboard.`) overflow the terminal width, overwrite the `╰` character of the existing bottom border on the next row, and leave a duplicate `╰───` rule below.
-  - Apply the same wrapped status rendering helper across `offer_clipboard_copy()`, `confirm_execution()`, and `_prompt_yes_no_box()` using current `_term_size()` width.
-- Tests (`tests/test_ui.py`):
-  - Add unit tests verifying that long `status_line` values in `offer_clipboard_copy()` and `confirm_execution()` wrap cleanly to `card_cols(term_cols) - 2` with `│` prefixes and a single intact `╰───` bottom border on narrow terminals.
-- Acceptance criteria:
-  - Confirming `offer_clipboard_copy()`, `confirm_execution()`, or `_prompt_yes_no_box()` with a path/status longer than `card_cols(term_cols)` wraps cleanly inside `│` borders without overwriting or duplicating the `╰───` bottom border.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
 # 🎯 [NEXT] F126: Redesign fullscreen TUI into multi-card state ribbon with f/F panel zoom, modal bottom bar, and persistent fullscreen lifecycle — *changes requested: Session Panel colons, in-TUI DONE card & edited/fix in-place runs, unconfirmed y/c exits, run -i & q->y head card handoff, non-head card actions/state, legacy START SESSION cleanup*
 
 - Depends on: F125 -> F128 -> F130
@@ -148,37 +124,6 @@
     - In `_StepExecution.finish()`, when `get_session_post_run(self.sdir)` is configured, pass the captured child output through the `Bundle-Post-Run` hook before wrapping with `[<session>/<step>] START` / `END`, writing `<step>/out` and `<step>/out.ansi`, and constructing the clipboard / API `tool_result` payload.
 - Add unit tests in `tests/test_bundle.py` and `tests/test_runner.py` verifying `Bundle-Pre-Run` environment/function persistence and non-zero fail-fast behavior, `Bundle-Post-Run` secret redaction/line removal in `<session>/0` and `<step>/out`, `<step>/out.ansi` consistency, `meta.json` persistence across steps, and fail-closed suppression on non-zero filter exit codes.
 
-# 🎯 [NEXT] B25: Normalize macOS /private/var symlink in Top Bar home-shortening test
-
-- Bump: `PATCH`
-- Normalize resolved symlink paths in `_shorten_home_path()` (`src/ui.py`) and `test_borderless_info_home_shortened_title_prompt_and_tab_cursor` (`tests/test_ui.py`) so macOS `/var/folders/...` -> `/private/var/folders/...` symlink resolution in `format_start_bundle()` (`Workdir: {work_dir.resolve()}`) matches `Path.home()` and shortens `Workdir` to `~`:
-  - In `_shorten_home_path()` (`src/ui.py`), fall back to comparing resolved paths (`Path(home).resolve()` / `Path(s).resolve()`) when the raw string prefix does not match `home` directly.
-  - In `tests/test_ui.py`, add a unit test verifying `_shorten_home_path()` when `Path.home()` is a symlinked path (such as `/var/...` vs resolved `/private/var/...`) and ensure `test_borderless_info_home_shortened_title_prompt_and_tab_cursor` passes on macOS.
-- Acceptance criteria:
-  - `_shorten_home_path()` shortens paths under `Path.home()` to `~` even when either the input path or `Path.home()` traverses a symlink (such as macOS `/var` -> `/private/var`).
-  - `test_borderless_info_home_shortened_title_prompt_and_tab_cursor` in `tests/test_ui.py` keeps `[edited]` visible in the 100-column Top Bar on both Linux and macOS.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
-# 🎯 [NEXT] B24: Detect Python 3.9 EOL syntax errors in --fix hint helper
-
-- Bump: `PATCH`
-- Update `_fix_syntax_context()` in `src/fix.py` to recognize Python 3.9's `"EOL while scanning string literal"` (`"EOL"`) alongside `"unterminated"`, `"continuation"`, `"unicode"`, `"unexpected character"`, and `"EOF"` in `SyntaxError.msg`, so the `RUN_FIX` heredoc escaping hint is emitted consistently across Python 3.9 and 3.10+.
-- Acceptance criteria:
-  - `_fix_syntax_context()` emits the `Hint: the RUN_FIX heredoc passes text literally...` line when `SyntaxError.msg` contains `"EOL"` (Python 3.9) as well as `"unterminated"` (Python 3.10+).
-  - Add an explicit unit test assertion in `tests/test_fix.py` (`test_fix_payload_shell_script_and_syntax_context`) verifying `_fix_syntax_context()` hint detection across both Python 3.9 and 3.10+ syntax error messages.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
-# 🎯 [NEXT] B26: Clarify in agents/run.md and run-api.md that terminal blocks stay active after DONE
-
-- Bump: `PATCH`
-- Update the `Session completion ([<session>] DONE)` section in both `agents/run.md` and `agents/run-api.md` (injected into `./run` via `build.py`) so models do not treat `[<session>] DONE` as disabling terminal access for subsequent user turns in the same conversation:
-  - Clarify that `[<session>] DONE` only concludes the current autonomous chain of steps (omitting a `{{cmd:run}}` block/tool call in that final reply).
-  - Explicitly state that the `{{cmd:run}}` block/tool protocol remains active across all follow-up user messages in the chat: if a later user message requires shell/file actions and does not include a fresh `Next-Block:` header, continue sequential step numbering from `<session>/<last_step + 1>` (leaving `fix_target` unset for normal sequential steps in API mode).
-- Acceptance criteria:
-  - `agents/run.md` and `agents/run-api.md` stay aligned (`<= 80` columns) and clearly distinguish ending the current step chain via `[<session>] DONE` from persistent terminal block availability across follow-up turns.
-  - Update contract tests in `tests/test_bundle.py` and `tests/test_agent.py` to verify the follow-up terminal availability rule after `[<session>] DONE` while preserving the ``- Session completion (`[<session>] DONE`):`` prefix.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
 # 🎯 [NEXT] B23: Replace remaining non-English text and language tags in code, tests, and archive
 
 - Bump: `PATCH`
@@ -196,24 +141,34 @@
 - Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py`.
 - Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in `src/ui.py` (`START STEP` / `END STEP`), and classified as mutating vs read-only in `src/safety.py` and `tests/test_runner.py` and `tests/test_safety.py`.
 
-# 🎯 [NEXT] F103: Add proposed step state machine, safe autopilot, and supervisor-session CLI (run --step)
+# 🎯 [NEXT] B29: Match wrapped 70-column Workdir lines and normalize macOS /private/var symlinks in UI tests
 
-- Depends on: F93
-- Depends on: F101 -> F102 -> B20
-- Depends on: L1 -> F104
-- Depends on: B17
-- Depends on: F128
-- Bump: `MINOR`
-- Implement the step proposal state machine (`outcome: "proposed"`), `[<session>] DONE` model completion handling vs strict `awaiting_reply` handling, session continuation (`--continue`), safe autopilot, and supervisor-session CLI in `src/agent.py`, `src/runner.py`, `src/cli.py`, and `docs/adr/0001-built-in-api-agent-mode.md`:
-  - Normalize tool-call `run(script, fix_target?)` (`reply_transport="api_tool"`) and plain-text fallback replies (`reply_transport="text"`) via `extract_reply_block()` (stripping accidental fence/heredoc wrappers, passing the transport mode to step execution so `api_tool` steps only emit the API wrapper reminder if `script` was wrapped in fences/heredocs while plain-text fallback uses the text-block reminder from `F104`, and converting misplaced shell scripts in `fix_target` to sequential steps).
-  - When the model returns plain prose without a `run` tool call or runnable block:
-    - If the reply ends with the session completion marker `[<session>] DONE` (from `F128`), record the turn as model-completed (`set_session_completed(sdir, note=...)`), save the completion report, and inform the user that the model has finished its work in `<session>` without spawning a dummy bash step.
-    - Otherwise (no `run` block/tool call and no `[<session>] DONE` marker), record `outcome: "awaiting_reply"` rather than auto-closing the session via heuristics.
-  - Persist all valid candidate steps under `<session>/<step>/` (`block.sh` or `fix.py`, `plan.md` reasoning, and `meta.json` with `"outcome": "proposed"`, keeping declined `aborted` / `not-run` steps materialized on disk so filesystem artifacts stay 1:1 synchronized with `tool_use` / `tool_result` turns in `<session>/chat.json`).
-  - Add `run --continue [session]` (keeping `-c` exclusively for `--clipboard`) to resume an open API session directly from `<session>/chat.json` (opening `START STEP` if a step is `proposed`, sending pending `<step>/out` `tool_result` if completed but unsent, or prompting on `awaiting_reply` / completed state).
-  - Add `run --step <target_session> --propose | --approve [--propose] | --reject "<reason>" [--propose] | --reply "<message>" [--propose] | --autopilot` (and `--profile <name>` / `-P`, `--autopilot` CLI flags) allowing a supervisor session (`IN_RUN_BLOCK=1`, when `<target_session>` is a distinct worker session initialized outside `IN_RUN_BLOCK=1`) or external orchestrator to inspect, approve, reject, reply to, or autopilot a worker session (surfacing `awaiting_reply` distinctly from `[<session>] DONE` `completed`).
-  - Implement safe autopilot pausing automatically whenever `src/safety.py` reports risk findings, `RUN_BLOCK_APPROVE_CMD` prompts/rejects, the model enters `awaiting_reply`, the model reports `[<session>] DONE`, or `max_steps` / consecutive failure limits are reached.
-  - Add unit tests in `tests/test_agent.py` and `tests/test_runner.py` covering `proposed`, `[<session>] DONE` completion, and `awaiting_reply` lifecycle, 1:1 `chat.json` step materialization, `--continue`, supervisor `--step` commands, active-session guards, and safe autopilot pause triggers.
+- Depends on: F130 -> F126
+- Bump: `PATCH`
+- Fix macOS `/var/folders/...` -> `/private/var/folders/...` path wrapping and symlink home-shortening across `src/ui.py` and `tests/test_ui.py` (includes `B25`):
+  - **Wrapped 70-column `Workdir:` lines in inline `START STEP` card tests (`tests/test_ui.py`)**:
+    - In `test_visual_hierarchy_border_colors_and_block_plan_highlights` (`tests/test_ui.py`), match the wrapped `Workdir:` line (with yellow ANSI highlight on `other_dir` across wrapped continuation lines or unwrapped visible text) instead of requiring an unwrapped single-line `f"\x1b[2mWorkdir:\x1b[0m \x1b[1;33m{other_dir}\x1b[0m"`.
+    - In `test_end_not_run_syntax_error_headers_with_step_meta` (`tests/test_ui.py`), match `Workdir:` and `str(proj.resolve())` across wrapped card lines (`│            ...`) instead of `r"Workdir:\s+" + re.escape(str(proj.resolve()))`.
+  - **Normalized macOS `/private/var` symlink in `_shorten_home_path()` (`src/ui.py`, `tests/test_ui.py`, folded from `B25`)**:
+    - In `_shorten_home_path()` (`src/ui.py`), fall back to comparing resolved paths (`Path(home).resolve()` / `Path(s).resolve()`) when the raw string prefix does not match `home` directly so macOS `/var/folders/...` -> `/private/var/folders/...` shortens `Workdir` to `~`.
+    - In `tests/test_ui.py`, add a unit test verifying `_shorten_home_path()` when `Path.home()` traverses a symlink (such as `/var/...` vs resolved `/private/var/...`) and ensure `test_borderless_info_home_shortened_title_prompt_and_tab_cursor` passes on macOS.
+- Acceptance criteria:
+  - Both `test_visual_hierarchy_border_colors_and_block_plan_highlights`, `test_end_not_run_syntax_error_headers_with_step_meta`, and `test_borderless_info_home_shortened_title_prompt_and_tab_cursor` pass on both Linux (`/tmp/...`) and macOS (`/var/folders/...`, `/private/var/folders/...`).
+  - `_shorten_home_path()` shortens paths under `Path.home()` to `~` when either the input path or `Path.home()` traverses a symlink.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
+# 🎯 [NEXT] B28: Wrap inline card status lines to card width before closing bottom border
+
+- Depends on: F130 -> F126 -> B29
+- Bump: `PATCH`
+- Wrap the closing `status_line` in inline confirmation and clipboard cards (`offer_clipboard_copy()`, `confirm_execution()`, and `_prompt_yes_no_box()` in `src/ui_prompt.py`) to `max(1, card_cols(term_cols) - 2)` via `_wrap_box_line()` before prefixing with `_prefix_block_line()` and drawing the bottom rule:
+  - Currently `offer_clipboard_copy()` writes `\r\033[K{prefixed_status}\n\r\033[K{bottom}\n` without wrapping `status_line`, so long paths (e.g. `✓ Copied /Users/.../out to clipboard.`) overflow the terminal width, overwrite the `╰` character of the existing bottom border on the next row, and leave a duplicate `╰───` rule below.
+  - Apply the same wrapped status rendering helper across `offer_clipboard_copy()`, `confirm_execution()`, and `_prompt_yes_no_box()` using current `_term_size()` width.
+- Tests (`tests/test_ui.py`):
+  - Add unit tests verifying that long `status_line` values in `offer_clipboard_copy()` and `confirm_execution()` wrap cleanly to `card_cols(term_cols) - 2` with `│` prefixes and a single intact `╰───` bottom border on narrow terminals.
+- Acceptance criteria:
+  - Confirming `offer_clipboard_copy()`, `confirm_execution()`, or `_prompt_yes_no_box()` with a path/status longer than `card_cols(term_cols)` wraps cleanly inside `│` borders without overwriting or duplicating the `╰───` bottom border.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
 # 🎯 [NEXT] F131: Bold Stats line in inline END STEP cards when output exceeds 100k chars
 
@@ -243,6 +198,48 @@
   - Example `run` blocks embedded inside the body of a real outer `RUN_BLOCK` (both column-0 and inline-prefixed with a paired terminator, or closed inline backtick mentions) do not prematurely terminate or corrupt the outer block.
   - Add unit tests in `tests/test_reply.py` covering inline-prefixed `run` blocks, inline closed examples before a real block, and nested example blocks inside an outer `RUN_BLOCK`.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
+# 🎯 [NEXT] B24: Detect Python 3.9 EOL syntax errors in --fix hint helper
+
+- Depends on: B23 -> B27
+- Bump: `PATCH`
+- Update `_fix_syntax_context()` in `src/fix.py` to recognize Python 3.9's `"EOL while scanning string literal"` (`"EOL"`) alongside `"unterminated"`, `"continuation"`, `"unicode"`, `"unexpected character"`, and `"EOF"` in `SyntaxError.msg`, so the `RUN_FIX` heredoc escaping hint is emitted consistently across Python 3.9 and 3.10+.
+- Acceptance criteria:
+  - `_fix_syntax_context()` emits the `Hint: the RUN_FIX heredoc passes text literally...` line when `SyntaxError.msg` contains `"EOL"` (Python 3.9) as well as `"unterminated"` (Python 3.10+).
+  - Add an explicit unit test assertion in `tests/test_fix.py` (`test_fix_payload_shell_script_and_syntax_context`) verifying `_fix_syntax_context()` hint detection across both Python 3.9 and 3.10+ syntax error messages.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
+# 🎯 [NEXT] B26: Clarify in agents/run.md and run-api.md that terminal blocks stay active after DONE
+
+- Depends on: B23 -> B27 -> B24
+- Bump: `PATCH`
+- Update the `Session completion ([<session>] DONE)` section in both `agents/run.md` and `agents/run-api.md` (injected into `./run` via `build.py`) so models do not treat `[<session>] DONE` as disabling terminal access for subsequent user turns in the same conversation:
+  - Clarify that `[<session>] DONE` only concludes the current autonomous chain of steps (omitting a `{{cmd:run}}` block/tool call in that final reply).
+  - Explicitly state that the `{{cmd:run}}` block/tool protocol remains active across all follow-up user messages in the chat: if a later user message requires shell/file actions and does not include a fresh `Next-Block:` header, continue sequential step numbering from `<session>/<last_step + 1>` (leaving `fix_target` unset for normal sequential steps in API mode).
+- Acceptance criteria:
+  - `agents/run.md` and `agents/run-api.md` stay aligned (`<= 80` columns) and clearly distinguish ending the current step chain via `[<session>] DONE` from persistent terminal block availability across follow-up turns.
+  - Update contract tests in `tests/test_bundle.py` and `tests/test_agent.py` to verify the follow-up terminal availability rule after `[<session>] DONE` while preserving the ``- Session completion (`[<session>] DONE`):`` prefix.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
+# 🎯 [NEXT] F103: Add proposed step state machine, safe autopilot, and supervisor-session CLI (run --step)
+
+- Depends on: F93
+- Depends on: F101 -> F102 -> B20
+- Depends on: L1 -> F104
+- Depends on: B17
+- Depends on: F128
+- Depends on: B23 -> B27 -> B24 -> B26
+- Bump: `MINOR`
+- Implement the step proposal state machine (`outcome: "proposed"`), `[<session>] DONE` model completion handling vs strict `awaiting_reply` handling, session continuation (`--continue`), safe autopilot, and supervisor-session CLI in `src/agent.py`, `src/runner.py`, `src/cli.py`, and `docs/adr/0001-built-in-api-agent-mode.md`:
+  - Normalize tool-call `run(script, fix_target?)` (`reply_transport="api_tool"`) and plain-text fallback replies (`reply_transport="text"`) via `extract_reply_block()` (stripping accidental fence/heredoc wrappers, passing the transport mode to step execution so `api_tool` steps only emit the API wrapper reminder if `script` was wrapped in fences/heredocs while plain-text fallback uses the text-block reminder from `F104`, and converting misplaced shell scripts in `fix_target` to sequential steps).
+  - When the model returns plain prose without a `run` tool call or runnable block:
+    - If the reply ends with the session completion marker `[<session>] DONE` (from `F128`), record the turn as model-completed (`set_session_completed(sdir, note=...)`), save the completion report, and inform the user that the model has finished its work in `<session>` without spawning a dummy bash step.
+    - Otherwise (no `run` block/tool call and no `[<session>] DONE` marker), record `outcome: "awaiting_reply"` rather than auto-closing the session via heuristics.
+  - Persist all valid candidate steps under `<session>/<step>/` (`block.sh` or `fix.py`, `plan.md` reasoning, and `meta.json` with `"outcome": "proposed"`, keeping declined `aborted` / `not-run` steps materialized on disk so filesystem artifacts stay 1:1 synchronized with `tool_use` / `tool_result` turns in `<session>/chat.json`).
+  - Add `run --continue [session]` (keeping `-c` exclusively for `--clipboard`) to resume an open API session directly from `<session>/chat.json` (opening `START STEP` if a step is `proposed`, sending pending `<step>/out` `tool_result` if completed but unsent, or prompting on `awaiting_reply` / completed state).
+  - Add `run --step <target_session> --propose | --approve [--propose] | --reject "<reason>" [--propose] | --reply "<message>" [--propose] | --autopilot` (and `--profile <name>` / `-P`, `--autopilot` CLI flags) allowing a supervisor session (`IN_RUN_BLOCK=1`, when `<target_session>` is a distinct worker session initialized outside `IN_RUN_BLOCK=1`) or external orchestrator to inspect, approve, reject, reply to, or autopilot a worker session (surfacing `awaiting_reply` distinctly from `[<session>] DONE` `completed`).
+  - Implement safe autopilot pausing automatically whenever `src/safety.py` reports risk findings, `RUN_BLOCK_APPROVE_CMD` prompts/rejects, the model enters `awaiting_reply`, the model reports `[<session>] DONE`, or `max_steps` / consecutive failure limits are reached.
+  - Add unit tests in `tests/test_agent.py` and `tests/test_runner.py` covering `proposed`, `[<session>] DONE` completion, and `awaiting_reply` lifecycle, 1:1 `chat.json` step materialization, `--continue`, supervisor `--step` commands, active-session guards, and safe autopilot pause triggers.
 
 # 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
 

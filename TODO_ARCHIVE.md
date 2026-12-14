@@ -1,3 +1,14 @@
+# ❌ [CANCELED] B25: Normalize macOS /private/var symlink in Top Bar home-shortening test — *2026-12-14, Merged into B29*
+
+- Bump: `PATCH`
+- Normalize resolved symlink paths in `_shorten_home_path()` (`src/ui.py`) and `test_borderless_info_home_shortened_title_prompt_and_tab_cursor` (`tests/test_ui.py`) so macOS `/var/folders/...` -> `/private/var/folders/...` symlink resolution in `format_start_bundle()` (`Workdir: {work_dir.resolve()}`) matches `Path.home()` and shortens `Workdir` to `~`:
+  - In `_shorten_home_path()` (`src/ui.py`), fall back to comparing resolved paths (`Path(home).resolve()` / `Path(s).resolve()`) when the raw string prefix does not match `home` directly.
+  - In `tests/test_ui.py`, add a unit test verifying `_shorten_home_path()` when `Path.home()` is a symlinked path (such as `/var/...` vs resolved `/private/var/...`) and ensure `test_borderless_info_home_shortened_title_prompt_and_tab_cursor` passes on macOS.
+- Acceptance criteria:
+  - `_shorten_home_path()` shortens paths under `Path.home()` to `~` even when either the input path or `Path.home()` traverses a symlink (such as macOS `/var` -> `/private/var`).
+  - `test_borderless_info_home_shortened_title_prompt_and_tab_cursor` in `tests/test_ui.py` keeps `[edited]` visible in the 100-column Top Bar on both Linux and macOS.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
 # ❌ [CANCELED] F133: Remove legacy START SESSION pager paths left after the card ribbon — *2026-12-12, folded into F126 review remediation*
 
 START SESSION now renders through the card ribbon (`_run_sections()` in `src/ui_ribbon.py`), but `_show_info_view()` still carries the legacy pager branches for it (part cursor, `Tab: parts`), and `_build_info_screen()` START SESSION table rows, `bundle_log_rows()`, and `SectionLayout.set_cap()` survive only for direct test calls. Impact: dead UI code paths and tests that exercise behavior users no longer reach.
