@@ -244,7 +244,8 @@ lowercase `[y/n]` and require an explicit `y` or `n`.
   (such as `Role`, `Task`, `Title`) appear in TUI headers and `<session>/0`
   by default, while `Bundle-*` transport headers (`Bundle-Name`,
   `Bundle-Command`, `Bundle-Protocol`, `Bundle-Boundary`, `Bundle-Workdir`,
-  `Bundle-Mount`) remain in `<session>/meta.json` only. When
+  `Bundle-Mount`, `Bundle-Pre-Run`, `Bundle-Post-Run`) remain in
+  `<session>/meta.json` only. When
   `RUN_BLOCK_CWD=auto`, an existing `Bundle-Workdir` directory (falling back to
   a piped `Workdir` header) is preferred over the current directory or Git root
   and rendered as `Workdir:` in `<session>/0`.
@@ -325,6 +326,19 @@ run --show s1/0 --part 2
   mounted directories stay read-only. The `Sandbox:` header reports the count
   (`+N mount(s)`). File mounts must be edited in place: atomic rename-over
   writes need a writable parent directory.
+- **`Bundle-Pre-Run` & `Bundle-Post-Run` hooks**: `Bundle-Pre-Run: <shell_cmd>`
+  executes inside each step's shell process in `Workdir` before the step script
+  (suppressing routine `stdout` via `>/dev/null`, capturing `stderr`, and
+  failing fast with `[<session>/<step>] PRE-RUN ERROR (exit <rc>)` on non-zero
+  exit) so environment exports, sourced shell libraries, functions, and shell
+  options persist across all operations in the step. `Bundle-Post-Run:
+  <shell_cmd>` filters the `<session>/0` start bundle body (before token
+  counting, part ranges, and warning scans) and each step's captured output
+  (before wrapping with `[<session>/<step>] START`/`END` and writing
+  `<step>/out` and `<step>/out.ansi`) via `[shell_bin, "-c", post_run_cmd]` in
+  `Workdir` with `scrub_child_env()`, failing closed on non-zero exit or
+  `OSError` by replacing the output with `[<label>] POST-RUN ERROR (exit <rc>):
+  output suppressed by Bundle-Post-Run (<stderr_summary>)`.
 - **External approval hook (`RUN_BLOCK_APPROVE_CMD`)**: When set, `run`
   pipes the `--plan` JSON to this validator command before execution: exit `0`
   approves automatically, exit `2` requires interactive user confirmation with

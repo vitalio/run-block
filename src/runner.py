@@ -252,6 +252,93 @@ def _clean_out_text(text: str) -> str:
     return clean_terminal_text(text)
 
 
+def _format_pre_run_prologue(label: str, pre_run_cmd: str) -> str:
+    quoted_cmd = shlex.quote(pre_run_cmd)
+    quoted_label = shlex.quote(label)
+    return (
+        "__rb_pre_run_active=1\n"
+        f"trap '__rb_pre_rc=$?; if [ \"${{__rb_pre_run_active:-0}}\" = 1 ]; then "
+        "__rb_pre_run_active=0; trap - EXIT; "
+        "if [ \"$__rb_pre_rc\" -eq 0 ]; then __rb_pre_rc=1; fi; "
+        f"printf \"[%s] PRE-RUN ERROR (exit %s)\\n\" {quoted_label} \"$__rb_pre_rc\" >&2; "
+        "exit \"$__rb_pre_rc\"; fi' EXIT\n"
+        f"eval {quoted_cmd} </dev/null >/dev/null\n"
+        "__rb_pre_rc=$?\n"
+        "__rb_pre_run_active=0\n"
+        "trap - EXIT\n"
+        "if [ \"$__rb_pre_rc\" -ne 0 ]; then\n"
+        f"  printf '[%s] PRE-RUN ERROR (exit %s)\\n' {quoted_label} \"$__rb_pre_rc\" >&2\n"
+        "  exit \"$__rb_pre_rc\"\n"
+        "fi\n"
+        "unset __rb_pre_rc __rb_pre_run_active\n"
+    )
+
+
+def _summarize_post_run_stderr(stderr_text: str | None) -> str:
+    lines = [ln.strip() for ln in (stderr_text or "").splitlines() if ln.strip()]
+    return "; ".join(lines) if lines else "no stderr"
+
+
+def format_post_run_error_notice(label: str, rc: int, stderr_summary: str) -> str:
+    summary = stderr_summary.strip() or "no stderr"
+    return f"[{label}] POST-RUN ERROR (exit {rc}): output suppressed by Bundle-Post-Run ({summary})\n"
+
+
+def run_bundle_post_run_filter(
+    text: str,
+    post_run_cmd: str,
+    *,
+    label: str,
+    work_dir: Path | None = None,
+    shell_bin: str | None = None,
+    sandbox_mode: str = "off",
+) -> tuple[str, bool]:
+    """Run the Bundle-Post-Run shell filter on UTF-8 text; fail closed with an error notice on non-zero exit or OSError."""
+    resolved_shell = shell_bin or get_setting("shell")[0]
+    wdir = work_dir if (work_dir is not None and work_dir.is_dir()) else get_work_dir()
+    child_env = scrub_child_env(dict(os.environ), sandbox_mode)
+    had_trailing_nl = text.endswith("\n")
+    feed_text = text if (not text or had_trailing_nl) else text + "\n"
+    try:
+        proc = subprocess.run(
+            [resolved_shell, "-c", post_run_cmd],
+            cwd=wdir,
+            input=feed_text,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=child_env,
+            check=False,
+        )
+    except OSError as exc:
+        rc = exc.errno if isinstance(exc.errno, int) and exc.errno > 0 else 127
+        notice = format_post_run_error_notice(label, rc, str(exc))
+        return (notice if had_trailing_nl or not text else notice.rstrip("\n")), False
+    if proc.returncode != 0:
+        summary = _summarize_post_run_stderr(proc.stderr)
+        notice = format_post_run_error_notice(label, proc.returncode, summary)
+        return (notice if had_trailing_nl or not text else notice.rstrip("\n")), False
+    filtered = proc.stdout or ""
+    if not had_trailing_nl and filtered.endswith("\n"):
+        filtered = filtered[:-1]
+    return filtered, True
+
+
+def _reconcile_filtered_sgr_lines(plain_text: str, sgr_text: str) -> str:
+    if not sgr_text:
+        return plain_text
+    plain_lines = plain_text.splitlines(keepends=True)
+    sgr_lines = sgr_text.splitlines(keepends=True)
+    if len(plain_lines) != len(sgr_lines):
+        return plain_text
+    merged: list[str] = []
+    for p_ln, s_ln in zip(plain_lines, sgr_lines):
+        merged.append(s_ln if _clean_out_text(s_ln) == p_ln else p_ln)
+    return "".join(merged)
+
+
 class _ProgressLineFilter:
     def __init__(
         self,
@@ -537,17 +624,19 @@ def _prepare_progress_script(
     step_lines: list[dict[str, object]],
     shell_bin: str,
     work_dir: Path,
+    pre_run_prologue: str = "",
 ) -> Path | None:
     if not step_lines:
         return None
     inst_text = instrument_script_for_progress(script_text, step_lines=step_lines)
     if inst_text == script_text:
         return None
+    full_inst_text = pre_run_prologue + inst_text if pre_run_prologue else inst_text
     fd, tmp_name = tempfile.mkstemp(prefix=".progress_", suffix=".sh", dir=step_dir)
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(inst_text)
+            f.write(full_inst_text)
         os.chmod(tmp_path, 0o600)
         chk_cmd = [shell_bin, "-n", str(tmp_path)]
         chk = subprocess.run(
@@ -564,6 +653,19 @@ def _prepare_progress_script(
     except Exception:
         tmp_path.unlink(missing_ok=True)
         return None
+
+
+def _prepare_pre_run_script(
+    script_text: str,
+    step_dir: Path,
+    pre_run_prologue: str,
+) -> Path:
+    fd, tmp_name = tempfile.mkstemp(prefix=".prerun_", suffix=".sh", dir=step_dir)
+    tmp_path = Path(tmp_name)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(pre_run_prologue + script_text)
+    os.chmod(tmp_path, 0o600)
+    return tmp_path
 
 
 def _script_syntax_context(script_path: Path, msg: str) -> list[str]:
@@ -762,6 +864,8 @@ class _StepExecution:
         self.end_line = ""
         self.stdin_diag_lines: list[str] = []
         self.pi_warn_line = ""
+        self.pre_run_cmd = get_session_pre_run(self.sdir)
+        self.post_run_cmd = get_session_post_run(self.sdir)
         self._tty_in = None
         self._tmp_progress: Path | None = None
         self._bundle_snapshot: bytes | None = None
@@ -805,6 +909,7 @@ class _StepExecution:
             self._echo("".join(self.log_chunks))
         elif self.header_lines:
             self._echo("".join(self.header_lines) + "\n")
+        pre_run_prologue = _format_pre_run_prologue(self.label, self.pre_run_cmd) if self.pre_run_cmd else ""
         exec_cmd = [self.shell_bin, str(self.script_path)]
         step_lines = list(self.summary_obj.get("operation_steps") or [])
         use_progress = (
@@ -816,13 +921,23 @@ class _StepExecution:
         )
         if use_progress:
             self._tmp_progress = _prepare_progress_script(
-                self.script_text, self.step_dir, step_lines, self.shell_bin, self.work_dir
+                self.script_text,
+                self.step_dir,
+                step_lines,
+                self.shell_bin,
+                self.work_dir,
+                pre_run_prologue=pre_run_prologue,
             )
             if self._tmp_progress is not None:
                 step_map = {int(s["step"]): s for s in step_lines if s.get("step")}
                 self.progress = _ProgressLineFilter(step_map, len(step_lines))
                 self.progress.line_base = sum(c.count("\n") for c in self.log_chunks)
                 exec_cmd = [self.shell_bin, str(self._tmp_progress)]
+        if self._tmp_progress is None and pre_run_prologue:
+            self._tmp_progress = _prepare_pre_run_script(
+                self.script_text, self.step_dir, pre_run_prologue
+            )
+            exec_cmd = [self.shell_bin, str(self._tmp_progress)]
         bundle_file = self.sdir / "0"
         self._bundle_snapshot = bundle_file.read_bytes() if bundle_file.is_file() else None
         pager_cmd, _ = get_setting("pager")
@@ -905,11 +1020,15 @@ class _StepExecution:
         self.revision += 1
         if self.progress is None:
             self.log_chunks.append(text)
-            self._echo(text)
+            if not self.post_run_cmd:
+                self._echo(text)
             return
         events = self.progress.feed_events(text)
         self.log_chunks.extend(chunk for kind, chunk in events if kind == "out")
-        self._echo(*(chunk for _, chunk in events))
+        if self.post_run_cmd:
+            self._echo(*(chunk for kind, chunk in events if kind == "prog"))
+        else:
+            self._echo(*(chunk for _, chunk in events))
 
     def live_text(self) -> str:
         """Captured step output so far (START line, notes, headers, and child output)."""
@@ -960,7 +1079,8 @@ class _StepExecution:
         write_private(bundle_file, snapshot.decode("utf-8", "replace"), overwrite=True)
         warn_msg = f"\n[{self.label}] SECURITY WARNING: block attempted to modify {bundle_file.name} (reverted)\n"
         self.log_chunks.append(warn_msg)
-        self._echo(warn_msg)
+        if not self.post_run_cmd:
+            self._echo(warn_msg)
 
     def finish(self) -> int:
         """Drain the output, wait for the child, persist <step>/out and meta.json; return the exit code."""
@@ -974,13 +1094,67 @@ class _StepExecution:
             pad = "\n" if rem_out and not rem_out.endswith("\n") else ""
             if rem_out:
                 self.log_chunks.append(rem_out + pad)
-            self._echo(rem_out, pad, rem_prog)
+            if self.post_run_cmd:
+                self._echo(rem_prog)
+            else:
+                self._echo(rem_out, pad, rem_prog)
         self._restore_bundle()
         if self.log_chunks and not self.log_chunks[-1].endswith("\n"):
             self.log_chunks.append("\n")
-            self._echo("\n")
+            if not self.post_run_cmd:
+                self._echo("\n")
         raw_child = "".join(self.log_chunks[self.pre_child_count:])
         captured = _clean_out_text(raw_child)
+        captured_sgr = clean_terminal_text(raw_child, keep_sgr=True)
+        if self.post_run_cmd:
+            had_sgr = captured_sgr != captured
+            captured, post_run_ok = run_bundle_post_run_filter(
+                captured,
+                self.post_run_cmd,
+                label=self.label,
+                work_dir=self.work_dir,
+                shell_bin=self.shell_bin,
+                sandbox_mode=self.sandbox_mode,
+            )
+            if captured and not captured.endswith("\n"):
+                captured += "\n"
+            if post_run_ok and had_sgr:
+                filtered_sgr, sgr_ok = run_bundle_post_run_filter(
+                    captured_sgr,
+                    self.post_run_cmd,
+                    label=self.label,
+                    work_dir=self.work_dir,
+                    shell_bin=self.shell_bin,
+                    sandbox_mode=self.sandbox_mode,
+                )
+                if filtered_sgr and not filtered_sgr.endswith("\n"):
+                    filtered_sgr += "\n"
+                cleaned_sgr = clean_terminal_text(filtered_sgr, keep_sgr=True) if sgr_ok else ""
+                if sgr_ok and _clean_out_text(cleaned_sgr) == captured:
+                    captured_sgr = cleaned_sgr
+                else:
+                    captured_sgr = _reconcile_filtered_sgr_lines(captured, cleaned_sgr)
+            else:
+                captured_sgr = captured
+            self.log_chunks[self.pre_child_count:] = [captured] if captured else []
+            if self.progress is not None:
+                if not post_run_ok:
+                    self.progress._pre_text.clear()
+                    self.progress._op_text.clear()
+                else:
+                    for step_k, op_chunks in list(self.progress._op_text.items()):
+                        op_raw = _clean_out_text("".join(op_chunks))
+                        if op_raw:
+                            op_filt, op_ok = run_bundle_post_run_filter(
+                                op_raw,
+                                self.post_run_cmd,
+                                label=self.label,
+                                work_dir=self.work_dir,
+                                shell_bin=self.shell_bin,
+                                sandbox_mode=self.sandbox_mode,
+                            )
+                            self.progress._op_text[step_k] = [op_filt] if (op_ok and op_filt) else []
+            self._echo(captured_sgr if (not self.headless and captured_sgr != captured) else captured)
         post: list[str] = []
         if rc != 0:
             self.stdin_diag_lines = _resolve_python_stdin_tracebacks(self.label, self.script_text, captured)
@@ -998,7 +1172,6 @@ class _StepExecution:
         post.append(self.end_line)
         pre = "".join(self.log_chunks[: self.pre_child_count])
         self.full_output = pre + captured + "".join(post)
-        captured_sgr = clean_terminal_text(raw_child, keep_sgr=True)
         self.ansi_output = pre + captured_sgr + "".join(post) if captured_sgr != captured else ""
         if self.progress is not None:
             self.op_timings = self.progress.operation_timings(total_chars=len(self.full_output))

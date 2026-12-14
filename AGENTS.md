@@ -78,7 +78,8 @@ rules are loaded via `.context.bundle`.
   `term_log_parts()` split, and each Log panel keeps its own tab in
   `PanelState.log_view` (`PART_LOG_MODES`).
 - Bundle Input Protocol: keep `Bundle-*` transport headers (`Bundle-Name`,
-  `Bundle-Command`, `Bundle-Protocol`, `Bundle-Boundary`) in
+  `Bundle-Command`, `Bundle-Protocol`, `Bundle-Boundary`, `Bundle-Workdir`,
+  `Bundle-Mount`, `Bundle-Pre-Run`, `Bundle-Post-Run`) in
   `<session>/meta.json` only, forwarding non-transport preamble headers into
   `<session>/0` without overriding `Session`, `Next-Block`, `Workdir`,
   `Sandbox`, or `Date`. When `Bundle-Boundary: <nonce>` is present, deduplicate
@@ -87,6 +88,13 @@ rules are loaded via `.context.bundle`.
   offsets (never fragment text) in `bundle_plan`. Merge `-p`/`--prompt` and
   interactive `p(rompt)` notes only into a trailing root user `prompt` fragment
   (`chain: []`, `name: "Prompt"`), otherwise appending a new root `Prompt` part.
+  Execute `Bundle-Pre-Run` (`get_session_pre_run()`) inside each step's shell
+  process with `stdout` redirected to `/dev/null` and fail fast with
+  `[<session>/<step>] PRE-RUN ERROR (exit <rc>)` on non-zero exit; run
+  `Bundle-Post-Run` (`get_session_post_run()`) with `scrub_child_env()` on
+  `<session>/0` and step output (`<step>/out`, `<step>/out.ansi`), failing
+  closed with `[<label>] POST-RUN ERROR (exit <rc>): output suppressed by
+  Bundle-Post-Run (<stderr_summary>)`.
 - Sandbox mounts: resolve the session working directory from `Bundle-Workdir`
   (falling back only to `Workdir` in `<session>/0`) and writable mounts only via
   `get_session_mounts()`, which drops `/`, `$HOME`, ancestors of `Workdir` or
