@@ -1,3 +1,16 @@
+# ✅ [DONE] F131: Bold Stats line in inline END STEP cards when output exceeds 100k chars — *2026-12-15, verified: LARGE_OUTPUT_WARN_BYTES in src/ui.py, bold Stats row on END STEP output > 100k bytes, and unit tests in tests/test_ui.py*
+
+- Depends on: B28
+- Bump: `PATCH`
+- Highlight the `Stats:` line in bold (`\x1b[1m`) in inline `END STEP` cards (`_build_end_step_lines()` / `_colorize_kv_line()` in `src/ui.py`, rendered via `format_clipboard_box()` and `format_info_box("END STEP", ...)`) whenever the step output exceeds `100_000` characters/bytes (`LARGE_OUTPUT_WARN_BYTES`):
+  - **Single threshold constant (`src/ui.py` & `src/ui_prompt.py`):** Move `LARGE_OUTPUT_WARN_BYTES = 100_000` into `src/ui.py` (earlier in `build.py` `MODULE_ORDER`) and reuse it in `src/ui_prompt.py` so both inline cards and the fullscreen TUI large-output guard share one source of truth.
+  - **Bold `Stats:` row on large `END STEP` output (`src/ui.py`):** When building `END STEP` inline card body lines (`_build_end_step_lines()`) and step output exceeds `LARGE_OUTPUT_WARN_BYTES`, render the entire `Stats:` row (key and value, including wrapped continuation rows via `_wrap_box_line()`) in bold (`\x1b[1m`) when terminal colors are enabled, leaving `Stats:` styling unchanged when output is `<= LARGE_OUTPUT_WARN_BYTES` or `NO_COLOR` is active.
+  - **Tests (`tests/test_ui.py`):** Add unit tests covering inline `END STEP` cards with output `<= 100_000` (not bold), `> 100_000` (bold `Stats:` row, including wrapped lines), and `NO_COLOR=1` (no ANSI codes).
+- Acceptance criteria:
+  - `LARGE_OUTPUT_WARN_BYTES` is defined once in `src/ui.py` and referenced by `src/ui_prompt.py`.
+  - In inline `END STEP` cards, the `Stats:` line is rendered in bold (`\x1b[1m`) when step output exceeds `100_000` chars/bytes and color is enabled, and is not bold at or below `100_000` or when `NO_COLOR` is set.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
 # ✅ [DONE] B28: Wrap inline card status lines to card width before closing bottom border — *2026-12-15, Verified inline card closing status wrapping to card_cols(term_cols) - 2 via _format_closing_status across offer_clipboard_copy, confirm_execution, and prompt_yes_no_box with terminal grid simulation tests.*
 
 - Depends on: F130 -> F126 -> B29
