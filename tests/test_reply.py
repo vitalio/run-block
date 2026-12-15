@@ -956,5 +956,129 @@ class TestReply(RunBlockTestCase):
         self.assertIn("All checks passed and changes are committed.", out_buf.getvalue())
 
 
+    def test_inline_prefixed_run_blocks_closed_inline_examples_and_nested_examples(self):
+        fence = chr(96) * 3
+        fn = self.mod.extract_reply_block
+
+        # 1. Inline prose + single backtick before run header, closed by RUN_BLOCK` or RUN_BLOCK
+        for term_line in ("RUN_BLOCK`", "RUN_BLOCK"):
+            with self.subTest(term_line=term_line):
+                reply_inline = (
+                    "Here is why it failed: `run s141/1 <<'RUN_BLOCK'\n"
+                    "git status -sb\n"
+                    "echo recovered_inline\n"
+                    f"{term_line}\n"
+                )
+                res = fn(reply_inline)
+                self.assertTrue(res["ok"])
+                self.assertEqual(res["kind"], "normal")
+                self.assertEqual(res["session"], "s141")
+                self.assertEqual(res["step"], "1")
+                self.assertEqual(res["payload"], "git status -sb\necho recovered_inline\n")
+                self.assertEqual(res["reasoning"], "Here is why it failed:")
+                self.assertTrue(res["repaired"])
+                notes, summary = self.mod.format_protocol_reminder_lines("s141/1", protocol_violations=res)
+                self.assertTrue(any("Rule reminder:" in n and "column 0" in n for n in notes))
+                self.assertIsNotNone(summary)
+
+        # 1b. Inline prose with an earlier word 'run' + end-to-end cmd_run_reply reminder
+        self.mod.start_session("s141")
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc1 = self.mod.cmd_run_reply(
+                "s141",
+                "First line of explanation.\nI will run diagnostics: `run s141/1 <<'RUN_BLOCK'\necho inline_e2e_ok\nRUN_BLOCK`\n",
+                auto_yes=True,
+            )
+        self.assertEqual(rc1, 0)
+        out1 = (self.tmp / "s141" / "1" / "out").read_text(encoding="utf-8")
+        self.assertEqual(out1.count("inline_e2e_ok"), 1)
+        self.assertEqual(out1.count("[s141/1] Rule reminder:"), 1)
+        meta1 = self.mod.read_step_meta(self.tmp / "s141" / "1")
+        self.assertEqual(meta1.get("reasoning"), "First line of explanation.\nI will run diagnostics:")
+        self.assertIsNotNone(meta1.get("protocol_violations"))
+
+        reply_inline_fix = (
+            "Applying a quick fix: `run --fix s141/1 <<'RUN_FIX'\n"
+            "old = 'echo inline_e2e_ok'\n"
+            "new = 'echo inline_e2e_fixed'\n"
+            "assert text.count(old) == 1\n"
+            "text = text.replace(old, new, 1)\n"
+            "RUN_FIX`\n"
+        )
+        res_fix = fn(reply_inline_fix)
+        self.assertTrue(res_fix["ok"])
+        self.assertEqual(res_fix["kind"], "fix")
+        self.assertEqual(res_fix["session"], "s141")
+        self.assertEqual(res_fix["step"], "1")
+        self.assertEqual(res_fix["reasoning"], "Applying a quick fix:")
+        self.assertTrue(res_fix["repaired"])
+
+        # 2. Closed single-line inline code spans and unterminated prose mentions are ignored
+        prose_only_cases = (
+            "Use `run s1/1 <<'RUN_BLOCK'` to execute commands in the session.",
+            "Never glue prose before `run s141/1 <<'RUN_BLOCK' without a closing terminator.",
+            "Unterminated inline header: `run s141/1 <<'RUN_BLOCK'\necho no_terminator_here\n",
+            "- Bullet example: `run s1/1 <<'RUN_BLOCK'`",
+        )
+        for prose_reply in prose_only_cases:
+            with self.subTest(prose_reply=prose_reply):
+                res_bad = fn(prose_reply)
+                self.assertFalse(res_bad["ok"])
+
+        reply_inline_before_real = (
+            "Remember not to write `run s1/1 <<'RUN_BLOCK'` inline or leave prose before run s141/2 <<'RUN_BLOCK'\n"
+            "Instead, emit a clean column-0 block:\n\n"
+            + fence + "bash\n"
+            "run s141/2 <<'RUN_BLOCK'\n"
+            "echo real_block_after_inline_mentions\n"
+            "RUN_BLOCK\n"
+            + fence + "\n"
+        )
+        res_real = fn(reply_inline_before_real, default_session="s141")
+        self.assertTrue(res_real["ok"])
+        self.assertEqual(res_real["session"], "s141")
+        self.assertEqual(res_real["step"], "2")
+        self.assertEqual(res_real["payload"], "echo real_block_after_inline_mentions\n")
+        self.assertFalse(res_real["repaired"])
+        self.assertIn("Instead, emit a clean column-0 block:", str(res_real["reasoning"]))
+
+        # 3. Nested example blocks (both directly in shell body without inner heredoc and inside <<'PY',
+        # covering column-0, inline-prefixed with paired terminator, and closed inline spans)
+        # do not prematurely terminate or split the outer RUN_BLOCK
+        outer_with_nested = (
+            "Running tests for nested examples inside outer RUN_BLOCK.\n\n"
+            + fence + "bash\n"
+            "run s141/2 <<'RUN_BLOCK'\n"
+            ": '\n"
+            "Closed inline mention: `run s1/1 <<\"RUN_BLOCK\"`\n"
+            "Paired inline-prefixed example: `run s1/1 <<\"RUN_BLOCK\"\n"
+            "echo inner_inline_outside_heredoc\n"
+            "RUN_BLOCK`\n"
+            "run s1/1 <<\"RUN_BLOCK\"\n"
+            "echo inner_col0_outside_heredoc\n"
+            "RUN_BLOCK\n"
+            "'\n"
+            "python3 - <<'PY'\n"
+            "sample_a = \"Here is an inline example: `run s1/1 <<'RUN_BLOCK'` in prose\"\n"
+            "print(len(sample_a))\n"
+            "PY\n"
+            "echo outer_completed_intact\n"
+            "RUN_BLOCK\n"
+            + fence + "\n"
+        )
+        res_outer = fn(outer_with_nested, default_session="s141")
+        self.assertTrue(res_outer["ok"])
+        self.assertEqual(res_outer["session"], "s141")
+        self.assertEqual(res_outer["step"], "2")
+        self.assertEqual(res_outer["payload"].count("echo inner_inline_outside_heredoc"), 1)
+        self.assertEqual(res_outer["payload"].count("echo inner_col0_outside_heredoc"), 1)
+        self.assertEqual(res_outer["payload"].count("echo outer_completed_intact"), 1)
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc2 = self.mod.cmd_run_reply("s141", outer_with_nested, auto_yes=True)
+        self.assertEqual(rc2, 0)
+        out2 = (self.tmp / "s141" / "2" / "out").read_text(encoding="utf-8")
+        self.assertEqual(out2.count("outer_completed_intact"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
