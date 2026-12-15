@@ -1,4 +1,4 @@
-# 🎯 [NEXT] B29: Match wrapped 70-column Workdir lines and normalize macOS /private/var symlinks in UI tests — *changes requested: wrapped Workdir continuation lines lose ANSI highlight/cwd check in _render_block and _shorten_home_path resolves relative paths against cwd*
+# 🔎 [REVIEW] B29: Match wrapped 70-column Workdir lines and normalize macOS /private/var symlinks in UI tests — *Carry KV SGR highlights and full Workdir cwd check across wrapped continuation lines and guard _shorten_home_path resolve fallback for relative paths*
 
 - Depends on: F130 -> F126
 - Bump: `PATCH`
