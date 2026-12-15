@@ -328,7 +328,15 @@ class TestUi(RunBlockTestCase):
                 box_clean, _, _ = self.mod.format_safety_box(
                     "s1/3", [], default_yes=True, summary=sum_clean
                 )
-                self.assertIn(f"\x1b[2mWorkdir:\x1b[0m \x1b[1;33m{other_dir}\x1b[0m", box_clean)
+                unwrapped_clean = re.sub(
+                    r"\x1b\[0m\n(?:\x1b\[[0-9;]*m)*[│|](?:\x1b\[0m)?\s+\x1b\[1;33m",
+                    "",
+                    box_clean,
+                )
+                self.assertRegex(
+                    unwrapped_clean,
+                    r"\x1b\[2mWorkdir:\x1b\[0m\s+\x1b\[1;33m" + re.escape(str(other_dir)) + r"\x1b\[0m",
+                )
                 self.assertIn("-> Execute this block? [Y/n] · i(nfo):", box_clean)
                 self.assertNotIn("\x1b[1;31m-> Execute this block?", box_clean)
                 self.assertNotIn("\x1b[1;93m-> Execute this block?", box_clean)
@@ -721,16 +729,18 @@ class TestUi(RunBlockTestCase):
                 plan_box, _, _ = self.mod.format_safety_box(
                     "s1/1", [], default_yes=True, summary={"work_dir": str(proj.resolve()), "meta": "1 line, bash"}
                 )
+            def _unwrap_card(rendered: str) -> str:
+                plain = self.mod.ANSI_RE.sub("", rendered)
+                return re.sub(r"\n[│|]\s{2,}", "", plain)
+
             expected_headers = [
-                f"Workdir:   {proj.resolve()}",
                 "Chat-Lang: Russian",
                 "Role:      execute",
                 "Task:      B10",
                 "Title:     Forward headers into END",
             ]
-            step_card_workdir = f"Workdir: {proj.resolve()}"
-            session_only_keys = ("Chat-Lang:", "Role:", "Task:", "Title:", "Bundle-Command:")
-            self.assertRegex(plan_box, r"Workdir:\s+" + re.escape(str(proj.resolve())))
+            workdir_re = r"Workdir:\s+" + re.escape(str(proj.resolve()))
+            self.assertRegex(_unwrap_card(plan_box), workdir_re)
             for key in ("Chat-Lang:", "Role:", "Task:", "Title:"):
                 with self.subTest(plan_shown=key):
                     self.assertIn(key, plan_box)
@@ -747,7 +757,7 @@ class TestUi(RunBlockTestCase):
             self.assertTrue((sdir / "1" / "meta.json").is_file())
             end_rendered = tty_w_end.getvalue()
             self.assertIn("╭─ END STEP ", end_rendered)
-            self.assertRegex(end_rendered, r"Workdir:\s+" + re.escape(str(proj.resolve())))
+            self.assertRegex(_unwrap_card(end_rendered), workdir_re)
             for key in ("Chat-Lang:", "Role:", "Task:", "Title:"):
                 with self.subTest(end_shown=key):
                     self.assertIn(key, end_rendered)
@@ -756,7 +766,7 @@ class TestUi(RunBlockTestCase):
             # Direct format_clipboard_box WITHOUT explicit sdir also resolves s1 (not s1/1)
             with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))):
                 direct_end, _, _ = self.mod.format_clipboard_box("s1/1", sdir / "1" / "out", rc=0)
-            self.assertRegex(direct_end, r"Workdir:\s+" + re.escape(str(proj.resolve())))
+            self.assertRegex(_unwrap_card(direct_end), workdir_re)
             for key in ("Chat-Lang:", "Role:", "Task:", "Title:"):
                 with self.subTest(direct_end_shown=key):
                     self.assertIn(key, direct_end)
@@ -772,6 +782,7 @@ class TestUi(RunBlockTestCase):
             self.assertNotEqual(rc_syn, 0)
             syn_rendered = tty_w_syn.getvalue()
             self.assertIn("╭─ SYNTAX ERROR ", syn_rendered)
+            self.assertRegex(_unwrap_card(syn_rendered), workdir_re)
             for hdr_ln in expected_headers:
                 with self.subTest(syn_hdr=hdr_ln):
                     self.assertIn(hdr_ln, syn_rendered)
@@ -787,6 +798,7 @@ class TestUi(RunBlockTestCase):
             self.assertEqual(rc_nr, 2)
             nr_rendered = tty_w_nr.getvalue()
             self.assertIn("╭─ NOT RUN ", nr_rendered)
+            self.assertRegex(_unwrap_card(nr_rendered), workdir_re)
             for hdr_ln in expected_headers:
                 with self.subTest(nr_hdr=hdr_ln):
                     self.assertIn(hdr_ln, nr_rendered)
@@ -1550,6 +1562,18 @@ class TestUi(RunBlockTestCase):
         home_dir = Path.home()
         fake_in_home = home_dir / ".local/state/run-block/s77/0"
         self.assertEqual(self.mod._shorten_home_path(fake_in_home), "~/.local/state/run-block/s77/0")
+
+        real_home = self.tmp / "private_var_home"
+        sub_in_home = real_home / "work" / "proj"
+        sub_in_home.mkdir(parents=True)
+        symlink_home = self.tmp / "var_home"
+        symlink_home.symlink_to(real_home)
+        with unittest.mock.patch.object(self.mod.Path, "home", return_value=symlink_home):
+            self.assertEqual(self.mod._shorten_home_path(real_home), "~")
+            self.assertEqual(self.mod._shorten_home_path(sub_in_home), "~/work/proj")
+        with unittest.mock.patch.object(self.mod.Path, "home", return_value=real_home):
+            self.assertEqual(self.mod._shorten_home_path(symlink_home), "~")
+            self.assertEqual(self.mod._shorten_home_path(symlink_home / "work" / "proj"), "~/work/proj")
 
         sdir = self.tmp / "s77"
         sdir.mkdir(parents=True)
