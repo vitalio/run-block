@@ -1,4 +1,4 @@
-# 🎯 [NEXT] B27: Recover run blocks prefixed by inline prose/backtick without matching inline or nested examples — *changes requested: unpaired mentions in inline/unfenced outer blocks, single-word prose before run, multi-token single-quoted spans, reasoning fences*
+# 🔵 [WIP] B27: Recover run blocks prefixed by inline prose/backtick without matching inline or nested examples — *changes requested: unpaired mentions in inline/unfenced outer blocks, single-word prose before run, multi-token single-quoted spans, reasoning fences*
 
 - Bump: `PATCH`
 - Update `extract_reply_block()` and `_find_outer_heredoc_end_detailed()` in `src/reply.py` so a `run <session>/<step> <<'RUN_BLOCK'` (or `--fix` / `RUN_FIX`) block prefixed on the same line by prose and/or an inline single backtick (e.g., ``Here is why it failed: `run s141/1 <<'RUN_BLOCK'``) is recovered instead of failing with `no executable ... block found`:
@@ -98,6 +98,15 @@
   - `tests/helpers.py` overrides `unittest.case.safe_repr` to default `short=True`.
   - Only files using Python 3.10+ annotation syntax (`|`) or forward references import `from __future__ import annotations`.
   - Every `src/<module>.py` (except `header.py`) has a corresponding `tests/test_<module>.py`, and no test file exceeds ~1200 lines.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
+# 🎯 [NEXT] B34: Mark generated single-file run executable as -diff in .gitattributes
+
+- Depends on: B27 -> B31 -> B32 -> B33
+- Bump: `PATCH`
+- Add `.gitattributes` at the repository root marking the generated standalone executable `run -diff` so `git diff`, `git show`, and `git log -p` omit duplicated multi-thousand-line text patches from the built artifact while preserving `--stat` summaries and explicit `git diff --text` inspection.
+- Acceptance criteria:
+  - `.gitattributes` marks `run -diff` so default `git log -p -1 -- run` omits the generated text patch while `git diff --text` remains available.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
 # 🎯 [NEXT] F127: Add in-panel Prompt editor, external editor handoff with Orig log tab (including Result editing), and mc-style SGR mouse support
