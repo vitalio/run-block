@@ -112,6 +112,8 @@ _BUNDLE_TAG_COLORS = {
     "body": "\x1b[1;32m",
 }
 _ANSI_RESET = "\x1b[0m"
+_BOLD_STYLE = "\x1b[1m"
+LARGE_OUTPUT_WARN_BYTES = 100_000
 
 
 def _block_colors(title: str, has_exit: bool = False) -> tuple[str, str]:
@@ -1230,6 +1232,24 @@ def _format_output_operation_lines(
     return _colorize_operation_lines(lines)
 
 
+def _bold_stats_header_lines(lines: list[str]) -> list[str]:
+    out = list(lines)
+    for idx, line in enumerate(out):
+        if not line.startswith("Stats:"):
+            continue
+        out[idx] = f"{_BOLD_STYLE}{line}{_ANSI_RESET}"
+        j = idx + 1
+        while j < len(out) and out[j].startswith(" "):
+            stripped = out[j].lstrip(" ")
+            if not stripped:
+                break
+            indent = out[j][: len(out[j]) - len(stripped)]
+            out[j] = f"{indent}{_BOLD_STYLE}{stripped}{_ANSI_RESET}"
+            j += 1
+        break
+    return out
+
+
 def _build_end_step_lines(
     out_path: Path,
     err_src: Path,
@@ -1250,6 +1270,8 @@ def _build_end_step_lines(
         label=label, sdir=sdir, max_width=width, include_session_headers=True, align=True,
         extra=[*([stats_ln] if stats_ln else []), *_step_failure_lines(err_src, rc, label, sdir, width)],
     )
+    if stats_ln and len(out_bytes) > LARGE_OUTPUT_WARN_BYTES and _use_color():
+        lines = _bold_stats_header_lines(lines)
     has_prompt = bool(prompt_bytes.strip())
     lines.extend(["", _key_text(_section_label("Output", out_bytes, show_stats=has_prompt))])
     lines.extend(_format_output_operation_lines(out_path, op_timings, failed_step, width))
