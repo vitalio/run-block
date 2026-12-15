@@ -1903,6 +1903,115 @@ class TestStepCardSections(RunBlockTestCase):
         self.assertEqual(stats_line, f"{key_col}Stats:{reset} 3 lines · 54 chars")
         self.assertTrue(out_line.endswith(f"/tmp/out{reset}"))
 
+    def test_end_step_stats_line_bold_only_when_output_exceeds_threshold(self):
+        self.assertEqual(self.mod.LARGE_OUTPUT_WARN_BYTES, 100_000)
+        sdir = self.tmp / "s_bold"
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        out = step_dir / "out"
+        self.mod.write_step_meta(step_dir, duration_ms=1500, exit_code=0)
+        tty_stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        tty_stream.isatty = lambda: True  # type: ignore[method-assign]
+        key_col, reset = self.mod._KEY_COLOR, self.mod._ANSI_RESET
+
+        # 1. Output <= 100_000 (exact boundary 100_000): Stats: key is dim, value is normal (not bold)
+        out.write_bytes(b"x" * self.mod.LARGE_OUTPUT_WARN_BYTES)
+        saved_nc = os.environ.pop("NO_COLOR", None)
+        try:
+            with unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream):
+                clip_le, _, _ = self.mod.format_clipboard_box(
+                    "s_bold/1", out, rc=0, sdir=sdir, term_cols=80, term_rows=24
+                )
+                body_le = self.mod.build_box_body_lines(
+                    out, rc=0, label="s_bold/1", sdir=sdir, title_kind="END STEP", max_width=68
+                )
+                info_le = self.mod.format_info_box("END STEP", body_le)
+            for name, card in (("clipboard_le", clip_le), ("info_le", info_le)):
+                with self.subTest(case=name):
+                    self.assertIn(f"{key_col}Stats:{reset}", card)
+                    self.assertNotIn("\x1b[1mStats:", card)
+
+            # 2. Output > 100_000 (100_001 bytes): entire Stats: row (key + value) is bold in wide cards
+            out.write_bytes(b"x" * (self.mod.LARGE_OUTPUT_WARN_BYTES + 1))
+            with unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream):
+                clip_gt, _, _ = self.mod.format_clipboard_box(
+                    "s_bold/1", out, rc=0, sdir=sdir, term_cols=80, term_rows=24
+                )
+                body_gt = self.mod.build_box_body_lines(
+                    out, rc=0, label="s_bold/1", sdir=sdir, title_kind="END STEP", max_width=68
+                )
+                info_gt = self.mod.format_info_box("END STEP", body_gt)
+            for name, card in (("clipboard_gt", clip_gt), ("info_gt", info_gt)):
+                with self.subTest(case=name):
+                    stats_rows = [
+                        ln for ln in card.splitlines()
+                        if "Stats:" in self.mod.ANSI_RE.sub("", ln)
+                    ]
+                    self.assertEqual(len(stats_rows), 1)
+                    self.assertRegex(
+                        stats_rows[0],
+                        r"\x1b\[1mStats:\s+100\.0k chars · ~25\.0k–28\.6k tokens · 1\.5s\x1b\[0m$",
+                    )
+                    self.assertNotIn(f"{key_col}Stats:{reset}", card)
+
+            # 3. Wrapped Stats: row on narrow terminal carries bold across continuation lines
+            with (
+                unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream),
+                unittest.mock.patch.object(
+                    self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((40, 24))
+                ),
+            ):
+                clip_wrap, _, _ = self.mod.format_clipboard_box(
+                    "s_bold/1", out, rc=0, sdir=sdir, term_cols=40, term_rows=24
+                )
+                info_wrap_from_wide = self.mod.format_info_box("END STEP", body_gt)
+                body_narrow = self.mod.build_box_body_lines(
+                    out, rc=0, label="s_bold/1", sdir=sdir, title_kind="END STEP", max_width=38
+                )
+                info_wrap_from_narrow = self.mod.format_info_box("END STEP", body_narrow)
+            for name, card in (
+                ("clipboard_wrap", clip_wrap),
+                ("info_wrap_from_wide", info_wrap_from_wide),
+                ("info_wrap_from_narrow", info_wrap_from_narrow),
+            ):
+                with self.subTest(case=name):
+                    rows = card.splitlines()
+                    idx = next(
+                        i for i, ln in enumerate(rows)
+                        if self.mod.ANSI_RE.sub("", ln).startswith("│ Stats:")
+                    )
+                    self.assertRegex(rows[idx], r"\x1b\[1mStats:\s+100\.0k chars · ~25\.0k–28\.6k\x1b\[0m$")
+                    self.assertRegex(rows[idx + 1], r"\s+\x1b\[1mtokens · 1\.5s\x1b\[0m$")
+                    unwrapped = re.sub(
+                        r"\x1b\[0m\n(?:\x1b\[[0-9;]*m)*[│|](?:\x1b\[0m)?\s{2,}\x1b\[1m",
+                        " ",
+                        "\n".join(rows[idx : idx + 2]),
+                    )
+                    self.assertRegex(
+                        unwrapped,
+                        r"\x1b\[1mStats:\s+100\.0k chars · ~25\.0k–28\.6k tokens · 1\.5s\x1b\[0m",
+                    )
+
+            # 4. NO_COLOR=1 disables all ANSI codes even when output > 100_000
+            os.environ["NO_COLOR"] = "1"
+            with unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream):
+                clip_nc, _, _ = self.mod.format_clipboard_box(
+                    "s_bold/1", out, rc=0, sdir=sdir, term_cols=40, term_rows=24
+                )
+                body_nc = self.mod.build_box_body_lines(
+                    out, rc=0, label="s_bold/1", sdir=sdir, title_kind="END STEP", max_width=38
+                )
+                info_nc = self.mod.format_info_box("END STEP", body_nc)
+            for name, card in (("clipboard_nc", clip_nc), ("info_nc", info_nc)):
+                with self.subTest(case=name):
+                    self.assertNotIn("\x1b[", card)
+                    self.assertIn("│ Stats:", card)
+        finally:
+            if saved_nc is None:
+                os.environ.pop("NO_COLOR", None)
+            else:
+                os.environ["NO_COLOR"] = saved_nc
+
     def test_parts_header_row_avoids_inverse_video(self):
         hdr = "  #  %  CHARS  ~TOKENS  TIME  KIND  SOURCE"
         with unittest.mock.patch.object(self.mod, "_use_color", return_value=True):
