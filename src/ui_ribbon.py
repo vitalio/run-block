@@ -115,20 +115,22 @@ def step_card_empty(role: str, by_name: dict[str, dict[str, object]], *, not_run
     for name, (panel, col, _) in RIBBON_STEP_PANELS[role].items():
         subs = by_name[panel]["subs"] if panel in by_name else []
         sec = subs[col] if col < len(subs) else {}
-        if sec.get("empty", True) or (not_run and name in ("Result", "Log")):
+        is_empty = bool(sec.get("full_empty", sec.get("empty", True)))
+        if is_empty or (not_run and name in ("Result", "Log")):
             empty.add(name)
     return frozenset(empty)
 
 
 def step_table_columns(
     by_name: dict[str, dict[str, object]], state: PanelState, width: int, *, active_col: int | None
-) -> tuple[list[list[str]], int | None]:
-    """Input and Output operation tables of a step with the part cursor marked in the focused column."""
+) -> tuple[list[list[str]], tuple[int | tuple[int, int] | None, int | tuple[int, int] | None]]:
+    """Input and Output operation tables of a step with the part cursor marked and both column row spans returned."""
     panel = by_name[PARTS_PANEL]
     columns = [[str(ln) for ln in sec["lines"]] for sec in panel["subs"]]
-    sub = state.sub_index(panel)
-    sel = _mark_parts(columns, sub, state, (width, width), active=active_col == sub)
-    return columns, sel
+    sub = active_col if active_col is not None else state.sub_index(panel)
+    follow = active_col is not None or any(m in PART_LOG_MODES for m in state.log_view.values())
+    row, peer = _mark_parts(columns, sub, state, (width, width), active=active_col == sub, follow=follow)
+    return columns, ((peer, row) if sub == 1 else (row, peer))
 
 
 def render_step_card(
@@ -137,7 +139,7 @@ def render_step_card(
     by_name: dict[str, dict[str, object]],
     state: PanelState,
     columns: list[list[str]],
-    sel: int | None,
+    sel: int | tuple[int | tuple[int, int] | None, int | tuple[int, int] | None] | None,
     pills: list[str],
     diag: list[str],
     width: int,
@@ -151,19 +153,23 @@ def render_step_card(
     inner = max(1, width - 4)
     sub = state.sub_index(by_name[PARTS_PANEL])
     focus = ribbon_focus_panel(role, state.focus, sub) if active else None
-    plan: list[tuple[str, str, str, list[str], int | None, int | None]] = []
+    plan: list[tuple[str, str, str, list[str], int | tuple[int, int] | None, int | None]] = []
     wants: dict[str, int] = {}
     for name, (panel, col, prefix) in RIBBON_STEP_PANELS[role].items():
         if panel == PARTS_PANEL:
             sec = by_name[PARTS_PANEL]["subs"][col]
             key, lines, wrap_w = (PARTS_PANEL if col == 0 else "Output"), columns[col], None
-            row_sel = sel if sub == col else None
+            if isinstance(sel, tuple):
+                row_sel = sel[col] if col < len(sel) else None
+            else:
+                row_sel = sel if sub == col else None
             wants[name] = max(1, len(lines))
         else:
             sec = by_name[panel]["subs"][0]
             key, lines, row_sel = panel, sec["lines"], None
-            wrap_w = max(1, inner - 2) if name == "Prompt" else inner
-            wants[name] = len(_wrapped_rows(state, (f"ov:{key}", 0), lines, wrap_w))
+            wrap_w = inner
+            want_src = sec.get("want_lines") if isinstance(sec.get("want_lines"), list) else lines
+            wants[name] = len(_wrapped_rows(state, (f"want:{key}", 0), want_src, wrap_w))
         sec_title = str(sec["title"])
         if sec_title.startswith(prefix):
             sec_title = sec_title[len(prefix):]
@@ -172,8 +178,7 @@ def render_step_card(
     body = max(0, height - 3 - len(plan))
     rows = ribbon_panel_rows(role, wants, empty, len(actions), body, zoom=zoom if zoom != "Actions" else None)
     sections = [
-        _card_section(state, key, ttl, lines, rows[name], active=focus == name, sel=row_sel,
-                      bar=name == "Prompt", wrap_w=wrap_w)
+        _card_section(state, key, ttl, lines, rows[name], active=focus == name, sel=row_sel, wrap_w=wrap_w)
         for name, key, ttl, lines, row_sel, wrap_w in plan
     ]
     sections.append(_card_section(state, "Actions", ribbon_panel_label("Actions"), actions, rows["Actions"],
@@ -203,8 +208,56 @@ class RibbonState:
         self.anchor: tuple[str, str] | None = None
         self.zoom: str | None = None
         self.head: tuple[str, str] | None = None
-        self.states: dict[str, PanelState] = {}
+        self.states: dict[tuple[str, str] | str, PanelState] = {}
         self.cache: dict[str, tuple[tuple[object, ...], dict[str, dict[str, object]]]] = {}
+
+
+def ribbon_state_for(rib: RibbonState, label: str, role: str) -> PanelState:
+    """Per-card PanelState keyed by (label, role); a step's Input and Output cards share log_view and scroll."""
+    st = rib.states.get((label, role))
+    if st is not None:
+        return st
+    legacy = rib.states.get(label)
+    peer_role = RIBBON_OUTPUT if role == RIBBON_INPUT else (RIBBON_INPUT if role == RIBBON_OUTPUT else None)
+    peer = rib.states.get((label, peer_role)) if peer_role is not None else None
+    base = peer if peer is not None else legacy
+    st = PanelState()
+    st.subs[PARTS_PANEL] = RIBBON_PARTS_COL[role]
+    if base is not None:
+        st.log_view = base.log_view
+        st.scroll = base.scroll
+        st.heights = base.heights
+        st.wrap_cache = base.wrap_cache
+        st.cursor = base.cursor
+        st.parts = base.parts
+    rib.states[(label, role)] = st
+    rib.states.setdefault(label, st)
+    return st
+
+
+def _sync_step_cursor(rib: RibbonState, label: str, cursor: int, parts: int | None = None) -> None:
+    for role in (RIBBON_BUNDLE, RIBBON_INPUT, RIBBON_OUTPUT):
+        peer = rib.states.get((label, role))
+        if peer is not None:
+            peer.cursor = cursor
+            if parts is not None:
+                peer.parts = parts
+    legacy = rib.states.get(label)
+    if legacy is not None:
+        legacy.cursor = cursor
+        if parts is not None:
+            legacy.parts = parts
+
+
+def _sync_step_part_logs(rib: RibbonState, label: str, role: str, *, part_mode: bool) -> None:
+    st = ribbon_state_for(rib, label, role)
+    _sync_step_cursor(rib, label, st.cursor, st.parts)
+    panels = (BUNDLE_LOG,) if role == RIBBON_BUNDLE else (INPUT_LOG, OUTPUT_LOG)
+    for panel in panels:
+        if part_mode:
+            _set_log_part(st, panel)
+        else:
+            _set_log_view(st, LOG_PANELS[panel][0], tail=False)
 
 
 def ribbon_head_role(view: InfoViewState) -> str:
@@ -280,21 +333,48 @@ def ribbon_select_panel(state: PanelState, role: str, hotkey: str) -> bool:
 
 
 def ribbon_history_panels(view: InfoViewState, rib: RibbonState, label: str, width: int) -> dict[str, dict[str, object]]:
-    """Panels of a non-head step card, rebuilt only when its files, Log tabs, or the width change."""
-    state = rib.states.setdefault(label, PanelState())
+    """Panels of a non-head step card, rebuilt only when its files, Log tabs, part cursor, or the width change."""
+    state = ribbon_state_for(rib, label, RIBBON_INPUT)
     sdir = view.resolved_sdir
-    kw = history_view_kwargs(sdir, label)
+    kw = history_view_kwargs(sdir, label) if sdir is not None else {"title_kind": "START STEP"}
+    out_p = kw.get("out_path") if isinstance(kw.get("out_path"), Path) else None
+    script_p = kw.get("script_path") if isinstance(kw.get("script_path"), Path) else None
+    info = _existing_step_info(out_p)
+    part_panels = {p for p, m in state.log_view.items() if m in PART_LOG_MODES}
     views = {p: (LOG_PANELS[p][0] if m in PART_LOG_MODES else m) for p, m in state.log_view.items()}
-    key = (width, _use_color(), tuple(sorted(views.items())), _dir_sig(_step_dir(sdir, label.split("/", 1)[1])))
+    step_d = _step_dir(sdir, label.split("/", 1)[1]) if sdir is not None and "/" in label else None
+    key = (
+        width, _use_color(), tuple(sorted(state.log_view.items())),
+        state.cursor if part_panels else None, _dir_sig(step_d),
+    )
     hit = rib.cache.get(label)
     if hit is not None and hit[0] == key:
         return hit[1]
     sections = build_step_sections(
-        kind=str(kw["title_kind"]), label=label, cols=width, sdir=sdir, out_path=kw.get("out_path"),
-        script_path=kw.get("script_path"), rc=None, duration_s=None, op_timings=None, failed_step=None,
+        kind=str(info.get("title_kind") or kw["title_kind"]), label=label, cols=width, sdir=sdir,
+        out_path=out_p, script_path=script_p, rc=info.get("rc"), duration_s=info.get("duration_s"),
+        op_timings=info.get("op_timings"), failed_step=info.get("failed_step"),
         summary=None, findings=None, note="", sandbox_mode=view.sandbox_mode, extra_lines=None, edited=None,
         log_view=views,
     )
+    if part_panels:
+        hist_view = InfoViewState(
+            kind=str(info.get("title_kind") or kw["title_kind"]), label=label, tty_r=view.tty_r, tty_w=view.tty_w,
+            resolved_sdir=sdir, out_path=out_p, script_path=script_p, edit_target=out_p or script_p,
+            rc=info.get("rc"), duration_s=info.get("duration_s"), op_timings=info.get("op_timings"),
+            failed_step=info.get("failed_step"), sandbox_mode=view.sandbox_mode, extra_lines=None,
+            allow_copy=False, on_edit_callback=None, any_edited=False, cur_summary=None, cur_findings=None,
+            cur_note="", cur_edited=None,
+        )
+        sections = [
+            {
+                **part_log_section(hist_view, state, script_p, str(s["name"])),
+                "want_lines": s.get("want_lines", s["lines"]),
+                "full_empty": s.get("full_empty", s.get("empty", True)),
+            }
+            if s["name"] in part_panels else s
+            for s in sections
+        ]
     by_name = {str(p["name"]): p for p in step_panels(sections)}
     rib.cache[label] = (key, by_name)
     return by_name
@@ -313,6 +393,7 @@ def bundle_card_panels(sdir: Path | None, label: str, state: PanelState, width: 
     mode = state.log_view.get(BUNDLE_LOG, LOG_PANELS[BUNDLE_LOG][0])
     part = state.cursor if mode in PART_LOG_MODES else None
     log_lines, log_data = bundle_log_source(sdir, bundle, part)
+    full_lines = [f"  {ln}" for ln in data.decode("utf-8", errors="replace").splitlines()] or ["  (empty bundle)"]
     log_title = _log_tabs_title(BUNDLE_LOG, mode, log_data) + (f" · #{part}" if part is not None else "")
     prompt = bundle_prompt_lines(sdir, bundle)
     sections = {
@@ -322,7 +403,7 @@ def bundle_card_panels(sdir: Path | None, label: str, state: PanelState, width: 
         }),
         BUNDLE_LOG: ("bundle_log", {
             "title": log_title, "lines": [f"  {ln}" for ln in log_lines] or ["  (empty bundle)"], "edit": edit,
-            "empty": not log_data,
+            "empty": not log_data, "want_lines": full_lines, "full_empty": not data,
         }),
         "Prompt": ("prompt_panel", {
             "title": "Prompt", "lines": [f"  {ln}" for ln in prompt] or ["  (empty · e: append a prompt)"],
@@ -337,7 +418,7 @@ def bundle_card_panels(sdir: Path | None, label: str, state: PanelState, width: 
 
 def ribbon_bundle_panels(view: InfoViewState, rib: RibbonState, label: str, width: int) -> dict[str, dict[str, object]]:
     """Step 0 card panels, rebuilt only when the bundle files, its Log tab or part, or the width change."""
-    state = rib.states.setdefault(label, PanelState())
+    state = ribbon_state_for(rib, label, RIBBON_BUNDLE)
     sdir = view.resolved_sdir
     mode = state.log_view.get(BUNDLE_LOG, LOG_PANELS[BUNDLE_LOG][0])
     files = (sdir / "0", sdir / "meta.json", _orig_file_backup_path(sdir / "0")) if sdir is not None else ()
@@ -378,27 +459,39 @@ def ribbon_card_status(view: InfoViewState, label: str, role: str) -> str:
 
 
 def session_panel_fields(view: InfoViewState, *, edited: bool, context: str) -> tuple[list[str], list[str]]:
-    """Session Panel identity (session, Workdir, preamble headers) and telemetry (badge, sandbox, context)."""
+    """Session Panel identity (session, Workdir, preamble headers) and telemetry (edited, sandbox, context) pills."""
     sdir = view.resolved_sdir
     items = parse_bundle_header_items(sdir, include_transport=False) if sdir is not None else []
     heads = {k.lower(): v for k, v in items}
-    identity = [theme_paint(sdir.name if sdir is not None else view.label.split("/", 1)[0], "accent", bold=True)]
+    identity = [pill_text(sdir.name if sdir is not None else view.label.split("/", 1)[0], "accent")]
     if heads.get("workdir"):
-        identity.append(_shorten_home_path(Path(heads["workdir"])))
-    identity.extend(f"{k} {v}" for k, v in items if v and k.lower() not in _TOP_BAR_SKIP_KEYS)
+        identity.append(pill_text(_shorten_home_path(Path(heads["workdir"]))))
+    identity.extend(pill_text(f"{k}: {v}") for k, v in items if v and k.lower() not in _TOP_BAR_SKIP_KEYS)
     telemetry: list[str] = []
-    if view.live is not None:
-        telemetry.append(pill_text(*phase_badge(
-            view.kind, rc=None, duration_s=None, running_s=view.live.elapsed(),
-            running_detail=live_status_line(view.live), running_label=view.label,
-        )))
-    elif sdir is not None and is_session_completed(sdir):
-        telemetry.append(pill_text("✓ DONE" if _supports_utf8() else "DONE", "ok"))
     if edited:
         telemetry.append(pill_text("edited", "warn"))
-    telemetry.append(f"sandbox:{view.sandbox_mode or heads.get('sandbox') or 'off'}")
-    telemetry.append(context)
+    telemetry.append(pill_text(f"sandbox:{view.sandbox_mode or heads.get('sandbox') or 'off'}", "pill"))
+    if context:
+        telemetry.append(pill_text(context, "pill"))
     return identity, telemetry
+
+
+def ribbon_workflow_status(view: InfoViewState) -> tuple[str, str]:
+    """Bottom Bar right-hand session workflow status pill (yielded to 3-second action toasts when active)."""
+    if view.live is not None:
+        return phase_badge(
+            view.kind, rc=None, duration_s=None, running_s=view.live.elapsed(),
+            running_detail=live_status_line(view.live), running_label=view.label,
+        )
+    sdir = view.resolved_sdir
+    if sdir is not None and is_session_completed(sdir):
+        return ("✓ DONE" if _supports_utf8() else "DONE"), "ok"
+    dot = "●" if _supports_utf8() else "*"
+    if ribbon_head_role(view) == RIBBON_INPUT:
+        return f"{dot} AWAITING EXECUTION", "warn"
+    if view.choice == "paste":
+        return f"{dot} AWAITING MODEL REPLY", "info"
+    return f"{dot} AWAITING SEND TO MODEL", "info"
 
 
 def render_ribbon(
@@ -415,19 +508,23 @@ def render_ribbon(
 ) -> list[str]:
     """Visible cards side by side (only the active card under F zoom); the head card carries the dialogue."""
     indices = [active_idx] if rib.zoom == "screen" else list(range(rib.window, rib.window + len(widths)))
-    act_label = cards[active_idx][0]
+    act_label, act_role = cards[active_idx]
+    act_st = ribbon_state_for(rib, act_label, act_role)
+    act_parts_col = RIBBON_PARTS_COL[act_role] if act_st.focus == PARTS_PANEL else None
     sdir = view.resolved_sdir
     completed = sdir is not None and is_session_completed(sdir)
-    tables: dict[int, tuple[list[list[str]], int | None]] = {}
+    tables: dict[int, tuple[list[list[str]], tuple[int | tuple[int, int] | None, int | tuple[int, int] | None]]] = {}
     rendered: list[list[str]] = []
     for pos, idx in enumerate(indices):
         label, role = cards[idx]
         by_name = ribbon_card_panels(view, rib, label, role, content_w, head_by_name)
-        st = rib.states[label]
+        st = ribbon_state_for(rib, label, role)
         sub = st.sub_index(by_name[PARTS_PANEL])
         if id(by_name) not in tables:
-            act_col = sub if label == act_label and st.focus == PARTS_PANEL else None
-            tables[id(by_name)] = step_table_columns(by_name, st, max(1, max(widths) - 4), active_col=act_col)
+            act_col = act_parts_col if label == act_label else None
+            tbl_st = act_st if label == act_label else st
+            tables[id(by_name)] = step_table_columns(by_name, tbl_st, max(1, max(widths) - 4), active_col=act_col)
+            _sync_step_cursor(rib, label, tbl_st.cursor, tbl_st.parts)
         columns, sel = tables[id(by_name)]
         col = RIBBON_PARTS_COL[role]
         status = ribbon_card_status(view, label, role)
@@ -463,18 +560,47 @@ def ribbon_footer_tail(
         tail.append("Enter: fullscreen")
     if view.live is None:
         tail.append("q: quit")
-    tail.extend([f"{PANEL_HOTKEYS_HINT}: panel", RIBBON_HINT])
+    tail.append(RIBBON_HINT)
     tail.extend(hint for hint, _ in actions)
     return tail
+
+
+def _card_view(view: InfoViewState, label: str, role: str) -> InfoViewState:
+    """Scoped InfoViewState for opening part/operation viewers or editing artifacts on any ribbon card."""
+    if label == view.label and not (role == RIBBON_OUTPUT and view.conflict) and role != RIBBON_BUNDLE:
+        return view
+    sdir = view.resolved_sdir
+    if role == RIBBON_BUNDLE:
+        b0 = sdir / "0" if sdir is not None else view.out_path
+        return InfoViewState(
+            kind="START SESSION", label=label, tty_r=view.tty_r, tty_w=view.tty_w, resolved_sdir=sdir,
+            out_path=b0, script_path=None, edit_target=b0, rc=None, duration_s=None, op_timings=None,
+            failed_step=None, sandbox_mode=view.sandbox_mode, extra_lines=None, allow_copy=True,
+            on_edit_callback=None, any_edited=view.any_edited, cur_summary=None, cur_findings=None,
+            cur_note="", cur_edited=None,
+        )
+    kw = history_view_kwargs(sdir, label) if sdir is not None else {"title_kind": "START STEP"}
+    out_p = kw.get("out_path") if isinstance(kw.get("out_path"), Path) else None
+    script_p = kw.get("script_path") if isinstance(kw.get("script_path"), Path) else None
+    info = _existing_step_info(out_p)
+    return InfoViewState(
+        kind=str(info.get("title_kind") or kw["title_kind"]), label=label, tty_r=view.tty_r, tty_w=view.tty_w,
+        resolved_sdir=sdir, out_path=out_p, script_path=script_p, edit_target=out_p or script_p,
+        rc=info.get("rc"), duration_s=info.get("duration_s"), op_timings=info.get("op_timings"),
+        failed_step=info.get("failed_step"), sandbox_mode=view.sandbox_mode, extra_lines=None,
+        allow_copy=out_p is not None, on_edit_callback=None, any_edited=view.any_edited, cur_summary=None,
+        cur_findings=None, cur_note="", cur_edited=None,
+    )
 
 
 def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
     """Fullscreen ribbon loop: session cards side by side; the head card owns the step dialogue."""
     if view.kind == "START SESSION":
         view.label = f"{view.label.split('/', 1)[0]}/0"
-    head_state = PanelState()
     rib = RibbonState()
-    rib.states[view.label] = head_state
+    head_state = ribbon_state_for(rib, view.label, ribbon_head_role(view))
+    focus_card = view.focus_card
+    view.focus_card = None
     lay = SectionLayout()
     search = PagerSearch()
     first = True
@@ -503,23 +629,30 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         cols, rows = _term_size()
         visible = ribbon_visible_count(cols, card_min_cols())
         head_role = ribbon_head_role(view)
+        head_state = ribbon_state_for(rib, view.label, head_role)
         cards = ribbon_cards(view.resolved_sdir, view.label, head_output=head_role == RIBBON_OUTPUT)
         if (view.label, head_role) != rib.head:
             rib.head = (view.label, head_role)
-            ribbon_focus_card(rib, cards, visible, rib.head)
+            target_card = rib.head
+            if focus_card is not None:
+                matches = [c for c in cards if c[0] == focus_card]
+                if matches:
+                    target_card = matches[-1]
+                focus_card = None
+            ribbon_focus_card(rib, cards, visible, target_card)
         active_idx = ribbon_sync(rib, cards, visible)
         act_label, act_role = cards[active_idx]
         is_head_label = act_label == view.label
-        state = rib.states.setdefault(act_label, PanelState())
+        state = ribbon_state_for(rib, act_label, act_role)
         if state.focus not in RIBBON_FOCUSES[act_role]:
             state.focus, state.fullscreen = "Actions", None
         if state.focus == PARTS_PANEL:
             state.subs[PARTS_PANEL] = RIBBON_PARTS_COL[act_role]
-        parts_focus = (act_label, state.subs.get(PARTS_PANEL, 0)) if state.focus == PARTS_PANEL else None
+        parts_focus = (act_label, act_role) if state.focus == PARTS_PANEL else None
         if parts_focus != last_parts_focus:
             last_parts_focus = parts_focus
             if parts_focus is not None:
-                _set_log_part(state, RIBBON_LOGS[act_role])
+                _sync_step_part_logs(rib, act_label, act_role, part_mode=True)
         shown = 1 if rib.zoom == "screen" else max(1, min(visible, len(cards)))
         widths = [cols] if rib.zoom == "screen" else ribbon_card_widths(cols, shown)
         content_w = cols if state.fullscreen is not None else max(20, min(widths) - 4)
@@ -537,18 +670,38 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             focus = None
             for role in (RIBBON_INPUT, RIBBON_OUTPUT):
                 if head_state.focus in RIBBON_FOCUSES[role] - {"Actions", "Headers"} and (view.label, role) in cards:
+                    role_st = ribbon_state_for(rib, view.label, role)
+                    role_st.focus = head_state.focus
+                    role_st.fullscreen = head_state.fullscreen
+                    role_st.subs.update(head_state.subs)
                     rib.anchor = (view.label, role)
+                    active_idx = ribbon_sync(rib, cards, visible)
+                    act_label, act_role = cards[active_idx]
+                    is_head_label = act_label == view.label
+                    state = role_st
                     break
         head_by_name = {str(p["name"]): p for p in head_list}
         by_name = dict(ribbon_card_panels(view, rib, act_label, act_role, content_w, head_by_name))
         cur_sec = by_name[state.focus]["subs"][state.sub_index(by_name[state.focus])] if state.focus in by_name else None
         sec_name = str(cur_sec["name"]) if cur_sec is not None else None
         sec_edit = cur_sec.get("edit") if cur_sec is not None else None
-        target = view.edit_target if is_head_label and view.edit_target is not None and view.edit_target.is_file() else None
+        sdir_now = view.resolved_sdir
+        if act_role == RIBBON_BUNDLE:
+            cand_target = sdir_now / "0" if sdir_now is not None else view.edit_target
+            cand_meta = sdir_now / "meta.json" if sdir_now is not None else None
+        elif is_head_label and not (act_role == RIBBON_OUTPUT and view.conflict):
+            cand_target = view.edit_target
+            cand_meta = _info_meta_path(view.kind, sdir_now, script_now, view.out_path)
+        else:
+            step_stem = act_label.split("/", 1)[1] if "/" in act_label else ""
+            act_sdir = _step_dir(sdir_now, step_stem) if sdir_now is not None and step_stem else None
+            cand_target = (act_sdir / "out" if act_role == RIBBON_OUTPUT else _find_step_script(sdir_now, step_stem)) if (sdir_now is not None and act_sdir is not None) else None
+            cand_meta = act_sdir / "meta.json" if act_sdir is not None else None
+        target = cand_target if isinstance(cand_target, Path) and cand_target.is_file() else None
         edit_path = (sec_edit if sec_edit.is_file() else None) if isinstance(sec_edit, Path) else target
         if act_role == RIBBON_BUNDLE and sec_name == "Prompt":
             edit_path = None
-        meta_file = _info_meta_path(view.kind, view.resolved_sdir, script_now, view.out_path) if is_head_label else None
+        meta_file = cand_meta if isinstance(cand_meta, Path) and cand_meta.is_file() else None
         prompt_file = _dialogue_prompt_path(view)
         has_prompt = prompt_file is not None and bool(_read_bytes(prompt_file).strip())
         actions = [
@@ -601,14 +754,16 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             m_tone = "err" if view.confirm[0] in ("delete", "interrupt", "safety", "decision:overwrite") else "warn"
             modal_msg = (view.confirm[1], m_tone)
         parts_on = state.focus == PARTS_PANEL and state.parts > 0
+        footer_badge = toast_msg if toast_msg is not None else ribbon_workflow_status(view)
         if state.fullscreen is None:
             body_h = max(6, rows - len(top) - LAYOUT_FOOTER_ROWS)
-            pills = action_pill_rows(head_choices, view.choice, max(1, min(widths) - 4))
+            actions_focused = (act_label, act_role) == rib.head and state.focus == "Actions"
+            pills = action_pill_rows(head_choices, view.choice, max(1, min(widths) - 4), focused=actions_focused)
             diag = [str(ln) for ln in actions_sec["lines"]]
             body = render_ribbon(view, rib, cards, active_idx, head_by_name, pills, diag, widths, body_h, content_w)
             parts_on = state.focus == PARTS_PANEL and state.parts > 0
             tail = ribbon_footer_tail(view, state, choices, actions, parts_on)
-            ftr = footer_line(tail, cols, toast=toast_msg, modal=modal_msg)
+            ftr = footer_line(tail, cols, toast=footer_badge, modal=modal_msg)
             frame = "\033[H" + "\r\n".join(f"{ln}\033[K" for ln in [*top, *body, ftr])
             height = state.heights.get(_scroll_name(state, cur), 1)
         else:
@@ -644,7 +799,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             else:
                 scroll = _follow_row(state.scroll.get(state.focus, 0), sel, max(1, rows - len(header) - 1), len(items))
             frame, scroll, vp_rows = _compose_pager_frame(
-                header, items, cols, rows, scroll, tail, **frame_kw, search=search, toast=toast_msg, modal=modal_msg,
+                header, items, cols, rows, scroll, tail, **frame_kw, search=search, toast=footer_badge, modal=modal_msg,
             )
             if split_h is not None:
                 height = split_h
@@ -698,6 +853,8 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             if ribbon_nav(rib, cards, visible, key):
                 continue
             if key in RIBBON_ZOOM_KEYS:
+                if key == "zoom" and state.focus == "Actions":
+                    continue
                 mode = RIBBON_ZOOM_KEYS[key]
                 rib.zoom = None if rib.zoom == mode else mode
                 continue
@@ -705,7 +862,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                 if rib.zoom is not None:
                     rib.zoom = None
                 elif state.focus == PARTS_PANEL:
-                    _set_log_view(state, LOG_PANELS[act_log][0])
+                    _sync_step_part_logs(rib, act_label, act_role, part_mode=False)
                     state.focus = "Actions"
                 elif state.focus != "Actions":
                     state.focus = "Actions"
@@ -753,16 +910,32 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                 if act_log == OUTPUT_LOG and is_head_label:
                     follow_log = key == "bottom"
             continue
-        if parts_on and key in ("down", "up", "top", "bottom"):
-            state.cursor = {"down": state.cursor + 1, "up": max(1, state.cursor - 1), "top": 1, "bottom": state.parts}[key]
-            _set_log_part(state, act_log)
+        if parts_on and key in SCROLL_KEYS:
+            tbl_h = max(1, state.heights.get(_scroll_name(state, cur), height))
+            pg_step = max(1, tbl_h - 1)
+            half_step = max(1, tbl_h // 2)
+            nxt_cur = {
+                "down": state.cursor + 1,
+                "up": state.cursor - 1,
+                "pgdn": state.cursor + pg_step,
+                "pgup": state.cursor - pg_step,
+                "half_down": state.cursor + half_step,
+                "half_up": state.cursor - half_step,
+                "top": 1,
+                "bottom": state.parts,
+            }[key]
+            state.cursor = max(1, min(state.parts, nxt_cur))
+            _sync_step_part_logs(rib, act_label, act_role, part_mode=True)
             continue
-        if parts_on and key == "enter" and is_head_label:
+        if parts_on and key == "enter":
+            cview = _card_view(view, act_label, act_role)
             if act_role == RIBBON_BUNDLE:
-                state.cursor, cb = _open_part_viewer(view, state.cursor)
+                state.cursor, cb = _open_part_viewer(cview, state.cursor)
             else:
                 source = "output" if state.sub_index(cur) == 1 else "script"
-                state.cursor, cb = _open_operation_viewer(view, state.cursor, source)
+                state.cursor, cb = _open_operation_viewer(cview, state.cursor, source)
+            view.any_edited = view.any_edited or cview.any_edited
+            _sync_step_cursor(rib, act_label, state.cursor, state.parts)
             rej = _reject(view, cb)
             if rej:
                 return rej
@@ -793,20 +966,37 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             if scroll_name == OUTPUT_LOG and is_head_label:
                 follow_log = key == "bottom"
         elif key in ("edit", "edit_external") and act_role == RIBBON_BUNDLE and sec_name == "Prompt":
-            if is_head_label and view.edit_target is not None:
-                rej = _reject(view, _prompt_artifact(view, view.edit_target))
+            if target is not None:
+                rej = _reject(view, _prompt_artifact(view, target))
                 if rej:
                     return rej
-        elif key in ("edit", "edit_external") and sec_name == "Prompt" and is_head_label and edit_path is None:
-            _edit_dialogue_prompt(view)
+        elif key in ("edit", "edit_external") and sec_name == "Prompt" and edit_path is None:
+            if is_head_label:
+                _edit_dialogue_prompt(view)
+            elif sdir_now is not None and "/" in act_label:
+                act_p = _step_dir(sdir_now, act_label.split("/", 1)[1]) / STEP_PROMPT_FILE
+                if act_p.parent.is_dir():
+                    _edit_step_prompt_inline(view, act_p)
         elif key in ("edit", "edit_external") and edit_path is not None:
             rej = _reject(view, _edit_for_key(view, edit_path, key))
             if rej:
                 return rej
         elif key == "meta" and meta_file is not None:
             _open_meta(view, meta_file)
-        elif key == "copy" and view.allow_copy:
-            return {"action": "copy", "edited": view.any_edited}
+        elif key == "copy":
+            if act_role == RIBBON_BUNDLE and target is not None:
+                clip = clipboard_command(target)
+                if clip is None:
+                    view.status = ["✗ No clipboard command found"]
+                else:
+                    copied = copy_file_to_clipboard(clip[0], target)
+                    view.status = [_copied_status(target, ()) if copied else f"✗ Clipboard copy failed; run: {clip[1]}"]
+            elif act_role == RIBBON_OUTPUT and target is not None:
+                size = payload_stats(target)[0]
+                if size > LARGE_OUTPUT_WARN_BYTES:
+                    view.confirm = ("copy", large_copy_prompt(size))
+                else:
+                    view.status = [copy_step_result(target)]
         elif key == "quit":
             view.confirm = ("leave", LEAVE_CONFIRM)
         elif key == "back" and state.fullscreen is None:

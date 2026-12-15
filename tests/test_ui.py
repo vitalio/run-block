@@ -1340,7 +1340,7 @@ class TestUi(RunBlockTestCase):
         self.assertEqual(scroll_out.count("\033[?1049h"), 1)
         self.assertEqual(scroll_out.count("\033[?1049l"), 1)
         self.assertIn("l(og) · [Bundle] Part", scroll_out)
-        self.assertIn(" 2-3/", scroll_out)
+        self.assertIn(" 2-2/", scroll_out)
         self.assertIn("Skipped clipboard copy.", scroll_out)
 
         # Enter inside fullscreen copies the bundle in place; leaving the TUI keeps the inline card
@@ -1414,9 +1414,17 @@ class TestUi(RunBlockTestCase):
             tty_stream.isatty = lambda: True  # type: ignore[method-assign]
             saved_nc = os.environ.pop("NO_COLOR", None)
             try:
-                with unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream):
-                    frame0, _, _ = self.mod._build_info_screen(
-                        "START SESSION", "s54/0", 100, 30, 0, sdir=sdir, out_path=b0, edit_target=b0, allow_copy=True
+                buf0 = io.StringIO()
+                keys0 = iter(["headers", "back"])
+                with unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream), \
+                     unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys0)), \
+                     unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
+                    self.mod._show_info_fullscreen(
+                        title_kind="START SESSION", label="s54/0", tty_r=io.StringIO(), tty_w=buf0,
+                        sdir=sdir, out_path=b0, edit_target=b0, allow_copy=True,
+                    )
+                    hdr0, _ = self.mod._collect_info_report(
+                        title_kind="START SESSION", label="s54/0", max_content_w=96, sdir=sdir, out_path=b0,
                     )
                     compact_box, _, _ = self.mod.format_clipboard_box(
                         "s54/0", b0, stats=self.mod.stats_line(b0), title_kind="START SESSION", sdir=sdir, term_cols=100, term_rows=30
@@ -1424,9 +1432,9 @@ class TestUi(RunBlockTestCase):
             finally:
                 if saved_nc is not None:
                     os.environ["NO_COLOR"] = saved_nc
-            self.assertIn("START SESSION · s54/0 · ", frame0)
+            frame0 = buf0.getvalue() + "\n" + "\n".join(hdr0)
+            self.assertIn("[1] Step 0", frame0)
             self.assertNotIn("╭─ INFO", frame0)
-            self.assertNotIn("│ Session:", frame0)
             self.assertIn("Bundle:", frame0)
             self.assertNotIn("Stats:", frame0)
             self.assertIn("Sandbox:", frame0)
@@ -1463,9 +1471,15 @@ class TestUi(RunBlockTestCase):
             self.mod.write_step_meta(step1, duration_ms=1000, exit_code=1, operations=op_timings, failed_step=2)
             end_body = self.mod.build_box_body_lines(out1, rc=1, stats=self.mod.stats_line(out1), label="s54/1", sdir=sdir)
             self.assertFalse(any(ln.startswith("Steps:") for ln in end_body))
-            info_end, _, _ = self.mod._build_info_screen(
-                "END STEP", "s54/1", 100, 32, 0, sdir=sdir, out_path=out1, script_path=scr1, rc=1
-            )
+            buf_end = io.StringIO()
+            keys_end = iter(["headers", "esc", "back"])
+            with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys_end)), \
+                 unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 32)):
+                self.mod._show_info_fullscreen(
+                    title_kind="END STEP", label="s54/1", tty_r=io.StringIO(), tty_w=buf_end,
+                    sdir=sdir, out_path=out1, script_path=scr1, rc=1,
+                )
+            info_end = self.mod.ANSI_RE.sub("", buf_end.getvalue())
             self.assertNotIn("Operations (", info_end)
             self.assertNotIn("Pre-execution Plan", info_end)
             self.assertIn("TIME", info_end)
@@ -1558,26 +1572,25 @@ class TestUi(RunBlockTestCase):
         b0.write_text(str(res["full"]), encoding="utf-8")
         self.mod.write_session_meta(sdir, list(res["stdin_headers"]), bundle_plan=res["bundle_plan"])
 
-        with unittest.mock.patch.object(self.mod.Path, "home", return_value=self.tmp):
-            frame, _, vp_rows = self.mod._build_info_screen(
-                "START SESSION",
-                "s77/0",
-                100,
-                28,
-                0,
-                sdir=sdir,
-                out_path=b0,
-                edit_target=b0,
-                edited=False,
-                allow_copy=True,
+        buf77 = io.StringIO()
+        keys77 = iter(["back"])
+        with unittest.mock.patch.object(self.mod.Path, "home", return_value=self.tmp), \
+             unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys77)), \
+             unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 28)):
+            title77, _, _ = self.mod._info_title_line(
+                "START SESSION", "s77/0", sdir=sdir, out_path=b0, script_path=None,
+                edit_target=b0, rc=None, edited=False,
             )
-        plain_frame = self.mod.ANSI_RE.sub("", frame)
+            self.mod._show_info_fullscreen(
+                title_kind="START SESSION", label="s77/0", tty_r=io.StringIO(), tty_w=buf77,
+                sdir=sdir, out_path=b0, edit_target=b0, edited=False, allow_copy=True,
+            )
+        plain_frame = self.mod.ANSI_RE.sub("", title77 + "\n" + buf77.getvalue())
         self.assertIn("START SESSION · s77/0 · ~/s77/0", plain_frame)
         self.assertNotIn("(edited)", plain_frame)
-        self.assertIn("╭─ To Model · Initial Bundle ", plain_frame)
+        self.assertIn("╭─ b(undle)", plain_frame)
         self.assertIn("╰─", plain_frame)
-        self.assertIn("│ Session:", plain_frame)
-        self.assertIn("Bundle:", plain_frame)
+        self.assertIn("Session: s77", plain_frame)
         self.assertNotIn("Stats:", plain_frame)
 
         # 3. p(rompt) inside fullscreen i(nfo) appends prompt, creates 0.orig, refreshes bundle_plan and [total] (edited)

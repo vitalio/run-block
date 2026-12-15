@@ -177,6 +177,38 @@ def _paste_from_clipboard(view: InfoViewState) -> dict[str, object] | None:
             note_str = str(extracted.get("note") or "").strip() or None
             report = str((extract_done_marker(reply_text, default_session=session) or {}).get("reasoning") or "")
             set_session_completed(sdir, note=note_str, report=report)
+            done_step = str(next_free_step(sdir, min_step=1))
+            done_dir = _step_dir(sdir, done_step)
+            done_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            done_text = (report or note_str or f"Model finished work in {session}.").strip()
+            write_private(done_dir / "plan.md", done_text + "\n", overwrite=True)
+            _persist_step_reply_raw(done_dir, reply_text)
+            done_label = f"{session}/{done_step}"
+            view.kind = "START STEP"
+            view.label = done_label
+            view.out_path = None
+            view.script_path = None
+            view.edit_target = done_dir / "plan.md"
+            view.rc, view.duration_s = None, None
+            view.op_timings, view.failed_step = None, None
+            view.cur_summary = {"reasoning": done_text}
+            view.cur_findings, view.cur_note, view.cur_edited = None, "", False
+            view.allow_copy = False
+            view.on_edit_callback = None
+            view.executor = None
+            view.dialogue = None
+            view.conflict = None
+            view.choice = None
+            view.confirm = None
+            view.reopen = {
+                "title_kind": "START STEP",
+                "label": done_label,
+                "sdir": sdir,
+                "out_path": None,
+                "script_path": None,
+                "edit_target": done_dir / "plan.md",
+                "dialogue": None,
+            }
         view.status = [f"✓ Model finished work in {session} (no further actions planned)"]
         return None
     return {"action": "paste", "reply": reply_text, "session": session, "edited": view.any_edited}

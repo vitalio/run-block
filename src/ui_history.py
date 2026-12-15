@@ -18,7 +18,7 @@ def session_history_labels(sdir: Path) -> list[str]:
             m = re.fullmatch(r"(\d+)(?:_(\d+))?", path.name)
             if not m or not path.is_dir() or int(m.group(1)) < 1:
                 continue
-            if (path / "out").is_file() or _find_step_script(sdir, path.name).exists():
+            if (path / "out").is_file() or _find_step_script(sdir, path.name).exists() or (path / "plan.md").is_file():
                 steps.append((int(m.group(1)), int(m.group(2) or 0), path.name))
     labels.extend(f"{sdir.name}/{name}" for _, _, name in sorted(steps))
     return labels
@@ -59,7 +59,9 @@ def history_view_kwargs(sdir: Path, label: str) -> dict[str, object]:
     }
 
 
-def _show_info_fullscreen(*, tty_r, tty_w, history_start: str | None = None, **kwargs) -> dict[str, object]:
+def _show_info_fullscreen(
+    *, tty_r, tty_w, history_start: str | None = None, focus_card: str | None = None, **kwargs
+) -> dict[str, object]:
     origin = str(kwargs.get("label") or "")
     sdir = kwargs.get("sdir")
     if sdir is None:
@@ -68,6 +70,14 @@ def _show_info_fullscreen(*, tty_r, tty_w, history_start: str | None = None, **k
     reopened: dict[str, object] | None = None
     view: str | None = None
     nav = history_start
+    title_kind = str(kwargs.get("title_kind") or "").strip()
+    if title_kind in _RIBBON_INFO_KINDS and nav is not None:
+        labels = session_history_labels(sdir) if isinstance(sdir, Path) else []
+        target = history_target(labels, origin, nav)
+        if target is None:
+            return {"action": "back", "edited": edited}
+        focus_card = target
+        nav = None
     while True:
         if nav is not None:
             labels = session_history_labels(sdir) if isinstance(sdir, Path) else []
@@ -78,7 +88,7 @@ def _show_info_fullscreen(*, tty_r, tty_w, history_start: str | None = None, **k
             elif view is None and history_start is not None:
                 return {"action": "back", "edited": edited}
         if view is None:
-            state = _show_info_view(tty_r=tty_r, tty_w=tty_w, **kwargs)
+            state = _show_info_view(tty_r=tty_r, tty_w=tty_w, focus_card=focus_card, **kwargs)
         else:
             state = _show_info_view(tty_r=tty_r, tty_w=tty_w, **history_view_kwargs(sdir, view))
         edited = edited or bool(state.get("edited"))

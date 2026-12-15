@@ -83,7 +83,7 @@ class TestUiSections(RunBlockTestCase):
         for ln in lines:
             with self.subTest(row=ln):
                 self.assertLessEqual(self.mod.display_width(ln), 161)
-        self.assertTrue(lines[0].startswith("s1"))
+        self.assertTrue(lines[0].startswith("[s1]"))
         self.assertEqual("\n".join(lines[:2]).count("context: ~"), 1)
         self.assertIn("[2] Step 1: Output [LATEST] · ok", lines[row_of(lines, "[1] Step 1: Input")])
         self.assertTrue(lines[-2].startswith("╰") and lines[-2].endswith("╯"))
@@ -191,16 +191,16 @@ class TestUiSections(RunBlockTestCase):
         # the head Output card is active with a(ctions) focused; l focuses its Log, Enter / h open fullscreen,
         # Esc returns; Shift-Tab moves to the Input card, r focuses r(easoning), f zooms it, Esc unzooms, Esc
         # returns focus to a(ctions), Tab goes back to the Output card
-        res, frames = run(["log", "enter", "esc", "headers", "esc", "shift_tab", "reasoning", "zoom", "esc", "esc", "tab", "copy"])
-        self.assertEqual(res["action"], "copy")
-        self.assertEqual(len(frames), 12)
+        res, frames = run(["log", "enter", "esc", "headers", "esc", "shift_tab", "reasoning", "zoom", "esc", "esc", "tab", "copy", "back"])
+        self.assertEqual(res["action"], "back")
+        self.assertEqual(len(frames), 13)
         for title, count in (("[1] Step 1: Input", 1), ("[2] Step 1: Output [LATEST]", 1), ("╭─ r(easoning)", 1),
                              ("├─ s(cript)", 1), ("╭─ r(esult)", 1), ("├─ l(og) · [Script] Part Raw", 1),
                              ("├─ l(og) · [Term] Part Raw", 1), ("├─ p(rompt)", 1), ("├─ a(ctions)", 2)):
             with self.subTest(title=title):
                 self.assertEqual(frames[0].count(title), count)
         self.assertEqual(frames[0].count("Session Headers"), 0)
-        self.assertEqual(frames[0].count(f"{self.mod.PANEL_HOTKEYS_HINT}: panel"), 1)
+        self.assertEqual(frames[0].count(f"{self.mod.PANEL_HOTKEYS_HINT}: panel"), 0)
         self.assertEqual(frames[0].count("Enter: fullscreen"), 0)
         self.assertEqual(frames[1].count("Enter: fullscreen"), 1)
         self.assertEqual((frames[2].count("Esc: back"), frames[2].count("Step 1: Output")), (1, 0))
@@ -424,10 +424,7 @@ class TestUiSections(RunBlockTestCase):
     def test_section_layout_caps_and_even_split(self):
         lay = self.mod.SectionLayout()
         self.assertEqual(lay.cap_for("Log", 30), 10)
-        lay.set_cap("Log", 1, 30)
-        self.assertEqual(lay.cap_for("Log", 30), 2)
-        lay.set_cap("Log", 100, 30)
-        self.assertEqual(lay.cap_for("Log", 30), 28)
+        self.assertFalse(hasattr(lay, "set_cap"))
         self.assertFalse(hasattr(lay, "split_pct"))
         with unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True):
             self.assertEqual(self.mod._split_widths(103, 50), (50, 50))
@@ -645,6 +642,37 @@ class TestStepViewCaching(RunBlockTestCase):
         self.assertEqual(first, second)
         self.assertEqual(wrap.call_count, 2)
 
+
+    def test_part_cursor_clamping_pgdn_and_wrapped_table_continuation_scroll(self):
+        sdir = self.mod.start_session("s1")
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        script = step_dir / "block.sh"
+        ops_lines = [f"cat file_{i}_" + "x" * 60 for i in range(1, 9)]
+        script.write_text("\n".join(ops_lines) + "\n", encoding="utf-8")
+        out = step_dir / "out"
+        out.write_text("[s1/1] START\nok\n[s1/1] END (5ms)\n", encoding="utf-8")
+        timings = [
+            {"step": i, "tag": "read", "desc": f"cat file_{i}_" + "x" * 60, "duration_ms": 1,
+             "out_line_start": 2, "out_line_end": 2}
+            for i in range(1, 9)
+        ]
+        keys = iter(["reasoning", "pgdn", "bottom", "down", "back"])
+        buf = io.StringIO()
+        with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys)), \
+             unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True), \
+             unittest.mock.patch.object(self.mod, "_term_size", return_value=(161, 20)):
+            res = self.mod._show_info_fullscreen(
+                title_kind="END STEP", label="s1/1", tty_r=io.StringIO(), tty_w=buf,
+                sdir=sdir, out_path=out, script_path=script, rc=0, op_timings=timings,
+            )
+        self.assertEqual(res["action"], "back")
+        frames = [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
+        self.assertIn("Part 8/8", frames[-1])
+        self.assertNotIn("Part 9/", frames[-1])
+        self.assertNotIn("(no script)", frames[-1])
+        self.assertIn("l(og) · Script [Part] Raw", frames[-1])
+        self.assertIn("l(og) · Term [Part] Raw", frames[-1])
 
 if __name__ == "__main__":
     unittest.main()

@@ -157,5 +157,42 @@ class TestUiRibbon(RunBlockTestCase):
             self.assertEqual(self.mod.bundle_prompt_lines(sdir, sdir / "0"), [])
 
 
+    def test_session_panel_colons_pills_and_workflow_status_badge(self):
+        sdir = self._session()
+        self.mod.write_session_meta(sdir, [("Role", "work"), ("Task", "F126"), ("Title", "Ribbon TUI")])
+        view = types.SimpleNamespace(
+            kind="START STEP", label="s1/2", resolved_sdir=sdir, sandbox_mode="strict",
+            live=None, dialogue="start", out_path=None, choice="yes",
+        )
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=False), \
+             unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True):
+            ident, tele = self.mod.session_panel_fields(view, edited=True, context="context: ~1k")
+            self.assertIn("[Role: work]", ident)
+            self.assertIn("[Task: F126]", ident)
+            self.assertIn("[Title: Ribbon TUI]", ident)
+            self.assertEqual(tele, ["[edited]", "[sandbox:strict]", "[context: ~1k]"])
+            self.assertEqual(self.mod.ribbon_workflow_status(view), ("● AWAITING EXECUTION", "warn"))
+            view.dialogue = "end"
+            view.choice = "copy"
+            self.assertEqual(self.mod.ribbon_workflow_status(view), ("● AWAITING SEND TO MODEL", "info"))
+            view.choice = "paste"
+            self.assertEqual(self.mod.ribbon_workflow_status(view), ("● AWAITING MODEL REPLY", "info"))
+            self.mod.set_session_completed(sdir)
+            self.assertEqual(self.mod.ribbon_workflow_status(view), ("✓ DONE", "ok"))
+
+    def test_per_card_focus_isolation_and_noop_zoom_on_actions(self):
+        rib = self.mod.RibbonState()
+        in_st = self.mod.ribbon_state_for(rib, "s1/1", "input")
+        out_st = self.mod.ribbon_state_for(rib, "s1/1", "output")
+        self.assertIsNot(in_st, out_st)
+        self.assertIs(in_st.log_view, out_st.log_view)
+        in_st.focus = "Reasoning"
+        out_st.focus = "Script"
+        self.assertEqual((in_st.focus, out_st.focus), ("Reasoning", "Script"))
+        self.mod._sync_step_part_logs(rib, "s1/1", "output", part_mode=True)
+        self.assertEqual((in_st.log_view["Input Log"], out_st.log_view["Output Log"]), ("part_in", "part_out"))
+        self.mod._sync_step_part_logs(rib, "s1/1", "output", part_mode=False)
+        self.assertEqual((in_st.log_view["Input Log"], out_st.log_view["Output Log"]), ("input", "output"))
+
 if __name__ == "__main__":
     unittest.main()

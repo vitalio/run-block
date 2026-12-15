@@ -365,5 +365,27 @@ class TestFix(RunBlockTestCase):
         self.assertIn("SECURITY WARNING: block attempted to modify 0 (reverted)", buf2.getvalue())
 
 
+    def test_fix_conflict_decided_in_fullscreen_runs_in_place(self):
+        sdir = self.mod.start_session("s1")
+        for stem, body in (("1", "echo old\n"), ("1_1", "echo fix1\n")):
+            d = sdir / stem
+            d.mkdir()
+            (d / "block.sh").write_text(body, encoding="utf-8")
+        patch_code = "old = 'echo old'\nnew = 'echo new'\nassert text.count(old) == 1\ntext = text.replace(old, new, 1)\n"
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        calls: list[dict[str, object]] = []
+        for held in (True, False):
+            with self.subTest(held=held):
+                self.mod._ALT_SCREEN.update(held=held, closer=None)
+                with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+                     unittest.mock.patch.object(self.mod, "_resolve_step_conflict", return_value=("overwrite", patch_code)), \
+                     unittest.mock.patch.object(self.mod, "run_script", side_effect=lambda *a, **k: calls.append(k) or 0), \
+                     unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+                    self.assertEqual(self.mod.cmd_fix("s1/1", patch_code), 0)
+                self.assertEqual((calls[-1]["auto_start"], calls[-1]["auto_yes"]), (held, not held))
+        self.mod._ALT_SCREEN.update(held=False, closer=None)
+
+
 if __name__ == "__main__":
     unittest.main()

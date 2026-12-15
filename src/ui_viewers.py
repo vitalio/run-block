@@ -341,21 +341,6 @@ def bundle_prompt_lines(sdir: Path | None, bundle_path: Path | None) -> list[str
     return chunk.splitlines()
 
 
-def bundle_log_rows(sdir: Path | None, bundle_path: Path, part_cursor: int | None, width: int) -> list[str]:
-    """Step 0 Log: Bundle tab (the full <session>/0 payload) or Part tab (the selected table row's fragments)."""
-    lines, data = bundle_log_source(sdir, bundle_path, part_cursor)
-    tab = "[Bundle] Part" if part_cursor is None else f"Bundle [Part] · #{part_cursor}"
-    stats = _stats_text(data) if data else ""
-    title = f"Log · {tab}" + (f" ({stats})" if stats else "")
-    rule_ch = "─" if _supports_utf8() else "-"
-    rule = f"{rule_ch * 2} {title} "
-    rule += rule_ch * max(0, width - display_width(rule))
-    rows = ["", f"{_KEY_COLOR}{rule}{_ANSI_RESET}" if _use_color() else rule]
-    for ln in lines or ["(empty)"]:
-        rows.extend(_wrap_box_line(f"  {ln}", width) or [""])
-    return rows
-
-
 def _open_operation_viewer(
     view: InfoViewState, initial_no: int, source: str
 ) -> tuple[int, dict[str, object] | None]:

@@ -61,9 +61,6 @@ class SectionLayout:
     def cap_for(self, name: str, rows: int) -> int:
         return self.caps.get(name, max(3, rows // SECTION_OVERVIEW_ROW_DIVISOR))
 
-    def set_cap(self, name: str, cap: int, rows: int) -> None:
-        self.caps[name] = max(SECTION_MIN_ROWS, min(max(SECTION_MIN_ROWS, rows - 2), cap))
-
 
 class PanelState:
     """Step view focus: focused panel and column, per-section scroll and height, part cursor, fullscreen, Log views."""
@@ -177,33 +174,59 @@ def _dim_part_row(line: str, width: int) -> str:
     return mark + (plain[2:] if plain.startswith("  ") else plain)
 
 
+def _part_row_span(col_lines: list[str], col_rows: list[tuple[int, int]], pos: int) -> int | tuple[int, int]:
+    """Row index or (start_row, end_row) span of table entry pos including wrapped continuation lines."""
+    start_row = col_rows[pos][1]
+    limit = col_rows[pos + 1][1] if pos + 1 < len(col_rows) else len(col_lines)
+    end_row = start_row
+    for r in range(start_row + 1, limit):
+        plain = ANSI_RE.sub("", col_lines[r])
+        if not plain.strip() or _TABLE_ROW_RE.match(plain):
+            break
+        end_row = r
+    return (start_row, end_row) if end_row > start_row else start_row
+
+
 def _mark_parts(
-    columns: list[list[str]], focus_sub: int, state: PanelState, widths: tuple[int, int], *, active: bool
-) -> int | None:
-    """Highlight the cursor part in the focused column and dim the same part number in the other column."""
+    columns: list[list[str]], focus_sub: int, state: PanelState, widths: tuple[int, int], *,
+    active: bool, follow: bool = False,
+) -> tuple[int | tuple[int, int] | None, int | tuple[int, int] | None]:
+    """Highlight the cursor part in the focused column, dim the peer column, and return (row, peer) spans."""
     found = [_find_selectable_part_rows(col) for col in columns]
-    rows_here = found[focus_sub]
+    rows_here = found[focus_sub] if focus_sub < len(found) else []
     state.parts = len(rows_here)
-    if not rows_here or not active:
-        return None
+    if not rows_here or (not active and not follow):
+        return None, None
     state.cursor = max(1, min(len(rows_here), state.cursor))
-    pno, row = rows_here[state.cursor - 1]
-    columns[focus_sub][row] = _highlight_selected_part_row(columns[focus_sub][row], max(1, widths[focus_sub] - 1))
+    pos = state.cursor - 1
+    pno, row_start = rows_here[pos]
+    row = _part_row_span(columns[focus_sub], rows_here, pos)
+    if active:
+        columns[focus_sub][row_start] = _highlight_selected_part_row(
+            columns[focus_sub][row_start], max(1, widths[focus_sub] - 1)
+        )
+    peer: int | tuple[int, int] | None = None
     for idx, col_rows in enumerate(found):
-        peer = next((r for p, r in col_rows if p == pno), None) if idx != focus_sub else None
-        if peer is not None:
-            columns[idx][peer] = _dim_part_row(columns[idx][peer], max(1, widths[idx] - 1))
-    return row
+        if idx == focus_sub:
+            continue
+        peer_pos = next((i for i, (p, _) in enumerate(col_rows) if p == pno), None)
+        if peer_pos is not None:
+            peer_start = col_rows[peer_pos][1]
+            peer = _part_row_span(columns[idx], col_rows, peer_pos)
+            if active:
+                columns[idx][peer_start] = _dim_part_row(columns[idx][peer_start], max(1, widths[idx] - 1))
+    return row, peer
 
 
-def _follow_row(top: int, row: int | None, height: int, total: int) -> int:
+def _follow_row(top: int, row: int | tuple[int, int] | None, height: int, total: int) -> int:
     top = max(0, min(top, max(0, total - height)))
-    if row is not None:
-        if row < top:
-            top = row
-        elif row >= top + height:
-            top = row - height + 1
-    return top
+    if row is not None and height > 0:
+        lo, hi = row if isinstance(row, tuple) else (row, row)
+        if hi >= top + height:
+            top = hi - height + 1
+        if lo < top:
+            top = lo
+    return max(0, min(top, max(0, total - height)))
 
 
 def _wrapped_rows(state: PanelState, key: tuple[str, int], source: list[str], cols: int) -> list[str]:
@@ -234,11 +257,11 @@ def render_panel(
     columns = [[str(ln) for ln in src] for src in sources] if name == PARTS_PANEL or len(subs) == 2 else sources
     split = len(subs) == 2 and cols >= SPLIT_PANEL_MIN_COLS
     widths = _split_widths(cols, 50) if split else (cols, cols)
-    sel: int | None = None
+    sel: int | tuple[int, int] | None = None
     if name == PARTS_PANEL:
         state.parts = 0
         if not full_view:
-            sel = _mark_parts(columns, focus_sub, state, widths, active=active)
+            sel, _ = _mark_parts(columns, focus_sub, state, widths, active=active)
     elif len(subs) == 1 and isinstance(subs[0].get("sel"), int):
         sel = int(subs[0]["sel"])
     titles = [str(sec["title"]) for sec in subs]
@@ -262,7 +285,8 @@ def render_panel(
             if idx:
                 body.append(section_rule(titles[idx], cols, selected=active and idx == focus_sub))
             if idx == focus_sub and sel is not None:
-                sel += len(body)
+                offset = len(body)
+                sel = (sel[0] + offset, sel[1] + offset) if isinstance(sel, tuple) else sel + offset
             if wrap and name != PARTS_PANEL:
                 body.extend(_wrapped_rows(state, (name, idx), sources[idx], cols))
             else:
@@ -283,7 +307,7 @@ def render_panel(
         )
     else:
         rule = section_rule(titles[0], cols, selected=active and focus_sub == 0)
-    return rule, shown, sel
+    return rule, shown, (sel[0] if isinstance(sel, tuple) else sel)
 
 
 def _card_section(
@@ -294,7 +318,7 @@ def _card_section(
     height: int,
     *,
     active: bool,
-    sel: int | None = None,
+    sel: int | tuple[int, int] | None = None,
     bar: bool = False,
     wrap_w: int | None = None,
 ) -> dict[str, object]:
@@ -397,8 +421,11 @@ def build_step_sections(
     )
     script = _resolve_info_step_script(label, resolved_sdir, script_path, out_path)
     has_out = out_path is not None and out_path.is_file()
-    step_dir = out_path.parent if has_out and out_path is not None else (script.parent if script is not None else None)
+    step_dir = out_path.parent if has_out and out_path is not None else _info_step_dir(label, resolved_sdir, script, out_path)
     reasoning = _resolve_step_reasoning(summary=summary, script_path=script, step_dir=step_dir)
+    if not reasoning and script is None and not has_out and is_session_completed(resolved_sdir):
+        sess_meta = read_session_meta(resolved_sdir)
+        reasoning = str(sess_meta.get("completed_report") or sess_meta.get("completed_note") or "").strip()
     prompt_path = step_dir / STEP_PROMPT_FILE if step_dir is not None else None
     prompt_bytes = _read_bytes(prompt_path)
     script_bytes = _read_bytes(script)
@@ -431,14 +458,15 @@ def build_step_sections(
             script_text = script_bytes.decode("utf-8", errors="replace")
             full = [f"  {ln}" for ln in script_text.splitlines()] or ["  (no script)"]
             sec = _section(name, script_bytes, body or ["  (no script)"], script, full)
-            sections.append({**sec, "stats": _stats_text(script_bytes) if script_bytes else ""})
+            in_bytes = reasoning.encode("utf-8") + script_bytes
+            sections.append({**sec, "stats": (_stats_text(in_bytes) or "") if in_bytes else ""})
         elif name == "Output" and live_data is not None:
             live_lines = _format_breakdown_data(
                 live.live_operations(), live_data, total_ms=None, failed_step=None, max_width=cols
             )
             running = ["  (running; no operation has finished yet)"]
             sec = _section(name, live_data, live_lines or running, None, out_lines, duration_s=live.elapsed())
-            sections.append({**sec, "stats": _stats_text(live_data) if live_data else ""})
+            sections.append({**sec, "stats": (_stats_text(live_data) or "") if live_data else ""})
         elif name == "Output":
             breakdown = _collect_step_output_breakdown(
                 label=label,
@@ -456,7 +484,8 @@ def build_step_sections(
             else:
                 empty = ["  (awaiting execution)"] if kind == "START STEP" else ["  (no output)"]
             sec = _section(name, out_bytes, breakdown or empty, out_edit, out_lines, duration_s=run_s)
-            sections.append({**sec, "stats": _stats_text(out_bytes) if out_bytes else ""})
+            out_card_bytes = out_bytes + prompt_bytes
+            sections.append({**sec, "stats": (_stats_text(out_card_bytes) or "") if out_card_bytes else ""})
         elif name in LOG_PANELS:
             sections.append(log_view_section(
                 name, views.get(name) or LOG_PANELS[name][0], label=label, sdir=resolved_sdir, step_dir=step_dir,
@@ -531,7 +560,7 @@ def _term_op_header(op: dict[str, object], total: int, *, failed: bool, running:
         dur_ms = op.get("duration_ms")
         status = f"{mark} {format_duration(max(0.0, float(dur_ms)) / 1000.0)}" if isinstance(dur_ms, (int, float)) else mark
     text = f"{head} · {status}"
-    return theme_paint(text, "err" if failed else "accent", bold=True) if _use_color() else text
+    return theme_paint(text, "muted") if _use_color() else text
 
 
 def term_log_parts(
@@ -669,6 +698,19 @@ def log_view_section(
     lines = [f"  {ln}" for ln in raw_lines] or [f"  {empty}"]
     section = _section(panel, data, lines, edit)
     section["title"] = _log_tabs_title(panel, mode, data)
+    if panel == INPUT_LOG:
+        fix_py = step_dir / "fix.py" if step_dir is not None else None
+        full_src = fix_py if fix_py is not None and fix_py.is_file() else script
+        full_data = data if mode == "input" else _read_bytes(full_src)
+        full_raw = full_data.decode("utf-8", errors="replace").splitlines() if mode != "input" else raw_lines
+        section["want_lines"] = [f"  {ln}" for ln in full_raw] or ["  (no script)"]
+        section["full_empty"] = not full_data
+    elif panel == OUTPUT_LOG:
+        full_raw = raw_lines if mode == "output" else term_log_lines(
+            label, sdir, script, out_path, op_timings=op_timings, failed_step=failed_step, live=live
+        )
+        section["want_lines"] = [f"  {ln}" for ln in full_raw] or ["  (empty)"]
+        section["full_empty"] = not (out_text or live is not None)
     return section
 
 
@@ -695,11 +737,11 @@ def _log_panel_of(mode: str) -> str:
     return next((panel for panel, modes in LOG_PANELS.items() if mode in modes), INPUT_LOG)
 
 
-def _set_log_view(state: PanelState, mode: str) -> None:
-    """Switch the owning Log panel to a raw view, leaving part view; Output starts at its tail."""
+def _set_log_view(state: PanelState, mode: str, *, tail: bool = True) -> None:
+    """Switch the owning Log panel to a raw view, leaving part view; Output starts at its tail unless switching tabs."""
     panel = _log_panel_of(mode)
     state.log_view[panel] = mode
-    state.scroll[panel] = 10**9 if mode == "output" else 0
+    state.scroll[panel] = 10**9 if (mode == "output" and tail) else 0
 
 
 def _set_log_part(state: PanelState, panel: str) -> None:
@@ -716,7 +758,7 @@ def _cycle_log_tab(state: PanelState, panel: str, step: int) -> None:
     if nxt in PART_LOG_MODES:
         _set_log_part(state, panel)
     else:
-        _set_log_view(state, nxt)
+        _set_log_view(state, nxt, tail=False)
 
 
 def _action_items(
@@ -918,6 +960,14 @@ def _build_view_sections(
         live=view.live,
     )
     part_panels = {p for p, m in state.log_view.items() if m in PART_LOG_MODES}
-    return [part_log_section(view, state, script_now, str(s["name"])) if s["name"] in part_panels else s for s in sections]
+    return [
+        {
+            **part_log_section(view, state, script_now, str(s["name"])),
+            "want_lines": s.get("want_lines", s["lines"]),
+            "full_empty": s.get("full_empty", s.get("empty", True)),
+        }
+        if s["name"] in part_panels else s
+        for s in sections
+    ]
 
 
