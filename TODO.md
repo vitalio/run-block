@@ -1,4 +1,4 @@
-# 🎯 [NEXT] B30: Fail fast on empty piped stdin in cmd_start_session without creating a session
+# 🔎 [REVIEW] B30: Fail fast on empty piped stdin in cmd_start_session without creating a session — *Rejected empty piped stdin in cmd_start before creating a session*
 
 - Bump: `PATCH`
 - In `cmd_start_session()` (`src/bundle.py`), when `stdin_text is None` and `not sys.stdin.isatty()`, reject empty/whitespace-only piped input (`not stdin_text.strip()`) before calling `start_session()`:
