@@ -2171,6 +2171,167 @@ class TestTerminalTextColors(RunBlockTestCase):
                         self.assertFalse(ln.endswith("│") and len(ln) > 1, msg=ln)
                     self.assertFalse(any(ch in box for ch in "╮╯┐┘"))
 
+    def test_inline_card_closing_status_wraps_within_card_width_before_bottom_rule(self):
+        class _KeepOpenStringIO(io.StringIO):
+            def close(self) -> None:
+                pass
+
+        def _simulate_terminal_rows(raw: str, cols: int) -> list[str]:
+            grid: list[list[str]] = [[]]
+            row = 0
+            col = 0
+            pos = 0
+            n = len(raw)
+            while pos < n:
+                if raw.startswith("\033[K", pos):
+                    del grid[row][col:]
+                    pos += 3
+                    continue
+                m_up = re.match(r"^\033\[(\d+)A", raw[pos:])
+                if m_up:
+                    row = max(0, row - int(m_up.group(1)))
+                    pos += m_up.end()
+                    continue
+                m_right = re.match(r"^\033\[(\d+)C", raw[pos:])
+                if m_right:
+                    target = col + int(m_right.group(1))
+                    while len(grid[row]) < target:
+                        grid[row].append(" ")
+                    col = target
+                    pos += m_right.end()
+                    continue
+                m_ansi = self.mod.ANSI_RE.match(raw, pos)
+                if m_ansi:
+                    pos = m_ansi.end()
+                    continue
+                ch = raw[pos]
+                pos += 1
+                if ch == "\r":
+                    col = 0
+                    continue
+                if ch == "\n":
+                    row += 1
+                    while len(grid) <= row:
+                        grid.append([])
+                    col = 0
+                    continue
+                if col >= cols:
+                    row += 1
+                    while len(grid) <= row:
+                        grid.append([])
+                    col = 0
+                while len(grid[row]) <= col:
+                    grid[row].append(" ")
+                grid[row][col] = ch
+                col += 1
+            lines = ["".join(r).rstrip() for r in grid]
+            while lines and not lines[0]:
+                lines.pop(0)
+            while lines and not lines[-1]:
+                lines.pop()
+            return lines
+
+        def _assert_wrapped_close(raw: str, cols: int, expected_status: str) -> None:
+            card_w = self.mod.card_cols(cols)
+            max_content_w = max(1, card_w - 2)
+            rule_w = self.mod.rule_cols(cols)
+            expected_bottom = "╰" + "─" * (rule_w - 1)
+            screen_rows = _simulate_terminal_rows(raw, cols)
+            bottom_rows = [ln for ln in screen_rows if "╰" in ln or ln.startswith("───")]
+            self.assertEqual(bottom_rows, [expected_bottom], msg="\n".join(screen_rows))
+            self.assertEqual(screen_rows[-1], expected_bottom)
+            close_chunk = raw.rsplit("\033[1A", 1)[-1]
+            close_chunk = re.sub(r"^\033\[\d+C", "", close_chunk)
+            close_lines = [
+                self.mod.ANSI_RE.sub("", seg.replace("\r\033[K", ""))
+                for seg in close_chunk.splitlines()
+                if seg
+            ]
+            self.assertGreater(len(close_lines), 2, msg=repr(close_lines))
+            self.assertEqual(close_lines[-1], expected_bottom)
+            status_rows = close_lines[:-1]
+            for srow in status_rows:
+                self.assertTrue(srow.startswith("│ "), msg=repr(srow))
+                self.assertLessEqual(self.mod.display_width(srow), card_w, msg=repr(srow))
+                self.assertLessEqual(self.mod.display_width(srow[2:]), max_content_w, msg=repr(srow))
+            expected_wrapped = self.mod._wrap_box_line(expected_status, max_content_w)
+            self.assertEqual([srow[2:] for srow in status_rows], expected_wrapped)
+
+        deep_dir = self.tmp / ("deep_workspace_segment_" * 3) / "s1" / "1"
+        deep_dir.mkdir(parents=True, exist_ok=True)
+        out_path = deep_dir / "out"
+        out_path.write_text("[s1/1] START\nok\n[s1/1] END (1ms)\n", encoding="utf-8")
+        prompt_path = deep_dir / "prompt.md"
+        prompt_path.write_text("follow-up note\n", encoding="utf-8")
+        script_path = deep_dir / "block.sh"
+        script_path.write_text("echo ok\n", encoding="utf-8")
+
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+
+        for cols in (44, 52, 100):
+            with self.subTest(card="offer_clipboard_copy_ok", cols=cols):
+                tty_w = _KeepOpenStringIO()
+                with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+                     unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
+                     unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["pbcopy"], f"pbcopy < {out_path}")), \
+                     unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO("y\n"))), \
+                     unittest.mock.patch.object(self.mod, "copy_file_to_clipboard", return_value=True), \
+                     unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((cols, 24))), \
+                     unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+                    self.mod.offer_clipboard_copy("s1/1", out_path, rc=0)
+                _assert_wrapped_close(
+                    tty_w.getvalue(),
+                    cols,
+                    f"✓ Copied {out_path} + prompt.md to clipboard.",
+                )
+
+            with self.subTest(card="offer_clipboard_copy_fail", cols=cols):
+                tty_w_fail = _KeepOpenStringIO()
+                with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+                     unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
+                     unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["pbcopy"], f"pbcopy < {out_path}")), \
+                     unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w_fail, io.StringIO("y\n"))), \
+                     unittest.mock.patch.object(self.mod, "copy_file_to_clipboard", return_value=False), \
+                     unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((cols, 24))), \
+                     unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+                    self.mod.offer_clipboard_copy("s1/1", out_path, rc=0)
+                _assert_wrapped_close(
+                    tty_w_fail.getvalue(),
+                    cols,
+                    f"✗ Clipboard copy failed; run: pbcopy < {out_path}",
+                )
+
+            with self.subTest(card="confirm_execution", cols=cols):
+                tty_w_ce = _KeepOpenStringIO()
+                with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+                     unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w_ce, io.StringIO("y\n"))), \
+                     unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((cols, 24))), \
+                     unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+                    approved, reason = self.mod.confirm_execution("s1/1", "echo ok\n", script_path=script_path)
+                self.assertTrue(approved)
+                self.assertEqual(reason, "")
+                _assert_wrapped_close(
+                    tty_w_ce.getvalue(),
+                    cols,
+                    f"✓ Running {script_path} ...",
+                )
+
+            with self.subTest(card="prompt_yes_no_box", cols=cols):
+                tty_w_yn = _KeepOpenStringIO()
+                long_yes = f"✓ Confirmed reopening session artifact at {out_path} for inspection."
+                with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((cols, 24))), \
+                     unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+                    res = self.mod._prompt_yes_no_box(
+                        "SESSION COMPLETED",
+                        ["Session: s1"],
+                        "Reopen?",
+                        default_yes=True,
+                        yes_status=long_yes,
+                        tty_streams=(tty_w_yn, io.StringIO("y\n")),
+                    )
+                self.assertTrue(res)
+                _assert_wrapped_close(tty_w_yn.getvalue(), cols, long_yes)
 
 
 if __name__ == "__main__":

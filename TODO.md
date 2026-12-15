@@ -1,3 +1,17 @@
+# 🔎 [REVIEW] B28: Wrap inline card status lines to card width before closing bottom border — *Wrapped inline card closing status lines to card_cols(term_cols) - 2 via _wrap_box_line before drawing the bottom border.*
+
+- Depends on: F130 -> F126 -> B29
+- Depends on: B30
+- Bump: `PATCH`
+- Wrap the closing `status_line` in inline confirmation and clipboard cards (`offer_clipboard_copy()`, `confirm_execution()`, and `_prompt_yes_no_box()` in `src/ui_prompt.py`) to `max(1, card_cols(term_cols) - 2)` via `_wrap_box_line()` before prefixing with `_prefix_block_line()` and drawing the bottom rule:
+  - Currently `offer_clipboard_copy()` writes `\r\033[K{prefixed_status}\n\r\033[K{bottom}\n` without wrapping `status_line`, so long paths (e.g. `✓ Copied /Users/.../out to clipboard.`) overflow the terminal width, overwrite the `╰` character of the existing bottom border on the next row, and leave a duplicate `╰───` rule below.
+  - Apply the same wrapped status rendering helper across `offer_clipboard_copy()`, `confirm_execution()`, and `_prompt_yes_no_box()` using current `_term_size()` width.
+- Tests (`tests/test_ui.py`):
+  - Add unit tests verifying that long `status_line` values in `offer_clipboard_copy()` and `confirm_execution()` wrap cleanly to `card_cols(term_cols) - 2` with `│` prefixes and a single intact `╰───` bottom border on narrow terminals.
+- Acceptance criteria:
+  - Confirming `offer_clipboard_copy()`, `confirm_execution()`, or `_prompt_yes_no_box()` with a path/status longer than `card_cols(term_cols)` wraps cleanly inside `│` borders without overwriting or duplicating the `╰───` bottom border.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
 # 🎯 [NEXT] B23: Replace remaining non-English text and language tags in code, tests, and archive
 
 - Bump: `PATCH`
@@ -55,20 +69,6 @@
       - Click pill buttons in `a(ctions)` to trigger the action directly (opening the modal bottom-bar confirmation for `Execute script`, `Send to model`, `Stop execution`, or `>100KB` copy/send).
       - Click the `[ Yes ]` / `[ No ]` confirmation buttons directly inside the modal `Bottom Bar` to confirm or cancel the pending action with the mouse.
 - Add unit tests in `tests/test_ui_ribbon.py`, `tests/test_ui_editor.py`, `tests/test_ui_artifacts.py`, `tests/test_ui_sections.py`, and `tests/test_ui.py`.
-
-# 🎯 [NEXT] B28: Wrap inline card status lines to card width before closing bottom border
-
-- Depends on: F130 -> F126 -> B29
-- Depends on: B30
-- Bump: `PATCH`
-- Wrap the closing `status_line` in inline confirmation and clipboard cards (`offer_clipboard_copy()`, `confirm_execution()`, and `_prompt_yes_no_box()` in `src/ui_prompt.py`) to `max(1, card_cols(term_cols) - 2)` via `_wrap_box_line()` before prefixing with `_prefix_block_line()` and drawing the bottom rule:
-  - Currently `offer_clipboard_copy()` writes `\r\033[K{prefixed_status}\n\r\033[K{bottom}\n` without wrapping `status_line`, so long paths (e.g. `✓ Copied /Users/.../out to clipboard.`) overflow the terminal width, overwrite the `╰` character of the existing bottom border on the next row, and leave a duplicate `╰───` rule below.
-  - Apply the same wrapped status rendering helper across `offer_clipboard_copy()`, `confirm_execution()`, and `_prompt_yes_no_box()` using current `_term_size()` width.
-- Tests (`tests/test_ui.py`):
-  - Add unit tests verifying that long `status_line` values in `offer_clipboard_copy()` and `confirm_execution()` wrap cleanly to `card_cols(term_cols) - 2` with `│` prefixes and a single intact `╰───` bottom border on narrow terminals.
-- Acceptance criteria:
-  - Confirming `offer_clipboard_copy()`, `confirm_execution()`, or `_prompt_yes_no_box()` with a path/status longer than `card_cols(term_cols)` wraps cleanly inside `│` borders without overwriting or duplicating the `╰───` bottom border.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
 # 🎯 [NEXT] F131: Bold Stats line in inline END STEP cards when output exceeds 100k chars
 
