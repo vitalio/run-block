@@ -1,4 +1,4 @@
-# 🔎 [REVIEW] B29: Match wrapped 70-column Workdir lines and normalize macOS /private/var symlinks in UI tests — *Matched wrapped 70-column Workdir lines and normalized macOS /private/var symlinks in _shorten_home_path and UI tests*
+# 🎯 [NEXT] B29: Match wrapped 70-column Workdir lines and normalize macOS /private/var symlinks in UI tests — *changes requested: wrapped Workdir continuation lines lose ANSI highlight/cwd check in _render_block and _shorten_home_path resolves relative paths against cwd*
 
 - Depends on: F130 -> F126
 - Bump: `PATCH`
@@ -13,6 +13,14 @@
   - Both `test_visual_hierarchy_border_colors_and_block_plan_highlights`, `test_end_not_run_syntax_error_headers_with_step_meta`, and `test_borderless_info_home_shortened_title_prompt_and_tab_cursor` pass on both Linux (`/tmp/...`) and macOS (`/var/folders/...`, `/private/var/folders/...`).
   - `_shorten_home_path()` shortens paths under `Path.home()` to `~` when either the input path or `Path.home()` traverses a symlink.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
+- Review (39dddc6 — changes requested):
+  - Delivered & verified:
+    - `test_end_not_run_syntax_error_headers_with_step_meta` (`tests/test_ui.py`) unwraps 70-column card lines via `_unwrap_card()` before matching `Workdir:`.
+    - `_shorten_home_path()` (`src/ui.py`) falls back to comparing `Path(norm_home).resolve()` and `Path(s).resolve()` for symlinked home paths, with symlink unit tests in `test_borderless_info_home_shortened_title_prompt_and_tab_cursor` (`tests/test_ui.py`).
+  - To fix:
+    1. `src/ui.py` (`_render_block()`, `_colorize_kv_line()`, `format_session_header_lines()`) and `tests/test_ui.py` (`test_visual_hierarchy_border_colors_and_block_plan_highlights`): `format_session_header_lines()` pre-wraps plain header rows at `max_row_len = 68` before `_render_block()` calls `_colorize_kv_line()`. When `Workdir:` wraps across two rows (as on macOS `/var/folders/xx/.../T/tmp.../other_workdir` or any path > ~58 chars), `_colorize_kv_line()` runs only on row 1 (passing a truncated path prefix to `_is_same_cwd()`, which misclassifies a wrapped same-`cwd` `Workdir:` as differing from `cwd`) and leaves the indented continuation row 2 completely uncolored (no `\x1b[1;33m...\x1b[0m` or `\x1b[2m...\x1b[0m`). As a result, `unwrapped_clean` in `test_visual_hierarchy_border_colors_and_block_plan_highlights` still fails with `AssertionError` whenever `other_dir` wraps. Evaluate `_is_same_cwd()` on the full `Workdir:` value and carry the KV value SGR highlight (`\x1b[1;33m` or `\x1b[2m`) across wrapped continuation lines (or colorize KV lines before wrapping in `_wrap_box_line()`), and test a long `other_dir` (> 70 columns) in `test_visual_hierarchy_border_colors_and_block_plan_highlights` so wrapped `Workdir:` highlighting is exercised on Linux as well as macOS.
+    2. `src/ui.py` (`_shorten_home_path()`) and `tests/test_ui.py` (`test_borderless_info_home_shortened_title_prompt_and_tab_cursor`): `_shorten_home_path()` calls `Path(s).resolve()` even when `s` is a relative path, which resolves relative paths against `os.getcwd()` and turns `"foo/bar"` into `"~/.../foo/bar"` whenever `cwd` is under `Path.home()`. Guard the `.resolve()` fallback with `os.path.isabs(s)` (or `Path(s).is_absolute()`) and add a unit assertion that relative paths remain unchanged.
 
 # 🎯 [NEXT] B23: Replace remaining non-English text and language tags in code, tests, and archive
 
