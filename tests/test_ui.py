@@ -293,7 +293,12 @@ class TestUi(RunBlockTestCase):
                     "s1/2", findings, default_yes=False, summary=summary
                 )
                 self.assertIn("\x1b[93m╭─ \x1b[0m\x1b[1;93mSTART STEP\x1b[0m", box_warn)
-                self.assertIn(f"\x1b[2mWorkdir: {cwd_now}\x1b[0m", box_warn)
+                unwrapped_warn = re.sub(
+                    r"\x1b\[0m\n(?:\x1b\[[0-9;]*m)*[│|](?:\x1b\[0m)?\s+\x1b\[2m",
+                    "",
+                    box_warn,
+                )
+                self.assertIn(f"\x1b[2mWorkdir: {cwd_now}\x1b[0m", unwrapped_warn)
                 self.assertNotIn("Sandbox:", box_warn)
                 self.assertIn("  1. \x1b[1;94m[read]\x1b[0m    \x1b[94mcat README.md\x1b[0m", box_warn)
                 self.assertNotIn("\x1b[2m[read]", box_warn)
@@ -321,9 +326,10 @@ class TestUi(RunBlockTestCase):
                 self.assertIn("\x1b[1;93m-> Execute this block? [y/n] · i(nfo):\x1b[0m", box_warn)
                 self.assertNotIn("\x1b[1;31m-> Execute this block?", box_warn)
 
-                # 3. PLAN with differing Workdir (highlighted) and no safety warnings (prompt uncolored)
-                other_dir = self.tmp / "other_workdir"
-                other_dir.mkdir()
+                # 3. PLAN with differing Workdir (highlighted) and no safety warnings (prompt uncolored),
+                #    including wrapped >70-column Workdir paths (both differing and matching cwd)
+                other_dir = self.tmp / ("long_segment_" * 5) / "other_workdir"
+                other_dir.mkdir(parents=True)
                 sum_clean = self.mod.summarize_script_actions("ls -la\n", work_dir=other_dir)
                 box_clean, _, _ = self.mod.format_safety_box(
                     "s1/3", [], default_yes=True, summary=sum_clean
@@ -337,6 +343,20 @@ class TestUi(RunBlockTestCase):
                     unwrapped_clean,
                     r"\x1b\[2mWorkdir:\x1b\[0m\s+\x1b\[1;33m" + re.escape(str(other_dir)) + r"\x1b\[0m",
                 )
+                with unittest.mock.patch.object(self.mod.os, "getcwd", return_value=str(other_dir)):
+                    box_same_long, _, _ = self.mod.format_safety_box(
+                        "s1/3b", [], default_yes=True, summary=sum_clean
+                    )
+                unwrapped_same_long = re.sub(
+                    r"\x1b\[0m\n(?:\x1b\[[0-9;]*m)*[│|](?:\x1b\[0m)?\s+\x1b\[2m",
+                    "",
+                    box_same_long,
+                )
+                self.assertRegex(
+                    unwrapped_same_long,
+                    r"\x1b\[2mWorkdir:\s+" + re.escape(str(other_dir)) + r"\x1b\[0m",
+                )
+                self.assertNotIn("\x1b[1;33m", box_same_long)
                 self.assertIn("-> Execute this block? [Y/n] · i(nfo):", box_clean)
                 self.assertNotIn("\x1b[1;31m-> Execute this block?", box_clean)
                 self.assertNotIn("\x1b[1;93m-> Execute this block?", box_clean)
@@ -1574,6 +1594,9 @@ class TestUi(RunBlockTestCase):
         with unittest.mock.patch.object(self.mod.Path, "home", return_value=real_home):
             self.assertEqual(self.mod._shorten_home_path(symlink_home), "~")
             self.assertEqual(self.mod._shorten_home_path(symlink_home / "work" / "proj"), "~/work/proj")
+            with unittest.mock.patch.object(self.mod.os, "getcwd", return_value=str(sub_in_home)):
+                self.assertEqual(self.mod._shorten_home_path("foo/bar"), "foo/bar")
+                self.assertEqual(self.mod._shorten_home_path(Path("relative/file.txt")), "relative/file.txt")
 
         sdir = self.tmp / "s77"
         sdir.mkdir(parents=True)

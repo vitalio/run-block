@@ -173,7 +173,7 @@ def _align_kv_lines(lines: list[str]) -> list[str]:
 
 
 def _is_same_cwd(wdir_val: str) -> bool:
-    wdir_part = wdir_val.split("  (cd ->", 1)[0].strip()
+    wdir_part = re.split(r"\s*\(cd ->", wdir_val, maxsplit=1)[0].strip()
     if not wdir_part:
         return False
     try:
@@ -182,36 +182,87 @@ def _is_same_cwd(wdir_val: str) -> bool:
         return os.path.abspath(wdir_part) == os.path.abspath(os.getcwd())
 
 
+def _is_same_cwd_parts(val: str, cont_vals: list[str] | None = None) -> bool:
+    if not cont_vals:
+        return _is_same_cwd(val)
+    if _is_same_cwd(val + "".join(cont_vals)):
+        return True
+    return _is_same_cwd(" ".join([val, *cont_vals]))
+
+
+def _kv_line_colors(
+    key: str, spaces: str, val: str, *, bright: bool = False, cont_vals: list[str] | None = None
+) -> tuple[str, str]:
+    if not _use_color():
+        return f"{key}{spaces}{val}", ""
+    if bright:
+        if key == "Workdir:" and not _is_same_cwd_parts(val, cont_vals):
+            return f"{key}{spaces}{_HIGHLIGHT_COLOR}{val}{_ANSI_RESET}", _HIGHLIGHT_COLOR
+        if key == "Exit:" and val.strip() != "0":
+            return f"{key}{spaces}{_WARN_COLOR}{val}{_ANSI_RESET}", _WARN_COLOR
+        if key == "Error:":
+            return f"{key}{spaces}{_ERROR_COLOR}{val}{_ANSI_RESET}", _ERROR_COLOR
+        return f"{key}{spaces}{val}", ""
+    if key == "Workdir:":
+        if _is_same_cwd_parts(val, cont_vals):
+            return f"{_KEY_COLOR}{key}{spaces}{val}{_ANSI_RESET}", _KEY_COLOR
+        return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_HIGHLIGHT_COLOR}{val}{_ANSI_RESET}", _HIGHLIGHT_COLOR
+    if key == "Sandbox:" and val.strip() == "off":
+        return f"{_KEY_COLOR}{key}{spaces}{val}{_ANSI_RESET}", _KEY_COLOR
+    if key == "Exit:" and val.strip() != "0":
+        return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_WARN_COLOR}{val}{_ANSI_RESET}", _WARN_COLOR
+    if key == "Error:":
+        return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_ERROR_COLOR}{val}{_ANSI_RESET}", _ERROR_COLOR
+    if key == "Conflict:":
+        return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_WARN_COLOR}{val}{_ANSI_RESET}", _WARN_COLOR
+    if key in ("Fix:", "Output:"):
+        return f"{_KEY_COLOR}{key}{spaces}{val}{_ANSI_RESET}", _KEY_COLOR
+    return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{val}", ""
+
+
 def _colorize_kv_line(line: str, *, bright: bool = False) -> str:
     if not _use_color():
         return line
     m = re.match(r"^([A-Za-z][A-Za-z0-9_-]*:)(\s+)(.*)$", line)
     if m:
-        key, spaces, val = m.group(1), m.group(2), m.group(3)
-        if bright:
-            if key == "Workdir:" and not _is_same_cwd(val):
-                return f"{key}{spaces}{_HIGHLIGHT_COLOR}{val}{_ANSI_RESET}"
-            if key == "Exit:" and val.strip() != "0":
-                return f"{key}{spaces}{_WARN_COLOR}{val}{_ANSI_RESET}"
-            if key == "Error:":
-                return f"{key}{spaces}{_ERROR_COLOR}{val}{_ANSI_RESET}"
-            return line
-        if key == "Workdir:":
-            if _is_same_cwd(val):
-                return f"{_KEY_COLOR}{key}{spaces}{val}{_ANSI_RESET}"
-            return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_HIGHLIGHT_COLOR}{val}{_ANSI_RESET}"
-        if key == "Sandbox:" and val.strip() == "off":
-            return f"{_KEY_COLOR}{key}{spaces}{val}{_ANSI_RESET}"
-        if key == "Exit:" and val.strip() != "0":
-            return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_WARN_COLOR}{val}{_ANSI_RESET}"
-        if key == "Error:":
-            return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_ERROR_COLOR}{val}{_ANSI_RESET}"
-        if key == "Conflict:":
-            return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_WARN_COLOR}{val}{_ANSI_RESET}"
-        if key in ("Fix:", "Output:"):
-            return f"{_KEY_COLOR}{key}{spaces}{val}{_ANSI_RESET}"
-        return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{val}"
+        return _kv_line_colors(m.group(1), m.group(2), m.group(3), bright=bright)[0]
     return line
+
+
+def _colorize_kv_lines(lines: list[str], *, bright: bool = False) -> list[str]:
+    if not _use_color():
+        return list(lines)
+    out: list[str] = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        line = lines[i]
+        m = re.match(r"^([A-Za-z][A-Za-z0-9_-]*:)(\s+)(.*)$", line)
+        if not m:
+            out.append(line)
+            i += 1
+            continue
+        key, spaces, val = m.group(1), m.group(2), m.group(3)
+        indent = " " * (len(key) + len(spaces))
+        cont_vals: list[str] = []
+        j = i + 1
+        while (
+            j < n
+            and "\x1b[" not in lines[j]
+            and lines[j].startswith(indent)
+            and len(lines[j]) > len(indent)
+            and not lines[j][len(indent)].isspace()
+        ):
+            cont_vals.append(lines[j][len(indent) :])
+            j += 1
+        colored_head, val_sgr = _kv_line_colors(
+            key, spaces, val, bright=bright, cont_vals=cont_vals
+        )
+        out.append(colored_head)
+        for c_val in cont_vals:
+            out.append(f"{indent}{val_sgr}{c_val}{_ANSI_RESET}" if val_sgr else f"{indent}{c_val}")
+        i = j
+    return out
 
 
 def _regular_color(ansi_col: str) -> str:
@@ -808,8 +859,7 @@ def _render_block(
     top = _format_top_rule(title, width, title_color=title_color, border_color=border_color)
     bottom = _format_bottom_rule(width, border_color=border_color)
     body_rows: list[str] = []
-    for line in aligned_lines:
-        colored = _colorize_kv_line(line)
+    for colored in _colorize_kv_lines(aligned_lines):
         for wline in _wrap_box_line(colored, max_content_w):
             body_rows.append(_prefix_block_line(wline, border_color=border_color))
     if not body_rows and prompt_line is None:
@@ -1850,15 +1900,16 @@ def _shorten_home_path(path: Path | str | None) -> str:
                 return "~"
             if s.startswith(norm_home + "/") or s.startswith(norm_home + "\\"):
                 return "~" + s[len(norm_home) :]
-            try:
-                res_home = str(Path(norm_home).resolve()).rstrip("/\\")
-                res_s = str(Path(s).resolve()).rstrip("/\\")
-            except Exception:
-                res_home = ""
-                res_s = ""
-            if res_home and res_s:
-                if res_s == res_home:
-                    return "~"
-                if res_s.startswith(res_home + "/") or res_s.startswith(res_home + "\\"):
-                    return "~" + res_s[len(res_home) :]
+            if os.path.isabs(s) and os.path.isabs(norm_home):
+                try:
+                    res_home = str(Path(norm_home).resolve()).rstrip("/\\")
+                    res_s = str(Path(s).resolve()).rstrip("/\\")
+                except Exception:
+                    res_home = ""
+                    res_s = ""
+                if res_home and res_s:
+                    if res_s == res_home:
+                        return "~"
+                    if res_s.startswith(res_home + "/") or res_s.startswith(res_home + "\\"):
+                        return "~" + res_s[len(res_home) :]
     return s
