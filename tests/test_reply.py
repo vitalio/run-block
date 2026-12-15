@@ -1079,6 +1079,240 @@ class TestReply(RunBlockTestCase):
         out2 = (self.tmp / "s141" / "2" / "out").read_text(encoding="utf-8")
         self.assertEqual(out2.count("outer_completed_intact"), 1)
 
+        # 4. Comments and unpaired mentions inside an outer RUN_BLOCK before <<'PY' heredocs
+        # or before trailing hallucinated blocks never truncate/corrupt payload or swallow later blocks
+        outer_comment_and_py = (
+            "Verifying comment and inner PY heredoc handling.\n\n"
+            + fence + "bash\n"
+            "run s141/3 <<'RUN_BLOCK'\n"
+            "# Shell comment with unclosed inline example: `run s1/1 <<'RUN_BLOCK'\n"
+            ": '\n"
+            "Unpaired string mention: `run s1/1 <<\"RUN_BLOCK\"\n"
+            "'\n"
+            "python3 - <<'PY'\n"
+            'sample = """\n'
+            "run s1/1 <<'RUN_BLOCK'\n"
+            "echo embedded_in_py\n"
+            "RUN_BLOCK\n"
+            '"""\n'
+            "print('py_ok', sample.count('RUN_BLOCK'))\n"
+            "PY\n"
+            "echo after_py_intact\n"
+            "RUN_BLOCK\n"
+            + fence + "\n"
+        )
+        res_py = fn(outer_comment_and_py, default_session="s141")
+        self.assertTrue(res_py["ok"])
+        self.assertEqual(res_py["step"], "3")
+        self.assertFalse(res_py["repaired"])
+        self.assertEqual(res_py["payload"].count("echo after_py_intact"), 1)
+        self.assertFalse(res_py["payload"].rstrip().endswith("RUN_BLOCK"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc3 = self.mod.cmd_run_reply("s141", outer_comment_and_py, auto_yes=True)
+        self.assertEqual(rc3, 0)
+        out3 = (self.tmp / "s141" / "3" / "out").read_text(encoding="utf-8")
+        self.assertEqual(out3.count("py_ok 2"), 1)
+        self.assertEqual(out3.count("after_py_intact"), 1)
+
+        # Direct _reassemble_split_payload_with_meta check with comment + PY heredoc + orphan terminator
+        split_body, split_err, split_meta = self.mod._reassemble_split_payload_with_meta(
+            "# Comment with `run s1/1 <<'RUN_BLOCK'\n"
+            "python3 - <<'PY'\n"
+            "x = 'RUN_BLOCK'\n"
+            "RUN_BLOCK\n"
+            "PY\n"
+            "echo split_ok\n"
+            "RUN_BLOCK\n"
+        )
+        self.assertIsNone(split_err)
+        self.assertTrue(split_meta["repaired"])
+        self.assertFalse(split_body.rstrip().endswith("RUN_BLOCK"))
+        self.assertEqual(split_body.count("echo split_ok"), 1)
+
+        # Unterminated outer RUN_BLOCK containing <<'PY' with an embedded run header
+        # stops at the outer closing fence rather than truncating mid-PY heredoc
+        unterminated_outer_with_py = (
+            "Unterminated outer block with inner PY heredoc.\n\n"
+            + fence + "bash\n"
+            "run s141/4 <<'RUN_BLOCK'\n"
+            "python3 - <<'PY'\n"
+            'sample = """\n'
+            "run s1/1 <<'RUN_BLOCK'\n"
+            "echo inside_unterminated_py\n"
+            '"""\n'
+            "print(len(sample))\n"
+            "PY\n"
+            "echo after_unterminated_py\n"
+            + fence + "\n"
+        )
+        res_unterm_py = fn(unterminated_outer_with_py, default_session="s141")
+        self.assertTrue(res_unterm_py["ok"])
+        self.assertTrue(res_unterm_py["repaired"])
+        self.assertEqual(res_unterm_py["payload"].count("echo after_unterminated_py"), 1)
+
+        # Outer RUN_BLOCK with comment/unpaired inline mention followed by a trailing hallucinated block
+        for use_fences in (True, False):
+            with self.subTest(use_fences=use_fences):
+                open_f = (fence + "bash\n") if use_fences else ""
+                close_f = (fence + "\n") if use_fences else ""
+                outer_then_trailing = (
+                    "Running step 4 first.\n\n"
+                    + open_f
+                    + "run s141/4 <<'RUN_BLOCK'\n"
+                    "# Comment mentioning `run s1/1 <<'RUN_BLOCK'\n"
+                    ": '\n"
+                    "Unpaired mention: `run s1/1 <<\"RUN_BLOCK\"\n"
+                    "'\n"
+                    "echo step4_only\n"
+                    "RUN_BLOCK\n"
+                    + close_f
+                    + "\nIntervening prose that must not be executed.\n\n"
+                    + open_f
+                    + "run s141/5 <<'RUN_BLOCK'\n"
+                    "echo step5_hallucinated\n"
+                    "RUN_BLOCK\n"
+                    + close_f
+                )
+                res_trail = fn(outer_then_trailing, default_session="s141")
+                self.assertTrue(res_trail["ok"])
+                self.assertEqual(res_trail["step"], "4")
+                self.assertEqual(res_trail["payload"].count("echo step4_only"), 1)
+                self.assertEqual(res_trail["payload"].count("step5_hallucinated"), 0)
+                self.assertEqual(res_trail["payload"].count("Intervening prose"), 0)
+                self.assertEqual(res_trail["ignored_trailing_blocks"], 1)
+                self.assertEqual(res_trail["ignored_trailing_refs"], ["s141/5"])
+
+        # Inline-prefixed outer block containing # comment and <<'PY' heredoc
+        inline_outer_with_comment = (
+            "It's failing; let's check: `run s141/4 <<'RUN_BLOCK'\n"
+            "# Comment with `run s1/1 <<'RUN_BLOCK'\n"
+            "python3 - <<'PY'\n"
+            "msg = \"inline `run s1/1 <<'RUN_BLOCK'\"\n"
+            "PY\n"
+            "echo inline_outer_comment_ok\n"
+            "RUN_BLOCK`\n"
+        )
+        res_inl_comment = fn(inline_outer_with_comment, default_session="s141")
+        self.assertTrue(res_inl_comment["ok"])
+        self.assertEqual(res_inl_comment["reasoning"], "It's failing; let's check:")
+        self.assertEqual(res_inl_comment["payload"].count("echo inline_outer_comment_ok"), 1)
+
+        # Unterminated inline prose mention before a real inline block starting with '<Word> run ...'
+        unterm_before_now_run = (
+            "Avoid leaving prose before `run s141/4 <<'RUN_BLOCK'\n"
+            "Now run diagnostics: `run s141/4 <<'RUN_BLOCK'\n"
+            "echo now_run_recovered\n"
+            "RUN_BLOCK`\n"
+        )
+        res_now_run = fn(unterm_before_now_run, default_session="s141")
+        self.assertTrue(res_now_run["ok"])
+        self.assertEqual(res_now_run["payload"], "echo now_run_recovered\n")
+        self.assertIn("Now run diagnostics:", str(res_now_run["reasoning"]))
+
+        # 5. Balanced heredoc delimiter quoting: single/double-quoted closed inline mentions in prose
+        quoted_prose_cases = (
+            "Do not write 'run s141/1 <<RUN_BLOCK'",
+            'Do not write "run s141/1 <<RUN_BLOCK"',
+            "Do not write 'run s141/1 <<\"RUN_BLOCK\"'",
+            'Do not write "run s141/1 <<\'RUN_BLOCK\'"',
+            "Do not write 'run s141/1 <<'RUN_BLOCK'",
+            'Do not write "run s141/1 <<"RUN_BLOCK"',
+            "Do not write 'run --fix s141/1 <<RUN_FIX'",
+        )
+        for q_prose in quoted_prose_cases:
+            with self.subTest(q_prose=q_prose):
+                self.assertFalse(fn(q_prose)["ok"])
+
+        for q_mention in (
+            "Do not write 'run s141/4 <<RUN_BLOCK'",
+            'Do not write "run s141/4 <<RUN_BLOCK"',
+            "Do not write 'run s141/4 <<'RUN_BLOCK'",
+        ):
+            with self.subTest(q_mention=q_mention):
+                reply_quoted_before_real = (
+                    f"{q_mention}\n"
+                    "Always place\n"
+                    "RUN_BLOCK\n"
+                    "on its own line at column 0:\n\n"
+                    + fence + "bash\n"
+                    "run s141/4 <<'RUN_BLOCK'\n"
+                    "echo real_after_quoted_prose\n"
+                    "RUN_BLOCK\n"
+                    + fence + "\n"
+                )
+                res_q = fn(reply_quoted_before_real, default_session="s141")
+                self.assertTrue(res_q["ok"])
+                self.assertEqual(res_q["step"], "4")
+                self.assertEqual(res_q["payload"], "echo real_after_quoted_prose\n")
+                self.assertFalse(res_q["repaired"])
+                self.assertEqual(res_q["ignored_trailing_blocks"], 0)
+
+        # 6. Strip preceding or inline opening Markdown fence tokens from reasoning
+        fence_reasoning_cases = (
+            (
+                "First line of plan.\n\n"
+                + fence + "bash\n"
+                "Here is the fix: `run s141/4 <<'RUN_BLOCK'\n"
+                "echo fence_prev_line\n"
+                "RUN_BLOCK\n"
+                + fence + "\n",
+                "First line of plan.\n\nHere is the fix:",
+            ),
+            (
+                "First line of plan.\n\n"
+                + fence + "\n"
+                "Here is the fix: `run s141/4 <<'RUN_BLOCK'\n"
+                "echo bare_fence_prev_line\n"
+                "RUN_BLOCK\n"
+                + fence + "\n",
+                "First line of plan.\n\nHere is the fix:",
+            ),
+            (
+                "First line of plan.\n"
+                "Here is the fix: " + fence + "bash `run s141/4 <<'RUN_BLOCK'\n"
+                "echo fence_inline_bt\n"
+                "RUN_BLOCK\n"
+                + fence + "\n",
+                "First line of plan.\nHere is the fix:",
+            ),
+            (
+                "Here is the fix: " + fence + "bash run s141/4 <<'RUN_BLOCK'\n"
+                "echo fence_inline_plain\n"
+                "RUN_BLOCK\n"
+                + fence + "\n",
+                "Here is the fix:",
+            ),
+            (
+                fence + "bash Here is the fix: `run s141/4 <<'RUN_BLOCK'\n"
+                "echo fence_leading_inline\n"
+                "RUN_BLOCK\n"
+                + fence + "\n",
+                "Here is the fix:",
+            ),
+            (
+                "Updated `src/reply.py` `run s141/4 <<'RUN_BLOCK'\n"
+                "echo keep_inline_code_span\n"
+                "RUN_BLOCK`\n",
+                "Updated `src/reply.py`",
+            ),
+            (
+                "Expected output:\n"
+                + fence + "text\n"
+                "ok\n"
+                + fence + "\n"
+                "Now run it: `run s141/4 <<'RUN_BLOCK'\n"
+                "echo preserve_closed_prose_fence\n"
+                "RUN_BLOCK`\n",
+                "Expected output:\n" + fence + "text\nok\n" + fence + "\nNow run it:",
+            ),
+        )
+        for idx_fc, (fc_reply, expected_reasoning) in enumerate(fence_reasoning_cases):
+            with self.subTest(idx_fc=idx_fc):
+                res_fc = fn(fc_reply, default_session="s141")
+                self.assertTrue(res_fc["ok"])
+                self.assertTrue(res_fc["repaired"])
+                self.assertEqual(res_fc["reasoning"], expected_reasoning)
+
 
 if __name__ == "__main__":
     unittest.main()
