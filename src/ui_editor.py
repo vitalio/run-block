@@ -1,6 +1,6 @@
 # Explicit 1;1H keeps the bare ESC[H frame-start marker unique to pager and editor frames.
-_EDITOR_HANDOFF_ENTER = _ALT_SCROLL_OFF + "\033[2J\033[1;1H\033[?25h"
-_EDITOR_HANDOFF_EXIT = "\033[?1049h\033[2J\033[?25l" + _ALT_SCROLL_ON
+_EDITOR_HANDOFF_ENTER = _ALT_SCROLL_OFF + _ANSI_RESET + "\033[2J\033[1;1H\033[?25h"
+_EDITOR_HANDOFF_EXIT = "\033[?1049h" + _ANSI_RESET + "\033[2J\033[?25l" + _ALT_SCROLL_ON
 _LINE_ARG_EDITORS = frozenset({"vi", "vim", "nvim", "view", "nano", "emacs"})
 _EDITOR_TAB_STOP = 8
 _EDITOR_TICK_S = 1.0

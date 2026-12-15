@@ -553,6 +553,7 @@ def confirm_execution(
                             "edited": is_edited,
                         }
 
+                    existing_kw = {k: v for k, v in _existing_step_info(copy_out).items() if k != "title_kind"}
                     info_state = _show_info_fullscreen(
                         title_kind="START STEP",
                         history_start=action if action in HISTORY_NAV else None,
@@ -574,8 +575,21 @@ def confirm_execution(
                         tty_w=tty_w,
                         allow_copy=False,
                         on_edit_callback=_on_start_step_edit,
-                        **_existing_step_info(copy_out),
+                        **existing_kw,
                     )
+                    if info_state.get("reopen"):
+                        if box_shown:
+                            if not fullscreen_handoff(info_state):
+                                alt_screen_release(tty_w)
+                            prefixed_ran = _prefix_block_line(_in_place_status(label, info_state), border_color=border_col)
+                            main_screen_write(tty_w, f"\r\033[K{prefixed_ran}\n\r\033[K{bottom}\n")
+                        elif info_state.get("action") == "paste":
+                            apply_dialogue_exit(info_state)
+                        else:
+                            alt_screen_release(tty_w)
+                        if info_state["reopen"].get("title_kind") == "NOT RUN":
+                            return False, (PASTE_HANDOFF if info_state.get("action") == "paste" else PROMPT_ONLY_SKIP)
+                        return True, (PASTE_HANDOFF if info_state.get("action") == "paste" else note)
                     if not box_shown and not fullscreen_handoff(info_state):
                         alt_screen_release(tty_w)
                         box_shown = main_screen_write(tty_w, f"{box}\r\033[1A\033[{cursor_offset}C")
@@ -584,12 +598,6 @@ def confirm_execution(
                         prefixed_rej = _prefix_block_line(f"✗ {reject_msg}", border_color=border_col)
                         main_screen_write(tty_w, f"\r\033[K{prefixed_rej}\n\r\033[K{bottom}\n")
                         return False, reject_msg
-                    if info_state.get("reopen"):
-                        prefixed_ran = _prefix_block_line(_in_place_status(label, info_state), border_color=border_col)
-                        main_screen_write(tty_w, f"\r\033[K{prefixed_ran}\n\r\033[K{bottom}\n")
-                        if info_state["reopen"].get("title_kind") == "NOT RUN":
-                            return False, PROMPT_ONLY_SKIP
-                        return True, (PASTE_HANDOFF if info_state.get("action") == "paste" else note)
                     new_cols, new_rows = _term_size()
                     if info_state.get("edited"):
                         up_rows = _box_rows_above_prompt(box, new_cols)
@@ -836,8 +844,25 @@ def _in_place_status(label: str, state: dict[str, object]) -> str:
 def _existing_step_info(out_path: Path | None) -> dict[str, object]:
     if out_path is None or not out_path.is_file():
         return {}
-    exit_code = read_step_meta(out_path.parent).get("exit_code")
-    return {"out_path": out_path, "rc": exit_code if isinstance(exit_code, int) else None}
+    meta = read_step_meta(out_path.parent)
+    exit_code = meta.get("exit_code")
+    dur_ms = meta.get("duration_ms")
+    ops = meta.get("operations")
+    failed = meta.get("failed_step")
+    outcome = meta.get("outcome")
+    kind = "NOT RUN" if outcome == "not-run" else ("SYNTAX ERROR" if outcome == "syntax-error" else "END STEP")
+    return {
+        "title_kind": kind,
+        "out_path": out_path,
+        "rc": exit_code if isinstance(exit_code, int) and not isinstance(exit_code, bool) else None,
+        "duration_s": (
+            float(dur_ms) / 1000.0
+            if isinstance(dur_ms, (int, float)) and not isinstance(dur_ms, bool) and outcome != "not-run"
+            else None
+        ),
+        "op_timings": [x for x in ops if isinstance(x, dict)] if isinstance(ops, list) else None,
+        "failed_step": failed if isinstance(failed, int) and not isinstance(failed, bool) else None,
+    }
 
 
 def copy_step_result(out_path: Path) -> str:

@@ -5,16 +5,16 @@
 LAYOUT_FOOTER_ROWS = 1
 LAYOUT_METER_CELLS = 10
 THEME_PALETTE = {
-    "accent": ((97, 175, 239), 94),
+    "accent": ((0, 215, 95), 92),
     "muted": ((92, 99, 112), 90),
     "text": ((200, 204, 212), 37),
-    "dark": ((21, 24, 30), 30),
-    "pill": ((44, 49, 60), 30),
-    "ok": ((152, 195, 121), 32),
+    "dark": ((16, 20, 18), 30),
+    "pill": ((36, 46, 40), 30),
+    "ok": ((80, 200, 120), 32),
     "warn": ((229, 192, 123), 33),
     "err": ((224, 108, 117), 31),
-    "row": ((44, 49, 60), 30),
-    "footer": ((33, 37, 43), 30),
+    "row": ((36, 52, 42), 30),
+    "footer": ((24, 30, 27), 30),
 }
 _LAYOUT_TONES = {"ok": "ok", "warn": "warn", "err": "err", "info": "accent", "accent": "accent"}
 
@@ -128,8 +128,8 @@ def _card_rule(
 ) -> str:
     """Card border row with a left title and an optional right-aligned info label (such as 41-50/50).
 
-    The frame ends (corners and T-junctions) keep color; fill_color paints the horizontal rule between them
-    (internal dividers) and title_color highlights only the title itself.
+    The frame ends (corners and T-junctions) keep color; fill_color paints the horizontal rule between them,
+    and an active panel highlights its title as a bold accent badge with distinct metadata styling.
     """
     ch = _box_chars()
     inner = max(0, width - 2)
@@ -142,13 +142,63 @@ def _card_rule(
         return theme_paint(left + head + fill + tail + right, color, bold=bold)
     if not fitted:
         return theme_paint(left, color) + theme_paint(head + fill + tail, rule_color) + theme_paint(right, color)
+    tail_sgr = (
+        theme_paint(" ", rule_color)
+        + theme_paint(info, "text" if bold else "muted", bold=bold)
+        + theme_paint(f" {ch['h']}", rule_color, bold=bold)
+        if info else ""
+    )
+    if bold and title_color == "accent":
+        lbl, _, meta = fitted.partition(" ")
+        title_sgr = theme_paint(f" {lbl} ", "dark", "accent", bold=True)
+        if meta:
+            title_sgr += theme_paint(f"{meta} ", "text", bold=True)
+        return (
+            theme_paint(left, color, bold=True)
+            + theme_paint(ch["h"], rule_color, bold=True)
+            + title_sgr
+            + theme_paint(fill, rule_color, bold=True)
+            + tail_sgr
+            + theme_paint(right, color, bold=True)
+        )
     return (
         theme_paint(left, color)
         + theme_paint(f"{ch['h']} ", rule_color)
         + theme_paint(fitted, title_color or rule_color, bold=bold)
-        + theme_paint(f" {fill}{tail}", rule_color)
+        + theme_paint(f" {fill}", rule_color)
+        + tail_sgr
         + theme_paint(right, color)
     )
+
+
+def _paint_card_header(title: str, width: int, *, active: bool) -> str:
+    fitted = layout_fit(f" {title}", width)
+    if not active or theme_color_depth() == 0:
+        return theme_paint(fitted, "muted", bold=False)
+    body = fitted.rstrip(" ")
+    pad = fitted[len(body):]
+    parts = body.split(" · ")
+    head = parts[0]
+    m_mark = re.search(r"\s+(\[(?:DONE|LATEST)\])$", head)
+    if m_mark:
+        lead = head[:m_mark.start()]
+        gap = head[m_mark.start():m_mark.start(1)]
+        mark = m_mark.group(1)
+        mark_col = "ok" if mark == "[DONE]" else "accent"
+        out = theme_paint(lead, "accent", bold=True) + gap + theme_paint(mark, mark_col, bold=True)
+    else:
+        out = theme_paint(head, "accent", bold=True)
+    for seg in parts[1:]:
+        out += theme_paint(" · ", "muted")
+        if seg.startswith("ok"):
+            out += theme_paint(seg, "ok", bold=True)
+        elif seg.startswith(("exit ", "syntax-error", "not-run", "aborted")):
+            out += theme_paint(seg, "err", bold=True)
+        elif seg.startswith("RUNNING"):
+            out += theme_paint(seg, "accent", bold=True)
+        else:
+            out += theme_paint(seg, "text")
+    return out + pad
 
 
 def render_card(title: str, sections: list[dict[str, object]], width: int, height: int, *, active: bool) -> list[str]:
@@ -156,25 +206,25 @@ def render_card(title: str, sections: list[dict[str, object]], width: int, heigh
 
     Row 0 is the 1-line card header above the box; the first section title is integrated directly into the
     top border rule so there is never a double top horizontal rule. The outer frame (top, sides, divider
-    T-junctions, bottom) takes the card color, internal divider rules stay muted, and only the active panel
-    title is accented (bold); a section of height 0 collapses to its 1-line divider.
+    T-junctions, bottom) takes the card color, inactive internal divider rules stay muted, and the active
+    panel highlights both its title badge and its divider rule in accent; a section of height 0 collapses.
     """
     ch = _box_chars()
     border = "accent" if active else "muted"
     edge = theme_paint(ch["v"], border)
     inner = max(1, width - 4)
-    hdr_line = theme_paint(layout_fit(f" {title}", width), "accent" if active else "muted", bold=active)
+    hdr_line = _paint_card_header(title, width, active=active)
     lines = [hdr_line]
     if not sections:
         lines.append(_card_rule(ch["tl"], "", ch["tr"], width, color=border, bold=active))
     for idx, sec in enumerate(sections):
-        sec_active = bool(sec.get("active"))
+        sec_active = active and bool(sec.get("active"))
         sec_title = str(sec["title"])
         left_ch, right_ch = (ch["tl"], ch["tr"]) if idx == 0 else (ch["lt"], ch["rt"])
         lines.append(_card_rule(
             left_ch, sec_title, right_ch, width, color=border, bold=sec_active,
             info=str(sec.get("info") or ""), title_color="accent" if sec_active else "muted",
-            fill_color=None if idx == 0 else "muted",
+            fill_color="accent" if sec_active else (None if idx == 0 else "muted"),
         ))
         bar = theme_paint(ch["bar"], "accent") + " " if sec.get("bar") else ""
         body_w = inner - (2 if bar else 0)
@@ -332,8 +382,10 @@ def context_meter_text(
     return "   ".join(parts)
 
 
-def action_pill_rows(choices: list[tuple[str, str]], selected: str | None, width: int) -> list[str]:
-    """Horizontal Actions buttons wrapped to width; the selected button is marked and accented."""
+def action_pill_rows(
+    choices: list[tuple[str, str]], selected: str | None, width: int, *, focused: bool = True
+) -> list[str]:
+    """Horizontal Actions buttons wrapped to width; the selected button is accented only when Actions holds focus."""
     mark = "›" if _supports_utf8() else ">"
     rows: list[str] = []
     cur: list[str] = []
@@ -342,8 +394,10 @@ def action_pill_rows(choices: list[tuple[str, str]], selected: str | None, width
         is_sel = cid == selected
         if theme_color_depth() == 0:
             cell = f"[{mark if is_sel else ' '} {text} ]"
-        elif is_sel:
+        elif is_sel and focused:
             cell = theme_paint(f" {mark} {text} ", "dark", "accent", bold=True)
+        elif is_sel:
+            cell = theme_paint(f" {mark} {text} ", "text", "pill")
         else:
             cell = theme_paint(f"   {text} ", "text", "pill")
         cell_w = _vis_w(cell)
@@ -379,7 +433,7 @@ def footer_line(
     left_raw = " " + " · ".join(p for p in parts if p)
     if toast is not None and toast[0]:
         t_msg, t_tone = toast
-        t_str = f" {t_msg} "
+        t_str = f"[{t_msg}]" if depth == 0 else f" {t_msg} "
         t_w = _vis_w(t_str)
         left_w = max(0, width - t_w)
         left_plain = ANSI_RE.sub("", layout_fit(left_raw, left_w))
@@ -387,8 +441,8 @@ def footer_line(
         if depth == 0:
             return layout_fit(left_plain + t_plain, width)
         l_style = "\x1b[7m" if depth == 4 else theme_sgr("footer", bg=True) + theme_sgr("text")
-        fg_name = _LAYOUT_TONES.get(t_tone, "ok")
-        r_style = "\x1b[7m" if depth == 4 else theme_sgr("footer", bg=True) + theme_sgr(fg_name) + "\x1b[1m"
+        bg_name = _LAYOUT_TONES.get(t_tone, "ok")
+        r_style = "\x1b[7m" if depth == 4 else theme_sgr(bg_name, bg=True) + theme_sgr("dark") + "\x1b[1m"
         return f"{l_style}{left_plain}{r_style}{t_plain}{_ANSI_RESET}"
     row = ANSI_RE.sub("", layout_fit(left_raw, width))
     if depth == 0:

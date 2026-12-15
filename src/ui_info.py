@@ -688,7 +688,6 @@ def _build_info_screen(
     extra_lines: list[str] | None = None,
     edited: bool | None = None,
     allow_copy: bool = False,
-    part_cursor: int | None = None,
     search: PagerSearch | None = None,
     modal: tuple[str, str] | None = None,
     top_pills: list[tuple[str, str]] | None = None,
@@ -746,54 +745,25 @@ def _build_info_screen(
         body_items.extend(_wrap_box_line(_expand_tabs(bline), max_content_w))
     all_items = [*lead, *body_items]
 
-    is_table_view = kind == "START SESSION"
-    selectable = [(p, r + len(lead)) for p, r in _find_selectable_part_rows(body_items)] if is_table_view else []
-    selected_row_idx: int | None = None
-    if part_cursor is not None and selectable:
-        for pno, r_idx in selectable:
-            if pno == part_cursor:
-                selected_row_idx = r_idx
-                break
-        if selected_row_idx is None:
-            selected_row_idx = selectable[0][1]
-        all_items[selected_row_idx] = _highlight_selected_part_row(all_items[selected_row_idx], max_content_w)
-    if is_table_view and out_path is not None and out_path.is_file():
-        all_items.extend(bundle_log_rows(resolved_sdir, out_path, part_cursor, max_content_w))
-
     has_script = resolved_script is not None and resolved_script.is_file()
     has_output = kind != "START SESSION" and out_path is not None and out_path.is_file()
     has_edit = edit_target is not None and edit_target.is_file()
 
     footer_tail: list[str] = []
     meta_file = _info_meta_path(kind, resolved_sdir, resolved_script, out_path)
-    if selected_row_idx is not None:
-        scroll_hint = "Up/Down j/k: select part"
-        footer_tail.append("Enter: open part")
-        footer_tail.append("Tab/Esc: exit parts")
-    else:
-        scroll_hint = "Up/Down j/k PgUp/PgDn: scroll"
-        if has_edit:
-            footer_tail.append("e(dit)")
-        if allow_copy and has_edit:
-            footer_tail.append("p(rompt)")
-        if has_script:
-            footer_tail.append("s(cript)")
-        if has_output:
-            footer_tail.append("o(utput)")
-        if meta_file is not None:
-            footer_tail.append("m(eta)")
-        if selectable or (kind == "START SESSION" and _info_part_total(resolved_sdir, out_path) > 0):
-            footer_tail.append("Tab: parts")
-        if allow_copy:
-            footer_tail.append("Enter: copy")
-        footer_tail.extend([HISTORY_HINT, "q: quit"])
-
-    viewport_rows = max(1, rows - len(header_rows) - 3)
-    if selected_row_idx is not None:
-        if selected_row_idx < scroll_top:
-            scroll_top = selected_row_idx
-        elif selected_row_idx >= scroll_top + viewport_rows:
-            scroll_top = selected_row_idx - viewport_rows + 1
+    if has_edit:
+        footer_tail.append("e(dit)")
+    if allow_copy and has_edit:
+        footer_tail.append("p(rompt)")
+    if has_script:
+        footer_tail.append("s(cript)")
+    if has_output:
+        footer_tail.append("o(utput)")
+    if meta_file is not None:
+        footer_tail.append("m(eta)")
+    if allow_copy:
+        footer_tail.append("Enter: copy")
+    footer_tail.extend([HISTORY_HINT, "q: quit"])
 
     return _compose_pager_frame(
         header_rows,
@@ -802,9 +772,7 @@ def _build_info_screen(
         rows,
         scroll_top,
         footer_tail,
-        scroll_hint=scroll_hint,
-        position_label=f"Part {part_cursor}/{len(selectable)}" if selected_row_idx is not None else None,
-        always_hint=selected_row_idx is not None,
+        scroll_hint="Up/Down j/k PgUp/PgDn: scroll",
         search=search,
         box_title=INFO_BOX_TITLES.get(kind, kind),
         modal=modal,
@@ -839,10 +807,10 @@ def _show_info_view(
     choice: str | None = None,
     executor=None,
     autostart: bool = False,
+    focus_card: str | None = None,
 ) -> dict[str, object]:
     kind = title_kind.strip()
     scroll_top = 0
-    part_cursor: int | None = None
     search = PagerSearch()
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path or edit_target)
     view = InfoViewState(
@@ -873,6 +841,7 @@ def _show_info_view(
         status=[],
         executor=executor,
         autostart=autostart,
+        focus_card=focus_card,
     )
 
     alt_screen_enter(tty_w)
@@ -894,12 +863,6 @@ def _show_info_view(
             resolved_script = _resolve_info_step_script(label, resolved_sdir, script_path, out_path)
             has_script = resolved_script is not None and resolved_script.is_file()
             has_output = kind != "START SESSION" and out_path is not None and out_path.is_file()
-            part_total = _info_part_total(resolved_sdir, out_path) if kind == "START SESSION" else 0
-            if part_cursor is not None:
-                if part_total < 1:
-                    part_cursor = None
-                else:
-                    part_cursor = max(1, min(part_total, part_cursor))
             frame, scroll_top, viewport_rows = _build_info_screen(
                 kind,
                 label,
@@ -921,7 +884,6 @@ def _show_info_view(
                 extra_lines=extra_lines,
                 edited=view.cur_edited,
                 allow_copy=allow_copy,
-                part_cursor=part_cursor,
                 search=search,
                 modal=(LEAVE_CONFIRM, "warn") if leave_pending else None,
                 top_pills=_top_bar_pills(view),
@@ -942,30 +904,6 @@ def _show_info_view(
                 continue
             if key in HISTORY_NAV:
                 return {"action": "history", "nav": key, "edited": view.any_edited}
-            if part_cursor is not None:
-                if key in ("tab", "esc"):
-                    part_cursor = None
-                    continue
-                if key == "down":
-                    part_cursor = min(part_total, part_cursor + 1)
-                    continue
-                if key == "up":
-                    part_cursor = max(1, part_cursor - 1)
-                    continue
-                if key == "top":
-                    part_cursor = 1
-                    continue
-                if key == "bottom":
-                    part_cursor = part_total
-                    continue
-                if key == "copy":
-                    part_cursor, cb = _open_part_viewer(view, part_cursor)
-                    if cb and cb.get("reject_msg"):
-                        return {"action": "reject", "edited": view.any_edited, "reject_msg": cb["reject_msg"]}
-                    continue
-            if key == "tab" and part_total > 0:
-                part_cursor = 1
-                continue
             new_scroll = _apply_pager_scroll(key, scroll_top, viewport_rows)
             if new_scroll is not None:
                 scroll_top = new_scroll

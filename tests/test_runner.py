@@ -1552,21 +1552,36 @@ class TestStepExecution(RunBlockTestCase):
         self.assertEqual(buf.getvalue().count("END STEP"), 0)
         self.assertEqual(out.read_text(encoding="utf-8").count("inplace"), 1)
 
-    def test_run_script_runs_inline_when_executor_defers_an_edited_script(self):
+    def test_run_script_executes_edited_script_in_place_and_defers_syntax_error(self):
         script, out = self._step("echo original\n")
 
-        def fake_confirm(_label, _text, **kwargs):
+        def fake_confirm_ok(_label, _text, **kwargs):
             script.write_text("echo edited\n", encoding="utf-8")
-            self.assertIsNone(kwargs["executor"]())
-            return True, ""
+            live = kwargs["executor"]()
+            self.assertIsNotNone(live)
+            while live.read_chunk():
+                pass
+            live.finish()
+            return True, self.mod.PASTE_HANDOFF
 
-        with unittest.mock.patch.object(self.mod, "confirm_execution", side_effect=fake_confirm), \
+        with unittest.mock.patch.object(self.mod, "confirm_execution", side_effect=fake_confirm_ok), \
              contextlib.redirect_stdout(io.StringIO()):
             rc = self.mod.run_script("s1/1", script, out, auto_yes=False)
         self.assertEqual(rc, 0)
         saved = out.read_text(encoding="utf-8")
         self.assertEqual(saved.count("edited"), 1)
         self.assertEqual(saved.count("original"), 0)
+
+        def fake_confirm_bad(_label, _text, **kwargs):
+            script.write_text("if true; then\n", encoding="utf-8")
+            self.assertIsNone(kwargs["executor"]())
+            return True, ""
+
+        with unittest.mock.patch.object(self.mod, "confirm_execution", side_effect=fake_confirm_bad), \
+             contextlib.redirect_stdout(io.StringIO()):
+            rc_bad = self.mod.run_script("s1/1", script, out, auto_yes=False)
+        self.assertNotEqual(rc_bad, 0)
+        self.assertIn("syntax error", out.read_text(encoding="utf-8"))
 
 
 class TestStepOutputColors(RunBlockTestCase):
