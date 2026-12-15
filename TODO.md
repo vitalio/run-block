@@ -1,10 +1,35 @@
-# 🎯 [NEXT] B31: Fix double prompt arrow in SESSION COMPLETED, missing dialogue on SYNTAX ERROR/NOT RUN info, and stale out.ansi on --retry
+# 🎯 [NEXT] D4: Design workspace state fingerprinting and drift detection across steps
+
+- Depends on: F92, F93
+- Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py`.
+- Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in `src/ui.py` (`START STEP` / `END STEP`), and classified as mutating vs read-only in `src/safety.py` and `tests/test_runner.py` and `tests/test_safety.py`.
+
+# 🎯 [NEXT] B27: Recover run blocks prefixed by inline prose/backtick without matching inline or nested examples
 
 - Bump: `PATCH`
-- Fix three cross-component defects and documentation drift discovered during repository review:
+- Update `extract_reply_block()` and `_find_outer_heredoc_end_detailed()` in `src/reply.py` so a `run <session>/<step> <<'RUN_BLOCK'` (or `--fix` / `RUN_FIX`) block prefixed on the same line by prose and/or an inline single backtick (e.g., ``Here is why it failed: `run s141/1 <<'RUN_BLOCK'``) is recovered instead of failing with `no executable ... block found`:
+  - Require an explicit matching closing terminator (`RUN_BLOCK` / `RUN_FIX`, optionally with a trailing inline backtick or glued closing fence) when recovering an inline-prefixed header, move the leading prose before `run` into `reasoning`, strip any trailing single backtick after the terminator, and mark the block as repaired (`repaired` / protocol violation) so the step output emits the column-0 triple-backtick reminder.
+  - Guard against false positives from inline or nested examples:
+    - Ignore single-line closed inline code spans (such as `` `run s1/1 <<'RUN_BLOCK'` ``) and prose mentions without a matching body and closing terminator, especially when a properly formed `run` block follows later in the reply.
+    - Inside an outer `RUN_BLOCK` / `RUN_FIX`, ensure `_find_outer_heredoc_end_detailed()` tracks nested `nested_delim_depth` for inline-prefixed example headers that have a paired inner terminator (`later_terms >= nested_delim_depth + 2`) while ignoring closed inline code mentions so nested examples inside a real block never prematurely close or split the outer block.
+- Acceptance criteria:
+  - Replies with leading prose and a single backtick before `run <session>/<step> <<'RUN_BLOCK'` (closed by `RUN_BLOCK` or ``RUN_BLOCK` ``) extract the executable script, preserve leading prose as `reasoning`, and record the formatting repair reminder.
+  - Inline closed backtick examples (`` `run s1/1 <<'RUN_BLOCK'` ``) in prose before a real `run` block are ignored in favor of the real block, and prose mentions without a matching terminator are not executed.
+  - Example `run` blocks embedded inside the body of a real outer `RUN_BLOCK` (both column-0 and inline-prefixed with a paired terminator, or closed inline backtick mentions) do not prematurely terminate or corrupt the outer block.
+  - Add unit tests in `tests/test_reply.py` covering inline-prefixed `run` blocks, inline closed examples before a real block, and nested example blocks inside an outer `RUN_BLOCK`.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
+# 🎯 [NEXT] B31: Fix SESSION COMPLETED prompt arrow, SYNTAX ERROR/NOT RUN info dialogue, stale out.ansi on --retry, Python 3.9 --fix EOL hint, and post-DONE rule/doc sync
+
+- Depends on: B27
+- Bump: `PATCH`
+- Consolidates `B24` and `B26`.
+- Fix cross-component runtime defects, embedded rule clarifications, and documentation drift:
   - **Double `-> ->` prompt prefix in `_guard_completed_session()` (`src/runner.py:1525`)**: pass `"Reopen session {session}?"` (without a leading `"-> "`) to `prompt_yes_no_box()`, which already prepends `"-> "` (`src/ui_prompt.py:216`), so the terminal prompt renders `"-> Reopen session <session>? [y/N/i(nfo)]:"` instead of `"-> -> Reopen session <session>?"`.
   - **Missing `Actions` dialogue when opening `i(nfo)` from inline `SYNTAX ERROR` / `NOT RUN` cards (`src/ui_prompt.py:1146`)**: pass `dialogue="end"` whenever `not is_start_bundle` in `offer_clipboard_copy()` (matching `cmd_info_view()` in `src/inspect_cmd.py:336` and `_enter_end_step()` in `src/ui_dialogue.py:251`) so pressing `i` on `SYNTAX ERROR` or `NOT RUN` inline cards exposes `Copy to clipboard`, `Copy prompt only`, and `Paste from clipboard` on the `Step #: Output` card instead of `(no actions for this card)`.
   - **Stale `out.ansi` on `run --retry` (`src/runner.py:1762`)**: unlink `step_dir / STEP_OUT_ANSI_FILE` alongside `out`, `out.orig`, `meta.json`, `error`, and `aborted` in `cmd_retry()`.
+  - **Python 3.9 `EOL` syntax error detection in `--fix` hint helper (`src/fix.py`, from `B24`)**: update `_fix_syntax_context()` to recognize Python 3.9's `"EOL while scanning string literal"` (`"EOL"`) alongside `"unterminated"`, `"continuation"`, `"unicode"`, `"unexpected character"`, and `"EOF"` in `SyntaxError.msg`, and add a unit test assertion in `tests/test_fix.py` (`test_fix_payload_shell_script_and_syntax_context`).
+  - **Clarify persistent terminal availability after `[<session>] DONE` (`agents/run.md`, `agents/run-api.md`, from `B26`)**: update the `Session completion ([<session>] DONE)` bullet in both `agents/run.md` and `agents/run-api.md` (`<= 80` cols) to state that `[<session>] DONE` only concludes the current autonomous step chain, while the `{{cmd:run}}` block/tool protocol stays active across follow-up user turns (continuing sequentially from `<session>/<last_step + 1>` with `fix_target` unset), and update contract assertions in `tests/test_bundle.py` and `tests/test_agent.py`.
   - **Documentation & ADR sync (`README.md`, `docs/adr/0003-in-place-fullscreen-execution.md`)**:
     - Update `README.md` (`Boundary markers & hierarchical Parts table`) to remove the dropped `LINES` column from the `Parts` table description (`%`, `CHARS`, `~TOKENS`, `KIND`, `SOURCE`) and clarify that top/bottom `100.0%` `[total]` rows bracket `--bundle-plan` and inline `START SESSION` tables (`totals=False` in fullscreen `Step 0`).
     - Update `docs/adr/0003-in-place-fullscreen-execution.md` (`Decision` and `Rejected alternatives`) to match `AGENTS.md`, `README.md`, and `_execute_in_place()` (`src/runner.py:1395`), where scripts edited inside the fullscreen view are re-validated with `bash -n` and executed in place.
@@ -12,45 +37,50 @@
   - `_guard_completed_session()` renders a single `-> Reopen session <session>? [y/N/i(nfo)]:` prompt.
   - Opening `i(nfo)` from inline `SYNTAX ERROR` and `NOT RUN` cards binds `dialogue="end"` on the head `Output` card.
   - `cmd_retry()` removes stale `out.ansi` files before re-running.
-  - `README.md` and `docs/adr/0003-in-place-fullscreen-execution.md` match current table columns and in-place execution behavior.
+  - `_fix_syntax_context()` emits the `RUN_FIX` heredoc escaping hint on Python 3.9 `"EOL"` syntax errors.
+  - `agents/run.md`, `agents/run-api.md`, `README.md`, and `docs/adr/0003-in-place-fullscreen-execution.md` match current protocol and execution behavior.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
-# 🎯 [NEXT] B23: Replace remaining non-English text and language tags in code, tests, and archive
+# 🎯 [NEXT] B32: Remove dead legacy symbols, redundant globals() lookups, duplicate redraw code, and non-English literals across src/ and tests/
 
+- Depends on: B27 -> B31
 - Bump: `PATCH`
-- Replace all remaining non-English text, comments, test fixtures, and non-English language tags across `src/reply.py` (comment on `_match_heredoc_terminator()`), `tests/test_bundle.py`, `tests/test_reply.py`, `tests/test_ui.py`, and the `F104` example line in `TODO_ARCHIVE.md`:
-  - Rewrite non-English comments, sample headers (such as `Chat-Lang`), and sample reply prose to English.
-  - Keep multi-byte UTF-8 test cases using short neutral Unicode tokens (for example `café` or `日本語`) rather than non-English prose.
-  - Rebuild `run` via `python3 build.py && python3 build.py --check`.
+- Consolidates `B23`.
+- Remove unused legacy definitions, redundant wrappers, dynamic `globals().get(...)` lookups, duplicated code, and remaining non-English test/comment literals across the repository:
+  - **Dead top-level symbols and legacy aliases in `src/`**:
+    - Remove unreferenced `HELP_COMMANDS` (`src/header.py:90`), `LOG_VIEW_ORDER` (`src/ui_sections.py:41`), `PANEL_HOTKEYS_HINT` (`src/ui_sections.py:13`), `_info_part_total()` (`src/ui_viewers.py:14`), `_prompt_yes_no_box` alias (`src/ui_prompt.py:316`), `_safety_prompt_prefix()` (`src/ui_prompt.py:457`), `_reassemble_split_payload()` wrapper (`src/reply.py:463`), `_char_display_width` alias (`src/ui.py:390`), and `_script_ext()` (`src/session_meta.py:1`), updating callers/tests to use the canonical functions directly (`prompt_yes_no_box`, `_reassemble_split_payload_with_meta`, `char_width`, `format_safety_box`).
+    - Remove legacy `SectionLayout` class (`src/ui_sections.py:53`, whose `caps` dict is never mutated after `+/-` removal in `F125`/`F126`) and compute `max(3, rows // SECTION_OVERVIEW_ROW_DIVISOR)` directly in `_run_sections()` (`src/ui_ribbon.py:725`).
+    - Remove unused `lines_cnt` parameter and `"lines_str"` key from `_make_table_row()` (`src/bundle_view.py:121,137`) and stale `\S+L\s+` token from `_BOX_TAG_ITEM_RE` (`src/ui.py:514`).
+  - **Canonical function calls instead of `globals().get(...)` & duplicate wrappers**:
+    - Replace `globals().get(...)` indirection across `src/bundle.py`, `src/safety.py`, `src/ui.py`, `src/ui_artifacts.py`, `src/ui_info.py`, `src/ui_prompt.py`, and `src/ui_viewers.py` with direct calls (adjusting `MODULE_ORDER` in `build.py` if needed so all callees precede callers or resolve directly at call time).
+    - Reuse `classify_bundle_parts_for_api()` inside `split_bundle_for_api()` (`src/agent.py:261,345`) instead of duplicating the `[system]` / `[user]` part-classification loop, and add unit test coverage for `classify_bundle_parts_for_api()` and `append_user_reply_turn()` in `tests/test_agent.py`.
+    - Deduplicate the 20-line inline card redraw block in `offer_clipboard_copy()` (`src/ui_prompt.py:1168-1187`) by calling the local `_redraw_box()` helper (`src/ui_prompt.py:1106`).
+  - **English-only comments, test fixtures, and archive text (`src/reply.py`, `tests/`, `TODO_ARCHIVE.md`, from `B23`)**:
+    - Replace remaining non-English comments, sample headers (such as `Chat-Lang`), and sample reply prose across `src/reply.py` (`_match_heredoc_terminator()` comment), `tests/test_bundle.py`, `tests/test_reply.py`, `tests/test_ui.py`, and `TODO_ARCHIVE.md` (`F104` example line) with English text, keeping neutral Unicode tokens (`café`, `日本語`) for multi-byte UTF-8 test cases.
 - Acceptance criteria:
-  - No non-English prose or non-English language tags remain in `src/`, `run`, `tests/`, `README.md`, `docs/`, `agents/`, `AGENTS.md`, `TODO.md`, or `TODO_ARCHIVE.md`.
+  - Zero unused top-level symbols, `globals().get(...)` indirections, or non-English prose/language tags remain in `src/`, `tests/`, `TODO.md`, or `TODO_ARCHIVE.md`.
+  - `split_bundle_for_api()` delegates part partitioning to `classify_bundle_parts_for_api()`, and both `classify_bundle_parts_for_api()` and `append_user_reply_turn()` are covered in `tests/test_agent.py`.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
-# 🎯 [NEXT] D4: Design workspace state fingerprinting and drift detection across steps
+# 🎯 [NEXT] B33: Align test suite with Python rules: safe_repr override, postponed annotations, in-process CLI checks, and mirrored test files
 
-- Depends on: F92, F93
-- Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py`.
-- Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in `src/ui.py` (`START STEP` / `END STEP`), and classified as mutating vs read-only in `src/safety.py` and `tests/test_runner.py` and `tests/test_safety.py`.
-
-# 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
-
-- Depends on: F102
-- Depends on: F108
-- Depends on: F126
-- Bump: `MINOR`
-- Move the dynamic session preamble below the static `[system]` prefix in `<session>/0` and add an explicit model-delivery order view mode alongside the source-chain tree in `src/bundle.py`, `src/bundle_plan.py`, `src/bundle_view.py`, `src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/header.py`, and `README.md`:
-  - **Cache-friendly `<session>/0` prefix ordering (`src/bundle.py`, `src/bundle_plan.py`, `src/agent.py`)**:
-    - Move the dynamic session preamble (`Session`, `Next-Block`, `Workdir`, `Sandbox`, `Date`, `Role`, `Task`, `Title`) in `<session>/0` (`format_start_bundle()` and `reconcile_bundle_plan()`) below the static `===== Rules =====` (and root `AGENTS.md`) prefix and immediately above dynamic `cmd` / `file` sections and `===== Prompt =====`, so flat text/clipboard chat sessions share the exact same byte-identical `[system]` -> `[user]` cache-friendly prefix order from token 0 as built-in API mode (`split_bundle_for_api()`) and `--bundle-plan --order`.
-    - Keep `_update_bundle_text_header()` and preamble header parsing working cleanly when the session header block sits after the static `[system]` prefix.
-  - **Model-delivery order view (`--bundle-plan --order` and `Step 0` `b(undle)` panel toggle in `src/bundle_view.py`, `src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/header.py`)**:
-    - Support `--order` (and `--tree`, default `--tree`) on `run --bundle-plan [<session>] [--order | --tree] [--json]`.
-    - In `order` mode, render bundle parts strictly in their stitched prompt delivery order grouped under the two API message containers defined in `docs/adr/0001-built-in-api-agent-mode.md`: `[system]` (all `kind == "rule"` parts in exact `===== Rules =====` order plus root `AGENTS.md` `kind == "file"`) and `[user]` (`kind == "header"` session preamble followed by `cmd`, remaining `file`, and `prompt` parts in exact `line_start..line_end` order), displaying each part's canonical part index (without `lines` column per `F126`).
-    - In the `Step 0` card's `b(undle)` panel in the fullscreen TUI, bind hotkey `o` (`o(rder): model/tree` in the bottom bar) to toggle live between the collapsible source-chain tree and the model-delivery order table while keeping part selection (`#1..#N`) synchronized with the `l(og)` panel (`Bundle` / `Part` tabs).
-- Add unit tests in `tests/test_bundle.py`, `tests/test_agent.py`, `tests/test_ui_ribbon.py`, and `tests/test_ui.py` covering cache-first `<session>/0` preamble placement, `--bundle-plan --order`, `[system]`/`[user]` grouping metrics, and interactive `o` mode toggling in `Step 0`.
+- Depends on: B27 -> B31 -> B32
+- Bump: `PATCH`
+- Bring `tests/` and `src/header.py` into full compliance with `vitalio/agents-rules:lang/python` and testing layout rules:
+  - **Bounded `safe_repr` diagnostics (`tests/helpers.py`)**: override `unittest.case.safe_repr = lambda obj, short=True: unittest.util.safe_repr(obj, short=short)` in `tests/helpers.py` so failed `assertIn` / `assertNotIn` assertions truncate large buffers instead of dumping full text with `short=False`.
+  - **Postponed annotations rule (`from __future__ import annotations`)**: remove unnecessary `from __future__ import annotations` from files that have no annotations (`src/header.py`, `tests/test_config.py`, `tests/test_inspect_cmd.py`, `tests/test_ui_markdown.py`, `tests/test_ui_ribbon.py`) or only Python 3.9-compatible annotations (`tests/test_agent.py`, `tests/test_bundle.py`, `tests/test_cli.py`, `tests/test_fix.py`, `tests/test_reply.py`, `tests/test_safety.py`, `tests/test_ui.py`, `tests/test_ui_dialogue.py`, `tests/test_ui_history.py`, `tests/test_ui_sections.py`), keeping it only in files whose annotations use `X | Y` or forward references.
+  - **In-process CLI tests (`tests/test_cli.py`)**: replace redundant `self._run_subprocess([str(SCRIPT), "-h"])` calls in `test_help_layout_width_and_alignment`, `test_help_lists_session_inspection_flags`, and `test_done_cli_flags_and_help` with in-process `self._run(...)` (keeping a single process-boundary smoke test in `test_help_and_version`), and test `build.main(["-h"])` / `build.main(["--check"])` in-process instead of spawning `subprocess.run([sys.executable, str(ROOT / "build.py"), ...])`.
+  - **Mirrored modular test files (`tests/test_*.py`)**: split oversized `tests/test_bundle.py` (2498L) and `tests/test_ui.py` (2447L) into mirrored test modules matching `src/` (`tests/test_bundle_parse.py`, `tests/test_bundle_plan.py`, `tests/test_bundle_view.py`, `tests/test_ui_info.py`, `tests/test_ui_prompt.py`).
+- Acceptance criteria:
+  - `tests/helpers.py` overrides `unittest.case.safe_repr` to default `short=True`.
+  - Only files using Python 3.10+ annotation syntax (`|`) or forward references import `from __future__ import annotations`.
+  - Every `src/<module>.py` (except `header.py`) has a corresponding `tests/test_<module>.py`, and no test file exceeds ~1200 lines.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
 # 🎯 [NEXT] F127: Add in-panel Prompt editor, external editor handoff with Orig log tab (including Result editing), and mc-style SGR mouse support
 
 - Depends on: F126
+- Depends on: B27 -> B31 -> B32 -> B33
 - Bump: `MINOR`
 - Enhance the multi-card fullscreen TUI (`src/ui_ribbon.py`, `src/ui_editor.py`, `src/ui_artifacts.py`, `src/ui_sections.py`, `src/ui_layout.py`, `src/ui_pager.py`, `docs/adr/0002-inline-editor-and-editor-handoff.md`, `docs/adr/0004-two-card-tui-layout.md`) with direct in-panel `Prompt` editing, universal external editor handoff (`e`) with original artifact comparison, and `mc`-style SGR mouse support (cursor-targeted wheel scrolling and in-panel drag text selection):
   - **Direct in-panel `p(rompt)` editing with strict modal key isolation**:
@@ -73,76 +103,22 @@
       - Click the `[ Yes ]` / `[ No ]` confirmation buttons directly inside the modal `Bottom Bar` to confirm or cancel the pending action with the mouse.
 - Add unit tests in `tests/test_ui_ribbon.py`, `tests/test_ui_editor.py`, `tests/test_ui_artifacts.py`, `tests/test_ui_sections.py`, and `tests/test_ui.py`.
 
-# 🎯 [NEXT] B32: Remove dead legacy symbols, redundant globals() lookups, and duplicate redraw code across src/ and tests/
+# 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
 
-- Depends on: B31
-- Bump: `PATCH`
-- Remove unused legacy definitions, redundant wrappers, dynamic `globals().get(...)` lookups, and duplicated code discovered during repository review:
-  - **Dead top-level symbols and legacy aliases in `src/`**:
-    - Remove unreferenced `HELP_COMMANDS` (`src/header.py:90`), `LOG_VIEW_ORDER` (`src/ui_sections.py:41`), `PANEL_HOTKEYS_HINT` (`src/ui_sections.py:13`), `_info_part_total()` (`src/ui_viewers.py:14`), `_prompt_yes_no_box` alias (`src/ui_prompt.py:316`), `_safety_prompt_prefix()` (`src/ui_prompt.py:457`), `_reassemble_split_payload()` wrapper (`src/reply.py:463`), `_char_display_width` alias (`src/ui.py:390`), and `_script_ext()` (`src/session_meta.py:1`), updating callers/tests to use the canonical functions directly (`prompt_yes_no_box`, `_reassemble_split_payload_with_meta`, `char_width`, `format_safety_box`).
-    - Remove legacy `SectionLayout` class (`src/ui_sections.py:53`, whose `caps` dict is never mutated after `+/-` removal in `F125`/`F126`) and compute `max(3, rows // SECTION_OVERVIEW_ROW_DIVISOR)` directly in `_run_sections()` (`src/ui_ribbon.py:725`).
-    - Remove unused `lines_cnt` parameter and `"lines_str"` key from `_make_table_row()` (`src/bundle_view.py:121,137`) and stale `\S+L\s+` token from `_BOX_TAG_ITEM_RE` (`src/ui.py:514`).
-  - **Canonical function calls instead of `globals().get(...)` & duplicate wrappers**:
-    - Replace `globals().get(...)` indirection across `src/bundle.py`, `src/safety.py`, `src/ui.py`, `src/ui_artifacts.py`, `src/ui_info.py`, `src/ui_prompt.py`, and `src/ui_viewers.py` with direct calls (adjusting `MODULE_ORDER` in `build.py` if needed so all callees precede callers or resolve directly at call time).
-    - Reuse `classify_bundle_parts_for_api()` inside `split_bundle_for_api()` (`src/agent.py:261,345`) instead of duplicating the `[system]` / `[user]` part-classification loop, and add unit test coverage for `classify_bundle_parts_for_api()` and `append_user_reply_turn()` in `tests/test_agent.py`.
-    - Deduplicate the 20-line inline card redraw block in `offer_clipboard_copy()` (`src/ui_prompt.py:1168-1187`) by calling the local `_redraw_box()` helper (`src/ui_prompt.py:1106`).
-- Acceptance criteria:
-  - Zero unused top-level symbols or `globals().get(...)` indirections remain in `src/`.
-  - `split_bundle_for_api()` delegates part partitioning to `classify_bundle_parts_for_api()`, and both `classify_bundle_parts_for_api()` and `append_user_reply_turn()` are covered in `tests/test_agent.py`.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
-# 🎯 [NEXT] B33: Align test suite with Python rules: safe_repr override, postponed annotations, in-process CLI checks, and mirrored test files
-
-- Depends on: B31 -> B32
-- Bump: `PATCH`
-- Bring `tests/` and `src/header.py` into full compliance with `vitalio/agents-rules:lang/python` and testing layout rules:
-  - **Bounded `safe_repr` diagnostics (`tests/helpers.py`)**: override `unittest.case.safe_repr = lambda obj, short=True: unittest.util.safe_repr(obj, short=short)` in `tests/helpers.py` so failed `assertIn` / `assertNotIn` assertions truncate large buffers instead of dumping full text with `short=False`.
-  - **Postponed annotations rule (`from __future__ import annotations`)**: remove unnecessary `from __future__ import annotations` from files that have no annotations (`src/header.py`, `tests/test_config.py`, `tests/test_inspect_cmd.py`, `tests/test_ui_markdown.py`, `tests/test_ui_ribbon.py`) or only Python 3.9-compatible annotations (`tests/test_agent.py`, `tests/test_bundle.py`, `tests/test_cli.py`, `tests/test_fix.py`, `tests/test_reply.py`, `tests/test_safety.py`, `tests/test_ui.py`, `tests/test_ui_dialogue.py`, `tests/test_ui_history.py`, `tests/test_ui_sections.py`), keeping it only in files whose annotations use `X | Y` or forward references.
-  - **In-process CLI tests (`tests/test_cli.py`)**: replace redundant `self._run_subprocess([str(SCRIPT), "-h"])` calls in `test_help_layout_width_and_alignment`, `test_help_lists_session_inspection_flags`, and `test_done_cli_flags_and_help` with in-process `self._run(...)` (keeping a single process-boundary smoke test in `test_help_and_version`), and test `build.main(["-h"])` / `build.main(["--check"])` in-process instead of spawning `subprocess.run([sys.executable, str(ROOT / "build.py"), ...])`.
-  - **Mirrored modular test files (`tests/test_*.py`)**: split oversized `tests/test_bundle.py` (2498L) and `tests/test_ui.py` (2447L) into mirrored test modules matching `src/` (`tests/test_bundle_parse.py`, `tests/test_bundle_plan.py`, `tests/test_bundle_view.py`, `tests/test_ui_info.py`, `tests/test_ui_prompt.py`).
-- Acceptance criteria:
-  - `tests/helpers.py` overrides `unittest.case.safe_repr` to default `short=True`.
-  - Only files using Python 3.10+ annotation syntax (`|`) or forward references import `from __future__ import annotations`.
-  - Every `src/<module>.py` (except `header.py`) has a corresponding `tests/test_<module>.py`, and no test file exceeds ~1200 lines.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
-# 🎯 [NEXT] B27: Recover run blocks prefixed by inline prose/backtick without matching inline or nested examples
-
-- Depends on: B23
-- Bump: `PATCH`
-- Update `extract_reply_block()` and `_find_outer_heredoc_end_detailed()` in `src/reply.py` so a `run <session>/<step> <<'RUN_BLOCK'` (or `--fix` / `RUN_FIX`) block prefixed on the same line by prose and/or an inline single backtick (e.g., ``Here is why it failed: `run s141/1 <<'RUN_BLOCK'``) is recovered instead of failing with `no executable ... block found`:
-  - Require an explicit matching closing terminator (`RUN_BLOCK` / `RUN_FIX`, optionally with a trailing inline backtick or glued closing fence) when recovering an inline-prefixed header, move the leading prose before `run` into `reasoning`, strip any trailing single backtick after the terminator, and mark the block as repaired (`repaired` / protocol violation) so the step output emits the column-0 triple-backtick reminder.
-  - Guard against false positives from inline or nested examples:
-    - Ignore single-line closed inline code spans (such as `` `run s1/1 <<'RUN_BLOCK'` ``) and prose mentions without a matching body and closing terminator, especially when a properly formed `run` block follows later in the reply.
-    - Inside an outer `RUN_BLOCK` / `RUN_FIX`, ensure `_find_outer_heredoc_end_detailed()` tracks nested `nested_delim_depth` for inline-prefixed example headers that have a paired inner terminator (`later_terms >= nested_delim_depth + 2`) while ignoring closed inline code mentions so nested examples inside a real block never prematurely close or split the outer block.
-- Acceptance criteria:
-  - Replies with leading prose and a single backtick before `run <session>/<step> <<'RUN_BLOCK'` (closed by `RUN_BLOCK` or ``RUN_BLOCK` ``) extract the executable script, preserve leading prose as `reasoning`, and record the formatting repair reminder.
-  - Inline closed backtick examples (`` `run s1/1 <<'RUN_BLOCK'` ``) in prose before a real `run` block are ignored in favor of the real block, and prose mentions without a matching terminator are not executed.
-  - Example `run` blocks embedded inside the body of a real outer `RUN_BLOCK` (both column-0 and inline-prefixed with a paired terminator, or closed inline backtick mentions) do not prematurely terminate or corrupt the outer block.
-  - Add unit tests in `tests/test_reply.py` covering inline-prefixed `run` blocks, inline closed examples before a real block, and nested example blocks inside an outer `RUN_BLOCK`.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
-# 🎯 [NEXT] B24: Detect Python 3.9 EOL syntax errors in --fix hint helper
-
-- Depends on: B23 -> B27
-- Bump: `PATCH`
-- Update `_fix_syntax_context()` in `src/fix.py` to recognize Python 3.9's `"EOL while scanning string literal"` (`"EOL"`) alongside `"unterminated"`, `"continuation"`, `"unicode"`, `"unexpected character"`, and `"EOF"` in `SyntaxError.msg`, so the `RUN_FIX` heredoc escaping hint is emitted consistently across Python 3.9 and 3.10+.
-- Acceptance criteria:
-  - `_fix_syntax_context()` emits the `Hint: the RUN_FIX heredoc passes text literally...` line when `SyntaxError.msg` contains `"EOL"` (Python 3.9) as well as `"unterminated"` (Python 3.10+).
-  - Add an explicit unit test assertion in `tests/test_fix.py` (`test_fix_payload_shell_script_and_syntax_context`) verifying `_fix_syntax_context()` hint detection across both Python 3.9 and 3.10+ syntax error messages.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
-# 🎯 [NEXT] B26: Clarify in agents/run.md and run-api.md that terminal blocks stay active after DONE
-
-- Depends on: B23 -> B27 -> B24
-- Bump: `PATCH`
-- Update the `Session completion ([<session>] DONE)` section in both `agents/run.md` and `agents/run-api.md` (injected into `./run` via `build.py`) so models do not treat `[<session>] DONE` as disabling terminal access for subsequent user turns in the same conversation:
-  - Clarify that `[<session>] DONE` only concludes the current autonomous chain of steps (omitting a `{{cmd:run}}` block/tool call in that final reply).
-  - Explicitly state that the `{{cmd:run}}` block/tool protocol remains active across all follow-up user messages in the chat: if a later user message requires shell/file actions and does not include a fresh `Next-Block:` header, continue sequential step numbering from `<session>/<last_step + 1>` (leaving `fix_target` unset for normal sequential steps in API mode).
-- Acceptance criteria:
-  - `agents/run.md` and `agents/run-api.md` stay aligned (`<= 80` columns) and clearly distinguish ending the current step chain via `[<session>] DONE` from persistent terminal block availability across follow-up turns.
-  - Update contract tests in `tests/test_bundle.py` and `tests/test_agent.py` to verify the follow-up terminal availability rule after `[<session>] DONE` while preserving the ``- Session completion (`[<session>] DONE`):`` prefix.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+- Depends on: F102
+- Depends on: F108
+- Depends on: F126
+- Depends on: B27 -> B31 -> B32 -> B33
+- Bump: `MINOR`
+- Move the dynamic session preamble below the static `[system]` prefix in `<session>/0` and add an explicit model-delivery order view mode alongside the source-chain tree in `src/bundle.py`, `src/bundle_plan.py`, `src/bundle_view.py`, `src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/header.py`, and `README.md`:
+  - **Cache-friendly `<session>/0` prefix ordering (`src/bundle.py`, `src/bundle_plan.py`, `src/agent.py`)**:
+    - Move the dynamic session preamble (`Session`, `Next-Block`, `Workdir`, `Sandbox`, `Date`, `Role`, `Task`, `Title`) in `<session>/0` (`format_start_bundle()` and `reconcile_bundle_plan()`) below the static `===== Rules =====` (and root `AGENTS.md`) prefix and immediately above dynamic `cmd` / `file` sections and `===== Prompt =====`, so flat text/clipboard chat sessions share the exact same byte-identical `[system]` -> `[user]` cache-friendly prefix order from token 0 as built-in API mode (`split_bundle_for_api()`) and `--bundle-plan --order`.
+    - Keep `_update_bundle_text_header()` and preamble header parsing working cleanly when the session header block sits after the static `[system]` prefix.
+  - **Model-delivery order view (`--bundle-plan --order` and `Step 0` `b(undle)` panel toggle in `src/bundle_view.py`, `src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/header.py`)**:
+    - Support `--order` (and `--tree`, default `--tree`) on `run --bundle-plan [<session>] [--order | --tree] [--json]`.
+    - In `order` mode, render bundle parts strictly in their stitched prompt delivery order grouped under the two API message containers defined in `docs/adr/0001-built-in-api-agent-mode.md`: `[system]` (all `kind == "rule"` parts in exact `===== Rules =====` order plus root `AGENTS.md` `kind == "file"`) and `[user]` (`kind == "header"` session preamble followed by `cmd`, remaining `file`, and `prompt` parts in exact `line_start..line_end` order), displaying each part's canonical part index (without `lines` column per `F126`).
+    - In the `Step 0` card's `b(undle)` panel in the fullscreen TUI, bind hotkey `o` (`o(rder): model/tree` in the bottom bar) to toggle live between the collapsible source-chain tree and the model-delivery order table while keeping part selection (`#1..#N`) synchronized with the `l(og)` panel (`Bundle` / `Part` tabs).
+- Add unit tests in `tests/test_bundle.py`, `tests/test_bundle_plan.py`, `tests/test_bundle_view.py`, `tests/test_agent.py`, `tests/test_ui_ribbon.py`, `tests/test_ui_info.py`, and `tests/test_ui.py` covering cache-first `<session>/0` preamble placement, `--bundle-plan --order`, `[system]`/`[user]` grouping metrics, and interactive `o` mode toggling in `Step 0`.
 
 # 🎯 [NEXT] F103: Add proposed step state machine, safe autopilot, and supervisor-session CLI (run --step)
 
@@ -151,7 +127,7 @@
 - Depends on: L1 -> F104
 - Depends on: B17
 - Depends on: F128
-- Depends on: B23 -> B27 -> B24 -> B26
+- Depends on: B27 -> B31 -> B32 -> B33
 - Bump: `MINOR`
 - Implement the step proposal state machine (`outcome: "proposed"`), `[<session>] DONE` model completion handling vs strict `awaiting_reply` handling, session continuation (`--continue`), safe autopilot, and supervisor-session CLI in `src/agent.py`, `src/runner.py`, `src/cli.py`, and `docs/adr/0001-built-in-api-agent-mode.md`:
   - Normalize tool-call `run(script, fix_target?)` (`reply_transport="api_tool"`) and plain-text fallback replies (`reply_transport="text"`) via `extract_reply_block()` (stripping accidental fence/heredoc wrappers, passing the transport mode to step execution so `api_tool` steps only emit the API wrapper reminder if `script` was wrapped in fences/heredocs while plain-text fallback uses the text-block reminder from `F104`, and converting misplaced shell scripts in `fix_target` to sequential steps).
