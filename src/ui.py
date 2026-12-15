@@ -1845,8 +1845,20 @@ def _shorten_home_path(path: Path | str | None) -> str:
         home = os.path.expanduser("~")
     if home and home != "~":
         norm_home = home.rstrip("/\\")
-        if s == norm_home:
-            return "~"
-        if s.startswith(norm_home + "/") or s.startswith(norm_home + "\\"):
-            return "~" + s[len(norm_home) :]
+        if norm_home:
+            if s == norm_home:
+                return "~"
+            if s.startswith(norm_home + "/") or s.startswith(norm_home + "\\"):
+                return "~" + s[len(norm_home) :]
+            try:
+                res_home = str(Path(norm_home).resolve()).rstrip("/\\")
+                res_s = str(Path(s).resolve()).rstrip("/\\")
+            except Exception:
+                res_home = ""
+                res_s = ""
+            if res_home and res_s:
+                if res_s == res_home:
+                    return "~"
+                if res_s.startswith(res_home + "/") or res_s.startswith(res_home + "\\"):
+                    return "~" + res_s[len(res_home) :]
     return s

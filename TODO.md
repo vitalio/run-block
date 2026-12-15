@@ -1,3 +1,19 @@
+# 🔎 [REVIEW] B29: Match wrapped 70-column Workdir lines and normalize macOS /private/var symlinks in UI tests — *Matched wrapped 70-column Workdir lines and normalized macOS /private/var symlinks in _shorten_home_path and UI tests*
+
+- Depends on: F130 -> F126
+- Bump: `PATCH`
+- Fix macOS `/var/folders/...` -> `/private/var/folders/...` path wrapping and symlink home-shortening across `src/ui.py` and `tests/test_ui.py` (includes `B25`):
+  - **Wrapped 70-column `Workdir:` lines in inline `START STEP` card tests (`tests/test_ui.py`)**:
+    - In `test_visual_hierarchy_border_colors_and_block_plan_highlights` (`tests/test_ui.py`), match the wrapped `Workdir:` line (with yellow ANSI highlight on `other_dir` across wrapped continuation lines or unwrapped visible text) instead of requiring an unwrapped single-line `f"\x1b[2mWorkdir:\x1b[0m \x1b[1;33m{other_dir}\x1b[0m"`.
+    - In `test_end_not_run_syntax_error_headers_with_step_meta` (`tests/test_ui.py`), match `Workdir:` and `str(proj.resolve())` across wrapped card lines (`│            ...`) instead of `r"Workdir:\s+" + re.escape(str(proj.resolve()))`.
+  - **Normalized macOS `/private/var` symlink in `_shorten_home_path()` (`src/ui.py`, `tests/test_ui.py`, folded from `B25`)**:
+    - In `_shorten_home_path()` (`src/ui.py`), fall back to comparing resolved paths (`Path(home).resolve()` / `Path(s).resolve()`) when the raw string prefix does not match `home` directly so macOS `/var/folders/...` -> `/private/var/folders/...` shortens `Workdir` to `~`.
+    - In `tests/test_ui.py`, add a unit test verifying `_shorten_home_path()` when `Path.home()` traverses a symlink (such as `/var/...` vs resolved `/private/var/...`) and ensure `test_borderless_info_home_shortened_title_prompt_and_tab_cursor` passes on macOS.
+- Acceptance criteria:
+  - Both `test_visual_hierarchy_border_colors_and_block_plan_highlights`, `test_end_not_run_syntax_error_headers_with_step_meta`, and `test_borderless_info_home_shortened_title_prompt_and_tab_cursor` pass on both Linux (`/tmp/...`) and macOS (`/var/folders/...`, `/private/var/folders/...`).
+  - `_shorten_home_path()` shortens paths under `Path.home()` to `~` when either the input path or `Path.home()` traverses a symlink.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
 # 🎯 [NEXT] B23: Replace remaining non-English text and language tags in code, tests, and archive
 
 - Bump: `PATCH`
@@ -14,22 +30,6 @@
 - Depends on: F92, F93
 - Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py`.
 - Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in `src/ui.py` (`START STEP` / `END STEP`), and classified as mutating vs read-only in `src/safety.py` and `tests/test_runner.py` and `tests/test_safety.py`.
-
-# 🎯 [NEXT] B29: Match wrapped 70-column Workdir lines and normalize macOS /private/var symlinks in UI tests
-
-- Depends on: F130 -> F126
-- Bump: `PATCH`
-- Fix macOS `/var/folders/...` -> `/private/var/folders/...` path wrapping and symlink home-shortening across `src/ui.py` and `tests/test_ui.py` (includes `B25`):
-  - **Wrapped 70-column `Workdir:` lines in inline `START STEP` card tests (`tests/test_ui.py`)**:
-    - In `test_visual_hierarchy_border_colors_and_block_plan_highlights` (`tests/test_ui.py`), match the wrapped `Workdir:` line (with yellow ANSI highlight on `other_dir` across wrapped continuation lines or unwrapped visible text) instead of requiring an unwrapped single-line `f"\x1b[2mWorkdir:\x1b[0m \x1b[1;33m{other_dir}\x1b[0m"`.
-    - In `test_end_not_run_syntax_error_headers_with_step_meta` (`tests/test_ui.py`), match `Workdir:` and `str(proj.resolve())` across wrapped card lines (`│            ...`) instead of `r"Workdir:\s+" + re.escape(str(proj.resolve()))`.
-  - **Normalized macOS `/private/var` symlink in `_shorten_home_path()` (`src/ui.py`, `tests/test_ui.py`, folded from `B25`)**:
-    - In `_shorten_home_path()` (`src/ui.py`), fall back to comparing resolved paths (`Path(home).resolve()` / `Path(s).resolve()`) when the raw string prefix does not match `home` directly so macOS `/var/folders/...` -> `/private/var/folders/...` shortens `Workdir` to `~`.
-    - In `tests/test_ui.py`, add a unit test verifying `_shorten_home_path()` when `Path.home()` traverses a symlink (such as `/var/...` vs resolved `/private/var/...`) and ensure `test_borderless_info_home_shortened_title_prompt_and_tab_cursor` passes on macOS.
-- Acceptance criteria:
-  - Both `test_visual_hierarchy_border_colors_and_block_plan_highlights`, `test_end_not_run_syntax_error_headers_with_step_meta`, and `test_borderless_info_home_shortened_title_prompt_and_tab_cursor` pass on both Linux (`/tmp/...`) and macOS (`/var/folders/...`, `/private/var/folders/...`).
-  - `_shorten_home_path()` shortens paths under `Path.home()` to `~` when either the input path or `Path.home()` traverses a symlink.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
 # 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
 
