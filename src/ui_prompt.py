@@ -191,6 +191,30 @@ def _build_prompt_yes_no_suffix(default_yes: bool, has_info: bool = False) -> st
     return f"[{'/'.join(parts)}]:"
 
 
+def _format_closing_status(
+    status_line: str,
+    bottom: str,
+    *,
+    border_color: str | None = None,
+    term_cols: int | None = None,
+) -> str:
+    if term_cols is None:
+        try:
+            cols = _term_size()[0]
+        except StopIteration:
+            cols = MAX_CARD_COLS
+    else:
+        cols = term_cols
+    max_content_w = max(1, card_cols(cols) - 2)
+    raw_lines = status_line.splitlines() or [status_line]
+    rows: list[str] = []
+    for raw_line in raw_lines:
+        for wline in _wrap_box_line(raw_line, max_content_w):
+            rows.append(f"\r\033[K{_prefix_block_line(wline, border_color=border_color)}\n")
+    rows.append(f"\r\033[K{bottom}\n")
+    return "".join(rows)
+
+
 def prompt_yes_no_box(
     title: str,
     content_lines: list[str],
@@ -278,8 +302,7 @@ def prompt_yes_no_box(
                     result = action == "yes"
                     break
             status_line = yes_status if result else no_status
-            prefixed_status = _prefix_block_line(status_line, border_color=border_col)
-            tty_w.write(f"\r\033[K{prefixed_status}\n\r\033[K{bottom}\n")
+            tty_w.write(_format_closing_status(status_line, bottom, border_color=border_col))
             tty_w.flush()
             return result
         finally:
@@ -288,6 +311,9 @@ def prompt_yes_no_box(
                 tty_r.close()
     except OSError:
         return default_yes
+
+
+_prompt_yes_no_box = prompt_yes_no_box
 
 
 def resolve_editor_command() -> list[str]:
@@ -581,8 +607,12 @@ def confirm_execution(
                         if box_shown:
                             if not fullscreen_handoff(info_state):
                                 alt_screen_release(tty_w)
-                            prefixed_ran = _prefix_block_line(_in_place_status(label, info_state), border_color=border_col)
-                            main_screen_write(tty_w, f"\r\033[K{prefixed_ran}\n\r\033[K{bottom}\n")
+                            main_screen_write(
+                                tty_w,
+                                _format_closing_status(
+                                    _in_place_status(label, info_state), bottom, border_color=border_col
+                                ),
+                            )
                         elif info_state.get("action") == "paste":
                             apply_dialogue_exit(info_state)
                         else:
@@ -595,8 +625,10 @@ def confirm_execution(
                         box_shown = main_screen_write(tty_w, f"{box}\r\033[1A\033[{cursor_offset}C")
                     if info_state.get("reject_msg"):
                         reject_msg = str(info_state["reject_msg"])
-                        prefixed_rej = _prefix_block_line(f"✗ {reject_msg}", border_color=border_col)
-                        main_screen_write(tty_w, f"\r\033[K{prefixed_rej}\n\r\033[K{bottom}\n")
+                        main_screen_write(
+                            tty_w,
+                            _format_closing_status(f"✗ {reject_msg}", bottom, border_color=border_col),
+                        )
                         return False, reject_msg
                     new_cols, new_rows = _term_size()
                     if info_state.get("edited"):
@@ -644,8 +676,9 @@ def confirm_execution(
             else:
                 run_target = str(script_path) if script_path is not None else label
                 status_line = f"✓ Running {run_target} ..." if approved else f"✗ Aborted (--retry {label})"
-            prefixed_status = _prefix_block_line(status_line, border_color=border_col)
-            main_screen_write(tty_w, f"\r\033[K{prefixed_status}\n\r\033[K{bottom}\n")
+            main_screen_write(
+                tty_w, _format_closing_status(status_line, bottom, border_color=border_col)
+            )
             if conflict is not None:
                 return approved, choice
             return approved, ("" if approved else "USER_ABORTED")
@@ -1181,8 +1214,9 @@ def offer_clipboard_copy(
                 else:
                     status_line = "Skipped clipboard copy."
                 break
-            prefixed_status = _prefix_block_line(status_line, border_color=border_col)
-            main_screen_write(tty_w, f"\r\033[K{prefixed_status}\n\r\033[K{bottom}\n")
+            main_screen_write(
+                tty_w, _format_closing_status(status_line, bottom, border_color=border_col)
+            )
     except OSError:
         sys.stdout.write(f"[{label}] clipboard: {cmd_str}\n")
         sys.stdout.flush()
