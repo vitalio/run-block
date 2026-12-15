@@ -100,6 +100,41 @@
   - Every `src/<module>.py` (except `header.py`) has a corresponding `tests/test_<module>.py`, and no test file exceeds ~1200 lines.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
+# 🎯 [NEXT] F134: Color-grade bold token counts in inline Stats rows, add fullscreen panel padding, and adopt muted green TUI palette
+
+- Depends on: F126
+- Depends on: F131
+- Depends on: B27 -> B31 -> B32 -> B33
+- Bump: `MINOR`
+- Update inline card `Stats:` token styling (`src/ui.py`), fullscreen TUI panel vertical content padding and active header badge styling (`src/ui_layout.py`, `src/ui_ribbon.py`, `src/ui_sections.py`, `src/ui_pager.py`, `docs/adr/0004-two-card-tui-layout.md`), and the fullscreen TUI color palette (`src/ui_layout.py`, `src/ui_sections.py`):
+  - **Inline card `Stats:` bold color-graded token span (`src/ui.py`)**:
+    - Keep the `Stats:` header key dim/gray (`_KEY_COLOR = "\x1b[2m"`) and render all non-token segments of the `Stats:` value (`<N> chars`, `<duration>`, `(<N> parts)`, `(edited)`, and ` · ` separators) in normal unbolded default foreground text across all inline cards (`START SESSION`, `START STEP`, `END STEP`, `END SESSION`, `SYNTAX ERROR`, `NOT RUN`).
+    - Remove whole-row bolding of `Stats:` above `LARGE_OUTPUT_WARN_BYTES` (`_bold_stats_header_lines()` from `F131`), keeping `LARGE_OUTPUT_WARN_BYTES = 100_000` solely for outbound large-output copy/send warnings and confirmations.
+    - Render only the token span (`~<lo>–<hi> tokens` or `~<n> tokens`) always bold and color-graded by the upper token estimate (`hi`):
+      - `<= 10_000` tokens: bold green (`\x1b[1;32m`);
+      - `10_001 .. 30_000` tokens: bold yellow (`\x1b[1;33m`);
+      - `> 30_000` tokens: bold red (`\x1b[1;31m`).
+    - Handle wrapped `Stats:` continuation lines (`_colorize_kv_lines()` and `_wrap_box_line()`) when `~... tokens` wraps across lines on narrow cards (`MAX_CARD_COLS = 70` or narrower terminals) so bold+color SGR applies strictly to the token span without bleeding into surrounding fields or dropping across wraps.
+  - **Fullscreen TUI vertical content padding inside panels & distinct header badge fill (`src/ui_layout.py`, `src/ui_ribbon.py`, `src/ui_sections.py`, `src/ui_pager.py`, `docs/adr/0004-two-card-tui-layout.md`)**:
+    - Add `1` blank top padding row and `1` blank bottom padding row inside every non-collapsed card panel (`height > 0`: `Bundle`, `Reasoning`, `Script`, `Result`, `Log`, `Prompt`, `Actions`) in `render_card()` / `_card_section()` / `ribbon_panel_rows()` so panel content and `a(ctions)` pill buttons do not stick directly to horizontal divider rules (`╭─ ... ─╮`, `├─ ... ─┤`) or the card bottom border (`╰───╯`):
+      - Keep collapsed panels (`height == 0`) at `0` body rows (single divider rule only).
+      - Include the `+2` vertical padding rows in each non-collapsed panel's wanted row budget (including `Actions`: `len(actions) + 2`), degrading padding gracefully when terminal height squeezes a panel below `3` rows (`height == 2`: `1` top padding row + `1` content row; `height == 1`: `1` content row with `0` padding) so content is never hidden before padding collapses.
+      - Size `state.heights[name]`, scroll clamping (`_follow_row`), and the right-aligned scroll range indicator (`1-N/M` in `_card_section`) strictly to visible content rows (`content_h`, excluding blank padding rows).
+      - Maintain matching `1`-row top and bottom content padding in `F` full-screen panel zoom (`render_panel` / `_compose_pager_frame`) and `box_rows()`.
+    - Keep the active panel title in `_card_rule()` (`├─ a(ctions) ───┤`) highlighted with a background fill badge, using a dedicated `"header"` badge fill in `THEME_PALETTE` distinct from the focused selected button fill (`bg="accent"` in `action_pill_rows()`): deeper muted forest-green fill (`bg="header"`, bold light `fg="text"`) on the active panel header badge versus lighter sage-accent fill (`bg="accent"`, bold `fg="dark"`) on the selected interactive action button.
+  - **Muted sage/forest green fullscreen TUI palette (`src/ui_layout.py`, `src/ui_sections.py`)**:
+    - Replace the neon `#00d75f` `(0, 215, 95)` (`ansi 92`) accent and cold blue-slate `muted`/`text` tones in `THEME_PALETTE` with an eye-friendly, desaturated sage/forest green theme across TrueColor (`24`-bit), `256`-color, and `16`-color terminals:
+      - `accent`: muted sage green (around `(120, 173, 133)` / `#78ad85`, `256`-color `108`, `16`-color `32` instead of bright neon `92`);
+      - `header` (active panel title badge background) and calmer active frame borders so full-height card frames and active panel badges remain comfortable on the eyes without neon glare;
+      - `muted` (warm sage-gray around `(98, 112, 102)`) and `text` (soft warm off-white around `(204, 212, 206)`);
+      - Harmonized muted semantic colors for `ok` (soft sage green), `warn` (warm sand/amber), and `err` (muted terracotta/coral), plus accurate dark `256`-color indices (`234..238` / dark sage) for `dark`, `pill`, `row`, `header`, and `footer` surfaces instead of quantizing dark RGB surfaces to mid-gray `59` (`#5f5f5f`);
+      - Replace legacy bright cyan `_BORDER_COLOR` (`\x1b[96m`) in `section_rule()` and `_column_sep()` (`src/ui_sections.py`) with `THEME_PALETTE` `accent` / `muted` styling so `F`-zoomed views share the same muted green palette.
+- Acceptance criteria:
+  - Inline card `Stats:` rows across all card kinds keep `Stats:` dim gray, non-token fields normal default text (even when output exceeds `100 KB`), and the `~... tokens` span always bold with green (`<= 10k`), yellow (`10k..30k`), and red (`> 30k`) grading (including across wrapped lines).
+  - Non-collapsed fullscreen card panels (including `a(ctions)`) and `F`-zoomed panels render `1` top and `1` bottom blank padding row around content (degrading cleanly below `3` rows, keeping collapsed panels at `0` rows, and preserving exact scroll/range math).
+  - Active panel headers keep a filled background badge (`header`) visually distinct from the focused selected button fill (`accent`), and the fullscreen TUI uses a cohesive muted sage/forest green palette across TrueColor, `256`-color, and `16`-color modes without legacy cyan dividers.
+  - Unit tests in `tests/test_ui.py`, `tests/test_ui_layout.py`, `tests/test_ui_ribbon.py`, and `tests/test_ui_sections.py` and `docs/adr/0004-two-card-tui-layout.md` are updated and pass cleanly with `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests`.
+
 # 🎯 [NEXT] B34: Mark generated single-file run executable as -diff in .gitattributes
 
 - Depends on: B27 -> B31 -> B32 -> B33
@@ -111,8 +146,8 @@
 
 # 🎯 [NEXT] F127: Add in-panel Prompt editor, external editor handoff with Orig log tab (including Result editing), and mc-style SGR mouse support
 
-- Depends on: F126
-- Depends on: B27 -> B31 -> B32 -> B33
+- Depends on: F126 -> F134
+- Depends on: B27 -> B31 -> B32 -> B33 -> F134
 - Bump: `MINOR`
 - Enhance the multi-card fullscreen TUI (`src/ui_ribbon.py`, `src/ui_editor.py`, `src/ui_artifacts.py`, `src/ui_sections.py`, `src/ui_layout.py`, `src/ui_pager.py`, `docs/adr/0002-inline-editor-and-editor-handoff.md`, `docs/adr/0004-two-card-tui-layout.md`) with direct in-panel `Prompt` editing, universal external editor handoff (`e`) with original artifact comparison, and `mc`-style SGR mouse support (cursor-targeted wheel scrolling and in-panel drag text selection):
   - **Direct in-panel `p(rompt)` editing with strict modal key isolation**:
