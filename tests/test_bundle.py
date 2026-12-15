@@ -1563,6 +1563,28 @@ class TestBundle(RunBlockTestCase):
                     rc_sb = self.mod.main(["--sandbox", "nonet"])
                 self.assertEqual(rc_sb, 0)
                 self.assertIn("Updated s2/0 -> Sandbox: nonet", buf_sb.getvalue())
+
+            for piped_in in ("", "  \n"):
+                for argv in ([], ["--start"], ["--start", "--session", "s3"], ["-p", "prompt text"]):
+                    with self.subTest(piped_in=piped_in, argv=argv):
+                        r_empty = self._run(
+                            argv,
+                            input=piped_in,
+                            cwd=str(proj),
+                            env={**os.environ, "RUN_BLOCK_DIR": str(sessions), "RUN_BLOCK_CWD": str(proj)},
+                        )
+                        self.assertEqual(r_empty.returncode, 1)
+                        self.assertIn("empty input on piped stdin", r_empty.stderr)
+                        self.assertEqual(r_empty.stdout, "")
+                        self.assertFalse((sessions / "s3").exists())
+                        self.assertEqual(sorted(p.name for p in sessions.iterdir()), ["s1", "s2"])
+
+            # Explicit in-process cmd_start(..., stdin_text="") remains unchanged
+            buf_inproc = io.StringIO()
+            with contextlib.redirect_stdout(buf_inproc):
+                rc_inproc = self.mod.cmd_start(["--session", "s3"], stdin_text="")
+            self.assertEqual(rc_inproc, 0)
+            self.assertTrue((sessions / "s3" / "0").is_file())
         finally:
             if old_base is None:
                 os.environ.pop("RUN_BLOCK_DIR", None)

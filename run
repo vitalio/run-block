@@ -20249,7 +20249,13 @@ def cmd_start(
         return 2
 
     if stdin_text is None:
-        stdin_text = "" if sys.stdin.isatty() else sys.stdin.read()
+        if sys.stdin.isatty():
+            stdin_text = ""
+        else:
+            stdin_text = sys.stdin.read()
+            if not stdin_text.strip():
+                sys.stderr.write(f"{prog}: empty input on piped stdin\n")
+                return 1
 
     sdir = start_session(session_arg, force=force, sandbox_mode=sb_arg)
     session_name = sdir.name
