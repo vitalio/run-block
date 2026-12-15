@@ -11,6 +11,7 @@ ANY_HEREDOC_OPEN_RE = re.compile(
 REPLY_CMD_HEADER_RE = re.compile(
     r"^\s*(?:`{3,}[A-Za-z0-9_-]*\s*)?(?:[A-Za-z0-9_./-]+\s+)?run\b([^\n]*?)<<-?\s*['\"]?(RUN_(?:BLOCK|FIX))['\"]?\s*$"
 )
+HEREDOC_RUN_TAIL_RE = re.compile(r"<<-?\s*['\"]?(RUN_(?:BLOCK|FIX))['\"]?\s*$")
 FENCE_OPEN_RE = re.compile(r"^\s*`{3,}([A-Za-z0-9_-]*)\s*$")
 FENCE_CLOSE_RE = re.compile(r"^\s*`{3,}\s*$")
 _KNOWN_FENCE_LANGS = frozenset({
@@ -96,6 +97,13 @@ def _match_heredoc_terminator(line: str, delim: str) -> tuple[bool, bool, str]:
         if m_lang and m_lang.group(1).lower() in _KNOWN_FENCE_LANGS:
             raw_tail = (m_lang.group(2) or "").strip()
         return True, True, raw_tail
+    # Delim followed by a trailing inline backtick (1-2 backticks) and optional trailing prose: RUN_BLOCK`
+    m_bt = re.match(
+        rf"^{re.escape(delim)}\s*`{{1,2}}(?:\s*(.*))?$",
+        stripped,
+    )
+    if m_bt:
+        return True, True, (m_bt.group(1) or "").strip()
     # Delim at column 0 (or indented) followed by glued prose on the same line (excluding shell assignments/operators)
     m_prose = re.match(
         rf"^{re.escape(delim)}\s+([^=\s|&;><)].*)$",
@@ -157,6 +165,80 @@ def _strip_orphan_fences_preserving_heredocs(lines: list[str]) -> tuple[list[str
     return rebuilt, repaired
 
 
+def _match_inline_reply_cmd_header(line: str) -> tuple[dict[str, object], str] | None:
+    """Match an inline-prefixed `run <ref> <<'RUN_BLOCK'` / `--fix` header without closed inline spans."""
+    if "<<" not in line or "RUN_" not in line:
+        return None
+    if REPLY_CMD_HEADER_RE.match(line) and not PROSE_BULLET_HDR_RE.match(line):
+        return None
+    m_tail = HEREDOC_RUN_TAIL_RE.search(line)
+    if m_tail is None:
+        return None
+    before_hd = line[: m_tail.start()]
+    delim = m_tail.group(1)
+    for m_run in reversed(list(re.finditer(r"\brun\b", before_hd))):
+        raw_prefix = before_hd[: m_run.start()]
+        if raw_prefix and raw_prefix[-1] in "-_.":
+            continue
+        arg_str = before_hd[m_run.end() :]
+        if "`" in arg_str:
+            continue
+        parsed = _parse_reply_cmd_tokens(arg_str, delim)
+        if parsed is None:
+            continue
+        if parsed.get("ref") is None and parsed.get("kind") != "fix":
+            continue
+        inline_prefix = re.sub(r"\s*`+\s*$", "", raw_prefix).rstrip()
+        if re.fullmatch(r"[-*+]|\d+\.", inline_prefix):
+            inline_prefix = ""
+        return parsed, inline_prefix
+    return None
+
+
+def _inline_header_swallows_later_block(
+    lines: list[str], body_start: int, end_idx: int, delim: str
+) -> bool:
+    """Return True if end_idx belongs to a later standalone/inline run block rather than body_start."""
+    inner_hd_eof: str | None = None
+    nested_depth = 0
+    for j in range(body_start, end_idx):
+        ln = lines[j]
+        st = ln.strip()
+        if inner_hd_eof is not None:
+            if st == inner_hd_eof:
+                inner_hd_eof = None
+            continue
+        if _is_heredoc_terminator(ln, delim):
+            if nested_depth > 0:
+                nested_depth -= 1
+            continue
+        m_std = REPLY_CMD_HEADER_RE.match(ln) if not PROSE_BULLET_HDR_RE.match(ln) else None
+        parsed_j: dict[str, object] | None = None
+        if m_std is not None:
+            parsed_j = _parse_reply_cmd_tokens(m_std.group(1), m_std.group(2))
+        else:
+            inl_j = _match_inline_reply_cmd_header(ln)
+            if inl_j is not None:
+                parsed_j = inl_j[0]
+        if parsed_j is not None:
+            if str(parsed_j["delim"]) == delim:
+                later_terms = sum(
+                    1 for k in range(j + 1, len(lines)) if _is_heredoc_terminator(lines[k], delim)
+                )
+                if later_terms >= nested_depth + 2:
+                    nested_depth += 1
+                    continue
+            return True
+        m_hd = ANY_HEREDOC_OPEN_RE.search(ln)
+        if m_hd and not st.startswith("#"):
+            tok = m_hd.group(1)
+            if tok not in ("RUN_BLOCK", "RUN_FIX") and any(
+                lines[k].strip() == tok for k in range(j + 1, end_idx)
+            ):
+                inner_hd_eof = tok
+    return False
+
+
 def _find_outer_heredoc_end_detailed(
     lines: list[str], body_start: int, delim: str
 ) -> tuple[int, bool, bool, str]:
@@ -184,6 +266,12 @@ def _find_outer_heredoc_end_detailed(
                 if later_terms >= nested_delim_depth + 2:
                     nested_delim_depth += 1
                     continue
+        inl_inner = _match_inline_reply_cmd_header(ln)
+        if inl_inner is not None and str(inl_inner[0]["delim"]) == delim:
+            later_terms = sum(1 for k in range(j + 1, len(lines)) if _is_heredoc_terminator(lines[k], delim))
+            if later_terms >= nested_delim_depth + 2:
+                nested_delim_depth += 1
+                continue
         m_hd = ANY_HEREDOC_OPEN_RE.search(ln)
         if m_hd and not stripped.startswith("#"):
             hd_tok = m_hd.group(1)
@@ -291,8 +379,9 @@ def _reassemble_split_payload_with_meta(
                 term_glued_tail = cf_tail
                 break
             m_hdr = SPLIT_HEADER_RE.match(ln)
-            if m_hdr and not PROSE_BULLET_HDR_RE.match(ln):
-                d_tok = m_hdr.group(1)
+            inl_hdr = _match_inline_reply_cmd_header(ln) if not (m_hdr and not PROSE_BULLET_HDR_RE.match(ln)) else None
+            if (m_hdr and not PROSE_BULLET_HDR_RE.match(ln)) or inl_hdr is not None:
+                d_tok = m_hdr.group(1) if (m_hdr and not PROSE_BULLET_HDR_RE.match(ln)) else str(inl_hdr[0]["delim"])  # type: ignore[index]
                 later_terms = sum(
                     1 for k in range(idx + 1, len(c_lines)) if _is_heredoc_terminator(c_lines[k], d_tok)
                 )
@@ -631,9 +720,10 @@ def format_protocol_reminder_lines(
     ignored_refs = [str(r) for r in ignored_refs_raw if r] if isinstance(ignored_refs_raw, list) else []
     trailing_prose = str(v.get("trailing_prose") or "").strip()
     glued_fence = bool(v.get("glued_fence"))
+    repaired = bool(v.get("repaired"))
 
     total_discarded_blocks = ignored_blocks + dup_count
-    has_violation = bool(total_discarded_blocks > 0 or trailing_prose or glued_fence)
+    has_violation = bool(total_discarded_blocks > 0 or trailing_prose or glued_fence or repaired)
     if not has_violation:
         return [], None
 
@@ -661,6 +751,8 @@ def format_protocol_reminder_lines(
         summary_text["duplicate_count"] = dup_count
     if glued_fence:
         summary_text["glued_fence"] = True
+    if repaired:
+        summary_text["repaired"] = True
     if trailing_prose:
         summary_text["trailing_prose"] = trailing_prose
     return notes, summary_text
@@ -707,109 +799,121 @@ def extract_reply_block(
     n_lines = len(lines)
     while idx < n_lines:
         line = lines[idx]
-        if not PROSE_BULLET_HDR_RE.match(line):
-            m = REPLY_CMD_HEADER_RE.match(line)
-            if m:
-                parsed = _parse_reply_cmd_tokens(m.group(1), m.group(2))
-                if parsed is not None:
-                    delim = str(parsed["delim"])
-                    start_line = idx
-                    if idx > 0 and FENCE_OPEN_RE.match(lines[idx - 1]):
-                        start_line = idx - 1
-                    body_start = idx + 1
-                    end_idx, repaired, glued_fence, glued_tail = _find_outer_heredoc_end_detailed(
-                        lines, body_start, delim
-                    )
-                    if end_idx == -1:
-                        repaired = True
-                        next_hdr_idx = n_lines
-                        for j in range(body_start, n_lines):
-                            if not PROSE_BULLET_HDR_RE.match(lines[j]):
-                                m_next = REPLY_CMD_HEADER_RE.match(lines[j])
-                                if m_next and _parse_reply_cmd_tokens(m_next.group(1), m_next.group(2)) is not None:
-                                    next_hdr_idx = j
-                                    break
-                        first_close_fence: int | None = None
-                        inner_hd_scan: str | None = None
-                        for j in range(body_start, next_hdr_idx):
-                            st_j = lines[j].strip()
-                            if inner_hd_scan is not None:
-                                if st_j == inner_hd_scan:
-                                    inner_hd_scan = None
+        m = REPLY_CMD_HEADER_RE.match(line) if not PROSE_BULLET_HDR_RE.match(line) else None
+        inline_match = _match_inline_reply_cmd_header(line) if m is None else None
+        if m is not None or inline_match is not None:
+            inline_prefix: str | None = inline_match[1] if inline_match is not None else None
+            parsed = (
+                _parse_reply_cmd_tokens(m.group(1), m.group(2))
+                if m is not None
+                else inline_match[0]  # type: ignore[index]
+            )
+            if parsed is not None:
+                delim = str(parsed["delim"])
+                start_line = idx
+                if inline_prefix is None and idx > 0 and FENCE_OPEN_RE.match(lines[idx - 1]):
+                    start_line = idx - 1
+                body_start = idx + 1
+                end_idx, repaired, glued_fence, glued_tail = _find_outer_heredoc_end_detailed(
+                    lines, body_start, delim
+                )
+                if inline_prefix is not None:
+                    repaired = True
+                    if end_idx != -1 and _inline_header_swallows_later_block(
+                        lines, body_start, end_idx, delim
+                    ):
+                        end_idx = -1
+                if end_idx == -1 and inline_prefix is None:
+                    repaired = True
+                    next_hdr_idx = n_lines
+                    for j in range(body_start, n_lines):
+                        if not PROSE_BULLET_HDR_RE.match(lines[j]):
+                            m_next = REPLY_CMD_HEADER_RE.match(lines[j])
+                            if m_next and _parse_reply_cmd_tokens(m_next.group(1), m_next.group(2)) is not None:
+                                next_hdr_idx = j
+                                break
+                    first_close_fence: int | None = None
+                    inner_hd_scan: str | None = None
+                    for j in range(body_start, next_hdr_idx):
+                        st_j = lines[j].strip()
+                        if inner_hd_scan is not None:
+                            if st_j == inner_hd_scan:
+                                inner_hd_scan = None
+                            continue
+                        m_hd_j = ANY_HEREDOC_OPEN_RE.search(lines[j])
+                        if m_hd_j and not st_j.startswith("#"):
+                            tok_j = m_hd_j.group(1)
+                            if tok_j not in ("RUN_BLOCK", "RUN_FIX") and any(
+                                lines[k].strip() == tok_j for k in range(j + 1, next_hdr_idx)
+                            ):
+                                inner_hd_scan = tok_j
                                 continue
-                            m_hd_j = ANY_HEREDOC_OPEN_RE.search(lines[j])
-                            if m_hd_j and not st_j.startswith("#"):
-                                tok_j = m_hd_j.group(1)
-                                if tok_j not in ("RUN_BLOCK", "RUN_FIX") and any(
-                                    lines[k].strip() == tok_j for k in range(j + 1, next_hdr_idx)
-                                ):
-                                    inner_hd_scan = tok_j
-                                    continue
-                            is_cf_j, _, _ = _match_closing_fence_line(lines[j])
-                            if is_cf_j:
-                                first_close_fence = j
-                                break
-                        if first_close_fence is not None:
-                            # Stop at the first closing fence outside inner heredocs so fenced
-                            # examples in trailing prose are never swallowed into the payload
-                            end_idx = first_close_fence
-                            _, first_cf_glued, first_cf_tail = _match_closing_fence_line(lines[end_idx])
-                            if first_cf_glued:
-                                glued_fence = True
-                                glued_tail = first_cf_tail
-                        elif next_hdr_idx < n_lines:
-                            end_idx = next_hdr_idx
-                            while end_idx > body_start and FENCE_OPEN_RE.match(lines[end_idx - 1]):
-                                end_idx -= 1
-                        else:
-                            nonblank = [j for j in range(body_start, n_lines) if lines[j].strip()]
-                            if nonblank:
-                                end_idx = n_lines
-                    if end_idx != -1:
-                        inner = list(lines[body_start:end_idx])
-                        while True:
-                            first_nb = next((k for k, ln in enumerate(inner) if ln.strip()), None)
-                            if first_nb is None:
-                                break
-                            m_inner = REPLY_CMD_HEADER_RE.match(inner[first_nb])
-                            if not m_inner or _parse_reply_cmd_tokens(m_inner.group(1), m_inner.group(2)) is None:
-                                break
-                            if any(_is_heredoc_terminator(ln, delim) for ln in inner[first_nb + 1 :]):
-                                break
-                            inner = inner[first_nb + 1 :]
-                            repaired = True
-                        rebuilt, stripped_fences = _strip_orphan_fences_preserving_heredocs(inner)
-                        if stripped_fences:
-                            repaired = True
-                        payload_body = "\n".join(rebuilt).strip("\n")
-                        payload = (payload_body + "\n") if payload_body else ""
-                        block_end = end_idx + 1
-                        while block_end < n_lines:
-                            if not lines[block_end].strip():
-                                block_end += 1
-                                continue
-                            is_cf_end, cf_end_glued, cf_end_tail = _match_closing_fence_line(lines[block_end])
-                            if is_cf_end:
-                                block_end += 1
-                                if cf_end_glued:
-                                    repaired = True
-                                    glued_fence = True
-                                    if cf_end_tail:
-                                        glued_tail = f"{glued_tail}\n{cf_end_tail}".strip() if glued_tail else cf_end_tail
-                                break
+                        is_cf_j, _, _ = _match_closing_fence_line(lines[j])
+                        if is_cf_j:
+                            first_close_fence = j
                             break
-                        candidates.append({
-                            **parsed,
-                            "payload": payload,
-                            "start_line": start_line,
-                            "end_line": block_end,
-                            "repaired": repaired,
-                            "glued_fence": glued_fence,
-                            "glued_tail": glued_tail,
-                            "fenced_fallback": False,
-                        })
-                        idx = max(idx + 1, end_idx + 1)
-                        continue
+                    if first_close_fence is not None:
+                        # Stop at the first closing fence outside inner heredocs so fenced
+                        # examples in trailing prose are never swallowed into the payload
+                        end_idx = first_close_fence
+                        _, first_cf_glued, first_cf_tail = _match_closing_fence_line(lines[end_idx])
+                        if first_cf_glued:
+                            glued_fence = True
+                            glued_tail = first_cf_tail
+                    elif next_hdr_idx < n_lines:
+                        end_idx = next_hdr_idx
+                        while end_idx > body_start and FENCE_OPEN_RE.match(lines[end_idx - 1]):
+                            end_idx -= 1
+                    else:
+                        nonblank = [j for j in range(body_start, n_lines) if lines[j].strip()]
+                        if nonblank:
+                            end_idx = n_lines
+                if end_idx != -1:
+                    inner = list(lines[body_start:end_idx])
+                    while True:
+                        first_nb = next((k for k, ln in enumerate(inner) if ln.strip()), None)
+                        if first_nb is None:
+                            break
+                        m_inner = REPLY_CMD_HEADER_RE.match(inner[first_nb])
+                        if not m_inner or _parse_reply_cmd_tokens(m_inner.group(1), m_inner.group(2)) is None:
+                            break
+                        if any(_is_heredoc_terminator(ln, delim) for ln in inner[first_nb + 1 :]):
+                            break
+                        inner = inner[first_nb + 1 :]
+                        repaired = True
+                    rebuilt, stripped_fences = _strip_orphan_fences_preserving_heredocs(inner)
+                    if stripped_fences:
+                        repaired = True
+                    payload_body = "\n".join(rebuilt).strip("\n")
+                    payload = (payload_body + "\n") if payload_body else ""
+                    block_end = end_idx + 1
+                    while block_end < n_lines:
+                        if not lines[block_end].strip():
+                            block_end += 1
+                            continue
+                        is_cf_end, cf_end_glued, cf_end_tail = _match_closing_fence_line(lines[block_end])
+                        if is_cf_end:
+                            block_end += 1
+                            if cf_end_glued:
+                                repaired = True
+                                glued_fence = True
+                                if cf_end_tail:
+                                    glued_tail = f"{glued_tail}\n{cf_end_tail}".strip() if glued_tail else cf_end_tail
+                            break
+                        break
+                    candidates.append({
+                        **parsed,
+                        "payload": payload,
+                        "start_line": start_line,
+                        "end_line": block_end,
+                        "repaired": repaired,
+                        "glued_fence": glued_fence,
+                        "glued_tail": glued_tail,
+                        "inline_prefix": inline_prefix or "",
+                        "fenced_fallback": False,
+                    })
+                    idx = max(idx + 1, end_idx + 1)
+                    continue
         idx += 1
 
     if not candidates and (allow_fenced_fallback or default_session is not None):
@@ -944,15 +1048,22 @@ def extract_reply_block(
         if isinstance(t_ref, str) and t_ref:
             ignored_trailing_refs.append(t_ref)
 
+    chosen_inline_prefix = str(chosen.get("inline_prefix") or "").strip()
     if chosen_idx > 0:
         first_start = int(unique_candidates[0]["start_line"])
         chosen_start = int(chosen["start_line"])
         prev_end = int(unique_candidates[chosen_idx - 1]["end_line"])
-        between_reasoning = _clean_reply_reasoning(lines[prev_end:chosen_start])
+        between_lines = list(lines[prev_end:chosen_start])
+        if chosen_inline_prefix:
+            between_lines.append(chosen_inline_prefix)
+        between_reasoning = _clean_reply_reasoning(between_lines)
         lead_reasoning = _clean_reply_reasoning(lines[:first_start])
         reasoning = between_reasoning or lead_reasoning
     else:
-        reasoning = _clean_reply_reasoning(lines[: int(chosen["start_line"])])
+        lead_lines = list(lines[: int(chosen["start_line"])])
+        if chosen_inline_prefix:
+            lead_lines.append(chosen_inline_prefix)
+        reasoning = _clean_reply_reasoning(lead_lines)
 
     # Collect non-empty trailing prose after the closing fence of the chosen block (excluding trailing candidate spans)
     chosen_end_line = int(chosen["end_line"])
