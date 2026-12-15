@@ -1,3 +1,11 @@
+# 🎯 [NEXT] B30: Fail fast on empty piped stdin in cmd_start_session without creating a session
+
+- Bump: `PATCH`
+- In `cmd_start_session()` (`src/bundle.py`), when `stdin_text is None` and `not sys.stdin.isatty()`, reject empty/whitespace-only piped input (`not stdin_text.strip()`) before calling `start_session()`:
+  - Write a clear diagnostic to `sys.stderr` (`f"{prog}: empty input on piped stdin\n"`) and return `1` without allocating a `<session>` directory or writing `<session>/0` when an upstream command in `<cmd> | run` fails and produces no `stdout`.
+  - Keep interactive TTY initialization (`sys.stdin.isatty()`) starting a rule-only session (`run`, `run --start`, `run -p ...`), and keep explicit in-process `cmd_start(..., stdin_text=...)` callers unchanged.
+  - Add unit tests in `tests/test_bundle.py` verifying that piped empty `stdin` (`input=""` or `input="  \n"`) exits `1` with the error on `stderr` and does not create a session directory, while TTY `stdin` continues to initialize a rule-only session.
+
 # 🎯 [NEXT] B23: Replace remaining non-English text and language tags in code, tests, and archive
 
 - Bump: `PATCH`
@@ -75,6 +83,7 @@
 # 🎯 [NEXT] B28: Wrap inline card status lines to card width before closing bottom border
 
 - Depends on: F130 -> F126 -> B29
+- Depends on: B30
 - Bump: `PATCH`
 - Wrap the closing `status_line` in inline confirmation and clipboard cards (`offer_clipboard_copy()`, `confirm_execution()`, and `_prompt_yes_no_box()` in `src/ui_prompt.py`) to `max(1, card_cols(term_cols) - 2)` via `_wrap_box_line()` before prefixing with `_prefix_block_line()` and drawing the bottom rule:
   - Currently `offer_clipboard_copy()` writes `\r\033[K{prefixed_status}\n\r\033[K{bottom}\n` without wrapping `status_line`, so long paths (e.g. `✓ Copied /Users/.../out to clipboard.`) overflow the terminal width, overwrite the `╰` character of the existing bottom border on the next row, and leave a duplicate `╰───` rule below.
