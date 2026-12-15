@@ -1,11 +1,3 @@
-# 🔎 [REVIEW] B30: Fail fast on empty piped stdin in cmd_start_session without creating a session — *Rejected empty piped stdin in cmd_start before creating a session*
-
-- Bump: `PATCH`
-- In `cmd_start_session()` (`src/bundle.py`), when `stdin_text is None` and `not sys.stdin.isatty()`, reject empty/whitespace-only piped input (`not stdin_text.strip()`) before calling `start_session()`:
-  - Write a clear diagnostic to `sys.stderr` (`f"{prog}: empty input on piped stdin\n"`) and return `1` without allocating a `<session>` directory or writing `<session>/0` when an upstream command in `<cmd> | run` fails and produces no `stdout`.
-  - Keep interactive TTY initialization (`sys.stdin.isatty()`) starting a rule-only session (`run`, `run --start`, `run -p ...`), and keep explicit in-process `cmd_start(..., stdin_text=...)` callers unchanged.
-  - Add unit tests in `tests/test_bundle.py` verifying that piped empty `stdin` (`input=""` or `input="  \n"`) exits `1` with the error on `stderr` and does not create a session directory, while TTY `stdin` continues to initialize a rule-only session.
-
 # 🎯 [NEXT] B23: Replace remaining non-English text and language tags in code, tests, and archive
 
 - Bump: `PATCH`
