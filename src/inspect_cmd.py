@@ -319,35 +319,96 @@ def cmd_info_view(ref: str | None = None) -> int:
     labels = session_history_labels(sdir)
     if not labels:
         raise SystemExit(f"{prog}: no saved steps found in session {sdir.name}")
-    label = f"{sdir.name}/{m.group(2)}" if m is not None and m.group(2) else labels[-1]
-    if label not in labels:
-        raise SystemExit(f"{prog}: step {label} not found in {sdir}")
+    head_label = labels[-1]
+    req_label = f"{sdir.name}/{m.group(2)}" if m is not None and m.group(2) else head_label
+    if req_label not in labels:
+        raise SystemExit(f"{prog}: step {req_label} not found in {sdir}")
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         sys.stderr.write(f"{prog}: --info requires an interactive terminal\n")
         return 2
-    kwargs = history_view_kwargs(sdir, label)
-    out_path = kwargs.get("out_path")
-    has_out = kwargs["title_kind"] == "END STEP" and isinstance(out_path, Path)
-    if has_out:
+    kwargs = history_view_kwargs(sdir, head_label)
+    out_path = kwargs.get("out_path") if isinstance(kwargs.get("out_path"), Path) else None
+    script_path = kwargs.get("script_path") if isinstance(kwargs.get("script_path"), Path) else None
+    in_place: list[_StepExecution] = []
+    if head_label.endswith("/0"):
+        dialogue: str | None = "session"
+        allow_copy = True
+    elif out_path is not None and out_path.is_file():
         kwargs.update(_existing_step_info(out_path))
+        dialogue = "end"
+        allow_copy = True
+    elif script_path is not None and script_path.is_file():
+        dialogue = "start"
+        allow_copy = False
+        wdir = get_work_dir(sdir)
+        mounts = get_session_mounts(sdir)
+        sb_mode = get_sandbox_mode(sdir)
+        shell_bin, _ = get_setting("shell")
+        script_text = script_path.read_text(encoding="utf-8", errors="replace")
+        summary = summarize_script_actions(script_text, work_dir=wdir, mounts=mounts)
+        summary["sandbox"] = sb_mode
+        reasoning = _resolve_step_reasoning(script_path=script_path, step_dir=script_path.parent) or None
+        if reasoning:
+            summary["reasoning"] = reasoning
+        findings = scan_script_risks(script_text)
+
+        def _exec_head() -> _StepExecution | None:
+            if not script_path.is_file():
+                return None
+            cur_text = script_path.read_text(encoding="utf-8", errors="replace")
+            chk = subprocess.run(
+                [shell_bin, "-n", str(script_path)], cwd=wdir, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, check=False,
+            )
+            if chk.returncode != 0:
+                return None
+            cur_sum = summarize_script_actions(cur_text, work_dir=wdir, mounts=mounts)
+            cur_sum["sandbox"] = sb_mode
+            if reasoning:
+                cur_sum["reasoning"] = reasoning
+            (script_path.parent / "aborted").unlink(missing_ok=True)
+            exe = _StepExecution(
+                head_label, script_path, script_path.parent / "out", cur_text, cur_sum,
+                work_dir=wdir, sandbox_mode=sb_mode, mounts=mounts, shell_bin=shell_bin,
+                reasoning=reasoning, live=True,
+            )
+            in_place.append(exe)
+            exe.start()
+            return exe
+
+        kwargs.update(summary=summary, findings=findings, sandbox_mode=sb_mode, executor=_exec_head)
+    else:
+        dialogue = None
+        allow_copy = False
     try:
         tty_w, tty_r = open_tty()
     except OSError as exc:
         sys.stderr.write(f"{prog}: cannot open terminal: {exc}\n")
         return 2
-    with tty_w, tty_r:
-        state = _show_info_fullscreen(
-            tty_r=tty_r, tty_w=tty_w, allow_copy=has_out, dialogue="end" if has_out else None, **kwargs
-        )
+    try:
+        with tty_w, tty_r:
+            state = _show_info_fullscreen(
+                tty_r=tty_r, tty_w=tty_w, allow_copy=allow_copy, dialogue=dialogue,
+                focus_card=req_label if req_label != head_label else None, **kwargs,
+            )
+    finally:
+        for exe_live in in_place:
+            try:
+                if exe_live.rc is None:
+                    exe_live.finish()
+            finally:
+                exe_live.close()
     if state.get("action") == "paste":
         main_screen_write(sys.stdout, apply_dialogue_exit(state) + "\n")
+    elif state.get("action") == "decision" and state.get("decision") == "yes" and script_path is not None:
+        return run_script(head_label, script_path, script_path.parent / "out", auto_yes=True)
     elif state.get("action") == "back":
         _offer_head_card(sdir)
     return 0
 
 
 def _offer_head_card(sdir: Path) -> None:
-    """After leaving run -i, continue in the inline card of the session head: START SESSION or its last END STEP."""
+    """After leaving run -i, continue in the live inline card of the session head."""
     labels = session_history_labels(sdir)
     if not labels:
         return
@@ -355,9 +416,20 @@ def _offer_head_card(sdir: Path) -> None:
     if head.endswith("/0"):
         render_start_session_card(sdir)
         return
-    out = history_view_kwargs(sdir, head).get("out_path")
-    if isinstance(out, Path):
-        offer_clipboard_copy(head, out, rc=_existing_step_info(out).get("rc"), sdir=sdir)
+    kw = history_view_kwargs(sdir, head)
+    out = kw.get("out_path")
+    script = kw.get("script_path")
+    if isinstance(out, Path) and out.is_file():
+        info = _existing_step_info(out)
+        offer_clipboard_copy(
+            head, out, rc=info.get("rc"), title_kind=str(info.get("title_kind") or "END STEP"),
+            duration_s=info.get("duration_s"), op_timings=info.get("op_timings"),
+            failed_step=info.get("failed_step"), sdir=sdir,
+        )
+    elif isinstance(script, Path) and script.is_file():
+        run_script(head, script, script.parent / "out")
+    elif is_session_completed(sdir):
+        render_end_session_card(sdir)
 
 
 def _find_latest_session() -> str:

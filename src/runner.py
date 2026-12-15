@@ -1304,9 +1304,27 @@ def run_script(
     in_place: list[_StepExecution] = []
 
     def _execute_in_place() -> _StepExecution | None:
-        """Start the approved step inside the fullscreen view; None defers an edited script to the inline run."""
-        if not script_path.is_file() or script_path.read_text(encoding="utf-8") != script_text:
+        """Start the approved step inside the fullscreen view after re-validating syntax if edited."""
+        nonlocal script_text, summary_obj
+        if not script_path.is_file():
             return None
+        updated_text = script_path.read_text(encoding="utf-8")
+        if updated_text != script_text:
+            chk = subprocess.run(
+                [shell_bin, "-n", str(script_path)],
+                cwd=work_dir,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                check=False,
+            )
+            if chk.returncode != 0:
+                return None
+            script_text = updated_text
+            summary_obj = summarize_script_actions(script_text, work_dir=work_dir, mounts=mounts)
+            summary_obj["sandbox"] = sandbox_mode
+            if clean_reasoning:
+                summary_obj["reasoning"] = clean_reasoning
         aborted_marker.unlink(missing_ok=True)
         exe_live = _new_execution(live=True)
         in_place.append(exe_live)
@@ -1341,7 +1359,9 @@ def run_script(
             )
         _render_deferred_end_sessions(sdir, step_dir, headless=headless)
         return rc
-    if not approved and abort_reason == PROMPT_ONLY_SKIP:
+    if not approved and abort_reason in (PROMPT_ONLY_SKIP, PASTE_HANDOFF):
+        if abort_reason == PROMPT_ONLY_SKIP and not headless:
+            offer_clipboard_copy(label, out_path, rc=STEP_SKIP_EXIT_CODE, title_kind="NOT RUN", sdir=sdir)
         _render_deferred_end_sessions(sdir, step_dir, headless=headless)
         return STEP_SKIP_EXIT_CODE
     if not approved:

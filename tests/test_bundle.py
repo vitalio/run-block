@@ -1729,17 +1729,9 @@ class TestBundle(RunBlockTestCase):
             idx = {p.get("name"): p["index"] for p in res["bundle_plan"]["parts"]}
             total = len(res["bundle_plan"]["parts"])
 
-            frame0, _, _ = self.mod._build_info_screen(
-                "START SESSION", "s1/0", 100, 30, 0,
-                sdir=sdir, out_path=bundle_path, edit_target=bundle_path, allow_copy=True,
-            )
-            self.assertIn("Tab: parts", frame0)
-            self.assertIn("p(rompt)", frame0)
-            self.assertNotIn("p(art)", frame0)
-            frame_step, _, _ = self.mod._build_info_screen(
-                "END STEP", "s1/1", 100, 30, 0, sdir=sdir, out_path=bundle_path,
-            )
-            self.assertNotIn("Tab: parts", frame_step)
+            panels0 = self.mod.bundle_card_panels(sdir, "s1/0", self.mod.PanelState(), 96)
+            self.assertEqual(sorted(panels0), ["Bundle Log", "Prompt", "Script"])
+            self.assertTrue(str(panels0["Bundle Log"]["subs"][0]["title"]).startswith("Bundle Log · [Bundle] Part"))
 
             buf = io.StringIO()
             # b focuses the parts table at #1 (header), down moves to r1, Enter opens PART, next_part moves to

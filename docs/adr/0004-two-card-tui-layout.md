@@ -21,8 +21,10 @@ main buffer collected orphaned inline `START STEP` boxes.
    (`r(esult)`, `l(og)` `Term` / `Part` / `Raw`, `p(rompt)`, `a(ctions)`).
    Each card header (`[<slot>] Step <n>[: <role>] [LATEST|DONE] · <status>
    · <size>`) sits above its box, and the first panel title is in the top
-   border. A 1-2 line Session Panel shows identity on the left and telemetry
-   on the right (badge, `sandbox:<mode>`, numeric `context:` usage).
+   border. A 1-2 line Session Panel renders identity pills on the left and
+   telemetry pills on the right (`edited`, `sandbox:<mode>`, numeric
+   `context:` usage), while the workflow status badge sits on the right
+   of the Bottom Bar.
 2. Width and navigation: `K = max(1, (cols + 1) // (card_min_cols + 1))`
    cards share the width (`card_min_cols` / `RUN_BLOCK_CARD_MIN_COLS`,
    default 80). `1..K` / `Tab` pick a slot, `[` / `]` shift the window by one
@@ -45,8 +47,8 @@ main buffer collected orphaned inline `START STEP` boxes.
    to the existing step's `Output` card; Output offers
    `Stop execution (SIGINT)` while running, then `Copy to clipboard` /
    `Copy prompt only` / `Paste from clipboard`. Copies happen in place.
-   There is no `End session`: a pasted `[<session>] DONE` reply marks the
-   last card `DONE`.
+   There is no `End session`: a pasted `[<session>] DONE` reply
+   materializes and focuses a prose-only `DONE` completion card.
 6. Held alternate screen: `alt_screen_enter()` / `alt_screen_release()` own
    `?1049h`. A `fullscreen_handoff()` result (a paste, a conflict `Append` /
    `Overwrite`) keeps it held while the next step is prepared; inline cards
@@ -64,9 +66,11 @@ main buffer collected orphaned inline `START STEP` boxes.
 8. Colors and logs (unchanged from F128): the runner keeps a line-aligned
    SGR-only `<step>/out.ansi`; `Term` and `Part` share one `term_log_parts()`
    split; each log keeps its tab in `PanelState.log_view`.
-9. Feedback channels: background progress lives in the Session Panel badge
-   and the running card header; toasts sit on the Bottom Bar right and expire
-   after `TOAST_TTL_S`; modal confirmations take over the Bottom Bar with
+9. Feedback channels: the running card header and the Bottom Bar right
+   status pill (`● RUNNING ...`, `● AWAITING EXECUTION`,
+   `● AWAITING SEND TO MODEL`, `● AWAITING MODEL REPLY`, `✓ DONE`) show
+   workflow phase, temporarily yielding to `TOAST_TTL_S` action toasts;
+   modal confirmations take over the Bottom Bar with
    `Yes (y/Enter)` / `No (n/Esc)` buttons.
 
 ## Rejected Alternatives

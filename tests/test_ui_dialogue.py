@@ -330,6 +330,25 @@ class TestUiDialogue(RunBlockTestCase):
         self.assertEqual(self.mod.read_session_meta(sdir)["completed_report"], "All done here.\nSecond line.")
 
 
+    def test_paste_done_reply_materializes_and_focuses_completion_card(self):
+        sdir, step_dir, _ = self._dialogue_step()
+        out = step_dir / "out"
+        out.write_text("[s1/1] START\nhi\n[s1/1] END (1ms)\n", encoding="utf-8")
+        done_reply = "Final verification passed.\nAll checks are green.\n\n[s1] DONE: finished\n"
+        base = {"title_kind": "END STEP", "label": "s1/1", "sdir": sdir, "out_path": out, "edit_target": out,
+                "rc": 0, "allow_copy": True, "dialogue": "end"}
+        with unittest.mock.patch.object(self.mod, "clipboard_read_command", return_value=["cat"]), \
+             unittest.mock.patch.object(self.mod, "read_clipboard_text", return_value=done_reply):
+            res, frames = self._run_dialogue(["paste", "back"], **base)
+        self.assertEqual(res["action"], "back")
+        self.assertTrue(self.mod.is_session_completed(sdir))
+        self.assertIn("s1/2", self.mod.session_history_labels(sdir))
+        last = frames[-1]
+        self.assertIn("[1] Step 2: Input [DONE] · ", last)
+        self.assertIn("Final verification passed.", last)
+        self.assertIn("All checks are green.", last)
+        self.assertIn("(no actions for this card)", last)
+
 class _FakeLiveRun:
     """In-memory running step that follows the live protocol the step view pumps."""
 

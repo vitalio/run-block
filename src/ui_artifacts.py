@@ -6,11 +6,12 @@ class InfoViewState:
         'edit_target', 'rc', 'duration_s', 'op_timings', 'failed_step', 'sandbox_mode',
         'extra_lines', 'allow_copy', 'on_edit_callback', 'any_edited', 'cur_summary',
         'cur_findings', 'cur_note', 'cur_edited', 'dialogue', 'conflict', 'choice', 'status',
-        'executor', 'live', 'reopen', 'confirm', 'autostart',
+        'executor', 'live', 'reopen', 'confirm', 'autostart', 'focus_card',
     )
     _OPTIONAL = {
         "dialogue": None, "conflict": None, "choice": None, "status": None,
         "executor": None, "live": None, "reopen": None, "confirm": None, "autostart": False,
+        "focus_card": None,
     }
 
     def __init__(self, **fields: object) -> None:
@@ -23,8 +24,20 @@ class InfoViewState:
             setattr(self, field_name, value)
 
 
+def _is_bundle_target(view: InfoViewState, target: Path) -> bool:
+    return target.name == "0" and (view.kind == "START SESSION" or (
+        view.resolved_sdir is not None and target == view.resolved_sdir / "0"
+    ))
+
+
 def _apply_edit_callbacks(view: InfoViewState, target: Path) -> dict[str, object] | None:
     view.any_edited = True
+    is_bundle = _is_bundle_target(view, target)
+    if is_bundle and view.kind != "START SESSION":
+        fn_refresh = globals().get("refresh_bundle_meta")
+        if callable(fn_refresh):
+            fn_refresh(target)
+        return None
     view.cur_edited = True
     if callable(view.on_edit_callback):
         cb_res = view.on_edit_callback(target)
@@ -39,7 +52,7 @@ def _apply_edit_callbacks(view: InfoViewState, target: Path) -> dict[str, object
                 view.cur_edited = bool(cb_res["edited"])
             if cb_res.get("reject_msg"):
                 return cb_res
-    elif view.kind == "START SESSION":
+    elif is_bundle:
         fn_refresh = globals().get("refresh_bundle_meta")
         if callable(fn_refresh):
             fn_refresh(target)
@@ -60,7 +73,7 @@ def _edit_artifact(view: InfoViewState, target: Path) -> dict[str, object] | Non
     except OSError:
         before_clean_bytes = None
     orig_p = _artifact_backup_path(target)
-    raw_bundle = (view.resolved_sdir / "0.raw") if (view.kind == "START SESSION" and view.resolved_sdir is not None and target.name == "0") else None
+    raw_bundle = (view.resolved_sdir / "0.raw") if (_is_bundle_target(view, target) and view.resolved_sdir is not None) else None
     raw_stage_bytes: bytes | None = None
     if raw_bundle is not None and raw_bundle.is_file():
         try:
@@ -97,12 +110,13 @@ def _edit_artifact(view: InfoViewState, target: Path) -> dict[str, object] | Non
 def _prompt_artifact(view: InfoViewState, target: Path) -> dict[str, object] | None:
     if not target.is_file():
         return None
+    is_bundle = _is_bundle_target(view, target)
     with _ExternalEditorScreen(view.tty_w):
-        if view.kind == "END STEP":
+        if view.kind == "END STEP" and not is_bundle:
             changed = edit_step_prompt(target, view.tty_r, view.tty_w)
         else:
             note_txt = _prompt_append_text(view.tty_r, view.tty_w)
-            changed = append_note_to_file(target, note_txt, as_prompt=(view.kind == "START SESSION"))
+            changed = append_note_to_file(target, note_txt, as_prompt=is_bundle)
     return _apply_edit_callbacks(view, target) if changed else None
 
 

@@ -59,7 +59,7 @@ class TestUiLayout(RunBlockTestCase):
                                              {"title": "Log", "rows": [], "height": 0, "active": True}], 30, 4, active=False)
         muted, accent = self.mod.theme_sgr("muted"), self.mod.theme_sgr("accent")
         self.assertTrue(focused[2].startswith(muted))
-        self.assertEqual(focused[2].count(accent), 1)
+        self.assertEqual(focused[2].count(accent), 0)
         self.assertEqual(self.mod.ANSI_RE.sub("", focused[2]), "├─ Log " + "─" * 22 + "┤")
         self._env(color=False)
         self.assertEqual(info[1], "╭─ Log " + "─" * 11 + " 41-50/50 ─╮")
@@ -106,9 +106,9 @@ class TestUiLayout(RunBlockTestCase):
 
     def test_theme_color_depth_and_sgr_fallbacks(self):
         self._env(color=True, env={"COLORTERM": "truecolor", "TERM": "xterm"})
-        self.assertEqual(self.mod.theme_sgr("accent"), "\x1b[38;2;97;175;239m")
+        self.assertEqual(self.mod.theme_sgr("accent"), "\x1b[38;2;0;215;95m")
         self._env(color=True, env={"COLORTERM": "", "TERM": "xterm-256color"})
-        self.assertEqual(self.mod.theme_sgr("accent", bg=True), "\x1b[48;5;111m")
+        self.assertEqual(self.mod.theme_sgr("accent", bg=True), "\x1b[48;5;42m")
         self.assertEqual(self.mod.theme_row_highlight(), "\x1b[48;5;59m")
         self._env(color=True, env={"COLORTERM": "", "TERM": "xterm"})
         self.assertEqual((self.mod.theme_sgr("err"), self.mod.theme_sgr("err", bg=True)), ("\x1b[31m", "\x1b[41m"))
@@ -148,21 +148,24 @@ class TestUiLayout(RunBlockTestCase):
         bare, _ = self.mod.phase_badge("START STEP", rc=None, duration_s=None, running_s=2.0)
         self.assertEqual(bare.count(" · "), 0)
 
-    def test_render_card_paints_outer_frame_and_mutes_internal_dividers(self):
+    def test_render_card_paints_outer_frame_and_accents_active_divider(self):
         self._env(color=True, env={"COLORTERM": "", "TERM": "xterm"})
         muted, accent = self.mod.theme_sgr("muted"), self.mod.theme_sgr("accent")
+        accent_bg = self.mod.theme_sgr("accent", bg=True)
         sections = [
             {"title": "Result", "rows": ["x"], "height": 1},
             {"title": "Log", "rows": [], "height": 0, "active": True},
+            {"title": "Actions", "rows": [], "height": 0, "active": False},
         ]
-        card = self.mod.render_card("T", sections, 30, 5, active=True)
-        top, divider, bottom = card[1], card[3], card[-1]
+        card = self.mod.render_card("T", sections, 30, 6, active=True)
+        top, active_div, inactive_div, bottom = card[1], card[3], card[4], card[-1]
         self.assertTrue(top.startswith(accent))
         self.assertIn(muted + "Result", top)
-        self.assertTrue(divider.startswith(accent + "├"))
-        self.assertIn(muted + " ─", divider)
-        self.assertEqual(divider.count(accent), 3)
-        self.assertTrue(self.mod.ANSI_RE.sub("", divider).endswith("┤"))
+        self.assertIn(accent_bg, active_div)
+        self.assertNotIn(muted, active_div)
+        self.assertTrue(inactive_div.startswith(accent + "├"))
+        self.assertIn(muted + "─ ", inactive_div)
+        self.assertTrue(self.mod.ANSI_RE.sub("", active_div).endswith("┤"))
         self.assertTrue(card[2].startswith(accent))
         self.assertTrue(bottom.startswith(accent))
         self.assertEqual(self._widths(card), {30})

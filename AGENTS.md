@@ -138,7 +138,8 @@ rules are loaded via `.context.bundle`.
   `_finish_live()`, whose `reopen` kwargs keep history navigation and the inline
   card from re-offering the executed step. Inline and in-place runs share
   `_StepExecution` as the single spawn/persist path; a script edited in the view
-  defers to the inline run (`docs/adr/0003-in-place-fullscreen-execution.md`).
+  is re-validated for syntax and also runs in place
+  (`docs/adr/0003-in-place-fullscreen-execution.md`).
   A conflict decided in the view runs via `run_script(auto_start=True)`, and an
   in-place run left with `q` -> `y` continues in the inline `END STEP` card.
 - Dialogue confirmations & skips (`src/ui_dialogue.py`): `START STEP` has no
@@ -163,8 +164,9 @@ rules are loaded via `.context.bundle`.
   runs `_run_sections()`, which rebuilds head sections only when
   `_sections_key()` changes (step files, live `revision`, log views, width)
   and caches Step 0 / history card panels per label in `RibbonState.cache`
-  keyed on the files they read, so any new per-frame input must join those
-  keys (`docs/adr/0004-two-card-tui-layout.md`).
+  keyed on the files, log tabs, and part cursor they read, with per-card
+  focus state in `RibbonState.states` keyed by `(label, role)`
+  (`docs/adr/0004-two-card-tui-layout.md`).
 - Inline cards: `MAX_CARD_COLS = 70` caps wrapped body, prompt, and status
   rows at `min(term_cols, 70) - 2` content columns, while `RULE_COLS = 48`
   sizes the top and bottom rules (`rule_cols()`). Inline cards never draw a

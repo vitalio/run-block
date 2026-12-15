@@ -893,7 +893,10 @@ class TestCli(RunBlockTestCase):
             (kw["title_kind"], kw["label"], kw["out_path"], kw["allow_copy"], kw["dialogue"]),
             ("END STEP", "s1/1", out, True, "end"),
         )
-        mock_offer.assert_called_once_with("s1/1", out, rc=None, sdir=sdir)
+        mock_offer.assert_called_once_with(
+            "s1/1", out, rc=None, title_kind="END STEP", duration_s=None,
+            op_timings=None, failed_step=None, sdir=sdir,
+        )
         self.assertEqual(tty_out.getvalue(), "")
 
         # 2. A pasted reply is queued for the main loop
@@ -903,13 +906,33 @@ class TestCli(RunBlockTestCase):
         self.assertTrue(self.mod._consume_open_info())
         self.assertEqual(tty_out.getvalue().count("✓ Pasted the next s1 block from clipboard."), 1)
 
-        # 3. The bundle opens START SESSION without a dialogue; a bare session selects its latest step
+        # 3. Passing a non-head ref keeps the head dialogue and focuses the requested card; a bundle-only
+        #    session opens dialogue="session", and an unexecuted head step opens dialogue="start"
         rc, kw, _ = open_view("s1/0", {"action": "back"})
         self.assertEqual(
-            (rc, kw["title_kind"], kw["label"], kw["allow_copy"], kw["dialogue"]), (0, "START SESSION", "s1/0", False, None)
+            (rc, kw["title_kind"], kw["label"], kw["allow_copy"], kw["dialogue"], kw["focus_card"]),
+            (0, "END STEP", "s1/1", True, "end", "s1/0"),
         )
         _, kw, _ = open_view("s1", {"action": "back"})
-        self.assertEqual(kw["label"], "s1/1")
+        self.assertEqual((kw["label"], kw["focus_card"]), ("s1/1", None))
+        s0 = self.mod.start_session("s0")
+        with unittest.mock.patch.object(self.mod, "render_start_session_card") as mock_start0:
+            rc0, kw0, _ = open_view("s0/0", {"action": "back"})
+        mock_start0.assert_called_once_with(s0)
+        self.assertEqual(
+            (rc0, kw0["title_kind"], kw0["label"], kw0["allow_copy"], kw0["dialogue"], kw0["focus_card"]),
+            (0, "START SESSION", "s0/0", True, "session", None),
+        )
+        step2 = sdir / "2"
+        step2.mkdir()
+        (step2 / "block.sh").write_text("echo two\n", encoding="utf-8")
+        with unittest.mock.patch.object(self.mod, "run_script", return_value=0) as mock_run:
+            rc2, kw2, _ = open_view("s1/1", {"action": "back"})
+        mock_run.assert_called_once_with("s1/2", step2 / "block.sh", step2 / "out")
+        self.assertEqual(
+            (rc2, kw2["title_kind"], kw2["label"], kw2["allow_copy"], kw2["dialogue"], kw2["focus_card"]),
+            (0, "START STEP", "s1/2", False, "start", "s1/1"),
+        )
 
         # 4. Unknown sessions, unknown steps, and malformed refs exit before opening the terminal
         for ref, err in (("nope", "session 'nope' not found"), ("s1/9", "step s1/9 not found"), ("s1/x", "invalid reference")):

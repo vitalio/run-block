@@ -1,4 +1,4 @@
-# 🎯 [NEXT] F126: Redesign fullscreen TUI into multi-card state ribbon with f/F panel zoom, modal bottom bar, and persistent fullscreen lifecycle — *changes requested: Session Panel colons, in-TUI DONE card & edited/fix in-place runs, unconfirmed y/c exits, run -i & q->y head card handoff, non-head card actions/state, legacy START SESSION cleanup*
+# 🔎 [REVIEW] F126: Redesign fullscreen TUI into multi-card state ribbon with f/F panel zoom, modal bottom bar, and persistent fullscreen lifecycle — *completed all 12 review remediation items for the card-ribbon fullscreen TUI*
 
 - Depends on: F125 -> F128 -> F130
 - Bump: `MINOR`
