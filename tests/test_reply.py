@@ -1313,6 +1313,238 @@ class TestReply(RunBlockTestCase):
                 self.assertTrue(res_fc["repaired"])
                 self.assertEqual(res_fc["reasoning"], expected_reasoning)
 
+        # 7. Unpaired inline mentions inside inline-prefixed / unfenced outer blocks and split payloads
+        rb = "RUN_" + "BLOCK"
+        inline_outer_unpaired_and_trailing = (
+            "Here is why it failed: `run s141/4 <<'" + rb + "'\n"
+            ": '\n"
+            'Unpaired: `run s1/1 <<"' + rb + '"\n'
+            "'\n"
+            "echo inline_outer_unpaired_ok\n"
+            + rb + "`\n\n"
+            "Hallucinated next step: `run s141/5 <<'" + rb + "'\n"
+            "echo step5_inline_hallucinated\n"
+            + rb + "`\n"
+        )
+        res_inl_unp = fn(inline_outer_unpaired_and_trailing, default_session="s141")
+        self.assertTrue(res_inl_unp["ok"])
+        self.assertEqual(res_inl_unp["session"], "s141")
+        self.assertEqual(res_inl_unp["step"], "4")
+        self.assertTrue(res_inl_unp["repaired"])
+        self.assertEqual(res_inl_unp["reasoning"], "Here is why it failed:")
+        self.assertEqual(res_inl_unp["payload"].count("echo inline_outer_unpaired_ok"), 1)
+        self.assertEqual(res_inl_unp["payload"].count("step5_inline_hallucinated"), 0)
+        self.assertEqual(res_inl_unp["ignored_trailing_blocks"], 1)
+        self.assertEqual(res_inl_unp["ignored_trailing_refs"], ["s141/5"])
+
+        unfenced_outer_then_inline_trailing = (
+            "Running unfenced step 4.\n\n"
+            "run s141/4 <<'" + rb + "'\n"
+            ": '\n"
+            'Unpaired: `run s1/1 <<"' + rb + '"\n'
+            "'\n"
+            "echo unfenced_step4_ok\n"
+            + rb + "\n\n"
+            "Intervening prose before inline trailing block.\n"
+            "Next inline block: `run s141/5 <<'" + rb + "'\n"
+            "echo inline_step5_hallucinated\n"
+            + rb + "`\n"
+        )
+        res_unf_inl = fn(unfenced_outer_then_inline_trailing, default_session="s141")
+        self.assertTrue(res_unf_inl["ok"])
+        self.assertEqual(res_unf_inl["session"], "s141")
+        self.assertEqual(res_unf_inl["step"], "4")
+        self.assertEqual(res_unf_inl["payload"].count("echo unfenced_step4_ok"), 1)
+        self.assertEqual(res_unf_inl["payload"].count("Intervening prose"), 0)
+        self.assertEqual(res_unf_inl["payload"].count("inline_step5_hallucinated"), 0)
+        self.assertEqual(res_unf_inl["ignored_trailing_blocks"], 1)
+        self.assertEqual(res_unf_inl["ignored_trailing_refs"], ["s141/5"])
+
+        for split_unpaired_paired in (
+            ": '\n"
+            'Unpaired: `run s1/1 <<"' + rb + '"\n'
+            'Paired: `run s1/1 <<"' + rb + '"\n'
+            "echo inner_paired\n"
+            + rb + "`\n"
+            "'\n"
+            "echo split_unpaired_paired_ok\n"
+            + rb + "\n",
+            "if false; then\n"
+            'Unpaired: `run s1/1 <<"' + rb + '"\n'
+            'Paired: `run s1/1 <<"' + rb + '"\n'
+            "echo inner_paired\n"
+            + rb + "`\n"
+            "fi\n"
+            "echo split_unpaired_paired_ok\n"
+            + rb + "\n",
+        ):
+            with self.subTest(split_unpaired_paired=split_unpaired_paired[:12]):
+                sp_out, sp_err, sp_meta = self.mod._reassemble_split_payload_with_meta(
+                    split_unpaired_paired
+                )
+                self.assertIsNone(sp_err)
+                self.assertTrue(sp_meta["repaired"])
+                self.assertFalse(sp_out.rstrip().endswith(rb))
+                self.assertEqual(sp_out.count("echo inner_paired"), 1)
+                self.assertEqual(sp_out.count("echo split_unpaired_paired_ok"), 1)
+
+        # 8. Single-word leading prose before run vs legitimate shell/interpreter wrappers
+        res_single_word = fn(
+            "Now run s141/4 <<'" + rb + "'\n"
+            "echo single_word_prose_recovered\n"
+            + rb + "\n",
+            default_session="s141",
+        )
+        self.assertTrue(res_single_word["ok"])
+        self.assertTrue(res_single_word["repaired"])
+        self.assertEqual(res_single_word["reasoning"], "Now")
+        self.assertEqual(res_single_word["payload"], "echo single_word_prose_recovered\n")
+
+        self.assertFalse(
+            fn("Never run s141/4 <<'" + rb + "'\nwithout fences.\n", default_session="s141")["ok"]
+        )
+
+        res_never_before_real = fn(
+            "Never run s141/4 <<'" + rb + "'\n"
+            "without checking users' permissions and column-0 fences first:\n\n"
+            + fence + "bash\n"
+            "run s141/4 <<'" + rb + "'\n"
+            "echo real_after_never_run\n"
+            + rb + "\n"
+            + fence + "\n",
+            default_session="s141",
+        )
+        self.assertTrue(res_never_before_real["ok"])
+        self.assertFalse(res_never_before_real["repaired"])
+        self.assertEqual(res_never_before_real["payload"], "echo real_after_never_run\n")
+        self.assertIn("Never run s141/4", str(res_never_before_real["reasoning"]))
+
+        for wrapper_hdr in (
+            "python3 run s141/4 <<'" + rb + "'",
+            "bash run s141/4 <<'" + rb + "'",
+            "sh run s141/4 <<'" + rb + "'",
+            "env run s141/4 <<'" + rb + "'",
+            "./run s141/4 <<'" + rb + "'",
+            "/usr/local/bin/run s141/4 <<'" + rb + "'",
+        ):
+            with self.subTest(wrapper_hdr=wrapper_hdr):
+                res_wrap = fn(
+                    "Wrapper test.\n\n"
+                    + fence + "bash\n"
+                    + wrapper_hdr + "\n"
+                    "echo wrapper_ok\n"
+                    + rb + "\n"
+                    + fence + "\n",
+                    default_session="s141",
+                )
+                self.assertTrue(res_wrap["ok"])
+                self.assertFalse(res_wrap["repaired"])
+                self.assertEqual(res_wrap["reasoning"], "Wrapper test.")
+                self.assertEqual(res_wrap["payload"], "echo wrapper_ok\n")
+
+        # 9. Multi-token single-quoted / double-quoted prose mentions before real fenced block
+        for multi_tok_quote in (
+            "Avoid 'inline run s141/4 <<'" + rb + "'",
+            "Do not write 'foo && run s141/4 <<'" + rb + "'",
+            "Do not write 'don't && run s141/4 <<'" + rb + "'",
+            'Do not write "foo && run s141/4 <<"' + rb + '"',
+        ):
+            with self.subTest(multi_tok_quote=multi_tok_quote):
+                self.assertFalse(fn(multi_tok_quote, default_session="s141")["ok"])
+                reply_mt_before_real = (
+                    f"{multi_tok_quote}\n"
+                    "because placing\n"
+                    + rb + "\n"
+                    "in prose would misfire.\n\n"
+                    + fence + "bash\n"
+                    "run s141/4 <<'" + rb + "'\n"
+                    "echo real_after_multitoken_quote\n"
+                    + rb + "\n"
+                    + fence + "\n"
+                )
+                res_mt = fn(reply_mt_before_real, default_session="s141")
+                self.assertTrue(res_mt["ok"])
+                self.assertFalse(res_mt["repaired"])
+                self.assertEqual(res_mt["payload"], "echo real_after_multitoken_quote\n")
+                self.assertEqual(res_mt["ignored_trailing_blocks"], 0)
+
+        # Contractions and closed single-quoted tokens in prefix still allow inline recovery
+        res_contraction = fn(
+            "In 'step 1' it's failing; let's check users' paths: `run s141/4 <<'" + rb + "'\n"
+            "echo contraction_ok\n"
+            + rb + "`\n",
+            default_session="s141",
+        )
+        self.assertTrue(res_contraction["ok"])
+        self.assertEqual(
+            res_contraction["reasoning"],
+            "In 'step 1' it's failing; let's check users' paths:",
+        )
+
+        # 10. Preserve balanced prose closing fences on empty inline_prefix and strip multi-line unmatched open fences
+        extra_fence_reasoning_cases = (
+            (
+                "Expected output:\n"
+                + fence + "text\n"
+                "ok\n"
+                + fence + "\n"
+                + fence + "bash `run s141/4 <<'" + rb + "'\n"
+                "echo empty_prefix_inline_fence\n"
+                + rb + "\n"
+                + fence + "\n",
+                "Expected output:\n" + fence + "text\nok\n" + fence,
+            ),
+            (
+                "Expected output:\n"
+                + fence + "text\n"
+                "ok\n"
+                + fence + "\n"
+                + fence + "bash run s141/4 <<'" + rb + "'\n"
+                "echo empty_prefix_glued_std_fence\n"
+                + rb + "\n"
+                + fence + "\n",
+                "Expected output:\n" + fence + "text\nok\n" + fence,
+            ),
+            (
+                "Expected output:\n"
+                + fence + "text\n"
+                "ok\n"
+                + fence + "\n"
+                "- `run s141/4 <<'" + rb + "'\n"
+                "echo empty_prefix_bullet\n"
+                + rb + "`\n",
+                "Expected output:\n" + fence + "text\nok\n" + fence,
+            ),
+            (
+                fence + "bash\n"
+                "First prose line.\n"
+                "Second: `run s141/4 <<'" + rb + "'\n"
+                "echo multiline_open_fence_stripped\n"
+                + rb + "\n"
+                + fence + "\n",
+                "First prose line.\nSecond:",
+            ),
+            (
+                "Expected output:\n"
+                + fence + "text\n"
+                "ok\n"
+                + fence + "\n\n"
+                + fence + "bash\n"
+                "First prose line.\n"
+                "Second: `run s141/4 <<'" + rb + "'\n"
+                "echo closed_plus_unmatched_multiline\n"
+                + rb + "\n"
+                + fence + "\n",
+                "Expected output:\n" + fence + "text\nok\n" + fence + "\n\nFirst prose line.\nSecond:",
+            ),
+        )
+        for idx_efc, (efc_reply, expected_efc) in enumerate(extra_fence_reasoning_cases):
+            with self.subTest(idx_efc=idx_efc):
+                res_efc = fn(efc_reply, default_session="s141")
+                self.assertTrue(res_efc["ok"])
+                self.assertTrue(res_efc["repaired"])
+                self.assertEqual(res_efc["reasoning"], expected_efc)
+
 
 if __name__ == "__main__":
     unittest.main()
