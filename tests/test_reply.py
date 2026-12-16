@@ -1545,6 +1545,132 @@ class TestReply(RunBlockTestCase):
                 self.assertTrue(res_efc["repaired"])
                 self.assertEqual(res_efc["reasoning"], expected_efc)
 
+        # 11. Cross-delimiter quoted mentions/examples, triple-quoted RUN_FIX patches, and compound shell blocks
+        rf = "RUN_" + "FIX"
+        for cross_delim_body in (
+            ": '\n"
+            'Unpaired fix: `run --fix s1/1 <<"' + rf + '"\n'
+            "'\n"
+            "echo cross_delim_ok\n",
+            ": '\n"
+            'run --fix s1/1 <<"' + rf + '"\n'
+            "text = text\n"
+            + rf + "\n"
+            "'\n"
+            "echo cross_delim_ok\n",
+            "if false; then\n"
+            'run --fix s1/1 <<"' + rf + '"\n'
+            "text = text\n"
+            + rf + "\n"
+            "fi\n"
+            "echo cross_delim_ok\n",
+        ):
+            with self.subTest(cross_delim_body=cross_delim_body[:18]):
+                res_cd = fn(
+                    "Checking cross-delimiter inner example: `run s141/4 <<'" + rb + "'\n"
+                    + cross_delim_body
+                    + rb + "`\n",
+                    default_session="s141",
+                )
+                self.assertTrue(res_cd["ok"])
+                self.assertEqual(res_cd["kind"], "normal")
+                self.assertEqual(res_cd["session"], "s141")
+                self.assertEqual(res_cd["step"], "4")
+                self.assertEqual(res_cd["reasoning"], "Checking cross-delimiter inner example:")
+                self.assertEqual(res_cd["payload"].count("echo cross_delim_ok"), 1)
+
+        dq3 = '"' * 3
+        sq3 = "'" * 3
+        for q3 in (dq3, sq3):
+            with self.subTest(q3=q3):
+                res_fix_q3 = fn(
+                    "Patching test: `run --fix s141/1 <<'" + rf + "'\n"
+                    "old = " + q3 + "\n"
+                    'Unpaired: `run --fix s1/1 <<"' + rf + '"\n'
+                    "Paired: `run --fix s1/1 <<'" + rf + "'\n"
+                    "text = text\n"
+                    + rf + "`\n"
+                    + q3 + "\n"
+                    'new = ""\n'
+                    "text = text.replace(old, new, 1)\n"
+                    + rf + "`\n",
+                    default_session="s141",
+                )
+                self.assertTrue(res_fix_q3["ok"])
+                self.assertEqual(res_fix_q3["kind"], "fix")
+                self.assertEqual(res_fix_q3["session"], "s141")
+                self.assertEqual(res_fix_q3["step"], "1")
+                self.assertEqual(res_fix_q3["reasoning"], "Patching test:")
+                self.assertEqual(res_fix_q3["payload"].count("text = text.replace(old, new, 1)"), 1)
+
+        for if_inner in (
+            'Unpaired: `run s1/1 <<"' + rb + '"\n'
+            'Paired: `run s1/1 <<"' + rb + '"\n'
+            "echo inner_paired\n"
+            + rb + "`\n",
+            'Unpaired: `run s1/1 <<"' + rb + '"\n',
+            'Unpaired same-session: `run s141/4 <<"' + rb + '"\n',
+        ):
+            with self.subTest(if_inner=if_inner[:24]):
+                res_if = fn(
+                    "Here is why it failed: `run s141/4 <<'" + rb + "'\n"
+                    "if false; then\n"
+                    + if_inner
+                    + "fi\n"
+                    "echo outer_if_recovered\n"
+                    + rb + "`\n",
+                    default_session="s141",
+                )
+                self.assertTrue(res_if["ok"])
+                self.assertEqual(res_if["session"], "s141")
+                self.assertEqual(res_if["step"], "4")
+                self.assertEqual(res_if["reasoning"], "Here is why it failed:")
+                self.assertEqual(res_if["payload"].count("echo outer_if_recovered"), 1)
+
+        # Quote closing immediately before outer terminator (q_end + 1 == end_idx)
+        res_adj_q = fn(
+            "Here is why it failed: `run s141/4 <<'" + rb + "'\n"
+            "echo start_outer\n"
+            'run s1/0 <<"' + rb + '"\n'
+            "echo nested_zero\n"
+            + rb + "\n"
+            ": '\n"
+            'run s1/1 <<"' + rb + '"\n'
+            'Paired: `run s1/1 <<"' + rb + '"\n'
+            "echo inner\n"
+            + rb + "`\n"
+            "'\n"
+            + rb + "`\n",
+            default_session="s141",
+        )
+        self.assertTrue(res_adj_q["ok"])
+        self.assertEqual(res_adj_q["session"], "s141")
+        self.assertEqual(res_adj_q["step"], "4")
+        self.assertEqual(res_adj_q["payload"].count("echo nested_zero"), 1)
+
+        # 12. CommonMark opening fence info strings (c++, py3.9, file paths, attributes) preserve closing fences
+        for info_tag in ("c++", "py3.9", 'python title="example.py"', "src/reply.py"):
+            with self.subTest(info_tag=info_tag):
+                expected_prose = f"Reference snippet:\n{fence}{info_tag}\nx = 1\n{fence}"
+                res_cm = fn(
+                    expected_prose + "\n"
+                    "run s141/4 <<'" + rb + "'\n"
+                    "echo after_cm_fence\n"
+                    + rb + "\n",
+                    default_session="s141",
+                )
+                self.assertTrue(res_cm["ok"])
+                self.assertFalse(res_cm["repaired"])
+                self.assertEqual(res_cm["reasoning"], expected_prose)
+                self.assertEqual(res_cm["payload"], "echo after_cm_fence\n")
+
+                done_cm = self.mod.extract_done_marker(
+                    expected_prose + "\n\n[s141] DONE\n",
+                    default_session="s141",
+                )
+                self.assertIsNotNone(done_cm)
+                self.assertEqual(done_cm["reasoning"], expected_prose)
+
 
 if __name__ == "__main__":
     unittest.main()
