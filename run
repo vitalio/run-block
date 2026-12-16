@@ -15874,50 +15874,120 @@ def _strip_orphan_fences_preserving_heredocs(lines: list[str]) -> tuple[list[str
     return rebuilt, repaired
 
 
+def _has_valid_angle_placeholders(token: str) -> bool:
+    """Return True if every '<'/'>' inside token forms balanced <placeholder> path segments."""
+    for seg in token.split("/"):
+        if "<" in seg or ">" in seg:
+            if not re.fullmatch(r"<[A-Za-z0-9._-]+>(?:-[A-Za-z0-9._-]+)?", seg):
+                return False
+    return True
+
+
+def _is_backtick_span_possessive(text: str, i: int) -> bool:
+    """Return True if text[i] == "'" is a possessive apostrophe right after a closed inline code span."""
+    n = len(text)
+    bt_start = i - 1
+    while bt_start > 0 and text[bt_start - 1] == "`":
+        bt_start -= 1
+    tick_len = i - bt_start
+    open_start = -1
+    p = bt_start - 1
+    while p >= 0:
+        if text[p] == "`":
+            q = p
+            while q > 0 and text[q - 1] == "`":
+                q -= 1
+            if p + 1 - q == tick_len:
+                open_start = q
+                break
+            p = q - 1
+        else:
+            p -= 1
+    if open_start == -1:
+        return False
+    m_open = open_start
+    while m_open > 0 and text[m_open - 1] in "*_~":
+        m_open -= 1
+    if m_open > 0 and not (text[m_open - 1].isspace() or text[m_open - 1] in '([{"'):
+        return False
+    inner = text[open_start + tick_len : bt_start].strip()
+    if not inner or not any(ch.isalnum() for ch in inner):
+        return False
+    if i + 1 < n and text[i + 1].isalpha():
+        alpha_end = i + 1
+        while alpha_end < n and text[alpha_end].isalpha():
+            alpha_end += 1
+        if text[i + 1 : alpha_end].lower() != "s":
+            return False
+        post_end = alpha_end
+        while post_end < n and text[post_end] in "*_~":
+            post_end += 1
+        return post_end == n or text[post_end].isspace() or text[post_end] in ',.;:)!?]}"'
+    if len(inner) >= 2 and inner[-1] in ("s", "S") and inner[-2].isalnum():
+        post_end = i + 1
+        while post_end < n and text[post_end] in "*_~":
+            post_end += 1
+        return post_end == n or text[post_end].isspace() or text[post_end] in ',.;:)!?]}"'
+    return False
+
+
 def _is_prose_apostrophe(text: str, i: int) -> bool:
-    """Return True if text[i] == "\'" is an English contraction or possessive apostrophe."""
+    """Return True if text[i] == "'" is an English contraction or possessive apostrophe."""
     n = len(text)
     if i == 0:
         return False
+    if text[i - 1] == "`":
+        return _is_backtick_span_possessive(text, i)
     core_end = i
     closing_emph = ""
-    if not text[i - 1].isalnum():
-        if text[i - 1] not in "*_`":
+    if not (text[i - 1].isalnum() or text[i - 1] in "_>"):
+        if text[i - 1] not in "*~":
             return False
         e_start = i - 1
         while e_start > 0 and text[e_start - 1] == text[i - 1]:
             e_start -= 1
         closing_emph = text[e_start:i]
-        if e_start == 0 or not text[e_start - 1].isalnum():
+        if e_start == 0 or not (text[e_start - 1].isalnum() or text[e_start - 1] in "_>"):
             return False
         core_end = e_start
 
     w_start = core_end - 1
     while w_start > 0:
         prev_ch = text[w_start - 1]
-        if prev_ch.isalnum() or prev_ch in "._/":
+        if prev_ch.isalnum() or prev_ch in "._/<>":
             w_start -= 1
         elif prev_ch == "~" and w_start < core_end and text[w_start] == "/":
             w_start -= 1
         elif (
             prev_ch == "-"
             and w_start >= 2
-            and (text[w_start - 2].isalnum() or text[w_start - 2] in "._")
+            and (text[w_start - 2].isalnum() or text[w_start - 2] in "._>")
         ):
             w_start -= 1
         else:
             break
 
     m_start = w_start
-    while m_start > 0 and text[m_start - 1] in "*~`":
+    while m_start > 0 and text[m_start - 1] in "*_~":
         m_start -= 1
     if m_start > 0 and not (text[m_start - 1].isspace() or text[m_start - 1] in '([{"'):
         return False
-    if closing_emph and not text[m_start:core_end].startswith(closing_emph):
-        return False
+    if closing_emph:
+        has_open_emph = text[m_start:core_end].startswith(closing_emph)
+        if not has_open_emph:
+            pos_e = text.find(closing_emph, 0, m_start)
+            while pos_e != -1:
+                if pos_e == 0 or text[pos_e - 1].isspace() or text[pos_e - 1] in '([{"*_~':
+                    has_open_emph = True
+                    break
+                pos_e = text.find(closing_emph, pos_e + 1, m_start)
+        if not has_open_emph:
+            return False
 
-    core_token = text[w_start:core_end].strip("*_~`")
+    core_token = text[w_start:core_end].strip("*_~")
     if not core_token or not any(ch.isalnum() for ch in core_token):
+        return False
+    if ("<" in core_token or ">" in core_token) and not _has_valid_angle_placeholders(core_token):
         return False
     core_low = core_token.lower()
     if core_low in ("r", "f", "b", "u", "rf", "fr", "rb", "br"):
@@ -15935,7 +16005,9 @@ def _is_prose_apostrophe(text: str, i: int) -> bool:
         suffix_low = text[i + 1 : alpha_end].lower()
         if closing_emph and suffix_low != "s":
             return False
-        if suffix_low in ("s", "d", "ll", "re", "ve"):
+        if suffix_low == "s":
+            return len(core_low) >= 2 or core_low.isdigit()
+        if suffix_low in ("d", "ll", "re", "ve"):
             return len(core_low) >= 2 or (core_low == "i" and suffix_low in ("d", "ll", "ve"))
         if suffix_low == "t":
             return len(core_low) >= 2 and core_token[-1] in ("n", "N")
@@ -15948,11 +16020,9 @@ def _is_prose_apostrophe(text: str, i: int) -> bool:
         return False
 
     if (
-        "`" not in closing_emph
-        and len(core_low) >= 2
-        and core_end >= 2
-        and text[core_end - 1] in ("s", "S")
-        and text[core_end - 2].isalpha()
+        len(core_token) >= 2
+        and core_token[-1] in ("s", "S")
+        and core_token[-2].isalnum()
     ):
         post_end = i + 1
         while post_end < n and text[post_end] in "*_~":
@@ -16054,17 +16124,12 @@ def _scan_inline_prefix_quotes_and_code_spans(raw_prefix: str) -> tuple[bool, li
         if ch == '"':
             open_quote = '"'
         elif ch == "'":
-            if _is_prose_apostrophe(raw_prefix, i) or (
-                closed_spans
-                and closed_spans[-1][1] == i
-                and i + 1 < n
-                and raw_prefix[i + 1] in ("s", "S")
-                and (
-                    i + 2 == n
-                    or raw_prefix[i + 2].isspace()
-                    or raw_prefix[i + 2] in ',.;:)!?]}"*_~'
-                )
-            ):
+            is_unmatched_bt = (
+                i > 0
+                and raw_prefix[i - 1] == "`"
+                and not (closed_spans and closed_spans[-1][1] == i)
+            )
+            if not is_unmatched_bt and _is_prose_apostrophe(raw_prefix, i):
                 i += 1
                 continue
             open_quote = "'"
@@ -16230,18 +16295,77 @@ def _posix_line_quotes_balanced(line: str, start_idx: int) -> bool:
     return pq is None
 
 
-def _has_multiline_triple_quote_close(
-    lines: list[str], start_k: int, limit: int, tq: str
+def _is_unclosed_shell_triple_quote(
+    lines: list[str],
+    line_idx: int,
+    col: int,
+    limit: int,
+    tq: str,
 ) -> bool:
-    """Return True if a later line contains an unmatched closing triple-quote token tq."""
-    q_ch = tq[0]
-    for m in range(start_k, limit):
-        ln_m = lines[m]
-        pos = ln_m.find(tq)
-        if pos == -1 or ln_m[pos + 3 : pos + 4] == q_ch:
+    """Return True if tq at lines[line_idx][col:col+3] starts a multiline triple-quoted block."""
+    ch = tq[0]
+    ln = lines[line_idx]
+    if ln[col + 3 : col + 4] == ch:
+        return False
+    j = col + 3
+    n = len(ln)
+    while j < n:
+        c = ln[j]
+        if ch == '"' and c == "\\":
+            if j + 1 == n:
+                break
+            j += 2
             continue
-        if not _posix_line_quotes_balanced(ln_m, pos):
-            return True
+        if c == ch:
+            return False
+        j += 1
+    opp_ch = '"' if ch == "'" else "'"
+    for m in range(line_idx + 1, limit):
+        mln = lines[m]
+        mn = len(mln)
+        mj = 0
+        opp_open = False
+        ch_count = 0
+        while mj < mn:
+            mc = mln[mj]
+            if opp_open:
+                if mc == "\\":
+                    mj += 2
+                    continue
+                if mc == opp_ch:
+                    opp_open = False
+                mj += 1
+                continue
+            if mc == "\\":
+                mj += 2
+                continue
+            if mln[mj : mj + 3] == tq and mln[mj + 3 : mj + 4] != ch:
+                if _posix_line_quotes_balanced(mln, mj + 3):
+                    return True
+            if mc == ch:
+                if ch == "'" and _is_prose_apostrophe(mln, mj):
+                    mj += 1
+                    continue
+                ch_count += 1
+            elif mc == opp_ch:
+                if opp_ch == "'" and _is_prose_apostrophe(mln, mj):
+                    mj += 1
+                    continue
+                rk = mj + 1
+                has_close = False
+                while rk < mn:
+                    if mln[rk] == "\\":
+                        rk += 2
+                        continue
+                    if mln[rk] == opp_ch:
+                        has_close = True
+                        break
+                    rk += 1
+                if has_close:
+                    opp_open = True
+            mj += 1
+        if ch_count % 2 == 1:
+            return False
     return False
 
 
@@ -16321,13 +16445,8 @@ def _compute_shell_quote_closes(
                     continue
                 if ln[i : i + 3] in (sq3, dq3):
                     tq = ln[i : i + 3]
-                    if python_mode or (
-                        ln[i + 3 : i + 4] != ch
-                        and not _posix_line_quotes_balanced(ln, i)
-                        and (
-                            tq in ln[i + 3 :]
-                            or _has_multiline_triple_quote_close(lines, k + 1, limit, tq)
-                        )
+                    if python_mode or _is_unclosed_shell_triple_quote(
+                        lines, k, i, limit, tq
                     ):
                         q = tq
                         ansi_c = False
@@ -16573,6 +16692,9 @@ def _strip_shell_line_comment(line: str) -> str:
                 i += 2
                 continue
             if ch == "'":
+                if _is_prose_apostrophe(line, i):
+                    i += 1
+                    continue
                 q = "'"
                 ansi_c = i > 0 and line[i - 1] == dollar_ch
             elif ch == '"':

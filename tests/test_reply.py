@@ -2053,6 +2053,15 @@ class TestReply(RunBlockTestCase):
             "Checking _users'_ paths:",
             "Checking **extract_reply_block**'s result:",
             f"Checking {bt}extract_reply_block{bt}'s output:",
+            "Checking *the parser*'s result:",
+            "Checking class_'s value:",
+            "Checking __init__'s behavior:",
+            "Checking <session>/<step>'s header:",
+            "Checking <step>/meta.json's fields:",
+            "Checking step 1's exit code:",
+            "Because " + "_*it's*_" + " and " + "**_it's_**" + " failing:",
+            "Checking **users**' and " + "_users_'" + " paths:",
+            f"Checking {bt}users{bt}' paths:",
             "Note 's141/1's failure':",
         ):
             with self.subTest(lead_prose=lead_prose):
@@ -2066,6 +2075,7 @@ class TestReply(RunBlockTestCase):
             "failed because extract_reply_block's parser missed a case.",
             f"failed because {bt}extract_reply_block{bt}'s parser missed a case.",
             "failed when src/reply.py's scanner misread s141/1's output.",
+            f"failed when <session>/<step>'s header or {bt}extract_reply_block{bt}'s check or {bt}users{bt}' paths ran.",
             "failed because **it's** rejecting *it's*, _it's_, **users'**, and **users**' tokens.",
         ):
             for s2_hd in (f'<<"{rb}"', f"<<{rb}", f"<<'{rb}'"):
@@ -2136,6 +2146,15 @@ class TestReply(RunBlockTestCase):
         self.assertTrue(res_sh_sl["ok"])
         self.assertEqual(res_sh_sl["payload"].count("echo sl_outer_ok"), 1)
 
+        res_sl_after_mention = fn(
+            f"Earlier you wrote {bt}run s141/1 <<'{rb}'\nwithout closing it.\n\n"
+            f"{fence}bash\nrun s141/2 <<'{rb}'\n: '\nfoo\n{rb} '\necho real_s2_sl\n{rb}\n{fence}\n",
+            "s141",
+        )
+        self.assertTrue(res_sl_after_mention["ok"])
+        self.assertEqual((res_sl_after_mention["session"], res_sl_after_mention["step"]), ("s141", "2"))
+        self.assertEqual(res_sl_after_mention["payload"], f": '\nfoo\n{rb} '\necho real_s2_sl\n")
+
         self.mod.start_session("s141")
         seed_sl = (
             f"{fence}bash\nrun s141/1 <<'{rb}'\n: '\nfoo\n{rb} '\n"
@@ -2169,6 +2188,10 @@ class TestReply(RunBlockTestCase):
 
         # 3. Single-line and multiline POSIX shell concatenated quotes in RUN_BLOCK
         for concat_cmd in (
+            f"echo {sq3}{sq3[:2]}hello'",
+            f"echo {sq3}hello\nworld'\necho {sq3}bye'",
+            f'echo {sq3}hello\n"world\'\necho {sq3}bye\'',
+            f'echo {dq3}hello\nworld"\necho {dq3}bye"',
             f"echo {sq3}hello'",
             f'echo {dq3}hello"',
             f"echo {sq3}'",
