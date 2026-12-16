@@ -15571,7 +15571,7 @@ def cmd_normal(
 ) -> int:
     if in_run_block():
         return _reject_nested_step_execution(f"block {ref}")
-    payload, split_err, split_meta = _reassemble_split_payload_with_meta(payload)
+    payload, split_err, split_meta = _reassemble_split_payload_with_meta(payload, delim="RUN_BLOCK")
     merged_violations = _merge_protocol_violation_dicts(protocol_violations, split_meta)
     headless = os.environ.get("RUN_BLOCK_HEADLESS") == "1"
     session, step = parse_ref(ref, allow_fix_step=False)
@@ -15877,10 +15877,25 @@ def _strip_orphan_fences_preserving_heredocs(lines: list[str]) -> tuple[list[str
 def _is_prose_apostrophe(text: str, i: int) -> bool:
     """Return True if text[i] == "\'" is an English contraction or possessive apostrophe."""
     n = len(text)
-    if i > 0 and i + 1 < n and text[i - 1].isalnum() and text[i + 1].isalnum():
-        w_start = i - 1
-        while w_start > 0 and text[w_start - 1].isalnum():
+    if i == 0 or not text[i - 1].isalnum():
+        return False
+    w_start = i - 1
+    while w_start > 0:
+        prev_ch = text[w_start - 1]
+        if prev_ch.isalnum():
             w_start -= 1
+        elif prev_ch == "-" and w_start >= 2 and text[w_start - 2].isalnum():
+            w_start -= 1
+        else:
+            break
+    if w_start > 0 and not (text[w_start - 1].isspace() or text[w_start - 1] in '([{"'):
+        return False
+    if i + 1 < n and text[i + 1].isalpha():
+        w_end = i + 1
+        while w_end < n and text[w_end].isalpha():
+            w_end += 1
+        if w_end < n and not (text[w_end].isspace() or text[w_end] in ',.;:)!?]}"'):
+            return False
         wb_low = text[w_start:i].lower()
         if (len(wb_low) >= 2 and wb_low not in ("rf", "fr", "rb", "br")) or wb_low in ("i", "o"):
             return True
@@ -15888,7 +15903,7 @@ def _is_prose_apostrophe(text: str, i: int) -> bool:
         i >= 2
         and text[i - 1] in ("s", "S")
         and text[i - 2].isalpha()
-        and (i + 1 == n or text[i + 1].isspace() or text[i + 1] in ",.;:)!?]")
+        and (i + 1 == n or text[i + 1].isspace() or text[i + 1] in ',.;:)!?]}"')
     ):
         return True
     return False
@@ -15898,6 +15913,7 @@ def _scan_inline_prefix_quotes_and_code_spans(raw_prefix: str) -> tuple[bool, li
     """Scan raw_prefix for unclosed prose quotes while skipping closed inline backtick code spans."""
     open_quote: str | None = None
     closed_spans: list[tuple[int, int]] = []
+    trimmed_len = len(raw_prefix.rstrip())
     n = len(raw_prefix)
     i = 0
     while i < n:
@@ -15910,10 +15926,53 @@ def _scan_inline_prefix_quotes_and_code_spans(raw_prefix: str) -> tuple[bool, li
             while j < n and raw_prefix[j] == "`":
                 j += 1
             tick_len = j - i
-            k = j
             closed_end = -1
+            if open_quote is None:
+                k = j
+                while k < n:
+                    if raw_prefix[k] == "`":
+                        m = k
+                        while m < n and raw_prefix[m] == "`":
+                            m += 1
+                        if m - k == tick_len:
+                            closed_end = m
+                            break
+                        k = m
+                    else:
+                        k += 1
+                if closed_end != -1:
+                    closed_spans.append((i, closed_end))
+                    i = closed_end
+                else:
+                    i = j
+                continue
+            if (
+                j < n
+                and raw_prefix[j] == open_quote
+                and raw_prefix[j + 1 : j + 1 + tick_len] == "`" * tick_len
+                and (j + 1 + tick_len == n or raw_prefix[j + 1 + tick_len] != "`")
+                and not (i > 0 and raw_prefix[i - 1] == open_quote and j + 1 + tick_len == trimmed_len)
+            ):
+                i = j + 1 + tick_len
+                continue
+            k = j
             while k < n:
-                if raw_prefix[k] == "`":
+                qk = raw_prefix[k]
+                if qk == "\\" and open_quote != "'":
+                    k += 2
+                    continue
+                if qk == open_quote:
+                    if (
+                        qk == "'"
+                        and k > 0
+                        and k + 1 < n
+                        and raw_prefix[k - 1].isalpha()
+                        and raw_prefix[k + 1].isalpha()
+                    ):
+                        k += 1
+                        continue
+                    break
+                if qk == "`":
                     m = k
                     while m < n and raw_prefix[m] == "`":
                         m += 1
@@ -15923,14 +15982,8 @@ def _scan_inline_prefix_quotes_and_code_spans(raw_prefix: str) -> tuple[bool, li
                     k = m
                 else:
                     k += 1
-            if closed_end != -1:
-                if open_quote is None:
-                    closed_spans.append((i, closed_end))
-                i = closed_end
-                continue
-            if open_quote is None:
-                i = j
-                continue
+            i = closed_end if closed_end != -1 else j
+            continue
         if open_quote is not None:
             if ch == open_quote:
                 if (
@@ -15965,7 +16018,7 @@ def _has_unclosed_quote_span(raw_prefix: str) -> bool:
 def _strip_unclosed_trailing_backticks(prefix: str) -> str:
     """Strip 1-2 trailing opener backticks unless they close an inline code span."""
     trimmed = prefix.rstrip()
-    m_bt = re.search(r"`{1,2}$", trimmed)
+    m_bt = re.search(r"(?<!`)`{1,2}$", trimmed)
     if not m_bt:
         return prefix
     _, closed_spans = _scan_inline_prefix_quotes_and_code_spans(trimmed)
@@ -15977,9 +16030,14 @@ def _strip_unclosed_trailing_backticks(prefix: str) -> str:
 def _strip_inline_prefix_fences(raw_prefix: str) -> str:
     """Strip unclosed inline backticks and leading/trailing opening Markdown fence tokens from an inline prefix."""
     prefix = _strip_unclosed_trailing_backticks(raw_prefix)
-    prefix, stripped_fence = re.subn(r"\s*`{3,}[A-Za-z0-9_-]*\s*$", "", prefix)
-    if stripped_fence:
-        prefix = _strip_unclosed_trailing_backticks(prefix)
+    trimmed = prefix.rstrip()
+    m_fence = re.search(r"\s*`{3,}([A-Za-z0-9_-]*)$", trimmed)
+    if m_fence:
+        has_lang = bool(m_fence.group(1))
+        _, closed_spans = _scan_inline_prefix_quotes_and_code_spans(trimmed)
+        if has_lang or not any(close_end == len(trimmed) for _, close_end in closed_spans):
+            prefix = trimmed[: m_fence.start()]
+            prefix = _strip_unclosed_trailing_backticks(prefix)
     m_lead = re.match(r"^\s*`{3,}(?:[A-Za-z0-9_-]+(?=\s|$))?\s*(.*)$", prefix)
     if m_lead and ("`" * 3) not in m_lead.group(1):
         prefix = m_lead.group(1)
@@ -16177,6 +16235,33 @@ def _compute_shell_quote_closes(
         k += 1
     return closes
 
+def _is_quoted_literal_terminator(
+    lines: list[str],
+    idx: int,
+    quote_close: dict[int, int] | None,
+    *,
+    nested_bounds: list[int] | None = None,
+    outer_quote_end: int | None = None,
+    limit: int | None = None,
+) -> bool:
+    """Return True if terminator line idx sits inside a closed string literal rather than closing a block."""
+    if quote_close is None:
+        return False
+    q_end = quote_close.get(idx)
+    if q_end is None or q_end == outer_quote_end:
+        return False
+    if limit is not None and q_end >= limit:
+        return False
+    if nested_bounds and nested_bounds[-1] <= q_end:
+        return False
+    if "`" * 3 in lines[idx]:
+        return False
+    bound = min(len(lines), q_end + 1)
+    if any(_match_closing_fence_line(lines[m])[0] for m in range(idx + 1, bound)):
+        return False
+    return True
+
+
 def _inline_hdr_has_direct_terminator(
     lines: list[str],
     start: int,
@@ -16185,10 +16270,22 @@ def _inline_hdr_has_direct_terminator(
     quote_close: dict[int, int] | None = None,
 ) -> bool:
     """Return True if a terminator for delim appears in lines[start:limit] before another active run header."""
+    outer_quote_end = (
+        quote_close.get(start - 1) if (quote_close is not None and start > 0) else None
+    )
     k = start
     while k < limit:
         ln = lines[k]
         if _is_heredoc_terminator(ln, delim):
+            if _is_quoted_literal_terminator(
+                lines,
+                k,
+                quote_close,
+                outer_quote_end=outer_quote_end,
+                limit=limit,
+            ):
+                k += 1
+                continue
             return True
         std_k = _match_standard_reply_cmd_header(ln)
         inl_k = _match_inline_reply_cmd_header(ln) if std_k is None else None
@@ -16222,7 +16319,10 @@ def _count_available_delim_terminators(
 ) -> int:
     """Count RUN_BLOCK/RUN_FIX terminators in lines[start:limit] outside inner heredocs and later blocks."""
     terms = 0
-    pending_hdrs = 0
+    pending_bounds: list[int] = []
+    outer_quote_end = (
+        quote_close.get(start - 1) if (quote_close is not None and start > 0) else None
+    )
     fence_depth = inner_fence_depth
     triple_bt = "`" * 3
     k = start
@@ -16230,16 +16330,26 @@ def _count_available_delim_terminators(
         ln = lines[k]
         is_term, _, _ = _match_heredoc_terminator(ln, delim)
         if is_term:
-            if pending_hdrs > 0:
-                pending_hdrs -= 1
+            if _is_quoted_literal_terminator(
+                lines,
+                k,
+                quote_close,
+                nested_bounds=pending_bounds,
+                outer_quote_end=outer_quote_end,
+                limit=limit,
+            ):
+                k += 1
+                continue
+            if pending_bounds:
+                pending_bounds.pop()
             else:
                 terms += 1
             if triple_bt in ln:
                 if fence_depth > 0:
                     fence_depth -= 1
-                elif stop_at_outer_close_fence and pending_hdrs == 0:
+                elif stop_at_outer_close_fence and not pending_bounds:
                     break
-            elif stop_at_outer_close_fence and fence_depth == 0 and pending_hdrs == 0:
+            elif stop_at_outer_close_fence and fence_depth == 0 and not pending_bounds:
                 nxt_nb = next((m for m in range(k + 1, limit) if lines[m].strip()), -1)
                 if nxt_nb != -1 and _match_closing_fence_line(lines[nxt_nb])[0]:
                     break
@@ -16264,7 +16374,7 @@ def _count_available_delim_terminators(
             ):
                 k += 1
                 continue
-            pending_hdrs += 1
+            pending_bounds.append(q_end if (q_end is not None and q_end < limit) else limit)
             k += 1
             continue
         if _is_inner_open_fence(lines, k, limit, fence_depth):
@@ -16458,6 +16568,10 @@ def _inline_header_swallows_later_block(
             continue
         ln = lines[j]
         if _is_heredoc_terminator(ln, delim):
+            if _is_quoted_literal_terminator(
+                lines, j, quote_close, nested_bounds=nested_bounds, limit=end_idx
+            ):
+                continue
             if nested_bounds:
                 nested_bounds.pop()
             continue
@@ -16521,6 +16635,10 @@ def _find_outer_heredoc_end_detailed(
         ln = lines[j]
         is_term, is_glued, glued_tail = _match_heredoc_terminator(ln, delim)
         if is_term:
+            if _is_quoted_literal_terminator(
+                lines, j, quote_close, nested_bounds=nested_bounds
+            ):
+                continue
             if nested_bounds:
                 nested_bounds.pop()
                 if triple_bt in ln and inner_fence_depth > 0:
@@ -16593,8 +16711,52 @@ def _clean_trailing_prose(lines: list[str]) -> str:
     return "\n".join(cleaned).strip()
 
 
+def _infer_headerless_payload_delim(
+    c_lines: list[str],
+    c_quote_close_map: dict[str, dict[int, int]],
+) -> str:
+    """Infer whether a headerless payload uses Python RUN_FIX or POSIX shell RUN_BLOCK quoting."""
+    joined = "\n".join(c_lines)
+    if _looks_like_shell_script(joined):
+        return "RUN_BLOCK"
+    try:
+        ast.parse(joined)
+    except SyntaxError:
+        pass
+    else:
+        if (
+            '"' * 3 in joined
+            or "'" * 3 in joined
+            or any(tok in joined for tok in ("text.", "text =", "text=", "re."))
+        ):
+            return "RUN_FIX"
+    fix_qc = c_quote_close_map["RUN_FIX"]
+    for idx, ln in enumerate(c_lines):
+        if _is_heredoc_terminator(ln, "RUN_FIX") and not _is_quoted_literal_terminator(
+            c_lines, idx, fix_qc
+        ):
+            prefix_code = "\n".join(c_lines[:idx])
+            try:
+                ast.parse(prefix_code)
+            except SyntaxError:
+                if not _is_quoted_literal_terminator(
+                    c_lines, idx, c_quote_close_map["RUN_BLOCK"]
+                ):
+                    return "RUN_FIX"
+            else:
+                return "RUN_FIX"
+            break
+    if ('"' * 3 in joined or "'" * 3 in joined) and any(
+        tok in joined for tok in ("text.", "text =", "text=", "assert ")
+    ):
+        return "RUN_FIX"
+    return "RUN_BLOCK"
+
+
 def _reassemble_split_payload_with_meta(
     payload: str,
+    *,
+    delim: str | None = None,
 ) -> tuple[str, str | None, dict[str, object]]:
     """Reconstruct payloads split by chat Markdown fences and return protocol violation metadata."""
     meta: dict[str, object] = {
@@ -16639,9 +16801,15 @@ def _reassemble_split_payload_with_meta(
             d_tok: _compute_shell_quote_closes(c_lines, 0, len(c_lines), delim=d_tok)
             for d_tok in ("RUN_BLOCK", "RUN_FIX")
         }
+        lex_delim = (
+            delim
+            if delim in ("RUN_BLOCK", "RUN_FIX")
+            else _infer_headerless_payload_delim(c_lines, c_quote_close_map)
+        )
+        script_quote_close = c_quote_close_map[lex_delim]
         has_outer_term = {
             d_tok: _count_available_delim_terminators(
-                c_lines, 0, len(c_lines), d_tok, quote_close=c_quote_close_map[d_tok]
+                c_lines, 0, len(c_lines), d_tok, quote_close=script_quote_close
             )
             >= 1
             for d_tok in ("RUN_BLOCK", "RUN_FIX")
@@ -16669,6 +16837,13 @@ def _reassemble_split_payload_with_meta(
                     glued_tail_t = tail_t
                     break
             if matched_term is not None:
+                if _is_quoted_literal_terminator(
+                    c_lines,
+                    idx,
+                    script_quote_close,
+                    nested_bounds=nested_bounds_map[matched_term],
+                ):
+                    continue
                 if nested_bounds_map[matched_term]:
                     nested_bounds_map[matched_term].pop()
                     continue
@@ -16688,7 +16863,7 @@ def _reassemble_split_payload_with_meta(
             inl_hdr = _match_inline_reply_cmd_header(ln) if std_hdr is None else None
             if std_hdr is not None or inl_hdr is not None:
                 d_tok = str((std_hdr or inl_hdr[0])["delim"])  # type: ignore[index]
-                d_quote_close = c_quote_close_map[d_tok]
+                d_quote_close = script_quote_close
                 q_end = d_quote_close.get(idx)
                 quote_ok = True
                 if q_end is not None:
@@ -17486,7 +17661,11 @@ def clipboard_reply_error(reply_text: str, session: str) -> str | None:
         return f"Clipboard block belongs to session {block_session} (expected {session})"
     if extracted.get("kind") == "done":
         return None
-    payload, split_err, _ = _reassemble_split_payload_with_meta(str(extracted.get("payload") or ""))
+    clip_delim = "RUN_FIX" if extracted.get("kind") == "fix" else "RUN_BLOCK"
+    payload, split_err, _ = _reassemble_split_payload_with_meta(
+        str(extracted.get("payload") or ""),
+        delim=clip_delim,
+    )
     if split_err:
         return split_err
     return None if payload.strip() else "extracted block is empty"
@@ -17524,12 +17703,14 @@ def normalize_api_tool_script(
             if norm_fix is None and ex.get("kind") == "fix" and ex.get("ref"):
                 norm_fix = str(ex["ref"])
         else:
-            payload, split_err, split_meta = _reassemble_split_payload_with_meta(raw)
+            tool_delim = "RUN_FIX" if (norm_fix and not _looks_like_shell_script(raw)) else None
+            payload, split_err, split_meta = _reassemble_split_payload_with_meta(raw, delim=tool_delim)
             if split_err is None and split_meta.get("had_wrapper"):
                 had_wrapper = True
                 glued_fence = bool(split_meta.get("glued_fence"))
     else:
-        payload, split_err, split_meta = _reassemble_split_payload_with_meta(raw)
+        tool_delim = "RUN_FIX" if (norm_fix and not _looks_like_shell_script(raw)) else None
+        payload, split_err, split_meta = _reassemble_split_payload_with_meta(raw, delim=tool_delim)
         if split_err is None and split_meta.get("had_wrapper"):
             had_wrapper = True
             glued_fence = bool(split_meta.get("glued_fence"))
@@ -17711,7 +17892,11 @@ def cmd_run_reply(
         render_end_session_card(sdir, headless=headless)
         return 0
     raw_payload = str(extracted.get("payload") or "")
-    payload, split_err, split_meta = _reassemble_split_payload_with_meta(raw_payload)
+    reply_delim = "RUN_FIX" if kind == "fix" else "RUN_BLOCK"
+    payload, split_err, split_meta = _reassemble_split_payload_with_meta(
+        raw_payload,
+        delim=reply_delim,
+    )
     if split_err:
         sys.stderr.write(f"{prog}: {split_err}\n")
         return 2
@@ -18221,7 +18406,7 @@ def cmd_fix(
 ) -> int:
     if in_run_block():
         return _reject_nested_step_execution(f"--fix {ref}")
-    fix_code, split_err, split_meta = _reassemble_split_payload_with_meta(fix_code)
+    fix_code, split_err, split_meta = _reassemble_split_payload_with_meta(fix_code, delim="RUN_FIX")
     merged_violations = _merge_protocol_violation_dicts(protocol_violations, split_meta)
     headless = os.environ.get("RUN_BLOCK_HEADLESS") == "1"
     session, target = parse_ref(ref, allow_fix_step=True)

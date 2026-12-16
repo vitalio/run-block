@@ -1646,7 +1646,7 @@ def cmd_normal(
 ) -> int:
     if in_run_block():
         return _reject_nested_step_execution(f"block {ref}")
-    payload, split_err, split_meta = _reassemble_split_payload_with_meta(payload)
+    payload, split_err, split_meta = _reassemble_split_payload_with_meta(payload, delim="RUN_BLOCK")
     merged_violations = _merge_protocol_violation_dicts(protocol_violations, split_meta)
     headless = os.environ.get("RUN_BLOCK_HEADLESS") == "1"
     session, step = parse_ref(ref, allow_fix_step=False)
