@@ -1,3 +1,129 @@
+# ❌ [CANCELED] F103: Add proposed step state machine, safe autopilot, and supervisor-session CLI (run --step) — *2026-12-16, Superseded by standalone external terminal LLM agent client driving run over D9 --json contract*
+
+- Depends on: F93
+- Depends on: F101 -> F102 -> B20
+- Depends on: L1 -> F104
+- Depends on: B17
+- Depends on: F128
+- Depends on: B27 -> B31 -> B32 -> B33
+- Bump: `MINOR`
+- Implement the step proposal state machine (`outcome: "proposed"`), `[<session>] DONE` model completion handling vs strict `awaiting_reply` handling, session continuation (`--continue`), safe autopilot, and supervisor-session CLI in `src/agent.py`, `src/runner.py`, `src/cli.py`, and `docs/adr/0001-built-in-api-agent-mode.md`:
+  - Normalize tool-call `run(script, fix_target?)` (`reply_transport="api_tool"`) and plain-text fallback replies (`reply_transport="text"`) via `extract_reply_block()` (stripping accidental fence/heredoc wrappers, passing the transport mode to step execution so `api_tool` steps only emit the API wrapper reminder if `script` was wrapped in fences/heredocs while plain-text fallback uses the text-block reminder from `F104`, and converting misplaced shell scripts in `fix_target` to sequential steps).
+  - When the model returns plain prose without a `run` tool call or runnable block:
+    - If the reply ends with the session completion marker `[<session>] DONE` (from `F128`), record the turn as model-completed (`set_session_completed(sdir, note=...)`), save the completion report, and inform the user that the model has finished its work in `<session>` without spawning a dummy bash step.
+    - Otherwise (no `run` block/tool call and no `[<session>] DONE` marker), record `outcome: "awaiting_reply"` rather than auto-closing the session via heuristics.
+  - Persist all valid candidate steps under `<session>/<step>/` (`block.sh` or `fix.py`, `plan.md` reasoning, and `meta.json` with `"outcome": "proposed"`, keeping declined `aborted` / `not-run` steps materialized on disk so filesystem artifacts stay 1:1 synchronized with `tool_use` / `tool_result` turns in `<session>/chat.json`).
+  - Add `run --continue [session]` (keeping `-c` exclusively for `--clipboard`) to resume an open API session directly from `<session>/chat.json` (opening `START STEP` if a step is `proposed`, sending pending `<step>/out` `tool_result` if completed but unsent, or prompting on `awaiting_reply` / completed state).
+  - Add `run --step <target_session> --propose | --approve [--propose] | --reject "<reason>" [--propose] | --reply "<message>" [--propose] | --autopilot` (and `--profile <name>` / `-P`, `--autopilot` CLI flags) allowing a supervisor session (`IN_RUN_BLOCK=1`, when `<target_session>` is a distinct worker session initialized outside `IN_RUN_BLOCK=1`) or external orchestrator to inspect, approve, reject, reply to, or autopilot a worker session (surfacing `awaiting_reply` distinctly from `[<session>] DONE` `completed`).
+  - Implement safe autopilot pausing automatically whenever `src/safety.py` reports risk findings, `RUN_BLOCK_APPROVE_CMD` prompts/rejects, the model enters `awaiting_reply`, the model reports `[<session>] DONE`, or `max_steps` / consecutive failure limits are reached.
+  - Add unit tests in `tests/test_agent.py` and `tests/test_runner.py` covering `proposed`, `[<session>] DONE` completion, and `awaiting_reply` lifecycle, 1:1 `chat.json` step materialization, `--continue`, supervisor `--step` commands, active-session guards, and safe autopilot pause triggers.
+
+# ❌ [CANCELED] F134: Color-grade bold token counts in inline Stats rows, add fullscreen panel padding, and adopt muted green TUI palette — *2026-12-16, Superseded by standalone external fullscreen TUI client; built-in i(nfo) stays frozen as lightweight inspector*
+
+- Depends on: F126
+- Depends on: F131
+- Depends on: B27 -> B31 -> B32 -> B33
+- Bump: `MINOR`
+- Update inline card `Stats:` token styling (`src/ui.py`), fullscreen TUI panel vertical content padding and active header badge styling (`src/ui_layout.py`, `src/ui_ribbon.py`, `src/ui_sections.py`, `src/ui_pager.py`, `docs/adr/0004-two-card-tui-layout.md`), and the fullscreen TUI color palette (`src/ui_layout.py`, `src/ui_sections.py`):
+  - **Inline card `Stats:` bold color-graded token span (`src/ui.py`)**:
+    - Keep the `Stats:` header key dim/gray (`_KEY_COLOR = "\x1b[2m"`) and render all non-token segments of the `Stats:` value (`<N> chars`, `<duration>`, `(<N> parts)`, `(edited)`, and ` · ` separators) in normal unbolded default foreground text across all inline cards (`START SESSION`, `START STEP`, `END STEP`, `END SESSION`, `SYNTAX ERROR`, `NOT RUN`).
+    - Remove whole-row bolding of `Stats:` above `LARGE_OUTPUT_WARN_BYTES` (`_bold_stats_header_lines()` from `F131`), keeping `LARGE_OUTPUT_WARN_BYTES = 100_000` solely for outbound large-output copy/send warnings and confirmations.
+    - Render only the token span (`~<lo>–<hi> tokens` or `~<n> tokens`) always bold and color-graded by the upper token estimate (`hi`):
+      - `<= 10_000` tokens: bold green (`\x1b[1;32m`);
+      - `10_001 .. 30_000` tokens: bold yellow (`\x1b[1;33m`);
+      - `> 30_000` tokens: bold red (`\x1b[1;31m`).
+    - Handle wrapped `Stats:` continuation lines (`_colorize_kv_lines()` and `_wrap_box_line()`) when `~... tokens` wraps across lines on narrow cards (`MAX_CARD_COLS = 70` or narrower terminals) so bold+color SGR applies strictly to the token span without bleeding into surrounding fields or dropping across wraps.
+  - **Fullscreen TUI vertical content padding inside panels & distinct header badge fill (`src/ui_layout.py`, `src/ui_ribbon.py`, `src/ui_sections.py`, `src/ui_pager.py`, `docs/adr/0004-two-card-tui-layout.md`)**:
+    - Add `1` blank top padding row and `1` blank bottom padding row inside every non-collapsed card panel (`height > 0`: `Bundle`, `Reasoning`, `Script`, `Result`, `Log`, `Prompt`, `Actions`) in `render_card()` / `_card_section()` / `ribbon_panel_rows()` so panel content and `a(ctions)` pill buttons do not stick directly to horizontal divider rules (`╭─ ... ─╮`, `├─ ... ─┤`) or the card bottom border (`╰───╯`):
+      - Keep collapsed panels (`height == 0`) at `0` body rows (single divider rule only).
+      - Include the `+2` vertical padding rows in each non-collapsed panel's wanted row budget (including `Actions`: `len(actions) + 2`), degrading padding gracefully when terminal height squeezes a panel below `3` rows (`height == 2`: `1` top padding row + `1` content row; `height == 1`: `1` content row with `0` padding) so content is never hidden before padding collapses.
+      - Size `state.heights[name]`, scroll clamping (`_follow_row`), and the right-aligned scroll range indicator (`1-N/M` in `_card_section`) strictly to visible content rows (`content_h`, excluding blank padding rows).
+      - Maintain matching `1`-row top and bottom content padding in `F` full-screen panel zoom (`render_panel` / `_compose_pager_frame`) and `box_rows()`.
+    - Keep the active panel title in `_card_rule()` (`├─ a(ctions) ───┤`) highlighted with a background fill badge, using a dedicated `"header"` badge fill in `THEME_PALETTE` distinct from the focused selected button fill (`bg="accent"` in `action_pill_rows()`): deeper muted forest-green fill (`bg="header"`, bold light `fg="text"`) on the active panel header badge versus lighter sage-accent fill (`bg="accent"`, bold `fg="dark"`) on the selected interactive action button.
+  - **Muted sage/forest green fullscreen TUI palette (`src/ui_layout.py`, `src/ui_sections.py`)**:
+    - Replace the neon `#00d75f` `(0, 215, 95)` (`ansi 92`) accent and cold blue-slate `muted`/`text` tones in `THEME_PALETTE` with an eye-friendly, desaturated sage/forest green theme across TrueColor (`24`-bit), `256`-color, and `16`-color terminals:
+      - `accent`: muted sage green (around `(120, 173, 133)` / `#78ad85`, `256`-color `108`, `16`-color `32` instead of bright neon `92`);
+      - `header` (active panel title badge background) and calmer active frame borders so full-height card frames and active panel badges remain comfortable on the eyes without neon glare;
+      - `muted` (warm sage-gray around `(98, 112, 102)`) and `text` (soft warm off-white around `(204, 212, 206)`);
+      - Harmonized muted semantic colors for `ok` (soft sage green), `warn` (warm sand/amber), and `err` (muted terracotta/coral), plus accurate dark `256`-color indices (`234..238` / dark sage) for `dark`, `pill`, `row`, `header`, and `footer` surfaces instead of quantizing dark RGB surfaces to mid-gray `59` (`#5f5f5f`);
+      - Replace legacy bright cyan `_BORDER_COLOR` (`\x1b[96m`) in `section_rule()` and `_column_sep()` (`src/ui_sections.py`) with `THEME_PALETTE` `accent` / `muted` styling so `F`-zoomed views share the same muted green palette.
+- Acceptance criteria:
+  - Inline card `Stats:` rows across all card kinds keep `Stats:` dim gray, non-token fields normal default text (even when output exceeds `100 KB`), and the `~... tokens` span always bold with green (`<= 10k`), yellow (`10k..30k`), and red (`> 30k`) grading (including across wrapped lines).
+  - Non-collapsed fullscreen card panels (including `a(ctions)`) and `F`-zoomed panels render `1` top and `1` bottom blank padding row around content (degrading cleanly below `3` rows, keeping collapsed panels at `0` rows, and preserving exact scroll/range math).
+  - Active panel headers keep a filled background badge (`header`) visually distinct from the focused selected button fill (`accent`), and the fullscreen TUI uses a cohesive muted sage/forest green palette across TrueColor, `256`-color, and `16`-color modes without legacy cyan dividers.
+  - Unit tests in `tests/test_ui.py`, `tests/test_ui_layout.py`, `tests/test_ui_ribbon.py`, and `tests/test_ui_sections.py` and `docs/adr/0004-two-card-tui-layout.md` are updated and pass cleanly with `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests`.
+
+# ❌ [CANCELED] F127: Add in-panel Prompt editor, external editor handoff with Orig log tab (including Result editing), and mc-style SGR mouse support — *2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract*
+
+- Depends on: F126 -> F134
+- Depends on: B27 -> B31 -> B32 -> B33 -> F134
+- Bump: `MINOR`
+- Enhance the multi-card fullscreen TUI (`src/ui_ribbon.py`, `src/ui_editor.py`, `src/ui_artifacts.py`, `src/ui_sections.py`, `src/ui_layout.py`, `src/ui_pager.py`, `docs/adr/0002-inline-editor-and-editor-handoff.md`, `docs/adr/0004-two-card-tui-layout.md`) with direct in-panel `Prompt` editing, universal external editor handoff (`e`) with original artifact comparison, and `mc`-style SGR mouse support (cursor-targeted wheel scrolling and in-panel drag text selection):
+  - **Direct in-panel `p(rompt)` editing with strict modal key isolation**:
+    - Focusing `p(rompt)` in `Step 0` or `Step #: Output` enters text-editing mode with the text cursor directly inside the `Prompt` panel in place (across normal, `f` full-card, and `F` full-screen modes) without switching to a separate screen.
+    - While editing inside `p(rompt)`, disable all single-key navigation and panel hotkeys (`1..K`, `Tab`, `[`/`]`, `f`/`F`, `L`, `b`/`r`/`s`/`l`/`a`, `q`) so all printable keys and cursor movement keys operate exclusively on the prompt text buffer; only `Esc` (auto-save `<step>/prompt.md` or `<session>/0` prompt section and return focus to `a(ctions)` in navigation mode) and `Ctrl+E` (hand off to external `$EDITOR`) act as control shortcuts, shown in the bottom bar while `Prompt` is focused.
+  - **External editor (`e`) for all panels (Read-Write with `Orig` tab vs Read-Only temp file)**:
+    - Pressing `e` in navigation mode (or `Ctrl+E` inside `Prompt`) opens the focused panel's content in the external editor via `_ExternalEditorScreen`:
+      - **Editable panels (`Prompt`, `Script`, `Result` `<step>/out`, `Bundle` `<session>/0`)**: create the `*.orig` backup (`block.orig.sh`, `fix.orig.py`, `out.orig`, `0.orig`) before the first mutation so users can edit scripts or trim oversized `<step>/out` results before copying/sending to the model. When an artifact differs from its `*.orig` backup, mark `(edited)` in the card/panel header, refresh part tables and token/byte metrics, and expose an `Orig` tab in `l(og)` to inspect the original unmodified content.
+      - **Read-only panels (`Reasoning`, `Log` part slices)**: stage content to a temporary read-only file (`0400`) so external editor saves do not mutate session artifacts.
+  - **SGR mouse tracking (`?1002h` + `?1006h`), cursor-targeted wheel scrolling, & panel-scoped drag text selection**:
+    - Enable button-event SGR mouse tracking (`\033[?1002h\033[?1006h` alongside `?1007h` fallback) in the fullscreen TUI and disable/restore it cleanly in `_ExternalEditorScreen` (`Shift+mouse` remains available for terminal-level fallback).
+    - **Cursor-targeted mouse wheel scrolling**: route mouse wheel up/down events at `(col, row)` strictly to scroll the panel directly under the mouse cursor, regardless of which card or panel currently holds keyboard focus.
+    - **Panel-scoped mouse drag text selection**:
+      - Pressing and dragging the left mouse button inside any content panel (`Reasoning`, `Bundle`, `Script`, `Result`, `Log`, `Prompt`) selects text strictly clamped to that panel's content rectangle `(x_min..x_max, y_min..y_max)` (never spanning across card borders `│` or adjacent side-by-side cards/panels), auto-scrolling the panel when dragging at its top or bottom edge and highlighting the selected lines/columns in the panel.
+      - Releasing the left mouse button at the end of a drag automatically copies the clean selected text from that panel (stripped of ANSI codes and box borders) to the system clipboard (with OSC 52 fallback) and shows an ephemeral toast notification (`✓ Copied selection (<N> chars)`) on the right side of the `Bottom Bar`; a single click or `Esc` clears the active selection highlight.
+    - **Click actions (press + release without drag)**:
+      - Activate the clicked card and focus the clicked panel (or expand/collapse a panel header in `f` mode).
+      - Select a clicked row in `bundle`/`script`/`result` (switching `l(og)` to `Part`), click tab labels in the `l(og)` header (`Term`/`Script`/`Bundle`, `Part`, `Raw`, `Orig`) to switch `l(og)` tabs directly, or position the text cursor inside `Prompt`.
+      - Click pill buttons in `a(ctions)` to trigger the action directly (opening the modal bottom-bar confirmation for `Execute script`, `Send to model`, `Stop execution`, or `>100KB` copy/send).
+      - Click the `[ Yes ]` / `[ No ]` confirmation buttons directly inside the modal `Bottom Bar` to confirm or cancel the pending action with the mouse.
+- Add unit tests in `tests/test_ui_ribbon.py`, `tests/test_ui_editor.py`, `tests/test_ui_artifacts.py`, `tests/test_ui_sections.py`, and `tests/test_ui.py`.
+
+# ❌ [CANCELED] F88: Integrate interactive TUI API agent loop, live awaiting_reply SSE streaming, and provider cache stats — *2026-12-16, Superseded by standalone external LLM agent and fullscreen TUI clients over D9 --json contract*
+
+- Depends on: F103
+- Depends on: F126 -> F127
+- Bump: `MINOR`
+- Connect the built-in API agent loop (`F103`) and token/cache telemetry to the multi-card fullscreen TUI ribbon (`F126`, `F127`) and inline cards (`src/ui.py`, `src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/ui_dialogue.py`, `src/ui_prompt.py`, `src/cli.py`, `src/header.py`, `README.md`) per `docs/adr/0001-built-in-api-agent-mode.md`:
+  - **Global `Clipboard` / `API` mode & model profile switcher in TUI**:
+    - Provide an in-TUI mode/profile switcher to toggle between `Clipboard` mode and `API` mode and select the active model profile for the session (displaying the active profile in the right service area of the top `Session Panel`).
+  - **API send (`Send to model` / `Send prompt only` alongside `Copy to clipboard` / `Copy prompt only`) & live streaming into a new `Step #: Input` card**:
+    - When `API` mode (or a model profile) is active, present `Send to model` and `Send prompt only` (sending `[<session>/<step>] Output omitted (<size>); see user prompt below.` + `<step>/prompt.md`, or `[<session>/<step>] NOT RUN: skipped by user; see prompt below.` + `<step>/prompt.md`) in the `a(ctions)` panel of `Step 0` and `Step #: Output` cards alongside `Copy to clipboard` and `Paste from clipboard` (and `Send to model (<profile>)? [Y/n/a(uto)/c(opy)]` in inline cards).
+    - Require a modal `Bottom Bar` confirmation (confirmable via keyboard `y`/`Enter` or mouse click on `[ Yes ]` in the bottom bar, including the 100 KB large-output warning when applicable) before dispatching `Send to model` / `Send prompt only`.
+    - Upon confirmation, append the new `Step #+1: Input` card to the ribbon, shift the ribbon to make it active, show live request/streaming progress in the `Bottom Bar`, and stream incoming model reasoning and thinking live into the `r(easoning)` and `l(og)` (`Thinking`) panels of the new `Step #+1: Input` card, transitioning its `a(ctions)` panel to `Execute script` once the tool call / runnable block arrives.
+    - When the model replies with prose only (`outcome: "awaiting_reply"`), `s(cript)` and `l(og)` auto-collapse in `Step #+1: Input` so `r(easoning)` fills the card, and the paired `Step #+1: Output` card auto-collapses `r(esult)` and `l(og)` so `p(rompt)` fills the card above `a(ctions)` for writing and sending the user's reply.
+  - **Provider token & cache telemetry in the top `Session Panel`**:
+    - Display exact provider token usage (`input / output / cached` tokens), cache hit percentage, and remaining Anthropic cache TTL in the numeric `context:` summary on the right side of the top `Session Panel` and on inline `END STEP` / `END SESSION` cards while keeping fast offline `count_tokens()` estimation for pre-flight steps.
+  - Document `--profile` / `-P`, `--continue`, `--autopilot`, `--step`, and fullscreen TUI controls in `src/header.py` (`--help`), `agents/run.md`, and `README.md`, and add unit tests in `tests/test_ui_ribbon.py`, `tests/test_ui.py`, `tests/test_ui_sections.py`, and `tests/test_cli.py`.
+
+# ❌ [CANCELED] F129: Add embeddable session Terminal card (t) to fullscreen TUI ribbon — *2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract*
+
+- Depends on: F126 -> F127
+- Bump: `MINOR`
+- Add a persistent, session-wide interactive `Terminal` card that embeds directly into the fullscreen TUI card ribbon (`src/ui_ribbon.py`, `src/ui_sections.py`, `src/ui_layout.py`, `src/ui_pager.py`, `src/ui_editor.py`, `docs/adr/0004-two-card-tui-layout.md`):
+  - **Single session-wide `Terminal` instance & 3 ribbon states (`off-ribbon`, `on-ribbon off-screen`, `on-ribbon on-screen`)**:
+    - Maintain one shared terminal instance per fullscreen TUI session (preserving its shell process / working directory, scrollback history, and any running command across the entire session whether the card is visible or hidden).
+    - **State 1 (`off-ribbon`)**: initially not in the card ribbon. Pressing `t` in navigation mode inserts the `Terminal` card into the ribbon adjacent to the currently active card $A$ so that when $K \ge 2$ both card $A$ and the `Terminal` card remain visible on screen (or when $K = 1$, shifts the 1-card viewport to `Terminal` right next to $A$) and immediately focuses the `Terminal` card.
+    - **State 2 (`on-ribbon off-screen`)**: scrolling the ribbon (`[` / `]`, `{` / `}`) moves the `Terminal` card along the ribbon by the same rules as step cards; when scrolled off screen, the terminal continues running in the background. The user can either scroll the ribbon back to it or press `t` in navigation mode to re-embed (move) the `Terminal` card next to the currently visible active card $A$ and focus it.
+    - **State 3 (`on-ribbon on-screen`)**: while the `Terminal` card is visible anywhere on screen (whether focused or unfocused in a neighboring slot), pressing `t` in navigation mode removes the `Terminal` card from the ribbon (returning it to State 1 while keeping its session state alive in the background).
+    - Clicking anywhere inside the `Terminal` card with the mouse (or pressing its slot key `1..K` / `Tab`) activates the `Terminal` card.
+  - **Unified single-pane terminal card UI (no split `log` / `command` sub-panels) & modal input isolation**:
+    - Render the `Terminal` card (`Terminal · <workdir>`) as a single full-height terminal viewport spanning the entire card interior from top border to bottom border (no internal `log` vs `command` divider), with the shell prompt and cursor inline in the output stream just like a normal terminal.
+    - When the `Terminal` card is active in input mode, route keys directly to the terminal session (command input, `Enter`, `Backspace`, `Up`/`Down` history, `Ctrl+C` interrupt, `Ctrl+L` clear) while disabling TUI single-key navigation hotkeys (`1..K`, `[`/`]`, `t`, `f`/`F`, `q`).
+    - Pressing `Esc` exits terminal input mode into TUI card navigation mode (allowing `t` to hide the terminal card, `F` to zoom the terminal card full-screen, `1..K` / `Tab` to switch cards, or `[`/`]` to scroll the ribbon); pressing `Enter` or `i` or clicking inside the `Terminal` card re-enters terminal input mode.
+    - Support cursor-targeted mouse wheel scrollback and panel-scoped mouse drag text selection (with automatic clipboard copy) inside the `Terminal` card.
+- Add unit tests in `tests/test_ui_ribbon.py`, `tests/test_ui_sections.py`, and `tests/test_ui.py` covering the 3 ribbon states of the `Terminal` card (`off-ribbon`, `on-ribbon off-screen`, `on-ribbon on-screen`), `t` toggle/re-embed behavior across $K=1$ and $K \ge 2$, mouse activation, and modal input isolation.
+
+# ❌ [CANCELED] D12: Design mc-style fullscreen session catalog and session browser — *2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract*
+
+- Depends on: F127
+- Depends on: F123
+- Depends on: F129
+- Design an interactive Midnight Commander-style fullscreen session catalog (`run -i` / `run --list` interactive mode in `src/inspect_cmd.py`, `src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_layout.py`) for browsing active and archived (`F123`) sessions:
+  - Two-panel session browser layout: filterable/sortable session list table on the left (session ID, date, workdir, role, task/title, step count, status/completed badge, total tokens/size) and live session preview / step list on the right.
+  - Seamless drill-down: pressing `Enter` on any session opens its full-screen Card Ribbon (`Step 0`, `Step #: Input`, `Step #: Output`) to inspect history or resume/continue execution from any step, and returning from the session ribbon goes back to the session catalog.
+  - Management actions in the catalog: archive/unarchive, clean/delete with bottom-bar modal confirmation, search/filter (`/`), and sort by recency/size/project.
+
 # ❌ [CANCELED] B26: Clarify in agents/run.md and run-api.md that terminal blocks stay active after DONE — *2026-12-15, Consolidated into B31*
 
 - Depends on: B23 -> B27 -> B24
