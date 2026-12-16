@@ -15818,7 +15818,7 @@ def _match_heredoc_terminator(line: str, delim: str) -> tuple[bool, bool, str]:
         rf"^{re.escape(delim)}\s+([^=\s|&;><)].*)$",
         stripped,
     )
-    if m_prose:
+    if m_prose and not HEREDOC_RUN_TAIL_RE.search(stripped):
         return True, True, m_prose.group(1).strip()
     return False, False, ""
 
@@ -15877,35 +15877,88 @@ def _strip_orphan_fences_preserving_heredocs(lines: list[str]) -> tuple[list[str
 def _is_prose_apostrophe(text: str, i: int) -> bool:
     """Return True if text[i] == "\'" is an English contraction or possessive apostrophe."""
     n = len(text)
-    if i == 0 or not text[i - 1].isalnum():
+    if i == 0:
         return False
-    w_start = i - 1
+    core_end = i
+    closing_emph = ""
+    if not text[i - 1].isalnum():
+        if text[i - 1] not in "*_`":
+            return False
+        e_start = i - 1
+        while e_start > 0 and text[e_start - 1] == text[i - 1]:
+            e_start -= 1
+        closing_emph = text[e_start:i]
+        if e_start == 0 or not text[e_start - 1].isalnum():
+            return False
+        core_end = e_start
+
+    w_start = core_end - 1
     while w_start > 0:
         prev_ch = text[w_start - 1]
-        if prev_ch.isalnum():
+        if prev_ch.isalnum() or prev_ch in "._/":
             w_start -= 1
-        elif prev_ch == "-" and w_start >= 2 and text[w_start - 2].isalnum():
+        elif prev_ch == "~" and w_start < core_end and text[w_start] == "/":
+            w_start -= 1
+        elif (
+            prev_ch == "-"
+            and w_start >= 2
+            and (text[w_start - 2].isalnum() or text[w_start - 2] in "._")
+        ):
             w_start -= 1
         else:
             break
-    if w_start > 0 and not (text[w_start - 1].isspace() or text[w_start - 1] in '([{"'):
+
+    m_start = w_start
+    while m_start > 0 and text[m_start - 1] in "*~`":
+        m_start -= 1
+    if m_start > 0 and not (text[m_start - 1].isspace() or text[m_start - 1] in '([{"'):
         return False
+    if closing_emph and not text[m_start:core_end].startswith(closing_emph):
+        return False
+
+    core_token = text[w_start:core_end].strip("*_~`")
+    if not core_token or not any(ch.isalnum() for ch in core_token):
+        return False
+    core_low = core_token.lower()
+    if core_low in ("r", "f", "b", "u", "rf", "fr", "rb", "br"):
+        return False
+
     if i + 1 < n and text[i + 1].isalpha():
-        w_end = i + 1
-        while w_end < n and text[w_end].isalpha():
-            w_end += 1
-        if w_end < n and not (text[w_end].isspace() or text[w_end] in ',.;:)!?]}"'):
+        alpha_end = i + 1
+        while alpha_end < n and text[alpha_end].isalpha():
+            alpha_end += 1
+        post_end = alpha_end
+        while post_end < n and text[post_end] in "*_~":
+            post_end += 1
+        if post_end < n and not (text[post_end].isspace() or text[post_end] in ',.;:)!?]}"'):
             return False
-        wb_low = text[w_start:i].lower()
-        if (len(wb_low) >= 2 and wb_low not in ("rf", "fr", "rb", "br")) or wb_low in ("i", "o"):
-            return True
+        suffix_low = text[i + 1 : alpha_end].lower()
+        if closing_emph and suffix_low != "s":
+            return False
+        if suffix_low in ("s", "d", "ll", "re", "ve"):
+            return len(core_low) >= 2 or (core_low == "i" and suffix_low in ("d", "ll", "ve"))
+        if suffix_low == "t":
+            return len(core_low) >= 2 and core_token[-1] in ("n", "N")
+        if suffix_low == "m":
+            return core_low == "i"
+        if suffix_low == "clock":
+            return core_low == "o"
+        if suffix_low == "all":
+            return core_low == "y"
+        return False
+
     if (
-        i >= 2
-        and text[i - 1] in ("s", "S")
-        and text[i - 2].isalpha()
-        and (i + 1 == n or text[i + 1].isspace() or text[i + 1] in ',.;:)!?]}"')
+        "`" not in closing_emph
+        and len(core_low) >= 2
+        and core_end >= 2
+        and text[core_end - 1] in ("s", "S")
+        and text[core_end - 2].isalpha()
     ):
-        return True
+        post_end = i + 1
+        while post_end < n and text[post_end] in "*_~":
+            post_end += 1
+        if post_end == n or text[post_end].isspace() or text[post_end] in ',.;:)!?]}"':
+            return True
     return False
 
 
@@ -15966,7 +16019,7 @@ def _scan_inline_prefix_quotes_and_code_spans(raw_prefix: str) -> tuple[bool, li
                         qk == "'"
                         and k > 0
                         and k + 1 < n
-                        and raw_prefix[k - 1].isalpha()
+                        and (raw_prefix[k - 1].isalnum() or raw_prefix[k - 1] in "*_`")
                         and raw_prefix[k + 1].isalpha()
                     ):
                         k += 1
@@ -15990,7 +16043,7 @@ def _scan_inline_prefix_quotes_and_code_spans(raw_prefix: str) -> tuple[bool, li
                     ch == "'"
                     and i > 0
                     and i + 1 < n
-                    and raw_prefix[i - 1].isalpha()
+                    and (raw_prefix[i - 1].isalnum() or raw_prefix[i - 1] in "*_`")
                     and raw_prefix[i + 1].isalpha()
                 ):
                     i += 1
@@ -16001,7 +16054,17 @@ def _scan_inline_prefix_quotes_and_code_spans(raw_prefix: str) -> tuple[bool, li
         if ch == '"':
             open_quote = '"'
         elif ch == "'":
-            if _is_prose_apostrophe(raw_prefix, i):
+            if _is_prose_apostrophe(raw_prefix, i) or (
+                closed_spans
+                and closed_spans[-1][1] == i
+                and i + 1 < n
+                and raw_prefix[i + 1] in ("s", "S")
+                and (
+                    i + 2 == n
+                    or raw_prefix[i + 2].isspace()
+                    or raw_prefix[i + 2] in ',.;:)!?]}"*_~'
+                )
+            ):
                 i += 1
                 continue
             open_quote = "'"
@@ -16123,6 +16186,97 @@ def _is_inner_open_fence(lines: list[str], idx: int, limit: int, fence_depth: in
     return not lang and fence_depth == 0 and _next_nonblank_is_run_header(lines, idx + 1, limit)
 
 
+def _posix_line_quotes_balanced(line: str, start_idx: int) -> bool:
+    """Return True if line[start_idx:] closes all POSIX shell single/double quotes on the same line."""
+    pq: str | None = None
+    p_ansi = False
+    dollar_ch = chr(36)
+    j = start_idx
+    n = len(line)
+    while j < n:
+        ch = line[j]
+        if pq is None:
+            if ch == "#" and (j == 0 or line[j - 1] in " \t;|&("):
+                break
+            if ch == "\\":
+                j += 2
+                continue
+            if ch == "'":
+                if _is_prose_apostrophe(line, j):
+                    j += 1
+                    continue
+                pq = "'"
+                p_ansi = j > 0 and line[j - 1] == dollar_ch
+            elif ch == '"':
+                pq = '"'
+        elif pq == "'":
+            if p_ansi and ch == "\\":
+                if j + 1 == n:
+                    return False
+                j += 2
+                continue
+            if ch == "'":
+                pq = None
+                p_ansi = False
+        else:
+            if ch == "\\":
+                if j + 1 == n:
+                    return False
+                j += 2
+                continue
+            if ch == '"':
+                pq = None
+        j += 1
+    return pq is None
+
+
+def _has_multiline_triple_quote_close(
+    lines: list[str], start_k: int, limit: int, tq: str
+) -> bool:
+    """Return True if a later line contains an unmatched closing triple-quote token tq."""
+    q_ch = tq[0]
+    for m in range(start_k, limit):
+        ln_m = lines[m]
+        pos = ln_m.find(tq)
+        if pos == -1 or ln_m[pos + 3 : pos + 4] == q_ch:
+            continue
+        if not _posix_line_quotes_balanced(ln_m, pos):
+            return True
+    return False
+
+
+def _line_prefix_has_quoted_delim_or_header(prefix: str, after_close: str) -> bool:
+    """Return True if prefix (before a multiline quote closed on the same line) is a quoted terminator or run header."""
+    if not prefix.strip() or HEREDOC_RUN_TAIL_RE.search(after_close):
+        return False
+    if _is_heredoc_terminator(prefix, "RUN_BLOCK") or _is_heredoc_terminator(prefix, "RUN_FIX"):
+        return True
+    if _match_standard_reply_cmd_header(prefix) is not None:
+        return True
+    return _match_inline_reply_cmd_header(prefix) is not None
+
+
+def _record_multiline_quote_close(
+    closes: dict[int, int],
+    open_lines: list[int],
+    k: int,
+    line_started_in_quote: bool,
+    ln: str,
+    close_col: int,
+    q_len: int,
+) -> None:
+    if not open_lines:
+        return
+    for idx_open in open_lines:
+        if idx_open < k:
+            closes[idx_open] = k
+    if line_started_in_quote and _line_prefix_has_quoted_delim_or_header(
+        ln[:close_col], ln[close_col + q_len :]
+    ):
+        closes[k] = k
+    open_lines.clear()
+
+
 def _compute_shell_quote_closes(
     lines: list[str],
     start: int,
@@ -16142,6 +16296,7 @@ def _compute_shell_quote_closes(
     k = start
     while k < limit:
         ln = lines[k]
+        line_started_in_quote = q is not None
         if q is None:
             if ln.lstrip().startswith("#"):
                 k += 1
@@ -16164,16 +16319,20 @@ def _compute_shell_quote_closes(
                 if ch == "\\":
                     i += 2
                     continue
-                if ln[i : i + 3] == sq3:
-                    q = sq3
-                    ansi_c = False
-                    i += 3
-                    continue
-                if ln[i : i + 3] == dq3:
-                    q = dq3
-                    ansi_c = False
-                    i += 3
-                    continue
+                if ln[i : i + 3] in (sq3, dq3):
+                    tq = ln[i : i + 3]
+                    if python_mode or (
+                        ln[i + 3 : i + 4] != ch
+                        and not _posix_line_quotes_balanced(ln, i)
+                        and (
+                            tq in ln[i + 3 :]
+                            or _has_multiline_triple_quote_close(lines, k + 1, limit, tq)
+                        )
+                    ):
+                        q = tq
+                        ansi_c = False
+                        i += 3
+                        continue
                 if ch == "'":
                     if _is_prose_apostrophe(ln, i):
                         i += 1
@@ -16188,12 +16347,11 @@ def _compute_shell_quote_closes(
                     i += 2
                     continue
                 if ln[i : i + 3] == q:
+                    _record_multiline_quote_close(
+                        closes, open_lines, k, line_started_in_quote, ln, i, 3
+                    )
                     q = None
-                    if open_lines:
-                        for idx_open in open_lines:
-                            if idx_open < k:
-                                closes[idx_open] = k
-                        open_lines.clear()
+                    line_started_in_quote = False
                     i += 3
                     continue
             elif q == "'":
@@ -16205,13 +16363,12 @@ def _compute_shell_quote_closes(
                     i += 2
                     continue
                 if ch == "'":
+                    _record_multiline_quote_close(
+                        closes, open_lines, k, line_started_in_quote, ln, i, 1
+                    )
                     q = None
                     ansi_c = False
-                    if open_lines:
-                        for idx_open in open_lines:
-                            if idx_open < k:
-                                closes[idx_open] = k
-                        open_lines.clear()
+                    line_started_in_quote = False
             else:
                 if ch == "\\":
                     if i + 1 == n:
@@ -16221,12 +16378,11 @@ def _compute_shell_quote_closes(
                     i += 2
                     continue
                 if ch == '"':
+                    _record_multiline_quote_close(
+                        closes, open_lines, k, line_started_in_quote, ln, i, 1
+                    )
                     q = None
-                    if open_lines:
-                        for idx_open in open_lines:
-                            if idx_open < k:
-                                closes[idx_open] = k
-                        open_lines.clear()
+                    line_started_in_quote = False
             i += 1
         if python_mode and q in ("'", '"') and not continued_line:
             q = None

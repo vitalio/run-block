@@ -2023,6 +2023,186 @@ class TestReply(RunBlockTestCase):
                 self.assertEqual(res_flg["reasoning"], "Updating non-root's config (it's safe):")
                 self.assertEqual(res_flg["payload"].count("echo flag_quote_ok"), 1)
 
+    def test_inline_recovery_technical_apostrophes_same_line_quote_closes_and_posix_concat_quotes(self):
+        fence = chr(96) * 3
+        bt = chr(96)
+        dq3 = '"' * 3
+        sq3 = "'" * 3
+        rb = "RUN_" + "BLOCK"
+        rf = "RUN_" + "FIX"
+        fn = self.mod.extract_reply_block
+        split_fn = self.mod._reassemble_split_payload_with_meta
+
+        # 1. Technical possessives, paths, step refs, and Markdown emphasis
+        for lead_prose in (
+            "Checking extract_reply_block's output:",
+            "Inspecting _compute_shell_quote_closes' map:",
+            "Updating src/reply.py's parser:",
+            "Reading ./tests/test_reply.py's suite:",
+            "Checking .run-block.json's allowlist:",
+            "Inspecting ~/config.json's mode:",
+            "Checking docs/adr/0004-two-card-tui-layout.md's notes:",
+            "Inspecting s141/1's failure:",
+            "Inspecting s141/1_1's patch:",
+            "Because **it's** failing:",
+            "Because *it's* failing:",
+            "Because _it's_ failing:",
+            "Because __don't__ skip:",
+            "Checking **users'** paths:",
+            "Checking *users'* paths:",
+            "Checking _users'_ paths:",
+            "Checking **extract_reply_block**'s result:",
+            f"Checking {bt}extract_reply_block{bt}'s output:",
+            "Note 's141/1's failure':",
+        ):
+            with self.subTest(lead_prose=lead_prose):
+                res_tp = fn(f"{lead_prose} {bt}run s141/4 <<'{rb}'\necho tech_ok\n{rb}{bt}\n", "s141")
+                self.assertTrue(res_tp["ok"])
+                self.assertTrue(res_tp["repaired"])
+                self.assertEqual((res_tp["session"], res_tp["step"], res_tp["reasoning"]), ("s141", "4", lead_prose))
+                self.assertEqual(res_tp["payload"], "echo tech_ok\n")
+
+        for mid_prose in (
+            "failed because extract_reply_block's parser missed a case.",
+            f"failed because {bt}extract_reply_block{bt}'s parser missed a case.",
+            "failed when src/reply.py's scanner misread s141/1's output.",
+            "failed because **it's** rejecting *it's*, _it's_, **users'**, and **users**' tokens.",
+        ):
+            for s2_hd in (f'<<"{rb}"', f"<<{rb}", f"<<'{rb}'"):
+                with self.subTest(mid=mid_prose[:24], s2_hd=s2_hd):
+                    res_mid = fn(
+                        f"Earlier {bt}run s141/1 <<'{rb}'\n{mid_prose}\n\n"
+                        f"{fence}bash\nrun s141/2 {s2_hd}\necho 'real_step_2'\n{rb}\n{fence}\n",
+                        "s141",
+                    )
+                    self.assertTrue(res_mid["ok"])
+                    self.assertFalse(res_mid["repaired"])
+                    self.assertEqual((res_mid["session"], res_mid["step"]), ("s141", "2"))
+                    self.assertEqual(res_mid["payload"], "echo 'real_step_2'\n")
+
+        for bad_q in (
+            f"Avoid 'extract_reply_block's run s141/4 <<'{rb}'",
+            f"Avoid 'src/reply.py's run s141/4 <<'{rb}'",
+            f"Avoid 's141/1's run s141/4 <<'{rb}'",
+        ):
+            with self.subTest(bad_q=bad_q[:26]):
+                self.assertFalse(fn(bad_q, "s141")["ok"])
+
+        res_c_flg = fn(
+            f"Flag check: {bt}run s141/4 <<'{rb}'\npython3 -c's = 1\nprint(s)'\n"
+            f': \'\nUnpaired: {bt}run s141/4 <<"{rb}"\n\'\necho c_flag_ok\n{rb}{bt}\n',
+            "s141",
+        )
+        self.assertTrue(res_c_flg["ok"])
+        self.assertEqual(res_c_flg["payload"].count("echo c_flag_ok"), 1)
+
+        # 2. Multiline quoted RUN_BLOCK / RUN_FIX closing on the same line after whitespace
+        for name, raw_in, exp_body, exp_rep, exp_prose in (
+            ("sh_sq_3l", f": '\nfoo\n{rb} '\necho sh_ok\n", f": '\nfoo\n{rb} '\necho sh_ok\n", False, ""),
+            ("sh_sq_2l", f": '\n{rb} '\necho sh2_ok\n", f": '\n{rb} '\necho sh2_ok\n", False, ""),
+            ("sh_dq_3l", f': "\nfoo\n{rb} "\necho dq_ok\n', f': "\nfoo\n{rb} "\necho dq_ok\n', False, ""),
+            (
+                "py_sq3_rf",
+                f"old = {sq3}\nfoo\n{rf} {sq3}\ntext = text.replace(old, '', 1)\n",
+                f"old = {sq3}\nfoo\n{rf} {sq3}\ntext = text.replace(old, '', 1)\n",
+                False,
+                "",
+            ),
+            (
+                "py_dq3_rb",
+                f"old = {dq3}\nfoo\n{rb} {dq3}\ntext = text.replace(old, '', 1)\n",
+                f"old = {dq3}\nfoo\n{rb} {dq3}\ntext = text.replace(old, '', 1)\n",
+                False,
+                "",
+            ),
+            (
+                "py_same_line_plus_outer_rf",
+                f"old = {sq3}\nfoo\n{rf} {sq3}\ntext = text.replace(old, '', 1)\n{rf}\nAfter\n",
+                f"old = {sq3}\nfoo\n{rf} {sq3}\ntext = text.replace(old, '', 1)\n",
+                True,
+                "After",
+            ),
+        ):
+            with self.subTest(same_line=name):
+                out_s, err_s, meta_s = split_fn(raw_in)
+                self.assertIsNone(err_s)
+                self.assertEqual((out_s, bool(meta_s["repaired"]), meta_s["trailing_prose"]), (exp_body, exp_rep, exp_prose))
+
+        res_sh_sl = fn(
+            f"Same-line close: {bt}run s141/1 <<'{rb}'\n: '\nfoo\n{rb} '\n"
+            f': \'\nrun s1/1 <<"{rb}"\n{rb} \'\necho sl_outer_ok\n{rb}{bt}\n',
+            "s141",
+        )
+        self.assertTrue(res_sh_sl["ok"])
+        self.assertEqual(res_sh_sl["payload"].count("echo sl_outer_ok"), 1)
+
+        self.mod.start_session("s141")
+        seed_sl = (
+            f"{fence}bash\nrun s141/1 <<'{rb}'\n: '\nfoo\n{rb} '\n"
+            f": '\nbar\n{rf} '\necho seed_sl\n{rb}\n{fence}\n"
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_run_reply("s141", seed_sl, auto_yes=True), 0)
+        fix_sl = (
+            f"{fence}bash\nrun --fix s141/1 <<'{rf}'\n"
+            f"old_a = {dq3}\nfoo\n{rb} {dq3}\nold_b = {sq3}\nbar\n{rf} {sq3}\n"
+            "assert old_a.strip() and old_b.strip()\n"
+            "text = text.replace('seed_sl', 'patched_sl_ok', 1)\n"
+            f"{rf}\n{fence}\n"
+        )
+        self.assertIsNone(self.mod.clipboard_reply_error(fix_sl, "s141"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_run_reply("s141", fix_sl, auto_yes=True), 0)
+        out_sl = (self.tmp / "s141" / "1_1" / "out").read_text(encoding="utf-8")
+        self.assertIn("patched_sl_ok", out_sl.splitlines())
+
+        # Unclosed prose quote closed by `'RUN_BLOCK'` / `"RUN_BLOCK"` on a later run header line never hides that header
+        for unclosed_prose_hdr in (
+            f"Earlier {bt}run s141/1 <<'{rb}'\nAvoid 'unclosed prose quote\nrun s141/2 <<'{rb}'\necho visible_s2\n{rb}\n",
+            f"Earlier {bt}run s141/1 <<'{rb}'\nAvoid 'unclosed prose quote\nNow fix: {bt}run s141/2 <<'{rb}'\necho visible_s2\n{rb}{bt}\n",
+            f'Earlier {bt}run s141/1 <<"{rb}"\nAvoid "unclosed prose quote\nNow fix: {bt}run s141/2 <<"{rb}"\necho visible_s2\n{rb}{bt}\n',
+        ):
+            with self.subTest(hdr=unclosed_prose_hdr[35:60]):
+                res_vis = fn(unclosed_prose_hdr, "s141")
+                self.assertTrue(res_vis["ok"])
+                self.assertEqual((res_vis["session"], res_vis["step"], res_vis["payload"]), ("s141", "2", "echo visible_s2\n"))
+
+        # 3. Single-line and multiline POSIX shell concatenated quotes in RUN_BLOCK
+        for concat_cmd in (
+            f"echo {sq3}hello'",
+            f'echo {dq3}hello"',
+            f"echo {sq3}'",
+            f'echo {dq3}"',
+            f"echo {sq3}hello\nworld'",
+            f"echo {sq3}hello\nworld'\necho {sq3}another'",
+            f"echo {sq3}hello'\npython3 -c {sq3}\n# {rb}\n{sq3}",
+        ):
+            with self.subTest(concat_cmd=concat_cmd[:20]):
+                res_cc = fn(
+                    f"Concat quotes: {bt}run s141/2 <<'{rb}'\n{concat_cmd}\n"
+                    f': \'\nUnpaired: {bt}run s141/2 <<"{rb}"\n\'\necho concat_ok\n{rb}{bt}\n',
+                    "s141",
+                )
+                self.assertTrue(res_cc["ok"])
+                self.assertEqual((res_cc["session"], res_cc["step"]), ("s141", "2"))
+                self.assertEqual(res_cc["payload"].count("echo concat_ok"), 1)
+
+        concat_reply = (
+            f"Run concat: {bt}run s141/2 <<'{rb}'\necho {sq3}hello_sq'\necho {dq3}hello_dq\"\n{rb}{bt}\n"
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_run_reply("s141", concat_reply, auto_yes=True), 0)
+        out_cc = (self.tmp / "s141" / "2" / "out").read_text(encoding="utf-8").splitlines()
+        self.assertIn("hello_sq", out_cc)
+        self.assertIn("hello_dq", out_cc)
+
+        # Preserve multiline triple-quoted example protection on unterminated prose mentions
+        res_done_tq = fn(
+            f"Do not emit {bt}run s141/3 <<'{rb}'\nwhen quoting {sq3}\nx = \"a'b\"\n{rb}\n{sq3}\n\n[s141] DONE\n",
+            "s141",
+        )
+        self.assertEqual((res_done_tq["ok"], res_done_tq["kind"]), (True, "done"))
+
 
 if __name__ == "__main__":
     unittest.main()
