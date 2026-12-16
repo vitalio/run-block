@@ -1821,6 +1821,208 @@ class TestReply(RunBlockTestCase):
         self.assertEqual((res_posix["kind"], res_posix["session"], res_posix["step"]), ("normal", "s141", "4"))
         self.assertEqual(res_posix["payload"].count("echo posix_sq_ok"), 1)
 
+    def test_inline_recovery_quoted_split_terminators_quoted_backticks_bare_fences_and_flag_quotes(self):
+        fence = chr(96) * 3
+        bt = chr(96)
+        dq3 = '"' * 3
+        sq3 = "'" * 3
+        rb = "RUN_" + "BLOCK"
+        rf = "RUN_" + "FIX"
+        fn = self.mod.extract_reply_block
+        split_fn = self.mod._reassemble_split_payload_with_meta
+
+        # 1. Quoted RUN_BLOCK / RUN_FIX inside closed literals in _reassemble_split_payload_with_meta,
+        # clipboard_reply_error, normalize_api_tool_script, and end-to-end cmd_run_reply
+        for name, raw_in, exp_body, exp_repaired, exp_prose in (
+            (
+                "py_triple_dq_quoted_rb",
+                f"old = {dq3}\nfi\n{rb}\n{dq3}\nnew = ''\ntext = text.replace(old, new, 1)\n",
+                f"old = {dq3}\nfi\n{rb}\n{dq3}\nnew = ''\ntext = text.replace(old, new, 1)\n",
+                False,
+                "",
+            ),
+            (
+                "py_escaped_sq_and_quoted_rf",
+                f"a = 'it\\'s'\nold = {sq3}\n{rf}\n{sq3}\ntext = text.replace(old, a, 1)\n",
+                f"a = 'it\\'s'\nold = {sq3}\n{rf}\n{sq3}\ntext = text.replace(old, a, 1)\n",
+                False,
+                "",
+            ),
+            (
+                "py_quoted_rb_plus_outer_rf_and_prose",
+                f"a = 'it\\'s'\nold = {dq3}\nfi\n{rb}\n{dq3}\ntext = text.replace(old, '', 1)\n{rf}\nTrailing 'note'\n",
+                f"a = 'it\\'s'\nold = {dq3}\nfi\n{rb}\n{dq3}\ntext = text.replace(old, '', 1)\n",
+                True,
+                "Trailing 'note'",
+            ),
+            (
+                "sh_quoted_rb_intact",
+                f": '\n{rb}\n'\necho sh_intact\n",
+                f": '\n{rb}\n'\necho sh_intact\n",
+                False,
+                "",
+            ),
+            (
+                "sh_quoted_rf_intact",
+                f": '\n{rf}\n'\necho sh_rf_intact\n",
+                f": '\n{rf}\n'\necho sh_rf_intact\n",
+                False,
+                "",
+            ),
+            (
+                "sh_quoted_rb_plus_outer_rb_and_prose",
+                f": '\n{rb}\n'\necho sh_split_ok\n{rb}\nTrailing shell prose\n",
+                f": '\n{rb}\n'\necho sh_split_ok\n",
+                True,
+                "Trailing shell prose",
+            ),
+        ):
+            with self.subTest(split_case=name):
+                out_s, err_s, meta_s = split_fn(raw_in)
+                self.assertIsNone(err_s)
+                self.assertEqual(out_s, exp_body)
+                self.assertEqual(bool(meta_s["repaired"]), exp_repaired)
+                self.assertEqual(meta_s["trailing_prose"], exp_prose)
+
+        self.mod.start_session("s141")
+        init_reply = (
+            f"Seed initial block with quoted tokens.\n\n"
+            f"{fence}bash\nrun s141/1 <<'{rb}'\n"
+            f": '\nfi\n{rb}\n{rf}\n'\n"
+            f"echo before_patch\n{rb}\n{fence}\n"
+        )
+        self.assertIsNone(self.mod.clipboard_reply_error(init_reply, "s141"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_run_reply("s141", init_reply, auto_yes=True), 0)
+        out_init = (self.tmp / "s141" / "1" / "out").read_text(encoding="utf-8")
+        self.assertEqual(out_init.count("before_patch"), 1)
+
+        fix_reply_with_quoted_rb = (
+            f"Do not emit {bt}run s141/1 <<'{rb}'\nif fences are missing.\n\n"
+            f"{fence}bash\nrun --fix s141/1 <<'{rf}'\n"
+            f"old = {dq3}\nfi\n{rb}\n{rf}\n{dq3}\n"
+            "new = 'patched_token'\n"
+            "assert text.count(old) == 1\n"
+            "text = text.replace(old, new, 1).replace('before_patch', 'after_quoted_fix_ok', 1)\n"
+            f"{rf}\n{fence}\n"
+        )
+        self.assertIsNone(self.mod.clipboard_reply_error(fix_reply_with_quoted_rb, "s141"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc_qf = self.mod.cmd_run_reply("s141", fix_reply_with_quoted_rb, auto_yes=True)
+        self.assertEqual(rc_qf, 0)
+        fix_saved = (self.tmp / "s141" / "1_1" / "fix.py").read_text(encoding="utf-8")
+        self.assertEqual(fix_saved.count("after_quoted_fix_ok"), 1)
+        patched_blk = (self.tmp / "s141" / "1_1" / "block.sh").read_text(encoding="utf-8")
+        self.assertEqual(patched_blk.count("echo after_quoted_fix_ok"), 1)
+        out_qf = (self.tmp / "s141" / "1_1" / "out").read_text(encoding="utf-8")
+        self.assertIn("after_quoted_fix_ok", out_qf.splitlines())
+        meta_qf = self.mod.read_step_meta(self.tmp / "s141" / "1_1")
+        self.assertIsNone(meta_qf.get("protocol_violations"))
+
+        norm_api = self.mod.normalize_api_tool_script(
+            f"old = {sq3}\n{rb}\n{sq3}\nassert old\n",
+            session="s141",
+            fix_target="s141/1_1",
+        )
+        self.assertEqual(norm_api["kind"], "fix")
+        self.assertEqual(norm_api["payload"].count("assert old"), 1)
+
+        # Unterminated inline prose mention does not steal a quoted RUN_BLOCK before [s141] DONE
+        done_with_quoted_rb = (
+            f"Do not emit {bt}run s141/2 <<'{rb}'\n"
+            f"when quoting {dq3}\n{rb}\n{dq3} in examples.\n\n[s141] DONE\n"
+        )
+        res_done_q = fn(done_with_quoted_rb, "s141")
+        self.assertTrue(res_done_q["ok"])
+        self.assertEqual(res_done_q["kind"], "done")
+
+        # 2. Literal backticks inside closed prose quotes in raw_prefix vs unclosed prose quotes
+        for q_lead, exp_reason in (
+            (f'After stripping "{bt}" from prefix: {bt}', f'After stripping "{bt}" from prefix:'),
+            (f"After stripping '{bt}' from prefix: {bt}", f"After stripping '{bt}' from prefix:"),
+            (f"In '{bt * 2}foo' check: {bt}", f"In '{bt * 2}foo' check:"),
+            (
+                f'After stripping "{bt}" in {bt}foo{bt}: {bt}',
+                f'After stripping "{bt}" in {bt}foo{bt}:',
+            ),
+            (
+                f'After stripping "{bt}" in {bt}foo{bt} ',
+                f'After stripping "{bt}" in {bt}foo{bt}',
+            ),
+            (f'After stripping "{bt}"{bt}', f'After stripping "{bt}"'),
+        ):
+            with self.subTest(q_lead=q_lead):
+                res_qb = fn(f"{q_lead}run s141/4 <<'{rb}'\necho qb_ok\n{rb}{bt}\n", "s141")
+                self.assertTrue(res_qb["ok"])
+                self.assertEqual(res_qb["reasoning"], exp_reason)
+                self.assertEqual(res_qb["payload"], "echo qb_ok\n")
+
+        for unclosed_qb in (
+            f"Avoid 'unclosed {bt} token or run s141/4 <<'{rb}'",
+            f'Avoid "unclosed {bt * 2}foo or run s141/4 <<"{rb}"',
+        ):
+            with self.subTest(unclosed_qb=unclosed_qb):
+                self.assertFalse(fn(unclosed_qb, "s141")["ok"])
+                res_real_after = fn(
+                    f"{unclosed_qb}\nprose\n{rb}\n\n{fence}bash\nrun s141/4 <<'{rb}'\necho after_unclosed_qb\n{rb}\n{fence}\n",
+                    "s141",
+                )
+                self.assertTrue(res_real_after["ok"])
+                self.assertEqual(res_real_after["payload"], "echo after_unclosed_qb\n")
+
+        # 3. Bare 3+-backtick inline opening Markdown fences stripped completely without orphan backticks
+        for bare_prefix, exp_bare_reason in (
+            (f"Here is the fix: {bt * 3} ", "Here is the fix:"),
+            (f"Here is the fix: {bt * 4} ", "Here is the fix:"),
+            (f"Here is the fix: {bt * 5} ", "Here is the fix:"),
+            (f"- {bt * 3} ", ""),
+            (f"- {bt * 4} ", ""),
+            (
+                f"Expected output:\n{fence}text\nok\n{fence}\n- {bt * 3} ",
+                f"Expected output:\n{fence}text\nok\n{fence}",
+            ),
+            (
+                f"Use {fence}foo{fence} before: {bt * 3} ",
+                f"Use {fence}foo{fence} before:",
+            ),
+            (
+                f"Use {fence}foo{fence} ",
+                f"Use {fence}foo{fence}",
+            ),
+        ):
+            with self.subTest(bare_prefix=bare_prefix[-18:]):
+                res_bf = fn(
+                    f"{bare_prefix}run s141/4 <<'{rb}'\necho bare_fence_ok\n{rb}\n{fence}\n",
+                    "s141",
+                )
+                self.assertTrue(res_bf["ok"])
+                self.assertTrue(res_bf["repaired"])
+                self.assertEqual(res_bf["reasoning"], exp_bare_reason)
+                self.assertEqual(res_bf["payload"], "echo bare_fence_ok\n")
+
+        # 4. POSIX CLI short/long flags and shell tokens with glued single quotes vs prose apostrophes
+        for flag_cmd in (
+            "sed -i'bak' 's/a/b/' sample.txt",
+            "grep -o'foo' sample.txt",
+            "grep -Eo'foo|bar' sample.txt",
+            "perl -pe's/foo/bar/' sample.txt",
+            "sed -ni's/a/b/p' sample.txt",
+            "python3 -Es'\nimport sys\n'",
+            "FOO=yes'bar'\necho prefix'quoted'suffix",
+        ):
+            with self.subTest(flag_cmd=flag_cmd[:18]):
+                res_flg = fn(
+                    f"Updating non-root's config (it's safe): {bt}run s141/4 <<'{rb}'\n"
+                    f"{flag_cmd}\n"
+                    f': \'\nUnpaired: {bt}run s141/4 <<"{rb}"\n\'\n'
+                    f"echo flag_quote_ok\n{rb}{bt}\n",
+                    "s141",
+                )
+                self.assertTrue(res_flg["ok"])
+                self.assertEqual((res_flg["kind"], res_flg["session"], res_flg["step"]), ("normal", "s141", "4"))
+                self.assertEqual(res_flg["reasoning"], "Updating non-root's config (it's safe):")
+                self.assertEqual(res_flg["payload"].count("echo flag_quote_ok"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

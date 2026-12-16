@@ -1,4 +1,4 @@
-# 🎯 [NEXT] B27: Recover run blocks prefixed by inline prose/backtick without matching inline or nested examples — *changes requested: quoted terminators in split-payload reassembly, quoted backticks in prefix, bare inline fences, and flag-glued shell quotes*
+# 🔎 [REVIEW] B27: Recover run blocks prefixed by inline prose/backtick without matching inline or nested examples — *preserved quoted terminators in split-payload reassembly, handled quoted backticks and bare 3+-backtick fences in inline prefixes, and excluded flag-glued shell quotes from prose apostrophes*
 
 - Bump: `PATCH`
 - Update `extract_reply_block()` and `_find_outer_heredoc_end_detailed()` in `src/reply.py` so a `run <session>/<step> <<'RUN_BLOCK'` (or `--fix` / `RUN_FIX`) block prefixed on the same line by prose and/or an inline single backtick (e.g., ``Here is why it failed: `run s141/1 <<'RUN_BLOCK'``) is recovered instead of failing with `no executable ... block found`:

@@ -426,7 +426,7 @@ def cmd_fix(
 ) -> int:
     if in_run_block():
         return _reject_nested_step_execution(f"--fix {ref}")
-    fix_code, split_err, split_meta = _reassemble_split_payload_with_meta(fix_code)
+    fix_code, split_err, split_meta = _reassemble_split_payload_with_meta(fix_code, delim="RUN_FIX")
     merged_violations = _merge_protocol_violation_dicts(protocol_violations, split_meta)
     headless = os.environ.get("RUN_BLOCK_HEADLESS") == "1"
     session, target = parse_ref(ref, allow_fix_step=True)
