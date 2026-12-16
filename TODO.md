@@ -1,4 +1,4 @@
-# 🎯 [NEXT] B27: Recover run blocks prefixed by inline prose/backtick without matching inline or nested examples — *changes requested: prose if/for & s1 template swallowing, backticked quotes in prefix, Python escapes/comments in RUN_FIX*
+# 🔎 [REVIEW] B27: Recover run blocks prefixed by inline prose/backtick without matching inline or nested examples — *Hardened inline run block recovery for compound prose, s1 templates, backticked quotes, and RUN_FIX escapes*
 
 - Bump: `PATCH`
 - Update `extract_reply_block()` and `_find_outer_heredoc_end_detailed()` in `src/reply.py` so a `run <session>/<step> <<'RUN_BLOCK'` (or `--fix` / `RUN_FIX`) block prefixed on the same line by prose and/or an inline single backtick (e.g., ``Here is why it failed: `run s141/1 <<'RUN_BLOCK'``) is recovered instead of failing with `no executable ... block found`:

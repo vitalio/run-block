@@ -1671,6 +1671,156 @@ class TestReply(RunBlockTestCase):
                 self.assertIsNotNone(done_cm)
                 self.assertEqual(done_cm["reasoning"], expected_prose)
 
+    def test_inline_recovery_compound_prose_backticked_quotes_and_fix_escapes(self):
+        fence = chr(96) * 3
+        bt = chr(96)
+        dq3 = '"' * 3
+        sq3 = "'" * 3
+        rb = "RUN_" + "BLOCK"
+        rf = "RUN_" + "FIX"
+        dollar = chr(36)
+        fn = self.mod.extract_reply_block
+
+        # 1. Unterminated inline mentions + prose starting with if/for/while/until/case
+        for prose_ln, body, marker in (
+            ("if you want clean fences.", "if [ -d src ]; then\n    echo s2_if\nfi\n", "s2_if"),
+            ("if something fails,\nthen retry.", "if [ -d src ]; then\n    echo s2_if2\nfi\n", "s2_if2"),
+            ("for inline headers when recovering.", f"for v in a b; do\n    echo {dollar}v\ndone\n", "for v in a b"),
+            ("while scanning blocks,\ndo not guess.", "while false; do\n    echo lp\ndone\n", "while false"),
+            ("until fences close.", "until true; do\n    echo ut\ndone\n", "until true"),
+            ("case sensitivity matters,\nin prose too.", "case x in\n    x) echo cs ;;\nesac\n", "echo cs"),
+        ):
+            for fenced_real in (False, True):
+                with self.subTest(prose=prose_ln[:14], fenced_real=fenced_real):
+                    real_blk = (
+                        f"{fence}bash\nrun s141/2 <<'{rb}'\n{body}{rb}\n{fence}\n"
+                        if fenced_real
+                        else f"Next: {bt}run s141/2 <<'{rb}'\n{body}{rb}{bt}\n"
+                    )
+                    res_cp = fn(f"Do not emit {bt}run s141/1 <<'{rb}'\n{prose_ln}\n{real_blk}", "s141")
+                    self.assertTrue(res_cp["ok"])
+                    self.assertEqual((res_cp["kind"], res_cp["session"], res_cp["step"]), ("normal", "s141", "2"))
+                    self.assertEqual(res_cp["payload"].count(marker), 1)
+                    self.assertEqual(res_cp["payload"].count(prose_ln.splitlines()[0]), 0)
+
+        # Unterminated RUN_BLOCK mention + prose 'if ...' before RUN_FIX containing triple-quoted fi & RUN_BLOCK
+        for fenced_fix in (True, False):
+            with self.subTest(fenced_fix=fenced_fix):
+                hdr = f"\n{fence}bash\nrun --fix s141/1 <<'{rf}'\n" if fenced_fix else f"Fix: {bt}run --fix s141/1 <<'{rf}'\n"
+                end = f"{rf}\n{fence}\n" if fenced_fix else f"{rf}{bt}\n"
+                reply_fx = (
+                    f"Do not emit {bt}run s141/1 <<'{rb}'\nif fences are missing.\n"
+                    f"{hdr}old = {dq3}\nfi\n{rb}\n{dq3}\nnew = ''\ntext = text.replace(old, new, 1)\n{end}"
+                )
+                res_fx = fn(reply_fx, "s141")
+                self.assertTrue(res_fx["ok"])
+                self.assertEqual((res_fx["kind"], res_fx["session"], res_fx["step"]), ("fix", "s141", "1"))
+                self.assertEqual(res_fx["payload"].count("text = text.replace(old, new, 1)"), 1)
+                self.assertEqual(res_fx["payload"].count("if fences are missing."), 0)
+
+        # Unterminated active-session prose mention before inline s1/1 template example + real s141/2
+        for inline_s2 in (False, True):
+            with self.subTest(inline_s2=inline_s2):
+                s2 = (
+                    f"Now: {bt}run s141/2 <<'{rb}'\necho real_s2\n{rb}{bt}\n"
+                    if inline_s2
+                    else f"\n{fence}bash\nrun s141/2 <<'{rb}'\necho real_s2\n{rb}\n{fence}\n"
+                )
+                res_t = fn(
+                    f"Earlier you wrote {bt}run s141/1 <<'{rb}'\n"
+                    f"unlike template {bt}run s1/1 <<'{rb}'\ngit status -sb\n{rb}{bt}\n{s2}",
+                    "s141",
+                )
+                self.assertTrue(res_t["ok"])
+                self.assertEqual((res_t["session"], res_t["step"], res_t["payload"]), ("s141", "2", "echo real_s2\n"))
+                self.assertEqual(res_t["ignored_trailing_blocks"], 0)
+
+        only_s1 = f"Earlier you wrote {bt}run s141/1 <<'{rb}'\nexample {bt}run s1/1 <<'{rb}'\ngit status -sb\n{rb}{bt}\n"
+        self.assertEqual(fn(only_s1)["session"], "s1")
+        self.assertIn("belongs to session s1", str(self.mod.clipboard_reply_error(only_s1, "s141")))
+
+        # Multiline genuine shell compound blocks (including inner nested if/fi after unpaired mention)
+        res_ml = fn(
+            f"Check: {bt}run s141/4 <<'{rb}'\nif false\nthen\n"
+            f'Unpaired: {bt}run s141/4 <<"{rb}"\nif [ -d src ]; then\n    echo inner\nfi\nfi\n'
+            f"echo ml_compound_ok\n{rb}{bt}\n",
+            "s141",
+        )
+        self.assertTrue(res_ml["ok"])
+        self.assertEqual(res_ml["payload"].count("echo ml_compound_ok"), 1)
+
+        # 2. Backticked quotes in raw_prefix vs unclosed prose quotes
+        for raw_lead, exp_reason in (
+            (f"Handle {bt}'{bt} token: {bt}", f"Handle {bt}'{bt} token:"),
+            (f'Handle {bt}"{bt} token: {bt}', f'Handle {bt}"{bt} token:'),
+            (f"Handle {bt*2}'{bt}'{bt*2} token: {bt}", f"Handle {bt*2}'{bt}'{bt*2} token:"),
+            (f"Handle {bt}'{bt} ", f"Handle {bt}'{bt}"),
+            (f'Note "the {bt}"{bt} token": {bt}', f'Note "the {bt}"{bt} token":'),
+        ):
+            with self.subTest(raw_lead=raw_lead):
+                res_bq = fn(f"{raw_lead}run s141/4 <<'{rb}'\necho bq_ok\n{rb}{bt}\n", "s141")
+                self.assertTrue(res_bq["ok"])
+                self.assertEqual(res_bq["reasoning"], exp_reason)
+                self.assertEqual(res_bq["payload"], "echo bq_ok\n")
+
+        for bad_q in (
+            f"Avoid 'inline run s141/4 <<'{rb}'",
+            f"Avoid 'writing {bt}'{bt} or run s141/4 <<'{rb}'",
+            f"Avoid '{bt}x && {bt}run s141/4 <<'{rb}'",
+        ):
+            with self.subTest(bad_q=bad_q):
+                self.assertFalse(fn(bad_q, "s141")["ok"])
+                res_after_bad = fn(
+                    f"{bad_q}\nprose\n{rb}\n\n{fence}bash\nrun s141/4 <<'{rb}'\necho safe_real\n{rb}\n{fence}\n",
+                    "s141",
+                )
+                self.assertTrue(res_after_bad["ok"])
+                self.assertEqual(res_after_bad["payload"], "echo safe_real\n")
+
+        # 3. Python escapes and '#' comments in RUN_FIX vs POSIX single-quote literals in RUN_BLOCK
+        for py_stmt in ("a = 'it\\'s'", "a = '\\''", "a = '\\\\'", "a = rf'it\\'s'", "x = 1# check 'quote"):
+            for q3 in (dq3, sq3):
+                for inner_ln in (
+                    f'Unpaired: {bt}run --fix s141/1 <<"{rf}"',
+                    f'run --fix s1/1 <<"{rf}"',
+                    f'run --fix s1/1 <<"{rf}"\ntext = text\n{rf}',
+                ):
+                    with self.subTest(py_stmt=py_stmt, q3=q3, inner=inner_ln[:16]):
+                        reply_py = (
+                            f"Applying fix: {bt}run --fix s141/1 <<'{rf}'\n"
+                            f"{py_stmt}\n"
+                            f"b = {q3}\n{inner_ln}\n{q3}\n"
+                            "text = text.replace('old', 'new', 1)\n"
+                            f"{rf}{bt}\n"
+                        )
+                        res_py_fix = fn(reply_py, "s141")
+                        self.assertTrue(res_py_fix["ok"])
+                        self.assertEqual((res_py_fix["kind"], res_py_fix["session"], res_py_fix["step"]), ("fix", "s141", "1"))
+                        self.assertEqual(res_py_fix["reasoning"], "Applying fix:")
+                        self.assertEqual(res_py_fix["payload"].count(py_stmt), 1)
+                        self.assertEqual(res_py_fix["payload"].count("text = text.replace('old', 'new', 1)"), 1)
+
+        sp_fix, sp_fix_err, _ = self.mod._reassemble_split_payload_with_meta(
+            f"a = 'it\\'s'\nx = 1# 'quote\nb = {dq3}\nUnpaired: {bt}run --fix s1/1 <<\"{rf}\"\n{dq3}\ntext = text\n{rf}\n"
+        )
+        self.assertIsNone(sp_fix_err)
+        self.assertFalse(sp_fix.rstrip().endswith(rf))
+        self.assertEqual(sp_fix.count(r"a = 'it\'s'"), 1)
+
+        # POSIX shell single-quote non-regression on RUN_BLOCK ('literal' closes at second "'")
+        res_posix = fn(
+            f"Shell check: {bt}run s141/4 <<'{rb}'\n"
+            "x='literal_backslash\\'\n"
+            "y=foo#bar\n"
+            f"z={dollar}'it\\'s'\n"
+            f": '\nUnpaired: {bt}run s141/4 <<\"{rb}\"\n'\n"
+            f"echo posix_sq_ok\n{rb}{bt}\n",
+            "s141",
+        )
+        self.assertTrue(res_posix["ok"])
+        self.assertEqual((res_posix["kind"], res_posix["session"], res_posix["step"]), ("normal", "s141", "4"))
+        self.assertEqual(res_posix["payload"].count("echo posix_sq_ok"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
