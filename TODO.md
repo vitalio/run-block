@@ -1,4 +1,4 @@
-# 🎯 [NEXT] B37: Preserve unfenced --fix target in normalize_api_tool_script and strip indented bullet prefixes in inline headers
+# 🔎 [REVIEW] B37: Preserve unfenced --fix target in normalize_api_tool_script and strip indented bullet prefixes in inline headers — *Preserved unfenced --fix target in normalize_api_tool_script and stripped indented bare list markers in inline headers*
 
 - Depends on: B27 -> B31 -> B32
 - Bump: `PATCH`
