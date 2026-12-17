@@ -351,7 +351,6 @@ def _colorize_bundle_lines(lines: list[str]) -> list[str]:
         r"^(\s{2})((?:#\s+|\s+)%\s+CHARS\s+" + re.escape(TABLE_TOKENS_HEADER) + r"\s+(?:TIME\s+)?KIND\s+SOURCE)\s*$"
     )
     heavy_colors = {"warn": _WARN_COLOR, "accent": _HIGHLIGHT_COLOR}
-    fn_heavy = globals().get("bundle_row_heavy_level")
     for line in lines:
         m_hdr = hdr_re.match(line)
         if m_hdr:
@@ -361,7 +360,7 @@ def _colorize_bundle_lines(lines: list[str]) -> list[str]:
         if m_tab:
             lead_sp, row_num_part, metrics_prefix, tag_br, tag, spaces, rest = m_tab.groups()
             num_col_s = f"{lead_sp}{_KEY_COLOR}{row_num_part}{_ANSI_RESET}" if row_num_part else lead_sp
-            level = fn_heavy(line) if callable(fn_heavy) else ""
+            level = bundle_row_heavy_level(line)
             if level in heavy_colors:
                 metrics_prefix = f"{heavy_colors[level]}{metrics_prefix}{_ANSI_RESET}"
             t_col = _BUNDLE_TAG_COLORS.get(tag, _TAG_COLORS.get(tag, _BORDER_COLOR))
@@ -387,9 +386,6 @@ def char_width(ch: str) -> int:
     return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
 
 
-_char_display_width = char_width
-
-
 def display_width(text: str) -> int:
     clean = ANSI_RE.sub("", text)
     col = 0
@@ -399,7 +395,7 @@ def display_width(text: str) -> int:
         elif ch in ("\n", "\r"):
             continue
         else:
-            col += _char_display_width(ch)
+            col += char_width(ch)
     return col
 
 
@@ -426,7 +422,7 @@ def _expand_tabs(text: str, tabsize: int = 8) -> str:
             col = 0
         else:
             out.append(ch)
-            col += _char_display_width(ch)
+            col += char_width(ch)
         pos += 1
     return "".join(out)
 
@@ -507,7 +503,7 @@ def _prefix_block_line(line: str, border_color: str | None = None) -> str:
 
 
 _BOX_TAG_ITEM_RE = re.compile(
-    r"^(\s*(?:\S+%\s+\S+\s+ch\s+\S+L\s+~\S+\s+tok\s+)?(?:\d+\.\s+)?"
+    r"^(\s*(?:\S+%\s+\S+\s+ch\s+~\S+\s+tok\s+)?(?:\d+\.\s+)?"
     r"(?:(?:├─|└─|\|-|`-)\s+)?\[[^\]]+\]\s+(?:(?:│  |\|  |   )*(?:├─ |└─ |\|- |`- ))?(?:\d+\.\s+)?)(.*)$"
 )
 _BOX_TREE_ITEM_RE = re.compile(
@@ -575,7 +571,7 @@ def _split_ansi_prefix(line: str, visible_count: int) -> tuple[str, str, str]:
     while pos < n:
         if ANSI_RE.match(line, pos):
             break
-        if _char_display_width(line[pos]) == 0:
+        if char_width(line[pos]) == 0:
             pos += 1
             continue
         break
@@ -1034,10 +1030,9 @@ def _format_end_fix_status(label: str, resolved_sdir: Path | None) -> str:
     except Exception:
         max_attempts = 2
     used = 0
-    fn_failed = globals().get("_consecutive_failed_fixes")
-    if callable(fn_failed) and resolved_sdir is not None:
+    if resolved_sdir is not None:
         try:
-            used = int(fn_failed(resolved_sdir, base_step))
+            used = int(_consecutive_failed_fixes(resolved_sdir, base_step))
         except Exception:
             used = 0
     if used >= max_attempts:
@@ -1074,23 +1069,19 @@ def _build_start_bundle_parts(
     totals: bool = True,
 ) -> tuple[list[str], list[str]]:
     if plan is None:
-        fn_load = globals().get("load_session_bundle_plan")
-        if callable(fn_load):
-            loaded = fn_load(sdir, bundle_path)
-            if isinstance(loaded, dict):
-                plan = loaded
+        loaded = load_session_bundle_plan(sdir, bundle_path)
+        if isinstance(loaded, dict):
+            plan = loaded
     if not isinstance(plan, dict):
         return [], []
     max_row_len = max_width if max_width is not None else max(24, _hr_width() - 2)
     breakdown: list[str] = []
     if details:
-        fn_parts = globals().get("format_bundle_parts_lines")
-        part_lines = fn_parts(plan, max_width=max_row_len, edited=edited, totals=totals) if callable(fn_parts) else []
+        part_lines = format_bundle_parts_lines(plan, max_width=max_row_len, edited=edited, totals=totals)
         if part_lines:
             breakdown.extend(_colorize_bundle_lines(part_lines))
     warnings_sec: list[str] = []
-    fn_warns = globals().get("format_bundle_warning_items")
-    warn_items = fn_warns(plan) if callable(fn_warns) else []
+    warn_items = format_bundle_warning_items(plan)
     if warn_items:
         whdr = f"Bundle warnings ({len(warn_items)}):"
         warnings_sec.append(f"{_WARN_COLOR}{whdr}{_ANSI_RESET}" if _use_color() else whdr)
@@ -1303,11 +1294,9 @@ def build_box_body_lines(
     is_bundle_box = bool(title_kind and title_kind.strip() == "START SESSION")
     bundle_plan_obj: dict[str, object] | None = None
     if is_bundle_box:
-        fn_load = globals().get("load_session_bundle_plan")
-        if callable(fn_load):
-            loaded_plan = fn_load(resolved_sdir, err_src)
-            if isinstance(loaded_plan, dict):
-                bundle_plan_obj = loaded_plan
+        loaded_plan = load_session_bundle_plan(resolved_sdir, err_src)
+        if isinstance(loaded_plan, dict):
+            bundle_plan_obj = loaded_plan
     if (duration_s is None or op_timings is None) and err_src.name == "out":
         step_meta = read_step_meta(err_src.parent)
         if duration_s is None and isinstance(step_meta.get("duration_ms"), (int, float)):

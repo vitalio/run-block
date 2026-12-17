@@ -571,13 +571,18 @@ class TestUi(RunBlockTestCase):
         saved_nc = os.environ.pop("NO_COLOR", None)
         try:
             with unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream),                  unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((90, 24))):
-                pref_warn = self.mod._safety_prompt_prefix(False, True, "\x1b[93m")
-                self.assertIn(self.mod._PROMPT_WARN_COLOR + "-> Execute this block? [y/n] · i(nfo):", pref_warn)
-                self.assertNotIn(self.mod._WARN_COLOR + "-> Execute this block?", pref_warn)
+                box_warn, _, _ = self.mod.format_safety_box(
+                    "s1/1", [{"category": "net", "snippet": "curl https://example.com"}], default_yes=False
+                )
+                prompt_warn = box_warn.splitlines()[-2]
+                self.assertIn(self.mod._PROMPT_WARN_COLOR + "-> Execute this block? [y/n] · i(nfo):", prompt_warn)
+                self.assertNotIn(self.mod._WARN_COLOR + "-> Execute this block?", prompt_warn)
 
-                pref_clean = self.mod._safety_prompt_prefix(True, False, "\x1b[93m")
-                self.assertNotIn(self.mod._PROMPT_WARN_COLOR, pref_clean)
-                self.assertNotIn(self.mod._WARN_COLOR, pref_clean)
+                box_clean, _, _ = self.mod.format_safety_box("s1/1", [], default_yes=True)
+                prompt_clean = box_clean.splitlines()[-2].split(" ", 1)[1]
+                self.assertEqual(prompt_clean, "-> Execute this block? [Y/n] · i(nfo):")
+                self.assertNotIn(self.mod._PROMPT_WARN_COLOR, prompt_clean)
+                self.assertNotIn(self.mod._WARN_COLOR, prompt_clean)
         finally:
             if saved_nc is not None:
                 os.environ["NO_COLOR"] = saved_nc
@@ -727,7 +732,7 @@ class TestUi(RunBlockTestCase):
         bundle_txt = (
             "Bundle-Command: context role=execute task=B10\n"
             f"Workdir: {proj}\n"
-            "Chat-Lang: Russian\n"
+            "Component: UI\n"
             "Role: execute\n"
             "Task: B10\n"
             "Title: Forward headers into END\n\n"
@@ -754,14 +759,14 @@ class TestUi(RunBlockTestCase):
                 return re.sub(r"\n[│|]\s{2,}", "", plain)
 
             expected_headers = [
-                "Chat-Lang: Russian",
+                "Component: UI",
                 "Role:      execute",
                 "Task:      B10",
                 "Title:     Forward headers into END",
             ]
             workdir_re = r"Workdir:\s+" + re.escape(str(proj.resolve()))
             self.assertRegex(_unwrap_card(plan_box), workdir_re)
-            for key in ("Chat-Lang:", "Role:", "Task:", "Title:"):
+            for key in ("Component:", "Role:", "Task:", "Title:"):
                 with self.subTest(plan_shown=key):
                     self.assertIn(key, plan_box)
             self.assertNotIn("Bundle-Command:", plan_box)
@@ -778,7 +783,7 @@ class TestUi(RunBlockTestCase):
             end_rendered = tty_w_end.getvalue()
             self.assertIn("╭─ END STEP ", end_rendered)
             self.assertRegex(_unwrap_card(end_rendered), workdir_re)
-            for key in ("Chat-Lang:", "Role:", "Task:", "Title:"):
+            for key in ("Component:", "Role:", "Task:", "Title:"):
                 with self.subTest(end_shown=key):
                     self.assertIn(key, end_rendered)
             self.assertNotIn("Bundle-Command:", end_rendered)
@@ -787,7 +792,7 @@ class TestUi(RunBlockTestCase):
             with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))):
                 direct_end, _, _ = self.mod.format_clipboard_box("s1/1", sdir / "1" / "out", rc=0)
             self.assertRegex(_unwrap_card(direct_end), workdir_re)
-            for key in ("Chat-Lang:", "Role:", "Task:", "Title:"):
+            for key in ("Component:", "Role:", "Task:", "Title:"):
                 with self.subTest(direct_end_shown=key):
                     self.assertIn(key, direct_end)
             self.assertNotIn("Bundle-Command:", direct_end)
@@ -2095,14 +2100,14 @@ class TestInfoSessionHeaders(RunBlockTestCase):
             sdir.mkdir()
             (sdir / "0").write_text(
                 f"Session: s1\nNext-Block: s1/1\nWorkdir: {wdir}\nSandbox: strict\n"
-                "Date: 2026-12-01 18:48 UTC\nChat-Lang: ru\n\nbody\n",
+                "Date: 2026-12-01 18:48 UTC\nComponent: ui\n\nbody\n",
                 encoding="utf-8",
             )
             self.mod.write_session_meta(
-                sdir, [("Bundle-Name", "demo"), ("Bundle-Mount", str(mnt)), ("Chat-Lang", "ru")]
+                sdir, [("Bundle-Name", "demo"), ("Bundle-Mount", str(mnt)), ("Component", "ui")]
             )
             lines = self.mod._format_info_header_lines(sdir=sdir, sandbox_mode="strict")
-        self.assertIn("Chat-Lang: ru", lines)
+        self.assertIn("Component: ui", lines)
         self.assertIn("Bundle-Name: demo", lines)
         self.assertIn(f"Bundle-Mount: {mnt}", lines)
         self.assertIn("Sandbox: strict (rw: Workdir, +1 mount, /tmp; secrets: hidden; net: on)", lines)
@@ -2431,7 +2436,7 @@ class TestTerminalTextColors(RunBlockTestCase):
                 long_yes = f"✓ Confirmed reopening session artifact at {out_path} for inspection."
                 with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((cols, 24))), \
                      unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-                    res = self.mod._prompt_yes_no_box(
+                    res = self.mod.prompt_yes_no_box(
                         "SESSION COMPLETED",
                         ["Session: s1"],
                         "Reopen?",

@@ -10,7 +10,6 @@ PANELS = (
     ("Prompt", "prompt_panel", ("Prompt",)),
     ("Actions", "actions", ("Actions",)),
 )
-PANEL_HOTKEYS_HINT = "b/r/s/l/p/a"
 FULLSCREEN_PANELS = frozenset({*(name for name, _, _ in PANELS if name != "Actions"), BUNDLE_LOG})
 HEADER_SECTIONS = PANELS[0][2]
 PARTS_PANEL = "Script"
@@ -38,7 +37,6 @@ LOG_VIEWS = (
     ("bundle", "Bundle", "(empty bundle)"),
     ("part_bundle", "Part", "(no part selected)"),
 )
-LOG_VIEW_ORDER = tuple(key for key, _, _ in LOG_VIEWS)
 LOG_PANELS = {
     INPUT_LOG: ("input", "part_in", "response"),
     OUTPUT_LOG: ("output", "part_out", "request"),
@@ -48,18 +46,6 @@ PART_LOG_MODES = frozenset(modes[1] for modes in LOG_PANELS.values())
 LOG_VIEW_HINT = "L Left/Right: log tab"
 STEP_SECTION_NAMES = (*HEADER_SECTIONS, "Reasoning", "Script", "Output", INPUT_LOG, OUTPUT_LOG, "Prompt")
 SCROLL_KEYS = frozenset({"up", "down", "pgup", "pgdn", "half_up", "half_down", "top", "bottom"})
-
-
-class SectionLayout:
-    """Overview geometry: per-panel maximum row heights adjusted with +/-."""
-
-    __slots__ = ("caps",)
-
-    def __init__(self) -> None:
-        self.caps = {}
-
-    def cap_for(self, name: str, rows: int) -> int:
-        return self.caps.get(name, max(3, rows // SECTION_OVERVIEW_ROW_DIVISOR))
 
 
 class PanelState:

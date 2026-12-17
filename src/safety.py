@@ -1155,11 +1155,9 @@ def summarize_script_actions(
     else:
         meta += f", {sh_tag}"
     if get_setting("token_stats")[0] != "false":
-        fn_stats = globals().get("format_stats")
-        if callable(fn_stats):
-            stats_s = str(fn_stats(script_text.encode("utf-8")))
-            if " · " in stats_s:
-                meta += " · " + stats_s.split(" · ", 1)[1]
+        stats_s = str(format_stats(script_text.encode("utf-8")))
+        if " · " in stats_s:
+            meta += " · " + stats_s.split(" · ", 1)[1]
     return {
         "meta": meta,
         "rows": rows,

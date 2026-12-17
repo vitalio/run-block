@@ -1,7 +1,3 @@
-def _script_ext() -> str:
-    return ".sh"
-
-
 def _step_dir(sdir: Path, step: str) -> Path:
     return sdir / step
 

@@ -761,11 +761,6 @@ def _reassemble_split_payload_with_meta(
     out = (joined + "\n") if joined and not joined.endswith("\n") else joined
     return out, None, meta
 
-def _reassemble_split_payload(payload: str) -> tuple[str, str | None]:
-    """Reconstruct payloads split by chat Markdown fences when inner triple backticks appear."""
-    out, err, _ = _reassemble_split_payload_with_meta(payload)
-    return out, err
-
 
 def _parse_reply_cmd_tokens(arg_str: str, delim: str) -> dict[str, object] | None:
     try:

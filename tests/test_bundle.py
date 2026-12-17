@@ -29,7 +29,7 @@ class TestBundle(RunBlockTestCase):
 
         bundle_input = (
             "Bundle-Command: context role=execute task=F14\n"
-            "Chat-Lang: Russian\n"
+            "Component: Parser\n"
             "Role: execute\n"
             "Task: F14\n\n"
             "===== File: AGENTS.md =====\n# My Project Rules\n\n===== Prompt =====\nWork on task F1\n"
@@ -49,7 +49,7 @@ class TestBundle(RunBlockTestCase):
         self.assertIn("Workdir:   ", r_pipe.stdout)
         self.assertNotIn("Sandbox:", r_pipe.stdout)
         self.assertNotIn("Bundle-Command:", r_pipe.stdout)
-        self.assertIn("Chat-Lang: Russian", r_pipe.stdout)
+        self.assertIn("Component: Parser", r_pipe.stdout)
         self.assertIn("Role:      execute", r_pipe.stdout)
         self.assertIn("Task:      F14", r_pipe.stdout)
         self.assertNotIn("Date:", r_pipe.stdout)
@@ -57,7 +57,7 @@ class TestBundle(RunBlockTestCase):
         self.assertIn("Session: s1\nNext-Block: s1/1\nWorkdir:", bundle1)
         self.assertNotIn("\nSandbox:", bundle1)
         self.assertNotIn("Bundle-Command:", bundle1)
-        self.assertIn("Chat-Lang: Russian\n", bundle1)
+        self.assertIn("Component: Parser\n", bundle1)
         self.assertIn("Role: execute\n", bundle1)
         self.assertIn("Task: F14\n", bundle1)
         meta1 = self.mod.read_session_meta(self.tmp / "sessions/s1")
@@ -65,7 +65,7 @@ class TestBundle(RunBlockTestCase):
             meta1.get("headers"),
             [
                 ["Bundle-Command", "context role=execute task=F14"],
-                ["Chat-Lang", "Russian"],
+                ["Component", "Parser"],
                 ["Role", "execute"],
                 ["Task", "F14"],
             ],
@@ -95,7 +95,7 @@ class TestBundle(RunBlockTestCase):
         self.assertIn("╭─ END STEP ", r_step1.stdout)
         self.assertRegex(r_step1.stdout, r"│ Step:\s+s1/1")
         self.assertNotIn("Bundle-Command:", r_step1.stdout)
-        self.assertIn("Chat-Lang: Russian", r_step1.stdout)
+        self.assertIn("Component: Parser", r_step1.stdout)
         self.assertIn("Role:      execute", r_step1.stdout)
         self.assertIn("Task:      F14", r_step1.stdout)
         self.assertIn("ran_s1_step1", r_step1.stdout)
@@ -526,7 +526,7 @@ class TestBundle(RunBlockTestCase):
             "Workdir: /nonexistent/hijack\n"
             "Sandbox: strict\n"
             "Date: 1999-01-01 00:00 UTC\n"
-            "Chat-Lang: Russian\n"
+            "Component: Parser\n"
             "Role: execute\n"
             "Task: F46\n\n"
             f"<!-- bundle:{nonce}:part {{\"kind\": \"rule\", \"id\": \"vitalio/run-block:run\", \"group\": \"vitalio/run-block\", \"via\": \"vitalio/run-block\"}} -->\n"
@@ -573,7 +573,7 @@ class TestBundle(RunBlockTestCase):
         self.assertNotIn("Bundle-Boundary:", b0)
         self.assertNotIn("Bundle-Protocol:", b0)
         # Non-transport, non-reserved headers appear in <session>/0
-        self.assertIn("Chat-Lang: Russian\n", b0)
+        self.assertIn("Component: Parser\n", b0)
         self.assertIn("Role: execute\n", b0)
         self.assertIn("Task: F46\n", b0)
         # Matching boundary markers are stripped, non-matching inner comment preserved
@@ -1254,7 +1254,7 @@ class TestBundle(RunBlockTestCase):
 
     def test_unified_chars_chain_hierarchy_tabular_and_preamble(self):
         # 1. count_tokens / format_stats / Script: / format_start_bundle use chars
-        sample = "hello мир\n"
+        sample = "hello 日本語\n"
         tok = self.mod.count_tokens(sample.encode("utf-8"))
         self.assertEqual(tok["chars"], len(sample))
         self.assertEqual(tok["bytes"], len(sample.encode("utf-8")))

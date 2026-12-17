@@ -488,12 +488,8 @@ def _collect_info_report(
         if bpath is not None:
             orig_b = _orig_file_backup_path(bpath)
             b_edited = _is_file_edited(bpath, orig_b) if edited is None else bool(edited)
-            plan_obj = None
-            fn_load = globals().get("load_session_bundle_plan")
-            if callable(fn_load):
-                loaded = fn_load(resolved_sdir, bpath)
-                if isinstance(loaded, dict):
-                    plan_obj = loaded
+            loaded = load_session_bundle_plan(resolved_sdir, bpath)
+            plan_obj = loaded if isinstance(loaded, dict) else None
             body_sections: list[str] = []
             breakdown, warnings_sec = _build_start_bundle_parts(
                 resolved_sdir,
@@ -615,17 +611,14 @@ def _collect_info_report(
     if for_sections:
         return _align_kv_lines([*hdr_lines, *meta_kv]), body_sections
     if not body_sections and resolved_sdir is not None and (resolved_sdir / "0").is_file():
-        fn_load = globals().get("load_session_bundle_plan")
-        if callable(fn_load):
-            s_plan = fn_load(resolved_sdir, resolved_sdir / "0")
-            if isinstance(s_plan, dict):
-                fn_parts = globals().get("format_bundle_parts_lines")
-                part_lines = fn_parts(s_plan, max_width=max_content_w, totals=False) if callable(fn_parts) else []
-                if part_lines:
-                    p_cnt = int(s_plan.get("part_count") or 0)
-                    shdr = f"Session Bundle Parts ({p_cnt}):"
-                    body_sections.append(f"{_KEY_COLOR}{shdr}{_ANSI_RESET}" if _use_color() else shdr)
-                    body_sections.extend(_colorize_bundle_lines(part_lines))
+        s_plan = load_session_bundle_plan(resolved_sdir, resolved_sdir / "0")
+        if isinstance(s_plan, dict):
+            part_lines = format_bundle_parts_lines(s_plan, max_width=max_content_w, totals=False)
+            if part_lines:
+                p_cnt = int(s_plan.get("part_count") or 0)
+                shdr = f"Session Bundle Parts ({p_cnt}):"
+                body_sections.append(f"{_KEY_COLOR}{shdr}{_ANSI_RESET}" if _use_color() else shdr)
+                body_sections.extend(_colorize_bundle_lines(part_lines))
 
     if not body_sections:
         body_sections = ["(no additional details)"]
