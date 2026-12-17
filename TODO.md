@@ -1,46 +1,7 @@
-### 🔎 [REVIEW] B37: Preserve unfenced --fix target in normalize_api_tool_script and strip indented bullet prefixes in inline headers
-
-> - **Depends on:** `B27 -> B31 -> B32`
-> - **Note:** Preserved unfenced --fix target in normalize_api_tool_script and stripped indented bare list markers in inline headers
-
-- Bump: `PATCH`
-- Address two minor out-of-scope edge cases spotted during the `B27` audit in `src/reply.py`:
-  - **Unfenced multiline `--fix` heredocs in `normalize_api_tool_script()` (`src/reply.py:1530`)**: `REPLY_CMD_HEADER_RE.search(raw)` runs against a multiline `raw` tool script without `re.MULTILINE`, so an unfenced multiline `run --fix <session>/<target> <<'RUN_FIX'` wrapper passed via the API `script` tool argument (with `fix_target=None`) misses `has_fence_or_heredoc`, falls back to `_reassemble_split_payload_with_meta()`, and returns `kind="normal"` with `fix_target=None` instead of extracting `kind="fix"` and `fix_target="<session>/<target>"`. Check `any(REPLY_CMD_HEADER_RE.match(ln) for ln in raw.splitlines())` in `has_fence_or_heredoc`.
-  - **Indented list-bullet markers in `_match_inline_reply_cmd_header()` (`src/reply.py:338-340`)**: `_strip_inline_prefix_fences()` preserves leading indentation (`.rstrip()`), so `re.fullmatch(r"[-*+]|\d+\.", inline_prefix)` clears unindented `- ` / `1. ` prefixes on inline-recovered headers but leaves a dangling `-` or `1.` line at the end of `reasoning` when the list item is indented (e.g. `  - ` or `  1. `). Match `re.fullmatch(r"\s*(?:[-*+]|\d+\.)", inline_prefix)` so leading indentation before a bare list marker is stripped cleanly.
-- Acceptance criteria:
-  - `normalize_api_tool_script()` preserves `kind="fix"` and `fix_target` on both fenced and unfenced multiline `run --fix <session>/<target>` heredoc wrappers.
-  - Indented and unindented bare Markdown list markers (`-`, `*`, `+`, `<N>.`) before an end-of-reply inline `run` header are stripped cleanly without leaving a trailing bullet token in `reasoning`.
-  - Covered by unit tests in `tests/test_reply.py`, and `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
----
-
-### 🔎 [REVIEW] B35: Split src/reply.py and tests/test_reply.py into modular block parser and reply dispatch layers
-
-> - **Depends on:** `B27 -> B31 -> B32 -> B37`
-> - **Note:** Split src/reply_parse.py and src/reply.py with mirrored test suites
-
-- Bump: `PATCH`
-- Decompose `src/reply.py` and `tests/test_reply.py` (after `B27` removes the obsolete quote lexer) via programmatic AST slicing (`ast.parse` `node.lineno`..`node.end_lineno`) into two cohesive, single-responsibility source modules (~550-750L each) and two mirrored unit-test modules (`<= ~1000L` each):
-  - **`src/reply_parse.py` (fence/heredoc matchers, two-pass block extraction & split-fence reassembly layer)**:
-    - Fence, heredoc, and command-header regexes/matchers (`_match_heredoc_terminator()`, `_is_heredoc_terminator()`, `_match_closing_fence_line()`, `_strip_orphan_fences_preserving_heredocs()`, `_parse_reply_cmd_tokens()`, `_match_standard_reply_cmd_header()`, `_match_inline_reply_cmd_header()`, `_find_inner_heredoc_close()`, `_is_inner_open_fence()`, `_strip_unclosed_trailing_backticks()`, `_strip_inline_prefix_fences()`).
-    - Outer heredoc boundary detection, split-payload reassembly, reasoning/prose cleaners, `extract_done_marker()`, and two-pass `extract_reply_block()` (`_count_available_delim_terminators()`, `_find_outer_heredoc_end_detailed()`, `_clean_trailing_prose()`, `_reassemble_split_payload_with_meta()`, `_find_unmatched_open_fence()`, `_clean_reply_reasoning()`, `extract_done_marker()`, `extract_reply_block()`).
-  - **`src/reply.py` (protocol diagnostics, clipboard/API normalization & session CLI dispatch layer)**:
-    - Prompt-injection detection and protocol violation reminders (`_detect_output_prompt_injection_warning()`, `_format_discarded_refs_range()`, `format_protocol_reminder_lines()`).
-    - Clipboard validation, API tool-script normalization, session/fix-target resolution, and `cmd_run_reply()` (`_candidate_session_tiers()`, `_is_non_reply_clipboard_artifact()`, `clipboard_reply_error()`, `normalize_api_tool_script()`, `_resolve_reply_session()`, `_resolve_latest_fix_target()`, `cmd_run_reply()`).
-  - **Build & mirrored test modules (`build.py`, `tests/test_reply_parse.py`, `tests/test_reply.py`)**:
-    - Update `MODULE_ORDER` in `build.py` to `..., "reply_parse.py", "reply.py", ...` preserving top-down single-file assembly without `globals().get(...)` indirection.
-    - Split `tests/test_reply.py` into mirrored `tests/test_reply_parse.py` and `tests/test_reply.py` grouped by domain behavior without task-ID prefixes.
-- Acceptance criteria:
-  - Both `src/reply_parse.py` and `src/reply.py` have a single clear architectural responsibility and stay within ~500-800 lines.
-  - Both `tests/test_reply_parse.py` and `tests/test_reply.py` mirror their corresponding `src/` modules and stay under ~1000 lines.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly with zero symbol drift.
-
----
-
-### 🔎 [REVIEW] B33: Align test suite with Python rules: safe_repr override, postponed annotations, in-process CLI checks, and mirrored test files
+### 🎯 [NEXT] B33: Align test suite with Python rules: safe_repr override, postponed annotations, in-process CLI checks, and mirrored test files
 
 > - **Depends on:** `B27 -> B31 -> B32 -> B37 -> B35`
-> - **Note:** Aligned test suite with Python rules: safe_repr override, postponed annotations cleanup, in-process CLI/build checks, and mirrored test modules <= 1200 lines
+> - **Note:** changes requested: restore from __future__ import annotations in src/header.py for assembled ./run Python 3.9 compatibility and drop unused test imports
 
 - Bump: `PATCH`
 - Bring `tests/` and `src/header.py` into full compliance with `vitalio/agents-rules:lang/python` and testing layout rules:
@@ -54,18 +15,15 @@
   - Every `src/<module>.py` (except `header.py`) has a corresponding `tests/test_<module>.py`, and no test file exceeds ~1200 lines.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
----
-
-### 🔎 [REVIEW] B34: Mark generated single-file run executable as -diff in .gitattributes
-
-> - **Depends on:** `B27 -> B31 -> B32 -> B37 -> B35 -> B33`
-> - **Note:** Added .gitattributes marking run -diff and unit tests verifying suppressed default patches, --stat summaries, and --text diffs.
-
-- Bump: `PATCH`
-- Add `.gitattributes` at the repository root marking the generated standalone executable `run -diff` so `git diff`, `git show`, and `git log -p` omit duplicated multi-thousand-line text patches from the built artifact while preserving `--stat` summaries and explicit `git diff --text` inspection.
-- Acceptance criteria:
-  - `.gitattributes` marks `run -diff` so default `git log -p -1 -- run` omits the generated text patch while `git diff --text` remains available.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+- Review (9d0f067 — changes requested):
+  - Delivered & verified:
+    - Bounded `unittest.case.safe_repr` override (`short=True` by default) in `tests/helpers.py` and truncation regression test `TestCli.test_safe_repr_truncates_large_containers_by_default` in `tests/test_cli.py`.
+    - Removal of unnecessary `from __future__ import annotations` from the 14 `tests/test_*.py` modules that do not use `X | Y` unions or forward references (retaining it in `tests/helpers.py`, `tests/test_runner.py`, and `tests/test_ui_layout.py`).
+    - In-process CLI help and `build.main(["-h"])` / `build.main(["--check"])` invocations in `tests/test_cli.py` (keeping a single process-boundary smoke test in `test_help_and_version`).
+    - Mirrored test module split (`tests/test_bundle_parse.py`, `tests/test_bundle_plan.py`, `tests/test_bundle_view.py`, `tests/test_ui_info.py`, `tests/test_ui_prompt.py`, plus relocated suites in `tests/test_safety.py` and `tests/test_session_meta.py`), giving every non-header `src/<module>.py` a mirrored `tests/test_<module>.py` under 1200 lines with all 319 unit tests preserved.
+  - To fix:
+    1. `src/header.py` (`assemble_source()` in `build.py` and generated `./run`): restore `from __future__ import annotations` at the top of `src/header.py` (right after the module docstring) and rebuild `./run` (`python3 build.py && python3 build.py --check`). Although `src/header.py` has no annotations of its own (and the initial `B33` spec erroneously listed `src/header.py` alongside annotation-free test files), `src/header.py` is the single top-of-file import header concatenated ahead of all 27 other `src/*.py` modules into `./run` (`AGENTS.md`: `Single-header stdlib imports & module order`). Because `./run` contains 802 Python 3.10+ `X | Y` union annotations across `src/*.py` (starting at `./run:143` with `str | None`) and Python forbids `from __future__` imports mid-file, removing `from __future__ import annotations` from `src/header.py` stripped it from `./run`, violating the `Postponed annotations` rule on the built executable and crashing on import/startup under Python 3.9 with `TypeError: unsupported operand type(s) for |: 'type' and 'NoneType'`. Add a unit check in `tests/test_cli.py` asserting via `ast.parse` that `./run` includes `from __future__ import annotations` whenever its AST contains `ast.BitOr` (`X | Y`) annotation nodes.
+    2. `tests/test_cli.py`, `tests/test_fix.py`, `tests/test_inspect_cmd.py`, `tests/test_ui_dialogue.py`, and `tests/test_ui_viewers.py`: remove unused top-level imports (`load_module` in `tests/test_cli.py`; `INSTALL_SH`, `ROOT`, `SCRIPT`, and `load_module` in `tests/test_fix.py`; `INSTALL_SH`, `ROOT`, and `load_module` in `tests/test_inspect_cmd.py`; `re` in `tests/test_ui_dialogue.py`; `json` in `tests/test_ui_viewers.py`) so all test modules have zero unused imports.
 
 ---
 
