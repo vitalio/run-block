@@ -3,7 +3,6 @@
 
 import io
 import os
-import re
 import unittest
 import unittest.mock
 

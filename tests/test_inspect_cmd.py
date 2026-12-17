@@ -9,9 +9,9 @@ import unittest
 import unittest.mock
 
 try:
-    from tests.helpers import INSTALL_SH, ROOT, SCRIPT, RunBlockTestCase, load_module
+    from tests.helpers import SCRIPT, RunBlockTestCase
 except ImportError:
-    from helpers import INSTALL_SH, ROOT, SCRIPT, RunBlockTestCase, load_module  # type: ignore[no-redef]
+    from helpers import SCRIPT, RunBlockTestCase  # type: ignore[no-redef]
 
 
 class TestInspectCmd(RunBlockTestCase):

@@ -10,9 +10,9 @@ import unittest.mock
 from pathlib import Path
 
 try:
-    from tests.helpers import INSTALL_SH, ROOT, SCRIPT, RunBlockTestCase, load_module
+    from tests.helpers import RunBlockTestCase
 except ImportError:
-    from helpers import INSTALL_SH, ROOT, SCRIPT, RunBlockTestCase, load_module  # type: ignore[no-redef]
+    from helpers import RunBlockTestCase  # type: ignore[no-redef]
 
 
 class TestFix(RunBlockTestCase):
