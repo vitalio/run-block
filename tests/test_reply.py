@@ -2226,6 +2226,173 @@ class TestReply(RunBlockTestCase):
         )
         self.assertEqual((res_done_tq["ok"], res_done_tq["kind"]), (True, "done"))
 
+    def test_inline_recovery_single_quoted_possessives_fence_boundaries_glued_quotes_and_triple_quotes(self):
+        fence = chr(96) * 3
+        bt = chr(96)
+        sq = "'"
+        dq3 = '"' * 3
+        sq3 = sq * 3
+        rb = "RUN_" + "BLOCK"
+        fn = self.mod.extract_reply_block
+        unpaired_comment = f": {sq}\nUnpaired: {bt}run s141/4 <<\"{rb}\"\n{sq}"
+
+        # 1a. Single-quoted prose phrases containing contractions/possessives in inline prefixes
+        for sq_prefix in (
+            "Note '<session>/<step>'s header':",
+            "Note '~~user~~'s path':",
+            "Note 's141/1's failure':",
+            "Note 'extract_reply_block's output':",
+            f"Note '{bt}extract_reply_block{bt}'s output':",
+            f"Note 'check {bt}<step>'s{bt} header':",
+            "Note '*the parser*'s output':",
+            "Note 'it's broken':",
+            "Note 'it's':",
+            "Note 'users' config':",
+            "In 'users' and 'root':",
+            " ".join(["'users'"] * 24) + ":",
+        ):
+            with self.subTest(sq_prefix=sq_prefix):
+                res_sq = fn(f"{sq_prefix} {bt}run s141/4 <<'{rb}'\necho sq_prefix_ok\n{rb}{bt}\n", "s141")
+                self.assertTrue(res_sq["ok"])
+                self.assertTrue(res_sq["repaired"])
+                self.assertEqual((res_sq["session"], res_sq["step"], res_sq["reasoning"]), ("s141", "4", sq_prefix))
+                self.assertEqual(res_sq["payload"], "echo sq_prefix_ok\n")
+
+        for unclosed_sq_cmd in (
+            f"Avoid '<session>/<step>'s run s141/4 <<'{rb}'",
+            f"Avoid '~~user~~'s run s141/4 <<'{rb}'",
+            f"Avoid '{bt}extract_reply_block{bt}'s run s141/4 <<'{rb}'",
+            f"It's wrong to write 'inline run s141/4 <<'{rb}'",
+        ):
+            with self.subTest(unclosed_sq_cmd=unclosed_sq_cmd[:30]):
+                self.assertFalse(fn(unclosed_sq_cmd, "s141")["ok"])
+
+        # 1b. Single-quoted prose possessives/contractions and bare unclosed prose quotes before fenced/unfenced blocks
+        for mid_sq_prose in (
+            "failed on 's141/1's failure' before retrying.",
+            "failed on 'extract_reply_block's output' before retrying.",
+            "failed on '<session>/<step>'s header' before retrying.",
+            "failed on '~~user~~'s path' before retrying.",
+            f"failed on '{bt}extract_reply_block{bt}'s output' before retrying.",
+            "failed on 'it's broken' and it's reproducible.",
+            "failed on 'users' config' before retrying.",
+        ):
+            for s2_hd in (f'<<"{rb}"', f"<<{rb}", f"<<'{rb}'"):
+                for fenced_s2 in (True, False):
+                    with self.subTest(mid_sq=mid_sq_prose[:28], s2_hd=s2_hd, fenced_s2=fenced_s2):
+                        s2_blk = (
+                            f"{fence}bash\nrun s141/2 {s2_hd}\necho 'real_step_2'\n{rb}\n{fence}\n"
+                            if fenced_s2
+                            else f"run s141/2 {s2_hd}\necho 'real_step_2'\n{rb}\n"
+                        )
+                        res_msq = fn(f"Earlier {bt}run s141/1 <<'{rb}'\n{mid_sq_prose}\n\n{s2_blk}", "s141")
+                        self.assertTrue(res_msq["ok"])
+                        self.assertEqual((res_msq["session"], res_msq["step"]), ("s141", "2"))
+                        self.assertEqual(res_msq["payload"], "echo 'real_step_2'\n")
+
+        for bare_unclosed_prose, s2_body_arg in (
+            ("Avoid 'unclosed prose quote", "echo 'real_s2'"),
+            ("Avoid '<session>/<step>'s unclosed prose quote", "echo 'real_s2'"),
+            ('Avoid "unclosed double prose quote', 'echo "real_s2"'),
+            (f"Avoid {sq3}\nunclosed prose triple quote", f"python3 -c {sq3}\nprint('real_s2')\n{sq3}"),
+            (f"Avoid {sq3}\nunclosed prose triple quote", f"python3 -c {sq3}  # run py\nprint('real_s2')\n{sq3}"),
+        ):
+            for s2_hd in (f'<<"{rb}"', f"<<{rb}", f"<<'{rb}'"):
+                for glued_open in (False, True):
+                    with self.subTest(prose=bare_unclosed_prose[:22], s2_hd=s2_hd, glued_open=glued_open):
+                        open_hdr = (
+                            f"{fence}bash run s141/2 {s2_hd}"
+                            if glued_open
+                            else f"{fence}bash\nrun s141/2 {s2_hd}"
+                        )
+                        res_xf = fn(
+                            f"Earlier {bt}run s141/1 <<'{rb}'\n{bare_unclosed_prose}\n\n"
+                            f"{open_hdr}\n{s2_body_arg}\n{rb}\n{fence}\n",
+                            "s141",
+                        )
+                        self.assertTrue(res_xf["ok"])
+                        self.assertEqual((res_xf["session"], res_xf["step"]), ("s141", "2"))
+                        self.assertEqual(res_xf["payload"], f"{s2_body_arg}\n")
+
+        # 2. Balanced single-line POSIX shell glued single quotes in RUN_BLOCK
+        for glued_sh_cmd in (
+            "echo foo's output'",
+            "cp a/b's backup' dst",
+            f"echo {bt}uname{bt}'s output'",
+            "echo users' output'",
+            "echo don't stop'",
+            "echo foo's output' && echo bar's value'",
+            "if [ -n foo's output' ]; then # check 'comment\n    echo cond_glued_ok\nfi",
+        ):
+            with self.subTest(glued_sh_cmd=glued_sh_cmd[:24]):
+                res_gsh = fn(
+                    f"Glued shell quote: {bt}run s141/4 <<'{rb}'\n{glued_sh_cmd}\n"
+                    f"{unpaired_comment}\necho glued_sh_ok\n{rb}{bt}\n",
+                    "s141",
+                )
+                self.assertTrue(res_gsh["ok"])
+                self.assertEqual((res_gsh["session"], res_gsh["step"]), ("s141", "4"))
+                self.assertEqual(res_gsh["reasoning"], "Glued shell quote:")
+                self.assertEqual(res_gsh["payload"].count("echo glued_sh_ok"), 1)
+
+        # 3a. Multiline POSIX concatenated triple-quotes ending on users' / world's before python3 -c triple-single-quotes
+        unpaired_s2 = f": {sq}\nUnpaired: {bt}run s141/2 <<\"{rb}\"\n{sq}"
+        for ml_concat_body in (
+            f"echo {sq3}hello\nusers'\npython3 -c {sq3}\ns = {dq3}\n{rb}\n{dq3}\nprint(len(s))\n{sq3}",
+            f"echo {sq3}hello\nworld's\npython3 -c {sq3}\ns = {dq3}\n{rb}\n{dq3}\nprint(len(s))\n{sq3}",
+            f"echo {sq3}\nusers'\npython3 -c {sq3}\nprint('ok')\n{sq3}",
+            f"echo {sq3}hello\nusers'\npython3 - <<'PY'\ndef f():\n    {sq3}\n    doc\n    {sq3}\nPY",
+            f"echo {sq3}hello\nusers'\necho {sq3}second\nworld's",
+        ):
+            with self.subTest(ml_concat=ml_concat_body[:24]):
+                res_mlc = fn(
+                    f"Multiline concat: {bt}run s141/2 <<'{rb}'\n{ml_concat_body}\n"
+                    f"{unpaired_s2}\necho done_ok\n{rb}{bt}\n\n"
+                    f"Trailing note:\n{sq3}\nnote\n{sq3}\n",
+                    "s141",
+                )
+                self.assertTrue(res_mlc["ok"])
+                self.assertEqual((res_mlc["session"], res_mlc["step"]), ("s141", "2"))
+                self.assertEqual(res_mlc["payload"].count("echo done_ok"), 1)
+                self.assertFalse(res_mlc["payload"].startswith("'\n"))
+
+        self.mod.start_session("s141")
+        e2e_glued_and_concat = (
+            f"Run glued & concat: {bt}run s141/1 <<'{rb}'\n"
+            "echo foo's output'\n"
+            f"echo {sq3}hello\nusers'\n"
+            f"echo {sq3}hi\nworld's\n"
+            f"python3 -c {sq3}\ns = {dq3}\n{rb}\n{dq3}\nprint(\"py_tq_ok\", len(s.strip()))\n{sq3}\n"
+            f"{rb}{bt}\n"
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_run_reply("s141", e2e_glued_and_concat, auto_yes=True), 0)
+        out_e2e = (self.tmp / "s141" / "1" / "out").read_text(encoding="utf-8").splitlines()
+        self.assertIn("foos output", out_e2e)
+        self.assertIn("users", out_e2e)
+        self.assertIn("worlds", out_e2e)
+        self.assertIn("py_tq_ok 9", out_e2e)
+
+        # 3b. Genuine multiline triple-quoted examples with '#' comments / odd interior quotes before DONE
+        for q3, inner_odd in (
+            (sq3, "# check 'foo"),
+            (dq3, '# check "foo'),
+            (sq3, "x = 1 # check 'foo"),
+            (dq3, 'x = 1 # check "foo'),
+            (sq3, "x = 1  # don't use 'foo'"),
+            (sq3, "It's an example of users' paths"),
+            (sq3, "Avoid 'unclosed single quote"),
+            (dq3, 'Avoid "unclosed double quote'),
+        ):
+            with self.subTest(q3=q3, inner_odd=inner_odd):
+                done_reply = (
+                    f"Do not emit {bt}run s141/3 <<'{rb}'\n"
+                    f"when quoting {q3}\n{inner_odd}\n{rb}\n{q3}\n\n[s141] DONE\n"
+                )
+                res_done = fn(done_reply, "s141")
+                self.assertEqual((res_done["ok"], res_done["kind"], res_done["session"]), (True, "done", "s141"))
+                self.assertIsNone(self.mod.clipboard_reply_error(done_reply, "s141"))
+
 
 if __name__ == "__main__":
     unittest.main()
