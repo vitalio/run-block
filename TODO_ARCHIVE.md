@@ -79,9 +79,11 @@
 
 ---
 
-# ✅ [DONE] B32: Remove dead legacy symbols, redundant globals() lookups, duplicate redraw code, and non-English literals across src/ and tests/ — *2026-12-17, Verified dead symbol removal, direct function calls without globals(), redraw deduplication, API part classification reuse, and English-only literals*
+### ✅ [DONE] B32: Remove dead legacy symbols, redundant globals() lookups, duplicate redraw code, and non-English literals across src/ and tests/
 
-- Depends on: B27 -> B31
+> - **Depends on:** `B27 -> B31`
+> - **Note:** 2026-12-17, Verified dead symbol removal, direct function calls without globals(), redraw deduplication, API part classification reuse, and English-only literals
+
 - Bump: `PATCH`
 - Consolidates `B23`.
 - Remove unused legacy definitions, redundant wrappers, dynamic `globals().get(...)` lookups, duplicated code, and remaining non-English test/comment literals across the repository:
@@ -102,9 +104,11 @@
 
 ---
 
-# ✅ [DONE] B31: Fix SESSION COMPLETED prompt arrow, SYNTAX ERROR/NOT RUN info dialogue, stale out.ansi on --retry, Python 3.9 --fix EOL hint, and embedded run rule/doc sync — *2026-12-17, Verified SESSION COMPLETED prompt arrow, SYNTAX ERROR/NOT RUN info dialogue, retry out.ansi cleanup, Python 3.9 --fix EOL hint, and embedded rule/doc sync*
+### ✅ [DONE] B31: Fix SESSION COMPLETED prompt arrow, SYNTAX ERROR/NOT RUN info dialogue, stale out.ansi on --retry, Python 3.9 --fix EOL hint, and embedded run rule/doc sync
 
-- Depends on: B27
+> - **Depends on:** `B27`
+> - **Note:** 2026-12-17, Verified SESSION COMPLETED prompt arrow, SYNTAX ERROR/NOT RUN info dialogue, retry out.ansi cleanup, Python 3.9 --fix EOL hint, and embedded rule/doc sync
+
 - Bump: `PATCH`
 - Consolidates `B24` and `B26`.
 - Fix cross-component runtime defects, embedded rule clarifications, and documentation drift:
@@ -128,7 +132,9 @@
 
 ---
 
-# ✅ [DONE] B27: Recover run blocks prefixed by inline prose/backtick without matching inline or nested examples — *2026-12-17, verified: two-pass end-of-reply inline block fallback, Pass 1 column-0/DONE precedence, and removal of prose/shell quote lexer*
+### ✅ [DONE] B27: Recover run blocks prefixed by inline prose/backtick without matching inline or nested examples
+
+> - **Note:** 2026-12-17, verified: two-pass end-of-reply inline block fallback, Pass 1 column-0/DONE precedence, and removal of prose/shell quote lexer
 
 - Bump: `PATCH`
 - Simplify `B27` in `src/reply.py` and `tests/test_reply.py` to a clean, two-pass end-of-reply fallback for inline-prefixed `run` blocks, removing the ~1550-line multi-language prose/shell quote-and-apostrophe lexer introduced in `aad81f1..74bd450` so standard column-0 blocks never run prose heuristics:
@@ -152,14 +158,11 @@
 
 ---
 
-# ❌ [CANCELED] F103: Add proposed step state machine, safe autopilot, and supervisor-session CLI (run --step) — *2026-12-16, Superseded by standalone external terminal LLM agent client driving run over D9 --json contract*
+### ❌ [CANCELED] F103: Add proposed step state machine, safe autopilot, and supervisor-session CLI (run --step)
 
-- Depends on: F93
-- Depends on: F101 -> F102 -> B20
-- Depends on: L1 -> F104
-- Depends on: B17
-- Depends on: F128
-- Depends on: B27 -> B31 -> B32 -> B33
+> - **Depends on:** `F93`, `F101 -> F102 -> B20`, `L1 -> F104`, `B17`, `F128`, `B27 -> B31 -> B32 -> B33`
+> - **Note:** 2026-12-16, Superseded by standalone external terminal LLM agent client driving run over D9 --json contract
+
 - Bump: `MINOR`
 - Implement the step proposal state machine (`outcome: "proposed"`), `[<session>] DONE` model completion handling vs strict `awaiting_reply` handling, session continuation (`--continue`), safe autopilot, and supervisor-session CLI in `src/agent.py`, `src/runner.py`, `src/cli.py`, and `docs/adr/0001-built-in-api-agent-mode.md`:
   - Normalize tool-call `run(script, fix_target?)` (`reply_transport="api_tool"`) and plain-text fallback replies (`reply_transport="text"`) via `extract_reply_block()` (stripping accidental fence/heredoc wrappers, passing the transport mode to step execution so `api_tool` steps only emit the API wrapper reminder if `script` was wrapped in fences/heredocs while plain-text fallback uses the text-block reminder from `F104`, and converting misplaced shell scripts in `fix_target` to sequential steps).
@@ -174,11 +177,11 @@
 
 ---
 
-# ❌ [CANCELED] F134: Color-grade bold token counts in inline Stats rows, add fullscreen panel padding, and adopt muted green TUI palette — *2026-12-16, Superseded by standalone external fullscreen TUI client; built-in i(nfo) stays frozen as lightweight inspector*
+### ❌ [CANCELED] F134: Color-grade bold token counts in inline Stats rows, add fullscreen panel padding, and adopt muted green TUI palette
 
-- Depends on: F126
-- Depends on: F131
-- Depends on: B27 -> B31 -> B32 -> B33
+> - **Depends on:** `F126`, `F131`, `B27 -> B31 -> B32 -> B33`
+> - **Note:** 2026-12-16, Superseded by standalone external fullscreen TUI client; built-in i(nfo) stays frozen as lightweight inspector
+
 - Bump: `MINOR`
 - Update inline card `Stats:` token styling (`src/ui.py`), fullscreen TUI panel vertical content padding and active header badge styling (`src/ui_layout.py`, `src/ui_ribbon.py`, `src/ui_sections.py`, `src/ui_pager.py`, `docs/adr/0004-two-card-tui-layout.md`), and the fullscreen TUI color palette (`src/ui_layout.py`, `src/ui_sections.py`):
   - **Inline card `Stats:` bold color-graded token span (`src/ui.py`)**:
@@ -211,10 +214,11 @@
 
 ---
 
-# ❌ [CANCELED] F127: Add in-panel Prompt editor, external editor handoff with Orig log tab (including Result editing), and mc-style SGR mouse support — *2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract*
+### ❌ [CANCELED] F127: Add in-panel Prompt editor, external editor handoff with Orig log tab (including Result editing), and mc-style SGR mouse support
 
-- Depends on: F126 -> F134
-- Depends on: B27 -> B31 -> B32 -> B33 -> F134
+> - **Depends on:** `F126 -> F134`, `B27 -> B31 -> B32 -> B33 -> F134`
+> - **Note:** 2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract
+
 - Bump: `MINOR`
 - Enhance the multi-card fullscreen TUI (`src/ui_ribbon.py`, `src/ui_editor.py`, `src/ui_artifacts.py`, `src/ui_sections.py`, `src/ui_layout.py`, `src/ui_pager.py`, `docs/adr/0002-inline-editor-and-editor-handoff.md`, `docs/adr/0004-two-card-tui-layout.md`) with direct in-panel `Prompt` editing, universal external editor handoff (`e`) with original artifact comparison, and `mc`-style SGR mouse support (cursor-targeted wheel scrolling and in-panel drag text selection):
   - **Direct in-panel `p(rompt)` editing with strict modal key isolation**:
@@ -239,10 +243,11 @@
 
 ---
 
-# ❌ [CANCELED] F88: Integrate interactive TUI API agent loop, live awaiting_reply SSE streaming, and provider cache stats — *2026-12-16, Superseded by standalone external LLM agent and fullscreen TUI clients over D9 --json contract*
+### ❌ [CANCELED] F88: Integrate interactive TUI API agent loop, live awaiting_reply SSE streaming, and provider cache stats
 
-- Depends on: F103
-- Depends on: F126 -> F127
+> - **Depends on:** `F103`, `F126 -> F127`
+> - **Note:** 2026-12-16, Superseded by standalone external LLM agent and fullscreen TUI clients over D9 --json contract
+
 - Bump: `MINOR`
 - Connect the built-in API agent loop (`F103`) and token/cache telemetry to the multi-card fullscreen TUI ribbon (`F126`, `F127`) and inline cards (`src/ui.py`, `src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/ui_dialogue.py`, `src/ui_prompt.py`, `src/cli.py`, `src/header.py`, `README.md`) per `docs/adr/0001-built-in-api-agent-mode.md`:
   - **Global `Clipboard` / `API` mode & model profile switcher in TUI**:
@@ -258,9 +263,11 @@
 
 ---
 
-# ❌ [CANCELED] F129: Add embeddable session Terminal card (t) to fullscreen TUI ribbon — *2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract*
+### ❌ [CANCELED] F129: Add embeddable session Terminal card (t) to fullscreen TUI ribbon
 
-- Depends on: F126 -> F127
+> - **Depends on:** `F126 -> F127`
+> - **Note:** 2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract
+
 - Bump: `MINOR`
 - Add a persistent, session-wide interactive `Terminal` card that embeds directly into the fullscreen TUI card ribbon (`src/ui_ribbon.py`, `src/ui_sections.py`, `src/ui_layout.py`, `src/ui_pager.py`, `src/ui_editor.py`, `docs/adr/0004-two-card-tui-layout.md`):
   - **Single session-wide `Terminal` instance & 3 ribbon states (`off-ribbon`, `on-ribbon off-screen`, `on-ribbon on-screen`)**:
@@ -278,11 +285,11 @@
 
 ---
 
-# ❌ [CANCELED] D12: Design mc-style fullscreen session catalog and session browser — *2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract*
+### ❌ [CANCELED] D12: Design mc-style fullscreen session catalog and session browser
 
-- Depends on: F127
-- Depends on: F123
-- Depends on: F129
+> - **Depends on:** `F127`, `F123`, `F129`
+> - **Note:** 2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract
+
 - Design an interactive Midnight Commander-style fullscreen session catalog (`run -i` / `run --list` interactive mode in `src/inspect_cmd.py`, `src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_layout.py`) for browsing active and archived (`F123`) sessions:
   - Two-panel session browser layout: filterable/sortable session list table on the left (session ID, date, workdir, role, task/title, step count, status/completed badge, total tokens/size) and live session preview / step list on the right.
   - Seamless drill-down: pressing `Enter` on any session opens its full-screen Card Ribbon (`Step 0`, `Step #: Input`, `Step #: Output`) to inspect history or resume/continue execution from any step, and returning from the session ribbon goes back to the session catalog.
@@ -290,9 +297,11 @@
 
 ---
 
-# ❌ [CANCELED] B26: Clarify in agents/run.md and run-api.md that terminal blocks stay active after DONE — *2026-12-15, Consolidated into B31*
+### ❌ [CANCELED] B26: Clarify in agents/run.md and run-api.md that terminal blocks stay active after DONE
 
-- Depends on: B23 -> B27 -> B24
+> - **Depends on:** `B23 -> B27 -> B24`
+> - **Note:** 2026-12-15, Consolidated into B31
+
 - Bump: `PATCH`
 - Update the `Session completion ([<session>] DONE)` section in both `agents/run.md` and `agents/run-api.md` (injected into `./run` via `build.py`) so models do not treat `[<session>] DONE` as disabling terminal access for subsequent user turns in the same conversation:
   - Clarify that `[<session>] DONE` only concludes the current autonomous chain of steps (omitting a `{{cmd:run}}` block/tool call in that final reply).
@@ -304,9 +313,11 @@
 
 ---
 
-# ❌ [CANCELED] B24: Detect Python 3.9 EOL syntax errors in --fix hint helper — *2026-12-15, Consolidated into B31*
+### ❌ [CANCELED] B24: Detect Python 3.9 EOL syntax errors in --fix hint helper
 
-- Depends on: B23 -> B27
+> - **Depends on:** `B23 -> B27`
+> - **Note:** 2026-12-15, Consolidated into B31
+
 - Bump: `PATCH`
 - Update `_fix_syntax_context()` in `src/fix.py` to recognize Python 3.9's `"EOL while scanning string literal"` (`"EOL"`) alongside `"unterminated"`, `"continuation"`, `"unicode"`, `"unexpected character"`, and `"EOF"` in `SyntaxError.msg`, so the `RUN_FIX` heredoc escaping hint is emitted consistently across Python 3.9 and 3.10+.
 - Acceptance criteria:
@@ -316,7 +327,9 @@
 
 ---
 
-# ❌ [CANCELED] B23: Replace remaining non-English text and language tags in code, tests, and archive — *2026-12-15, Consolidated into B32*
+### ❌ [CANCELED] B23: Replace remaining non-English text and language tags in code, tests, and archive
+
+> - **Note:** 2026-12-15, Consolidated into B32
 
 - Bump: `PATCH`
 - Replace all remaining non-English text, comments, test fixtures, and non-English language tags across `src/reply.py` (comment on `_match_heredoc_terminator()`), `tests/test_bundle.py`, `tests/test_reply.py`, `tests/test_ui.py`, and the `F104` example line in `TODO_ARCHIVE.md`:
@@ -329,9 +342,11 @@
 
 ---
 
-# ✅ [DONE] F131: Bold Stats line in inline END STEP cards when output exceeds 100k chars — *2026-12-15, verified: LARGE_OUTPUT_WARN_BYTES in src/ui.py, bold Stats row on END STEP output > 100k bytes, and unit tests in tests/test_ui.py*
+### ✅ [DONE] F131: Bold Stats line in inline END STEP cards when output exceeds 100k chars
 
-- Depends on: B28
+> - **Depends on:** `B28`
+> - **Note:** 2026-12-15, verified: LARGE_OUTPUT_WARN_BYTES in src/ui.py, bold Stats row on END STEP output > 100k bytes, and unit tests in tests/test_ui.py
+
 - Bump: `PATCH`
 - Highlight the `Stats:` line in bold (`\x1b[1m`) in inline `END STEP` cards (`_build_end_step_lines()` / `_colorize_kv_line()` in `src/ui.py`, rendered via `format_clipboard_box()` and `format_info_box("END STEP", ...)`) whenever the step output exceeds `100_000` characters/bytes (`LARGE_OUTPUT_WARN_BYTES`):
   - **Single threshold constant (`src/ui.py` & `src/ui_prompt.py`):** Move `LARGE_OUTPUT_WARN_BYTES = 100_000` into `src/ui.py` (earlier in `build.py` `MODULE_ORDER`) and reuse it in `src/ui_prompt.py` so both inline cards and the fullscreen TUI large-output guard share one source of truth.
@@ -344,10 +359,11 @@
 
 ---
 
-# ✅ [DONE] B28: Wrap inline card status lines to card width before closing bottom border — *2026-12-15, Verified inline card closing status wrapping to card_cols(term_cols) - 2 via _format_closing_status across offer_clipboard_copy, confirm_execution, and prompt_yes_no_box with terminal grid simulation tests.*
+### ✅ [DONE] B28: Wrap inline card status lines to card width before closing bottom border
 
-- Depends on: F130 -> F126 -> B29
-- Depends on: B30
+> - **Depends on:** `F130 -> F126 -> B29`, `B30`
+> - **Note:** 2026-12-15, Verified inline card closing status wrapping to card_cols(term_cols) - 2 via _format_closing_status across offer_clipboard_copy, confirm_execution, and prompt_yes_no_box with terminal grid simulation tests.
+
 - Bump: `PATCH`
 - Wrap the closing `status_line` in inline confirmation and clipboard cards (`offer_clipboard_copy()`, `confirm_execution()`, and `_prompt_yes_no_box()` in `src/ui_prompt.py`) to `max(1, card_cols(term_cols) - 2)` via `_wrap_box_line()` before prefixing with `_prefix_block_line()` and drawing the bottom rule:
   - Currently `offer_clipboard_copy()` writes `\r\033[K{prefixed_status}\n\r\033[K{bottom}\n` without wrapping `status_line`, so long paths (e.g. `✓ Copied /Users/.../out to clipboard.`) overflow the terminal width, overwrite the `╰` character of the existing bottom border on the next row, and leave a duplicate `╰───` rule below.
@@ -360,9 +376,11 @@
 
 ---
 
-# ✅ [DONE] B29: Match wrapped 70-column Workdir lines and normalize macOS /private/var symlinks in UI tests — *2026-12-15, verified wrapped Workdir KV SGR continuation, full cwd comparison, and absolute-only symlink resolution in _shorten_home_path*
+### ✅ [DONE] B29: Match wrapped 70-column Workdir lines and normalize macOS /private/var symlinks in UI tests
 
-- Depends on: F130 -> F126
+> - **Depends on:** `F130 -> F126`
+> - **Note:** 2026-12-15, verified wrapped Workdir KV SGR continuation, full cwd comparison, and absolute-only symlink resolution in _shorten_home_path
+
 - Bump: `PATCH`
 - Fix macOS `/var/folders/...` -> `/private/var/folders/...` path wrapping and symlink home-shortening across `src/ui.py` and `tests/test_ui.py` (includes `B25`):
   - **Wrapped 70-column `Workdir:` lines in inline `START STEP` card tests (`tests/test_ui.py`)**:
@@ -386,7 +404,9 @@
 
 ---
 
-# ✅ [DONE] B30: Fail fast on empty piped stdin in cmd_start_session without creating a session — *2026-12-15, Verified: cmd_start rejects empty piped stdin before start_session while preserving TTY rule-only sessions and explicit stdin_text callers*
+### ✅ [DONE] B30: Fail fast on empty piped stdin in cmd_start_session without creating a session
+
+> - **Note:** 2026-12-15, Verified: cmd_start rejects empty piped stdin before start_session while preserving TTY rule-only sessions and explicit stdin_text callers
 
 - Bump: `PATCH`
 - In `cmd_start_session()` (`src/bundle.py`), when `stdin_text is None` and `not sys.stdin.isatty()`, reject empty/whitespace-only piped input (`not stdin_text.strip()`) before calling `start_session()`:
@@ -396,9 +416,11 @@
 
 ---
 
-# ✅ [DONE] F126: Redesign fullscreen TUI into multi-card state ribbon with f/F panel zoom, modal bottom bar, and persistent fullscreen lifecycle — *2026-12-15, verified multi-card ribbon fullscreen TUI, all 12 remediation items, and 309 unit tests*
+### ✅ [DONE] F126: Redesign fullscreen TUI into multi-card state ribbon with f/F panel zoom, modal bottom bar, and persistent fullscreen lifecycle
 
-- Depends on: F125 -> F128 -> F130
+> - **Depends on:** `F125 -> F128 -> F130`
+> - **Note:** 2026-12-15, verified multi-card ribbon fullscreen TUI, all 12 remediation items, and 309 unit tests
+
 - Bump: `MINOR`
 - Redesign the fullscreen TUI (`src/ui_layout.py`, `src/ui_sections.py`, `src/ui_dialogue.py`, `src/ui_info.py`, `src/ui_pager.py`, `src/ui_history.py`, `src/ui_viewers.py`, `src/ui_prompt.py`, `src/config.py`, `src/runner.py`, `src/inspect_cmd.py`, `docs/adr/0004-two-card-tui-layout.md`) into a unified multi-card state ribbon (`Step 0`, `Step #: Input`, `Step #: Output`) with a persistent alternate-screen lifecycle:
   - **Persistent fullscreen lifecycle, no unconfirmed exits, & interactive inline card handoff on exit**:
@@ -506,7 +528,9 @@
 
 ---
 
-# ✅ [DONE] F132: Add Bundle-Pre-Run shell prologue hook and Bundle-Post-Run output filter hook for sessions and steps — *2026-12-15, verified: Bundle-Pre-Run shell prologue hook and Bundle-Post-Run fail-closed output filter hook for sessions and steps*
+### ✅ [DONE] F132: Add Bundle-Pre-Run shell prologue hook and Bundle-Post-Run output filter hook for sessions and steps
+
+> - **Note:** 2026-12-15, verified: Bundle-Pre-Run shell prologue hook and Bundle-Post-Run fail-closed output filter hook for sessions and steps
 
 - Bump: `MINOR`
 - Support the `Bundle-Pre-Run: <shell_cmd>` pre-execution shell prologue hook and `Bundle-Post-Run: <shell_cmd>` output post-processing filter hook from `context-bundle-protocol` across `src/session_meta.py`, `src/bundle.py`, `src/runner.py`, `README.md`, and `AGENTS.md`:
@@ -526,7 +550,9 @@
 
 ---
 
-# ❌ [CANCELED] B25: Normalize macOS /private/var symlink in Top Bar home-shortening test — *2026-12-14, Merged into B29*
+### ❌ [CANCELED] B25: Normalize macOS /private/var symlink in Top Bar home-shortening test
+
+> - **Note:** 2026-12-14, Merged into B29
 
 - Bump: `PATCH`
 - Normalize resolved symlink paths in `_shorten_home_path()` (`src/ui.py`) and `test_borderless_info_home_shortened_title_prompt_and_tab_cursor` (`tests/test_ui.py`) so macOS `/var/folders/...` -> `/private/var/folders/...` symlink resolution in `format_start_bundle()` (`Workdir: {work_dir.resolve()}`) matches `Path.home()` and shortens `Workdir` to `~`:
@@ -539,16 +565,19 @@
 
 ---
 
-# ❌ [CANCELED] F133: Remove legacy START SESSION pager paths left after the card ribbon — *2026-12-12, folded into F126 review remediation*
+### ❌ [CANCELED] F133: Remove legacy START SESSION pager paths left after the card ribbon
+
+> - **Note:** 2026-12-12, folded into F126 review remediation
 
 START SESSION now renders through the card ribbon (`_run_sections()` in `src/ui_ribbon.py`), but `_show_info_view()` still carries the legacy pager branches for it (part cursor, `Tab: parts`), and `_build_info_screen()` START SESSION table rows, `bundle_log_rows()`, and `SectionLayout.set_cap()` survive only for direct test calls. Impact: dead UI code paths and tests that exercise behavior users no longer reach.
 
 ---
 
-# ✅ [DONE] B20: Fix buffered SSE streaming, OpenAI cached prompt token double-counting, and AI gateway/Vertex endpoint & header support — *2026-12-12, Verified live SSE streaming with on_thinking, cache-aware prompt context token accounting, Vertex /openapi resolution, and profile headers/auth_header*
+### ✅ [DONE] B20: Fix buffered SSE streaming, OpenAI cached prompt token double-counting, and AI gateway/Vertex endpoint & header support
 
-- Depends on: F102
-- Depends on: F118 -> F125
+> - **Depends on:** `F102`, `F118 -> F125`
+> - **Note:** 2026-12-12, Verified live SSE streaming with on_thinking, cache-aware prompt context token accounting, Vertex /openapi resolution, and profile headers/auth_header
+
 - Bump: `PATCH`
 - Fix `F102` review findings, add incremental `on_thinking` streaming callbacks, and add cloud/enterprise AI gateway compatibility in `src/agent.py` and `src/config.py`:
   - **Incremental SSE streaming & `on_thinking` callback (`iter_sse_events`, `_open_sse_request`, `stream_anthropic_messages`, `stream_openai_chat`, `request_model_turn`):** Yield `(event_name, data_str)` tuples incrementally as lines arrive from the HTTP response stream inside the `with` context instead of buffering the entire response into a `list` before returning from `_open_sse_request()`, so `on_text` and `on_thinking` (for Anthropic `thinking_delta` / initial `thinking` and OpenAI `reasoning_content` / `reasoning` deltas) callbacks fire live during streaming.
@@ -558,9 +587,11 @@ START SESSION now renders through the card ribbon (`_run_sections()` in `src/ui_
 
 ---
 
-# ✅ [DONE] F130: Limit inline cards to 70 columns with open-right 48-col borders and no inline resize redraw — *2026-12-12, Verified 70-col inline card cap, open-right 48-col rules, no right borders, and no inline SIGWINCH resize redraw*
+### ✅ [DONE] F130: Limit inline cards to 70 columns with open-right 48-col borders and no inline resize redraw
 
-- Depends on: F128
+> - **Depends on:** `F128`
+> - **Note:** 2026-12-12, Verified 70-col inline card cap, open-right 48-col rules, no right borders, and no inline SIGWINCH resize redraw
+
 - Bump: `PATCH`
 - Update inline card rendering (`src/ui.py`, `src/ui_prompt.py`, `src/inspect_cmd.py`) so inline cards (`START SESSION`, `START STEP`, `END STEP`, `END SESSION`, `STEP ALREADY EXISTS`, `SESSION COMPLETED`, `CLEAN SESSIONS`, `NOT RUN`, `SYNTAX ERROR`) use a simplified open-right layout without resize redraws:
   - **70-column max content width (`MAX_CARD_COLS = 70`):** Reduce `MAX_CARD_COLS` in `src/ui.py` from `80` to `70`, wrapping inline card body, prompt, and post-action status lines to `max(1, min(term_cols, MAX_CARD_COLS) - 2)` (up to `68` content columns plus the `│ ` / `| ` prefix, `<= 70` columns total).
@@ -577,9 +608,11 @@ START SESSION now renders through the card ribbon (`_run_sections()` in `src/ui_
 
 ---
 
-# ✅ [DONE] F128: Unify 80-col inline cards, add 3-tab terminal log with line wrapping, separate progress/toast/modal channels, and replace model --done with [<session>] DONE marker — *2026-12-05, verified 80-col unified cards, 3-tab Term/Part/Raw logs with Step 0 Bundle/Part, content-aware panel rows, separated progress/toast/modal channels, and [<session>] DONE completion report*
+### ✅ [DONE] F128: Unify 80-col inline cards, add 3-tab terminal log with line wrapping, separate progress/toast/modal channels, and replace model --done with [<session>] DONE marker
 
-- Depends on: F125
+> - **Depends on:** `F125`
+> - **Note:** 2026-12-05, verified 80-col unified cards, 3-tab Term/Part/Raw logs with Step 0 Bundle/Part, content-aware panel rows, separated progress/toast/modal channels, and [<session>] DONE completion report
+
 - Bump: `MINOR`
 - Deliver unified 80-column inline cards, top-border first-panel card headers (eliminating double top rules), content-aware elastic panel heights, 3-tab terminal execution log with line wrapping, separated status/notification/confirmation channels, and the model session-completion marker `[<session>] DONE` in `src/ui.py`, `src/ui_layout.py`, `src/ui_sections.py`, `src/ui_dialogue.py`, `src/ui_info.py`, `src/ui_pager.py`, `src/ui_prompt.py`, `src/reply.py`, `src/runner.py`, `src/header.py`, `agents/run.md`, and `agents/run-api.md`:
   - **Model session completion marker `[<session>] DONE` (replacing model-invoked `run --done` blocks)**:
@@ -653,9 +686,11 @@ START SESSION now renders through the card ribbon (`_run_sections()` in `src/ui_
 
 ---
 
-# ✅ [DONE] F125: Redesign fullscreen TUI into fixed Input/Output split columns with Top Bar, Context/Step stats, 100KB output guard, and exit confirmation — *2026-12-03, verified 2-card fullscreen TUI, Top Bar + Context Meter, out.ansi colors, 100KB output guard, and exit/interrupt confirmations*
+### ✅ [DONE] F125: Redesign fullscreen TUI into fixed Input/Output split columns with Top Bar, Context/Step stats, 100KB output guard, and exit confirmation
 
-- Depends on: F118
+> - **Depends on:** `F118`
+> - **Note:** 2026-12-03, verified 2-card fullscreen TUI, Top Bar + Context Meter, out.ansi colors, 100KB output guard, and exit/interrupt confirmations
+
 - Bump: `MINOR`
 - Scope: opencode-style fullscreen TUI redesign with TrueColor/256-color theme, 2-line pill Top Bar + Context Meter, side-by-side rounded `From Model` / `To Model` cards (`╭─ ... ─╮`), fixed section geometry, terminal ANSI color rendering in `Log`, 100 KB output warning & prompt-only copy, inline `Prompt` editing everywhere, O(viewport) windowed rendering on multi-MB outputs, and explicit TUI exit/interrupt confirmation (`src/ui_sections.py`, `src/ui_info.py`, `src/ui_pager.py`, `src/ui_artifacts.py`, `src/ui_prompt.py`, `src/ui_viewers.py`, `src/ui.py`, `src/runner.py`).
 - **Opencode-style 2-line Top Bar (`Session & Preamble Pills` + `Context & Step Token Meter`)**:
@@ -689,9 +724,11 @@ START SESSION now renders through the card ribbon (`_run_sections()` in `src/ui_
 
 ---
 
-# ✅ [DONE] F118: Add in-place fullscreen script execution with live Script Output parts and Log streaming — *2026-12-02, verified in a648e7f: in-place fullscreen execution via _StepExecution(live=True), live Actions status/Interrupt, Script Output operation timings, Log tail streaming, and END STEP transition*
+### ✅ [DONE] F118: Add in-place fullscreen script execution with live Script Output parts and Log streaming
 
-- Depends on: F124
+> - **Depends on:** `F124`
+> - **Note:** 2026-12-02, verified in a648e7f: in-place fullscreen execution via _StepExecution(live=True), live Actions status/Interrupt, Script Output operation timings, Log tail streaming, and END STEP transition
+
 - Bump: `MINOR`
 - Scope: in-place fullscreen `script executing` lifecycle without leaving the alternate screen (`src/runner.py`, `src/ui_sections.py`, `src/ui_info.py`, `src/ui_prompt.py`).
 - **Stay in fullscreen across `script review` -> `script executing` -> `step overview`**:
@@ -702,9 +739,11 @@ START SESSION now renders through the card ribbon (`_run_sections()` in `src/ui_
 
 ---
 
-# ✅ [DONE] F124: Add quest-dialogue Actions menu, compact START STEP prompt cleanup, in-TUI clipboard copy/paste with session check, and run -i — *2026-12-02, verified: Actions step dialogue (START STEP decisions, END STEP copy/paste/prompt/--done) with diagnostics, strict clipboard session validation and queued paste runs, compact START STEP prompt, and run -i*
+### ✅ [DONE] F124: Add quest-dialogue Actions menu, compact START STEP prompt cleanup, in-TUI clipboard copy/paste with session check, and run -i
 
-- Depends on: F122
+> - **Depends on:** `F122`
+> - **Note:** 2026-12-02, verified: Actions step dialogue (START STEP decisions, END STEP copy/paste/prompt/--done) with diagnostics, strict clipboard session validation and queued paste runs, compact START STEP prompt, and run -i
+
 - Bump: `MINOR`
 - Scope: interactive quest-dialogue `Actions` panel, compact `START STEP` prompt cleanup, in-TUI clipboard copy -> paste flow with strict session validation, fullscreen session completion, and `run -i` entrypoint (`src/ui.py`, `src/ui_sections.py`, `src/ui_info.py`, `src/ui_prompt.py`, `src/reply.py`, `src/inspect_cmd.py`, `src/cli.py`, `src/header.py`).
 - **Compact `START STEP` card prompt cleanup (`src/ui.py`, `src/ui_prompt.py`)**:
@@ -733,9 +772,11 @@ START SESSION now renders through the card ribbon (`_run_sections()` in `src/ui_
 
 ---
 
-# ✅ [DONE] F122: Add multi-mode Log panel (part view, raw input/output, model request/response with reply.raw) and Script+Log split fullscreen — *2026-12-02, verified: multi-mode Log panel (Input/Output/Request/Response/Thinking + Script part preview), Script+Log split fullscreen with l/Esc round-trip, and verbatim <step>/reply.raw persistence*
+### ✅ [DONE] F122: Add multi-mode Log panel (part view, raw input/output, model request/response with reply.raw) and Script+Log split fullscreen
 
-- Depends on: F121
+> - **Depends on:** `F121`
+> - **Note:** 2026-12-02, verified: multi-mode Log panel (Input/Output/Request/Response/Thinking + Script part preview), Script+Log split fullscreen with l/Esc round-trip, and verbatim <step>/reply.raw persistence
+
 - Bump: `MINOR`
 - Scope: `Log` panel display modes, `<step>/reply.raw` persistence, and `Script` fullscreen bottom `Log` split (`src/ui_sections.py`, `src/ui_viewers.py`, `src/reply.py`, `src/runner.py`).
 - **Persist exact model replies (`<session>/<step>/reply.raw` in `src/reply.py`, `src/runner.py`)**:
@@ -756,9 +797,11 @@ START SESSION now renders through the card ribbon (`_run_sections()` in `src/ui_
 
 ---
 
-# ✅ [DONE] F121: Restructure step view into 6 fixed-height horizontal panels with 50/50 Headers and Script (Input | Output) splits — *2026-12-02, verified: 6 focusable fixed-height horizontal panels, 50/50 Headers and Script (Input | Output) splits, fullscreen toggles, and synchronized part cursor*
+### ✅ [DONE] F121: Restructure step view into 6 fixed-height horizontal panels with 50/50 Headers and Script (Input | Output) splits
 
-- Depends on: F120
+> - **Depends on:** `F120`
+> - **Note:** 2026-12-02, verified: 6 focusable fixed-height horizontal panels, 50/50 Headers and Script (Input | Output) splits, fullscreen toggles, and synchronized part cursor
+
 - Bump: `MINOR`
 - Scope: panel layout, focus/fullscreen keyboard navigation, and synchronized `Script` (`Input │ Output`) part cursor (`src/ui_sections.py`, `src/ui_pager.py`, `src/ui_info.py`).
 - **6 horizontal panels with fixed maximum height and intra-panel scrolling (`src/ui_sections.py`)**:
@@ -776,7 +819,9 @@ START SESSION now renders through the card ribbon (`_run_sections()` in `src/ui_
 
 ---
 
-# ✅ [DONE] F120: Restore native mouse selection (?1007h wheel scroll), []{} history keys, Prompt-only inline editor, and clean part table columns — *2026-12-02, Verified in d997437: native mouse selection with ?1007h wheel scroll, []{}b-only history keys, Prompt-only inline editor, and LINES/CHARS/~TOKENS part tables without operation totals*
+### ✅ [DONE] F120: Restore native mouse selection (?1007h wheel scroll), []{} history keys, Prompt-only inline editor, and clean part table columns
+
+> - **Note:** 2026-12-02, Verified in d997437: native mouse selection with ?1007h wheel scroll, []{}b-only history keys, Prompt-only inline editor, and LINES/CHARS/~TOKENS part tables without operation totals
 
 - Bump: `MINOR`
 - Scope: input primitives, editor routing, and operation/part table formatting (`src/ui_pager.py`, `src/ui_history.py`, `src/ui_artifacts.py`, `src/ui_editor.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/ui_viewers.py`, `src/bundle_view.py`, `src/ui.py`, `docs/adr/0002-inline-editor-and-editor-handoff.md`, `AGENTS.md`).
@@ -797,15 +842,19 @@ START SESSION now renders through the card ribbon (`_run_sections()` in `src/ui_
 
 ---
 
-# ❌ [CANCELED] B22: Remove unused subprocess import from tests/test_bundle.py — *2026-12-02, Consolidated into F120 (which already updates tests/test_bundle.py) to save a standalone session turn*
+### ❌ [CANCELED] B22: Remove unused subprocess import from tests/test_bundle.py
+
+> - **Note:** 2026-12-02, Consolidated into F120 (which already updates tests/test_bundle.py) to save a standalone session turn
 
 tests/test_bundle.py imports subprocess at module level but no test uses it any more (found while extracting pager tests in F117). Impact: dead import noise in a large test module; no functional effect.
 
 ---
 
-# ✅ [DONE] F117: Add in-TUI pager search, minimalist inline text editor with $EDITOR handoff, and SGR mouse/pane resize — *2026-12-02, Verified in 2431f9e; follow-up 6-panel TUI architecture, native mouse selection with wheel scroll, multi-mode Log, and Actions lifecycle scoped in F119 and F118*
+### ✅ [DONE] F117: Add in-TUI pager search, minimalist inline text editor with $EDITOR handoff, and SGR mouse/pane resize
 
-- Depends on: F113
+> - **Depends on:** `F113`
+> - **Note:** 2026-12-02, Verified in 2431f9e; follow-up 6-panel TUI architecture, native mouse selection with wheel scroll, multi-mode Log, and Actions lifecycle scoped in F119 and F118
+
 Bump: `MINOR`
 Add interactive search, a minimalist built-in text editor (`src/ui_editor.py`), and SGR mouse/pane resizing to the fullscreen TUI (`src/ui_info.py`, `src/ui_pager.py`, `src/ui_viewers.py`, `src/ui_sections.py`, `src/ui_editor.py`, `build.py`):
   - **In-TUI search (`/`, `n`, `N`)**:
@@ -834,9 +883,11 @@ Add interactive search, a minimalist built-in text editor (`src/ui_editor.py`), 
 
 ---
 
-# ✅ [DONE] F113: Render terminal Markdown in Reasoning section on START STEP cards and fullscreen info — *2026-12-01, verified terminal Markdown rendering in Reasoning across START STEP cards and fullscreen info views*
+### ✅ [DONE] F113: Render terminal Markdown in Reasoning section on START STEP cards and fullscreen info
 
-- Depends on: F116
+> - **Depends on:** `F116`
+> - **Note:** 2026-12-01, verified terminal Markdown rendering in Reasoning across START STEP cards and fullscreen info views
+
 - Bump: `MINOR`
 - Render Markdown formatting in the `Reasoning` section across `START STEP` cards and fullscreen `i(nfo)` views (`src/ui.py`, `src/ui_sections.py`, `src/ui_info.py`) while keeping raw Markdown untouched on disk in `<step>/plan.md` and `<step>/meta.json`:
   - **Block-level Markdown & hanging indents (`_format_reasoning_lines`, `build_step_sections`):** Preserve leading indentation for nested lists instead of stripping all leading spaces (`ln.strip()`), and wrap lines via ANSI-aware `_wrap_box_line()` with hanging indents so continuation lines align cleanly under list item text and blockquotes:
@@ -851,9 +902,11 @@ Add interactive search, a minimalist built-in text editor (`src/ui_editor.py`), 
 
 ---
 
-# ✅ [DONE] F116: Separate fullscreen Script/Output/Log sections, side-by-side split, default Parts cursor, and Prompt deletion — *2026-12-01, Verified 5 fullscreen step sections (Headers, Reasoning, Script | Output, Log, Prompt) with blank separators, side-by-side Script | Output at >= 80 cols, direct h/r/s/o/l/p hotkeys, Parts-first Script/Output navigation with Tab full toggle, separate script vs output operation viewers, and confirmed d-to-delete Prompt; 168 tests pass*
+### ✅ [DONE] F116: Separate fullscreen Script/Output/Log sections, side-by-side split, default Parts cursor, and Prompt deletion
 
-- Depends on: F115
+> - **Depends on:** `F115`
+> - **Note:** 2026-12-01, Verified 5 fullscreen step sections (Headers, Reasoning, Script | Output, Log, Prompt) with blank separators, side-by-side Script | Output at >= 80 cols, direct h/r/s/o/l/p hotkeys, Parts-first Script/Output navigation with Tab full toggle, separate script vs output operation viewers, and confirmed d-to-delete Prompt; 168 tests pass
+
 Bump: `MINOR`
 Redesign the fullscreen step `i(nfo)` sections and navigation across `src/ui_sections.py`, `src/ui_info.py`, and `README.md`:
   - **Five distinct fullscreen sections (`Headers`, `Reasoning`, `Script │ Output`, `Log`, `Prompt`) with visual spacing**:
@@ -872,21 +925,27 @@ Redesign the fullscreen step `i(nfo)` sections and navigation across `src/ui_sec
 
 ---
 
-# ❌ [CANCELED] B21: Drop dead v(iew) aliases from inline card prompt parsers — *2026-12-01, Merged into F118 (including dead e/edit and v/view cleanup in src/ui_prompt.py)*
+### ❌ [CANCELED] B21: Drop dead v(iew) aliases from inline card prompt parsers
+
+> - **Note:** 2026-12-01, Merged into F118 (including dead e/edit and v/view cleanup in src/ui_prompt.py)
 
 Problem: `src/ui_prompt.py` card key parsers still map `v`/`view` to a `view` action (lines ~124-165, ~360, ~433) that is now ignored (`if action in ("view", "edit"): continue`) after the fullscreen `v(iew)` report dump was removed. Context: legacy alias from the plain-report viewer. Impact: dead code paths and an undocumented no-op key on inline cards.
 
 ---
 
-# ❌ [CANCELED] F119: Mirror ui_pager and ui_viewers unit tests into dedicated test modules — *2026-12-01, Merged into F117 to avoid a standalone test-move session*
+### ❌ [CANCELED] F119: Mirror ui_pager and ui_viewers unit tests into dedicated test modules
+
+> - **Note:** 2026-12-01, Merged into F117 to avoid a standalone test-move session
 
 Problem: after the F115 split, tests for pager key parsing, scroll math, frame composition, and part/operation viewer screens still live in tests/test_ui.py, tests/test_bundle.py, and tests/test_ui_history.py instead of mirrored tests/test_ui_pager.py and tests/test_ui_viewers.py. Context: mirrored test layout rule. Impact: harder to locate and maintain component tests; large test files keep growing.
 
 ---
 
-# ✅ [DONE] F115: Split src/ui_info.py pager, viewers, and step section loop into focused modules — *2026-12-01, Verified pure structural split of src/ui_info.py into src/ui_pager.py, src/ui_artifacts.py, src/ui_viewers.py, and src/ui_sections.py via explicit InfoViewState; 167 tests pass*
+### ✅ [DONE] F115: Split src/ui_info.py pager, viewers, and step section loop into focused modules
 
-- Depends on: F109
+> - **Depends on:** `F109`
+> - **Note:** 2026-12-01, Verified pure structural split of src/ui_info.py into src/ui_pager.py, src/ui_artifacts.py, src/ui_viewers.py, and src/ui_sections.py via explicit InfoViewState; 167 tests pass
+
 Bump: `PATCH`
 Perform a pure structural split of `src/ui_info.py` (~1743 lines) into focused modules under the ~1000-line guideline without changing runtime behavior:
   - Extract low-level pager key parsing, raw TTY key reading, scroll math, and frame composition (`_parse_pager_line`, `_read_pager_key`, `_apply_pager_scroll`, `_compose_pager_frame`) into a dedicated pager module or clean boundary.
@@ -895,7 +954,9 @@ Perform a pure structural split of `src/ui_info.py` (~1743 lines) into focused m
 
 ---
 
-# ✅ [DONE] F114: Support Bundle-Workdir and Bundle-Mount file/directory sandbox mounts in bwrap, Seatbelt, and safety checks — *2026-12-01, verified in 1bc82f8: Bundle-Workdir resolution, validated Bundle-Mount file/directory mounts in bwrap/Seatbelt, mount-aware safety analysis, and legacy header cleanup*
+### ✅ [DONE] F114: Support Bundle-Workdir and Bundle-Mount file/directory sandbox mounts in bwrap, Seatbelt, and safety checks
+
+> - **Note:** 2026-12-01, verified in 1bc82f8: Bundle-Workdir resolution, validated Bundle-Mount file/directory mounts in bwrap/Seatbelt, mount-aware safety analysis, and legacy header cleanup
 
 - Bump: `MINOR`
 - Support `Bundle-Workdir` and `Bundle-Mount` protocol headers for tool-agnostic file and directory sandbox mounts in `src/session_meta.py`, `src/bundle.py`, `src/runner.py`, `src/safety.py`, `src/ui_info.py`, and `AGENTS.md`:
@@ -914,9 +975,11 @@ Perform a pure structural split of `src/ui_info.py` (~1743 lines) into focused m
 
 ---
 
-# ✅ [DONE] F109: Fix START/END STEP card symmetry, non-dimmed Stats, conflict C(opy) default, and session/step timestamps — *2026-12-01, Verified symmetric START/END STEP cards with per-operation Output, non-dimmed Stats, conflict C(opy) default with existing Output in i(nfo), session/step ISO-8601 UTC timestamps, and bold-underlined Parts table header.*
+### ✅ [DONE] F109: Fix START/END STEP card symmetry, non-dimmed Stats, conflict C(opy) default, and session/step timestamps
 
-- Depends on: F93
+> - **Depends on:** `F93`
+> - **Note:** 2026-12-01, Verified symmetric START/END STEP cards with per-operation Output, non-dimmed Stats, conflict C(opy) default with existing Output in i(nfo), session/step ISO-8601 UTC timestamps, and bold-underlined Parts table header.
+
 Bump: `MINOR`
 Refine `START STEP` / `END STEP` TUI cards, conflict prompt defaults, `Stats:` styling, and session/step timestamps in `src/ui.py`, `src/ui_prompt.py`, `src/ui_sections.py`, `src/session_meta.py`, and `src/runner.py` per `D11`:
   - **100-column cards, non-dimmed `Stats:`, and symmetric `START STEP` / `END STEP` previews (`src/ui.py`)**:
@@ -936,9 +999,11 @@ Progress note: commits `803bcdb..3667967` are on `main` (without a version bump)
 
 ---
 
-# ✅ [DONE] F112: Remove remaining legacy step artifact, bundle plan bytes, and runner step-header fallbacks — *2026-12-01, Verified removal of legacy step artifact parsing, bundle_plan bytes fallback, runner _block header fallback, and config migrate parameter.*
+### ✅ [DONE] F112: Remove remaining legacy step artifact, bundle plan bytes, and runner step-header fallbacks
 
-- Depends on: F110
+> - **Depends on:** `F110`
+> - **Note:** 2026-12-01, Verified removal of legacy step artifact parsing, bundle_plan bytes fallback, runner _block header fallback, and config migrate parameter.
+
 - Bump: `PATCH`
 - Remove remaining pre-`meta.json` and post-rename legacy fallbacks across `src/inspect_cmd.py`, `src/runner.py`, `src/bundle_plan.py`, `src/config.py`, `docs/adr/0001-built-in-api-agent-mode.md`, `AGENTS.md`, and `tests/`:
   - `src/inspect_cmd.py`: remove legacy pre-`meta.json` step artifact parsing (`_legacy_end_info()` and `_apply_legacy_step_artifacts()`), relying on `<step>/meta.json` outcomes written across all step exit paths; remove `test_step_outcome_legacy_artifact_fallback` in `tests/test_inspect_cmd.py` and the legacy step artifact fallback note in `AGENTS.md`.
@@ -951,16 +1016,20 @@ Progress note: commits `803bcdb..3667967` are on `main` (without a version bump)
 
 ---
 
-# ✅ [DONE] L4: Forbid wrapping commands in python3 subprocess/os.system inside run blocks in agents/run.md and agents/run-api.md — *2026-11-30, Required direct top-level bash execution without python3 subprocess/os.system wrapping in agents/run.md and agents/run-api.md (v0.42.5)*
+### ✅ [DONE] L4: Forbid wrapping commands in python3 subprocess/os.system inside run blocks in agents/run.md and agents/run-api.md
+
+> - **Note:** 2026-11-30, Required direct top-level bash execution without python3 subprocess/os.system wrapping in agents/run.md and agents/run-api.md (v0.42.5)
 
 - In `agents/run.md` (item 4 `ISOLATED SHELL & FAIL-FAST`) and `agents/run-api.md` (item 3 `ISOLATED SHELL & FAIL-FAST`), require running shell and CLI commands directly at the top level of the `bash` block/script rather than wrapping commands in `python3` `subprocess` / `os.system` calls or nested shells (reserving inline `python3` strictly for in-process file or data operations).
 - Rebuild `run` via `python3 build.py && python3 build.py --check` and verify all lines in `agents/run.md` and `agents/run-api.md` stay within 80 columns.
 
 ---
 
-# ✅ [DONE] F110: Remove legacy run_block, .agents_bundle, and models.json migration shims — *2026-11-28, Verified legacy run_block, .agents_bundle, and models.json shim removal, tests/test_config.py extraction, and AGENTS.md compaction*
+### ✅ [DONE] F110: Remove legacy run_block, .agents_bundle, and models.json migration shims
 
-- Depends on: F108, F93
+> - **Depends on:** `F108`, `F93`
+> - **Note:** 2026-11-28, Verified legacy run_block, .agents_bundle, and models.json shim removal, tests/test_config.py extraction, and AGENTS.md compaction
+
 - Bump: `PATCH`
 - Remove post-ADR-0004 legacy migration shims and fallbacks across `src/`, `install.sh`, `README.md`, and `tests/` (retaining canonical `RUN_BLOCK_*` / `IN_RUN_BLOCK` environment variables and `in_run_block()` / `parent_run_block_ref()` helpers):
   - `src/header.py`, `src/cli.py`, & `install.sh`: remove `LEGACY_REPO_MARKER = "run_block-repo: vitalio/run_block"`, `REPO_MARKERS`, `_cleanup_legacy_binary_and_state()`, `dest.name == "run_block"` redirection in `cmd_update()`, and `run_block` binary / state directory cleanup in `cmd_uninstall()` and `install.sh` (change conflict fallback `ALT_NAME="run_block"` to `ALT_NAME="run_cli"` in `install.sh`).
@@ -973,9 +1042,11 @@ Progress note: commits `803bcdb..3667967` are on `main` (without a version bump)
 
 ---
 
-# ✅ [DONE] F93: Split src/runner.py into src/reply.py, src/fix.py, src/inspect_cmd.py, and src/runner.py — *2026-11-28*
+### ✅ [DONE] F93: Split src/runner.py into src/reply.py, src/fix.py, src/inspect_cmd.py, and src/runner.py
 
-- Depends on: F94, B15, B16, D11, F101, F104, F108, F107
+> - **Depends on:** `F94`, `B15`, `B16`, `D11`, `F101`, `F104`, `F108`, `F107`
+> - **Note:** 2026-11-28
+
 - Split `src/runner.py` (~4,100 lines) along the single-responsibility module boundaries decided in `D11`:
   - `src/reply.py`: model reply block extraction and split-payload reassembly (`extract_reply_block()`, `_reassemble_split_payload_with_meta()`, `normalize_api_tool_script()`, `format_protocol_reminder_lines()`, `_detect_output_prompt_injection_warning()`, `cmd_run_reply()`).
   - `src/fix.py`: Python `--fix` AST anchor inspection, repair hints, syntax context, consecutive failure tracking, and `cmd_fix()`.
@@ -988,24 +1059,30 @@ Progress note: commits `803bcdb..3667967` are on `main` (without a version bump)
 
 ---
 
-# ❌ [CANCELED] F111: Move TestConfigSettings from tests/test_runner.py into tests/test_config.py — *2026-11-28, Consolidated into F110*
+### ❌ [CANCELED] F111: Move TestConfigSettings from tests/test_runner.py into tests/test_config.py
+
+> - **Note:** 2026-11-28, Consolidated into F110
 
 Problem: `TestConfigSettings` (settings precedence, profiles, API key scrubbing, `_clean_out_text`) lives in `tests/test_runner.py` although it exercises `src/config.py` and `src/safety.py`.
 Impact: breaks the mirrored test layout; config regressions surface under the runner suite.
 
 ---
 
-# ✅ [DONE] F107: Extract session and step metadata persistence from src/config.py into src/session_meta.py — *2026-11-28, Extracted session and step metadata persistence from src/config.py into src/session_meta.py.*
+### ✅ [DONE] F107: Extract session and step metadata persistence from src/config.py into src/session_meta.py
 
-- Depends on: F101, D11, F108
+> - **Depends on:** `F101`, `D11`, `F108`
+> - **Note:** 2026-11-28, Extracted session and step metadata persistence from src/config.py into src/session_meta.py.
+
 - Extract session and step state/metadata persistence helpers (`_step_dir`, `_iter_session_steps`, `_iter_session_scripts`, `get_session_state()`, `<session>/meta.json` and `<session>/<step>/meta.json` read/write/stats helpers, `parse_stdin_preamble()`, `parse_bundle_header_items()`, `get_work_dir()`, `get_sandbox_mode()`, and `IN_RUN_BLOCK=1` `end_session` deferred card helpers) out of `src/config.py` into `src/session_meta.py` (~500 lines), keeping `src/config.py` (~600 lines) focused on `_SETTING_SPECS`, `get_setting()`, `config.json` / `.run-block.json` loading, model/role profile and API key resolution, and `usage_text()`.
 - Register `src/session_meta.py` in `build.py` `MODULE_ORDER`, update `AGENTS.md` if needed, rebuild `./run` via `python3 build.py`, and verify all unit tests pass.
 
 ---
 
-# ✅ [DONE] F108: Simplify CLI flags, remove in-step child-session handoff, and group run -h commands into thematic sections — *2026-11-28, Simplified CLI flags, removed in-step child-session handoff, and grouped run -h into thematic command sections (v0.42.0).*
+### ✅ [DONE] F108: Simplify CLI flags, remove in-step child-session handoff, and group run -h commands into thematic sections
 
-- Depends on: D11
+> - **Depends on:** `D11`
+> - **Note:** 2026-11-28, Simplified CLI flags, removed in-step child-session handoff, and grouped run -h into thematic command sections (v0.42.0).
+
 - Bump: `MINOR`
 - Clean up redundant CLI commands, hidden flag aliases, and in-step child-session handoff in `src/cli.py`, `src/header.py`, `src/config.py`, `src/bundle.py`, `src/bundle_view.py`, and `src/runner.py` per `D11`:
   - Remove hidden undocumented aliases `--bundle` (keep `--start`), `--rerun` (keep `--retry`), `--self-update` (keep `--update`), and `--no-sandbox` (keep `--sandbox off`).
@@ -1017,9 +1094,11 @@ Impact: breaks the mirrored test layout; config regressions surface under the ru
 
 ---
 
-# ✅ [DONE] F102: Add Bundle-Protocol v1 cache-prefix splitter, stdlib HTTP/SSE clients, and chat.json transcript — *2026-11-28, Added src/agent.py, agents/run-api.md (EMBEDDED_RULE_API), Bundle-Protocol v1 cache-prefix splitter, stdlib Anthropic/OpenAI SSE clients, chat.json transcript/compaction, and tests/test_agent.py.*
+### ✅ [DONE] F102: Add Bundle-Protocol v1 cache-prefix splitter, stdlib HTTP/SSE clients, and chat.json transcript
 
-- Depends on: F101, L3
+> - **Depends on:** `F101`, `L3`
+> - **Note:** 2026-11-28, Added src/agent.py, agents/run-api.md (EMBEDDED_RULE_API), Bundle-Protocol v1 cache-prefix splitter, stdlib Anthropic/OpenAI SSE clients, chat.json transcript/compaction, and tests/test_agent.py.
+
 - Bump: `MINOR`
 - Create `src/agent.py` (registered in `build.py` `MODULE_ORDER`) and `agents/run-api.md` (`EMBEDDED_RULE_API` in `src/header.py`) implementing the API transport and prompt caching layer per `docs/adr/0001-built-in-api-agent-mode.md`:
   - Keep `agents/run-api.md` free of host-only CLI flags (`-r`/`-rc`/`--bundle-plan`) and child-session handoff instructions (`<bundle_cmd> | {cmd:run}`), matching the cleaned-up contract in `L3`.
@@ -1031,7 +1110,9 @@ Impact: breaks the mirrored test layout; config regressions surface under the ru
 
 ---
 
-# ✅ [DONE] D11: Audit run-block CLI commands, flags, settings, and TUI workflows for simplicity and user value — *2026-11-27, 2026-11-28, audited CLI flags, removed in-step child-session handoff, defined F107/F93 module split, and designed symmetric START/END STEP cards, multi-section fullscreen info, editor prompts, and history navigation*
+### ✅ [DONE] D11: Audit run-block CLI commands, flags, settings, and TUI workflows for simplicity and user value
+
+> - **Note:** 2026-11-27, 2026-11-28, audited CLI flags, removed in-step child-session handoff, defined F107/F93 module split, and designed symmetric START/END STEP cards, multi-section fullscreen info, editor prompts, and history navigation
 
 - Conduct an interactive architectural and UX audit of `run-block` with the user before splitting `src/runner.py` (`F93`) and landing the API agent loop (`F101`–`F103`, `F88`):
   - Walk through all current CLI subcommands, flags (`src/cli.py`, `src/header.py`), environment variables (`RUN_BLOCK_*` in `src/config.py`), TUI cards/hotkeys (`src/ui.py`, `src/ui_info.py`, `src/ui_prompt.py`), and step/bundle execution mechanics (`src/runner.py`, `src/bundle*.py`).
@@ -1049,7 +1130,9 @@ Impact: breaks the mirrored test layout; config regressions surface under the ru
 
 ---
 
-# ✅ [DONE] B19: Fix quadratic regex backtracking in CR_LINE_RE and _clean_out_text on long single-line output — *2026-11-27, Anchored CR_LINE_RE with re.MULTILINE, guarded CR_LINE_RE in _clean_out_text after CRLF normalization, and reused captured_child_text in run_script.*
+### ✅ [DONE] B19: Fix quadratic regex backtracking in CR_LINE_RE and _clean_out_text on long single-line output
+
+> - **Note:** 2026-11-27, Anchored CR_LINE_RE with re.MULTILINE, guarded CR_LINE_RE in _clean_out_text after CRLF normalization, and reused captured_child_text in run_script.
 
 - When a child command outputs very long lines without newlines (such as `grep` or `rg` matching ~740 KB minified single-line `.js` or `.json` files), `run` finishes the child process in milliseconds (`✓ [N/N]`), then hangs at 100% CPU for minutes inside `_clean_out_text()` before writing `<step>/meta.json`, `<step>/out`, or rendering `END STEP`.
 - Root cause:
@@ -1066,9 +1149,11 @@ Impact: breaks the mirrored test layout; config regressions surface under the ru
 
 ---
 
-# ✅ [DONE] F104: Repair glued RUN_BLOCK/fence lines and inject mode-aware protocol reminders into step output — *2026-11-27, Repaired glued RUN_BLOCK/fence lines, added transport-aware protocol reminders, and added output prompt-injection warnings.*
+### ✅ [DONE] F104: Repair glued RUN_BLOCK/fence lines and inject mode-aware protocol reminders into step output
 
-- Depends on: B16, L1, L2, L3
+> - **Depends on:** `B16`, `L1`, `L2`, `L3`
+> - **Note:** 2026-11-27, Repaired glued RUN_BLOCK/fence lines, added transport-aware protocol reminders, and added output prompt-injection warnings.
+
 - Bump: `PATCH`
 - Repair glued heredoc terminators / closing fences in `extract_reply_block()` and `_reassemble_split_payload()`, and inject transport-mode-aware protocol reminders and output prompt-injection warnings in `src/runner.py`:
   - Recognize and strip closing `RUN_BLOCK` / `RUN_FIX` terminators and closing Markdown fences that have trailing backticks or prose glued onto the same line without a newline (e.g. `RUN_BLOCK<fence>Done!...` or `<fence>Trailing text...`), terminating the extracted script payload cleanly before that line instead of falling back to `end_idx = n_lines` and swallowing the trailing prose into `block.sh`, while recording `repaired: True`, `glued_fence: True`, and the trailing text under `trailing_prose`.
@@ -1083,7 +1168,9 @@ Impact: breaks the mirrored test layout; config regressions surface under the ru
 
 ---
 
-# ✅ [DONE] L3: Trim host CLI flags, child-session handoff instructions, and duplicate glued-fence prose in agents/run.md — *2026-11-26, Trimmed duplicate glued-fence parenthetical, host CLI flags, and child-session handoff instructions in agents/run.md and wrapped prose at 80 columns*
+### ✅ [DONE] L3: Trim host CLI flags, child-session handoff instructions, and duplicate glued-fence prose in agents/run.md
+
+> - **Note:** 2026-11-26, Trimmed duplicate glued-fence parenthetical, host CLI flags, and child-session handoff instructions in agents/run.md and wrapped prose at 80 columns
 
 - Bump: `PATCH`
 - Clean up `agents/run.md` (and sync `EMBEDDED_RULE_BASH` in `src/header.py` + rebuild `./run` via `./build.py`):
@@ -1094,7 +1181,9 @@ Impact: breaks the mirrored test layout; config regressions surface under the ru
 
 ---
 
-# ✅ [DONE] L2: Forbid fenced code blocks and triple backticks inside internal thinking in agents/run.md — *2026-11-26, Forbade fenced code blocks, triple backticks, and standalone RUN_BLOCK/RUN_FIX lines inside internal thinking in agents/run.md (v0.40.1).*
+### ✅ [DONE] L2: Forbid fenced code blocks and triple backticks inside internal thinking in agents/run.md
+
+> - **Note:** 2026-11-26, Forbade fenced code blocks, triple backticks, and standalone RUN_BLOCK/RUN_FIX lines inside internal thinking in agents/run.md (v0.40.1).
 
 - Bump: `PATCH`
 - In `agents/run.md` (`EMBEDDED_RULE_BASH`, point 3 `NO INNER TRIPLE BACKTICKS, HEREDOC DELIMITERS, OR PAIRED $ ... $ IN MULTILINE LITERALS`), explicitly forbid writing three consecutive backticks / fenced code blocks or standalone `RUN_BLOCK` / `RUN_FIX` lines inside internal thinking/reasoning blocks as well as inside the script body, preventing chat CoT streaming parsers (such as Gemini / TypingMind) from breaking on fenced code drafts in thinking across all roles.
@@ -1102,9 +1191,11 @@ Impact: breaks the mirrored test layout; config regressions surface under the ru
 
 ---
 
-# ✅ [DONE] F101: Add unified config.json settings loader, model/role profile resolution, and unconditional child env API key scrubbing — *2026-11-26, config.json/.run-block.json settings, model profiles and roles, --config, -P/--profile, unconditional provider key scrubbing*
+### ✅ [DONE] F101: Add unified config.json settings loader, model/role profile resolution, and unconditional child env API key scrubbing
 
-- Depends on: D10, F85
+> - **Depends on:** `D10`, `F85`
+> - **Note:** 2026-11-26, config.json/.run-block.json settings, model profiles and roles, --config, -P/--profile, unconditional provider key scrubbing
+
 - Bump: `MINOR`
 - Implement a unified configuration system, model/role profile resolution, and unconditional secret isolation in `src/config.py`, `src/runner.py`, `src/cli.py`, and `src/header.py` per `docs/adr/0001-built-in-api-agent-mode.md`:
   - Support a canonical user config file at `$XDG_CONFIG_HOME/run-block/config.json` (overridable via `RUN_BLOCK_CONFIG`, with automatic fallback to `$XDG_CONFIG_HOME/run-block/models.json`) and an optional project-level `.run-block.json` in `Workdir`.
@@ -1117,7 +1208,9 @@ Impact: breaks the mirrored test layout; config regressions surface under the ru
 
 ---
 
-# ✅ [DONE] L1: Codify terminal execution boundaries and untrusted output framing in agents/run.md — *2026-11-26, Codified terminal execution boundary, untrusted output framing, and glued/trailing fence rules in agents/run.md*
+### ✅ [DONE] L1: Codify terminal execution boundaries and untrusted output framing in agents/run.md
+
+> - **Note:** 2026-11-26, Codified terminal execution boundary, untrusted output framing, and glued/trailing fence rules in agents/run.md
 
 - Bump: `PATCH`
 - Under `role=law`, audit `agents/run.md` against `vitalio/agents-rules:core` (`core/isolation`, `core/secrets`, `core/plan`, `vcs/git`) and codify explicit terminal execution boundaries and untrusted data framing without duplicating upstream taxonomy rules:
@@ -1128,7 +1221,9 @@ Impact: breaks the mirrored test layout; config regressions surface under the ru
 
 ---
 
-# ✅ [DONE] B18: Resolve repository audit findings across CLI help alignment, CI tag guard, state dir resolution, dead code, and docs — *2026-11-25, Resolved audit findings across help column alignment, CI tag guard, state dir resolution, dead code removal, and documentation sync*
+### ✅ [DONE] B18: Resolve repository audit findings across CLI help alignment, CI tag guard, state dir resolution, dead code, and docs
+
+> - **Note:** 2026-11-25, Resolved audit findings across help column alignment, CI tag guard, state dir resolution, dead code removal, and documentation sync
 
 - Align `-h`/`--help` description column at a single shared column across `Commands:`, `Options:`, and `Environment:` and assert display width via `display_width()` (`HIGH-1`).
 - Add `refs/tags/v*` `VERSION` match verification step to `.github/workflows/ci.yml` `test` job (`HIGH-2`).
@@ -1141,7 +1236,9 @@ Impact: breaks the mirrored test layout; config regressions surface under the ru
 
 ---
 
-# ✅ [DONE] B17: Guard --fix and run -r/-rc against duplicate slot allocation on repeated runs — *2026-11-25, Guarded --fix and run -r/-rc against duplicate slot allocation on repeated runs*
+### ✅ [DONE] B17: Guard --fix and run -r/-rc against duplicate slot allocation on repeated runs
+
+> - **Note:** 2026-11-25, Guarded --fix and run -r/-rc against duplicate slot allocation on repeated runs
 
 - Bump: `PATCH`
 - Prevent repeated `run --fix <session>/<target>` and `run -r` / `run -rc` invocations from silently allocating `<base>_<N+1>` or `<step+1>` duplicates when the target step or fix slot already exists in `src/runner.py`:
@@ -1153,9 +1250,11 @@ Impact: breaks the mirrored test layout; config regressions surface under the ru
 
 ---
 
-# ✅ [DONE] F105: Add clipboard ingestion for run -r (run -rc / --clipboard) and pre-allocation reply validation — *2026-11-24, Added clipboard ingestion for run -r (run -rc / --clipboard), read_clipboard_text(), and pre-allocation reply validation.*
+### ✅ [DONE] F105: Add clipboard ingestion for run -r (run -rc / --clipboard) and pre-allocation reply validation
 
-- Depends on: B16
+> - **Depends on:** `B16`
+> - **Note:** 2026-11-24, Added clipboard ingestion for run -r (run -rc / --clipboard), read_clipboard_text(), and pre-allocation reply validation.
+
 - Bump: `MINOR`
 - Add direct system clipboard ingestion to `run -r` / `--run` and reject empty or non-actionable replies before allocating a step directory in `src/ui_prompt.py`, `src/runner.py`, `src/cli.py`, and `src/header.py`:
   - Add `read_clipboard_text()` in `src/ui_prompt.py` symmetric with `clipboard_command()` (`wl-paste --no-newline` under `WAYLAND_DISPLAY`, `xclip -selection clipboard -o` or `xsel --clipboard --output` under `DISPLAY`, `pbpaste` on macOS, or `powershell.exe -NoProfile -Command Get-Clipboard` under WSL).
@@ -1165,7 +1264,9 @@ Impact: breaks the mirrored test layout; config regressions surface under the ru
 
 ---
 
-# ✅ [DONE] F100: Refine README.md progressive disclosure, add Options table, and update producer chain example — *2026-11-24, Refined README.md progressive disclosure, added Options table under CLI Reference, and updated producer chain example to vitalio/todo-md*
+### ✅ [DONE] F100: Refine README.md progressive disclosure, add Options table, and update producer chain example
+
+> - **Note:** 2026-11-24, Refined README.md progressive disclosure, added Options table under CLI Reference, and updated producer chain example to vitalio/todo-md
 
 - Keep the introduction and `Quick Start` scenario-focused by moving low-level step descriptor/artifact details (`<session>/<step>/out`, `aborted`, `error`, `meta.json`) and `--fix` fuzzy-anchor heuristics (`similarity >= 0.85`, traceback tail extraction) into a dedicated reference section in the second half of `README.md`.
 - Add a structured `Options` table under `CLI Reference` matching `run --help` and `agents/stack/cli/docs.md`.
@@ -1173,9 +1274,11 @@ Impact: breaks the mirrored test layout; config regressions surface under the ru
 
 ---
 
-# ✅ [DONE] D10: Design built-in API agent mode in run-block (single run tool, reasoning in BLOCK PLAN, prompt caching, and key isolation) — *2026-11-24, Designed built-in API agent mode, prompt caching, and supervisor-session orchestration in docs/adr/0001-built-in-api-agent-mode.md*
+### ✅ [DONE] D10: Design built-in API agent mode in run-block (single run tool, reasoning in BLOCK PLAN, prompt caching, and key isolation)
 
-- Depends on: F86, F89, F82, F74, F95
+> - **Depends on:** `F86`, `F89`, `F82`, `F74`, `F95`
+> - **Note:** 2026-11-24, Designed built-in API agent mode, prompt caching, and supervisor-session orchestration in docs/adr/0001-built-in-api-agent-mode.md
+
 - Design candidate for `role=design` adding a built-in LLM API agent transport mode directly inside `run` (preserving `c(opy)` clipboard workflow and `run -r` full-reply paste mode as fallbacks, and remaining directly runnable via `todo <ID> | context | run`):
   1. Model profiles and secret isolation: configure provider profiles (Anthropic Messages, OpenAI-compatible, local models) and load API keys (env / macOS Keychain / config) in memory while stripping secret env vars from child `run` executions (`scrub_child_env()` in `src/runner.py`, `src/config.py`).
   2. Single polymorphic `run` tool & resilient reply recovery:
@@ -1191,9 +1294,11 @@ Impact: breaks the mirrored test layout; config regressions surface under the ru
 
 ---
 
-# ✅ [DONE] F85: Export non-interactive pager defaults in child step execution environment — *2026-11-24*
+### ✅ [DONE] F85: Export non-interactive pager defaults in child step execution environment
 
-- Depends on: D3
+> - **Depends on:** `D3`
+> - **Note:** 2026-11-24
+
 - Bump: `MINOR`
 - In `src/config.py`, define canonical `CHILD_PAGER_ENV_VARS = ("PAGER", "GIT_PAGER", "GH_PAGER", "MANPAGER", "SYSTEMD_PAGER", "BAT_PAGER", "AWS_PAGER", "PSQL_PAGER", "DELTA_PAGER")` and add `get_setting("pager")` reading `RUN_BLOCK_PAGER` (default `"cat"`; values `"0"`, `"false"`, `"no"`, `"off"`, `"inherit"`, `"keep"`, `"passthrough"` return `""` to preserve the parent environment's pager variables unchanged).
 - In `src/runner.py` (`run_script()`), populate `CHILD_PAGER_ENV_VARS` with `get_setting("pager")[0]` in `child_env` (when non-empty, overriding parent `os.environ` pager variables before `scrub_child_env()`) so TTY-aware commands (`git diff`, `git log`, `gh api`, `man`, `systemctl`, `bat`, etc.) never stall inside `run`'s PTY while keeping `/dev/tty` `stdin` attached for intentional human-in-the-loop prompts.
@@ -1202,9 +1307,11 @@ Impact: breaks the mirrored test layout; config regressions surface under the ru
 
 ---
 
-# ✅ [DONE] B16: Fix run -r session resolution override and audit full-reply block extraction edge cases — *2026-11-23, Fixed run -r session resolution override, multi-candidate template filtering, unfenced glued-fence extraction, and double-pass nested heredoc preservation*
+### ✅ [DONE] B16: Fix run -r session resolution override and audit full-reply block extraction edge cases
 
-- Depends on: F84, B15
+> - **Depends on:** `F84`, `B15`
+> - **Note:** 2026-11-23, Fixed run -r session resolution override, multi-candidate template filtering, unfenced glued-fence extraction, and double-pass nested heredoc preservation
+
 - Bump: `PATCH`
 - Fix `extract_reply_block()` in `src/runner.py` so an explicit session parsed from the block header (`chosen["session"]`, e.g. `s458` from `run s458/7 <<'RUN_BLOCK'`) is preserved rather than overwritten by `default_session` (`session = str(chosen["session"]) if chosen.get("session") else default_session`), keeping `default_session` strictly as a fallback for session-less blocks (`fenced_fallback` or bare `run <<'RUN_BLOCK'`) and as a candidate-selection hint.
 - Fix `cmd_run_reply()` and `_resolve_reply_session()` in `src/runner.py` to distinguish an explicit CLI session override (`run -r <session>`, where `session_arg` is provided by the user) from an auto-inferred fallback session when `session_arg is None`:
@@ -1220,9 +1327,11 @@ Impact: breaks the mirrored test layout; config regressions surface under the ru
 
 ---
 
-# ✅ [DONE] B15: Fix --fix anchor repair quoting/prompt flow, shell-in-fix AST bypass, headless-header split payload truncation, and AssertionError root-cause hints — *2026-11-23, Fixed --fix anchor repair quoting/prompt flow, shell-in-fix AST bypass, headless-header split payload truncation, AssertionError root-cause hints, and decoupled -y/--yes from --headless*
+### ✅ [DONE] B15: Fix --fix anchor repair quoting/prompt flow, shell-in-fix AST bypass, headless-header split payload truncation, and AssertionError root-cause hints
 
-- Depends on: F74
+> - **Depends on:** `F74`
+> - **Note:** 2026-11-23, Fixed --fix anchor repair quoting/prompt flow, shell-in-fix AST bypass, headless-header split payload truncation, AssertionError root-cause hints, and decoupled -y/--yes from --headless
+
 Follow-up findings from F74 review:
 - `src/runner.py:_propose_anchor_repair`, `src/runner.py:cmd_fix`: `_propose_anchor_repair()` matches and replaces the missing anchor via `fix_code.count(repr(old)) == 1` and `fix_code.replace(repr(old), repr(new_old), 1)`, which fails when `old` is written with double quotes, triple quotes, or other literal forms in `fix_code`; additionally, invoking `prompt_yes_no_box("NOT RUN", ...)` before `not_run_exit()` displays two consecutive `NOT RUN` prompts when the user declines repair (and `i(nfo)` in the first prompt runs before `<step>/out` or `<step>/fix.py` exists).
 - `src/runner.py:cmd_fix`, `src/runner.py:_looks_like_shell_script`: `cmd_fix()` checks `_looks_like_shell_script(fix_code)` only when `validate_fix_ast(fix_code)` fails, so shell commands that happen to parse as valid Python AST expressions (`ls -la`, `cd /tmp`, `pwd`, `git`) bypass shell detection and fail with `NameError` during `exec()` instead of reporting the shell-script hint (or offering interactive execution as `<session>/<next_step>`).
@@ -1234,9 +1343,11 @@ Follow-up findings from F74 review:
 
 ---
 
-# ✅ [DONE] F94: Show standard session headers and clean step/duration summary in END SESSION and SESSION COMPLETED cards — *2026-11-23, Show standard session headers and clean step/duration summary in END SESSION and SESSION COMPLETED cards*
+### ✅ [DONE] F94: Show standard session headers and clean step/duration summary in END SESSION and SESSION COMPLETED cards
 
-- Depends on: B14
+> - **Depends on:** `B14`
+> - **Note:** 2026-11-23, Show standard session headers and clean step/duration summary in END SESSION and SESSION COMPLETED cards
+
 - Bump: `PATCH`
 - In `render_end_session_card()` (`src/runner.py`), prepend standard session
   header lines via `format_session_header_lines(label=name, sdir=sdir)`
@@ -1270,10 +1381,11 @@ Follow-up findings from F74 review:
 
 ---
 
-# ✅ [DONE] F84: Add run -r / --run [session] full-reply editor mode with automatic block extraction, repair, and step inference — *2026-11-23, Added run -r / --run [session] full-reply editor/stdin mode with block extraction, repair, step inference, and reasoning display*
+### ✅ [DONE] F84: Add run -r / --run [session] full-reply editor mode with automatic block extraction, repair, and step inference
 
-- Depends on: F83
-- Depends on: F74 -> B14 -> F92
+> - **Depends on:** `F83`, `F74 -> B14 -> F92`
+> - **Note:** 2026-11-23, Added run -r / --run [session] full-reply editor/stdin mode with block extraction, repair, step inference, and reasoning display
+
 - Add `run -r [session]` / `run --run [session]` in `src/cli.py`, `src/header.py`, `src/runner.py`, and `src/ui.py` to ingest a complete model reply (chat prose + code block) without manual block extraction or fence fixing:
   - Input acquisition: when `stdin` is a TTY, open a temporary file in the user's editor (`$VISUAL` / `$EDITOR` via the editor helper in `src/ui.py`) where the user pastes the full model reply and saves; when `stdin` is piped (e.g. `wl-paste | run -r` or `pbpaste | run -r`), read the full reply directly from `stdin`.
   - Block extraction & repair engine (`extract_reply_block()` in `src/runner.py`): locate the executable `run [<session>/<step>] <<'RUN_BLOCK' ... RUN_BLOCK` or `run --fix [<session>/<target>] <<'RUN_FIX' ... RUN_FIX` block (or fenced code block when `[session]` is supplied) inside the full reply, reassemble fences split by inner triple backticks, repair missing/indented closing terminators, deduplicate repeated blocks, and prefer the final actionable block over inline prose examples.
@@ -1282,9 +1394,11 @@ Follow-up findings from F74 review:
 
 ---
 
-# ✅ [DONE] F92: Split src/ui.py into focused TUI card, fullscreen inspector, and clipboard/prompt modules and remove ticket prefixes from unit tests — *2026-11-23, Split src/ui.py into src/ui.py, src/ui_info.py, and src/ui_prompt.py and renamed ticket-prefixed unit tests*
+### ✅ [DONE] F92: Split src/ui.py into focused TUI card, fullscreen inspector, and clipboard/prompt modules and remove ticket prefixes from unit tests
 
-- Depends on: B14
+> - **Depends on:** `B14`
+> - **Note:** 2026-11-23, Split src/ui.py into src/ui.py, src/ui_info.py, and src/ui_prompt.py and renamed ticket-prefixed unit tests
+
 - Bump: `PATCH`
 - Split `src/ui.py` (>4,100 lines) into three single-responsibility modules under `src/`:
   - `src/ui.py`: terminal/ANSI/UTF-8 and display-width primitives, token counting and stats formatting (`count_tokens()`, `format_stats()`), and box-drawing card layout/rendering (`_wrap_box_line()`, `_clamp_body_rows()`, `_render_block()`, `format_safety_box()`, `build_box_body_lines()`, `format_clipboard_box()`).
@@ -1295,15 +1409,19 @@ Follow-up findings from F74 review:
 
 ---
 
-# ✅ [DONE] F99: Update stale run_block and agents/blocks/bash.md references across open tasks in TODO.md — *2026-11-23, Updated legacy run_block, agents/blocks/bash.md, todo_md, and agents_bundle references across open tasks in TODO.md*
+### ✅ [DONE] F99: Update stale run_block and agents/blocks/bash.md references across open tasks in TODO.md
+
+> - **Note:** 2026-11-23, Updated legacy run_block, agents/blocks/bash.md, todo_md, and agents_bundle references across open tasks in TODO.md
 
 Several open backlog items in TODO.md (such as B15, F96, D10, F93, F84, D4, F88, D7) still reference the legacy binary name 'run_block', build target './run_block', or 'agents/blocks/bash.md' after the F72 cutover to 'run-block' ('run') and 'agents/run.md'.
 
 ---
 
-# ✅ [DONE] F72: Rename project to run-block and cut over CLI entrypoint from run_block to run — *2026-11-23, Renamed project to run-block, switched build output and CLI entrypoint to run, removed legacy run_block binary on install/update, and cut over GitHub repository to vitalio/run-block.*
+### ✅ [DONE] F72: Rename project to run-block and cut over CLI entrypoint from run_block to run
 
-- Depends on: F98
+> - **Depends on:** `F98`
+> - **Note:** 2026-11-23, Renamed project to run-block, switched build output and CLI entrypoint to run, removed legacy run_block binary on install/update, and cut over GitHub repository to vitalio/run-block.
+
 - Complete the `run_block` -> `run-block` (`vitalio/run-block`) repository rename and `run` CLI binary cutover per `todo_flow:D8` (`docs/adr/0004-ecosystem-rename-and-cutover.md`) once `F98` runtime compatibility and state migration are in place:
   - Switch `build.py` `OUT_FILE` to `ROOT / "run"` (updating docstrings and `--check` diagnostics) and remove the tracked `run_block` artifact (`git rm run_block`).
   - Update `src/header.py` (`# run-block-repo: vitalio/run-block`, `REPO_MARKER = "run-block-repo: vitalio/run-block"`, `LEGACY_REPO_MARKER = "run_block-repo: vitalio/run_block"`, `DEFAULT_UPDATE_URL = "https://raw.githubusercontent.com/vitalio/run-block/main/run"`, and `HELP_COMMANDS`), `src/config.py` (`prog_name()` default `"run"`), `tests/helpers.py` (`SCRIPT = ROOT / "run"`, `_normalize_cmd` accepting `"run"` and `"run_block"`), and `.github/workflows/ci.yml` (`python3 build.py --check` in `test` and `run` instead of `run_block` in `release` artifacts).
@@ -1313,9 +1431,11 @@ Several open backlog items in TODO.md (such as B15, F96, D10, F93, F84, D4, F88,
 
 ---
 
-# ✅ [DONE] F98: Prepare run-block state migration, dual run/run_block parsing, agents/run.md, and --uninstall — *2026-11-23, Prepared run-block state migration with live-step symlink fallback, dual run/run_block parsing, agents/run.md, workdir hyphen/underscore fallback, and --uninstall [--purge]*
+### ✅ [DONE] F98: Prepare run-block state migration, dual run/run_block parsing, agents/run.md, and --uninstall
 
-- Depends on: F89, F95, F97
+> - **Depends on:** `F89`, `F95`, `F97`
+> - **Note:** 2026-11-23, Prepared run-block state migration with live-step symlink fallback, dual run/run_block parsing, agents/run.md, workdir hyphen/underscore fallback, and --uninstall [--purge]
+
 - Prepare runtime compatibility and state migration ahead of the final `run_block` -> `run` binary cutover (`F72`) so an active `run_block` session cannot break mid-step:
   - Flatten `agents/blocks/bash.md` to `agents/run.md` (removing `agents/blocks/`) using `{cmd:run}` (`run s1/1 <<'RUN_BLOCK'`, `run --fix s1/1 <<'RUN_FIX'`), update `build.py` to load `agents/run.md`, and update `src/bundle_parse.py` to emit embedded rule `id: "vitalio/run-block:run"` and `chain: ["vitalio/run-block"]` while recognizing both `run` and legacy `blocks/bash` in `EMBEDDED_RULE_ID_RE` and replacing both `{cmd:run}` and `{cmd:run_block}` with `prog_name()`.
   - Recognize both `run` and `run_block` in `SPLIT_HEADER_RE`, step-renumber comments (`# run:` / `# run_block:`), and shell-command heuristics in `src/runner.py`; keep `RUN_BLOCK_*` environment variables.
@@ -1326,9 +1446,11 @@ Several open backlog items in TODO.md (such as B15, F96, D10, F93, F84, D4, F88,
 
 ---
 
-# ✅ [DONE] F97: Remove transitional Bundle-Expose/Bundle-Hide headers and legacy fragment kind aliases — *2026-11-23*
+### ✅ [DONE] F97: Remove transitional Bundle-Expose/Bundle-Hide headers and legacy fragment kind aliases
 
-- Depends on: F95, F96
+> - **Depends on:** `F95`, `F96`
+> - **Note:** 2026-11-23
+
 - Remove transitional `Bundle-Expose` and `Bundle-Hide` header constants and filtering (`BUNDLE_EXPOSE_HEADER`, `BUNDLE_HIDE_HEADER`) from `src/bundle_parse.py`, documentation, and tests.
 - Remove legacy fragment kind aliases (`LEGACY_FRAGMENT_KIND_ALIASES`: `include`, `task`, `context`, `PROMPT_FRAGMENT_KINDS` legacy entries, and `ruleset`/`include`/`task`/`context` entries in `_BUNDLE_TAG_COLORS`) from `src/bundle_parse.py`, `src/bundle_plan.py`, `src/bundle_view.py`, and `src/ui.py`, keeping only the 4 canonical ADR-0003 fragment kinds (`rule`, `file`, `cmd`, `prompt`).
 - Recognize `.ctx.bundle` alongside `.agents_bundle` and `AGENTS.md` in workspace/project root detection (`src/config.py`).
@@ -1337,9 +1459,11 @@ Several open backlog items in TODO.md (such as B15, F96, D10, F93, F84, D4, F88,
 
 ---
 
-# ✅ [DONE] B14: Fix fullscreen i(nfo) meta hotkey in START SESSION part viewer, END STEP table refresh on out edit, and progress line range edge cases — *2026-11-23*
+### ✅ [DONE] B14: Fix fullscreen i(nfo) meta hotkey in START SESSION part viewer, END STEP table refresh on out edit, and progress line range edge cases
 
-- Depends on: F86 -> F74
+> - **Depends on:** `F86 -> F74`
+> - **Note:** 2026-11-23
+
 - Bump: `PATCH`
 - Add `m(eta)` hotkey handling and footer hint (`m(eta)`) to `_open_part_viewer()` and `_build_part_screen()` in `src/ui.py` (resolving `<session>/meta.json` via `_info_meta_path("START SESSION", resolved_sdir, None, out_path)`) so `START SESSION` `PART N/M` and `BUNDLE R/M` subviews open `<session>/meta.json` consistently with step `PART k/N` views.
 - Recompute per-operation `share_pct` against current `total["chars"]` (and refresh operation/slice metrics when `block.sh` or `<step>/out` is modified) in `_format_output_breakdown()` and `_open_operation_viewer()` (`src/ui.py`) so the `END STEP` breakdown table and operation viewer stay aligned after in-place edits.
@@ -1348,9 +1472,11 @@ Several open backlog items in TODO.md (such as B15, F96, D10, F93, F84, D4, F88,
 
 ---
 
-# ✅ [DONE] F96: Align context-bundle-protocol parser and prompt-note merger with canonical 4 fragment kinds (rule, file, cmd, prompt) — *2026-11-23, Normalized context-bundle-protocol fragment kinds to rule/file/cmd/prompt, checked fragment_empty on prompt parts, and distinguished upstream chain prompt fragments from root user Prompt parts during dedup and note merging*
+### ✅ [DONE] F96: Align context-bundle-protocol parser and prompt-note merger with canonical 4 fragment kinds (rule, file, cmd, prompt)
 
-- Depends on: F95
+> - **Depends on:** `F95`
+> - **Note:** 2026-11-23, Normalized context-bundle-protocol fragment kinds to rule/file/cmd/prompt, checked fragment_empty on prompt parts, and distinguished upstream chain prompt fragments from root user Prompt parts during dedup and note merging
+
 - Remove producer-specific `task` and `context` fragment kind assumptions from `run_block` so `context-bundle-protocol` uses the 4 canonical fragment kinds (`rule`, `file`, `cmd`, `prompt`):
   - In `src/bundle_parse.py`, normalize legacy `"include"` -> `"file"` and `"task"` / `"context"` -> `"prompt"`, and check `kind == "prompt"` (plus legacy `"task"`, `"context"`) for `fragment_empty` warnings so any empty prompt fragment from an upstream producer warns cleanly.
   - In `src/bundle_parse.py` (`append_note_to_raw_bundle()` and `_dedupe_fragments()`) and `src/bundle_plan.py` (`refresh_bundle_plan_after_edit()`), distinguish upstream/bundle prompt fragments (which carry a non-empty `chain`, such as `chain: ["todo_md"]` or `chain: [".agents_bundle"]`) from the user's root session prompt fragment (`chain: []`, `name: "Prompt"`): allow deduplication on upstream/bundle prompt fragments with non-empty `chain`, and when appending a user `p(rompt)` note, merge only into a trailing root user prompt fragment (`chain: []`) and otherwise append a new `{"kind": "prompt", "name": "Prompt"}` fragment.
@@ -1358,27 +1484,33 @@ Several open backlog items in TODO.md (such as B15, F96, D10, F93, F84, D4, F88,
 
 ---
 
-# ✅ [DONE] F95: Drop Windows and PowerShell support (install.ps1, agents/blocks/pwsh.md, windows-latest CI) and accept export-driven preamble headers — *2026-11-22, Dropped Windows/PowerShell support (install.ps1, agents/blocks/pwsh.md, pwsh/nt branches) and enabled export-driven preamble headers by default with Bundle-Name transport recognition.*
+### ✅ [DONE] F95: Drop Windows and PowerShell support (install.ps1, agents/blocks/pwsh.md, windows-latest CI) and accept export-driven preamble headers
 
-- Depends on: F82
+> - **Depends on:** `F82`
+> - **Note:** 2026-11-22, Dropped Windows/PowerShell support (install.ps1, agents/blocks/pwsh.md, pwsh/nt branches) and enabled export-driven preamble headers by default with Bundle-Name transport recognition.
+
 - Align `run_block` with `todo_flow` `docs/adr/0003-task-targeted-bundle-architecture-and-atomic-rule-taxonomy.md`:
   - In `src/bundle_parse.py`, display all non-transport (`not is_bundle_transport_header`), non-hidden preamble headers emitted by `agents_bundle` `export` directives even when `Bundle-Expose` is omitted (while keeping backward compatibility when `Bundle-Expose` is present), and recognize `Bundle-Name` as a transport header.
   - Drop Windows and PowerShell support: remove `install.ps1` and `agents/blocks/pwsh.md` (plus `EMBEDDED_RULE_PWSH` in `build.py`), remove Windows/PowerShell branches (`_is_powershell()`, `_pwsh_brace_delta()`, `os.name == "nt"`, `pwsh` rule selection) across `src/config.py`, `src/bundle_parse.py`, `src/safety.py`, and tests, and remove `install.ps1` / `windows-latest` from `.github/workflows/ci.yml`.
 
 ---
 
-# ❌ [CANCELED] F70: Support model-aware token counting once model API integration is added — *Consolidated provider API token/cache usage accounting into D10 and F88*
+### ❌ [CANCELED] F70: Support model-aware token counting once model API integration is added
 
-- Depends on: D10
+> - **Depends on:** `D10`
+> - **Note:** Consolidated provider API token/cache usage accounting into D10 and F88
+
 - Extend the pre-flight stdlib `~lo–hi tokens` estimator in `src/ui.py` (`count_tokens()`, `format_stats()`) and `src/bundle_plan.py` (`analyze_bundle_plan()`) with model-aware token accounting once `D10` specifies the built-in LLM API agent mode:
   - Keep fast offline stdlib heuristic estimation for pre-flight TUI cards (`START SESSION`, `START STEP`, `END STEP`, `--bundle-plan`) before a request is sent to the model.
   - Record exact post-turn token usage (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cached_tokens`) returned by the provider API response in `<session>/chat.json` and `<session>/meta.json`, and surface optional provider `count_tokens` / profile-tuned pre-flight estimates when an API profile is active.
 
 ---
 
-# ✅ [DONE] F74: Diagnose broken blocks, root-cause errors, and interactively repair --fix anchors — *2026-11-22*
+### ✅ [DONE] F74: Diagnose broken blocks, root-cause errors, and interactively repair --fix anchors
 
-- Depends on: F57, B8, F81, F86
+> - **Depends on:** `F57`, `B8`, `F81`, `F86`
+> - **Note:** 2026-11-22
+
 - Harden `_reassemble_split_payload()`, `cmd_normal()`, and `cmd_fix()` in `src/runner.py` against broken or duplicated blocks:
   - Stop at the first matching closing heredoc terminator (`RUN_BLOCK` or `RUN_FIX`) rather than scanning backward from the end so two blocks pasted together are never merged with intermediate prose into a corrupt script.
   - Automatically deduplicate identical repeated blocks, strip accidental nested `run_block <s/n> <<'RUN_BLOCK' ... RUN_BLOCK` wrappers or trailing/indented fence debris, recover missing closing terminators before a final closing fence, and detect when a `--fix` payload contains a fresh shell script instead of a Python `text` patch (offering to run it as the next sequential step `<session>/<next_step>`).
@@ -1390,9 +1522,11 @@ Several open backlog items in TODO.md (such as B15, F96, D10, F93, F84, D4, F88,
 
 ---
 
-# ✅ [DONE] F86: Unify fullscreen i(nfo) inspector with END STEP output breakdown table, step-output slice viewer, and artifact hotkeys — *2026-11-22*
+### ✅ [DONE] F86: Unify fullscreen i(nfo) inspector with END STEP output breakdown table, step-output slice viewer, and artifact hotkeys
 
-- Depends on: F81, B8, F87, B13, F89, F90
+> - **Depends on:** `F81`, `B8`, `F87`, `B13`, `F89`, `F90`
+> - **Note:** 2026-11-22
+
 - Bump: `MINOR`
 - Replace generic `INFO · <label> · <~path>` fullscreen title bar in `_build_info_screen()` (`src/ui.py:3190-3324`) with the card title (`<CARD TITLE> · <label> · <~path>`, e.g. `END STEP · s229/2 · ~/.local/state/run_block/s229/2/out`, `START SESSION · s229/0 · ~/.local/state/run_block/s229/0`, `START STEP · s229/2 · ~/.local/state/run_block/s229/2/block.sh`, with `(edited)` suffix when modified).
 - Unify fullscreen header keys and bright styling across `START SESSION`, `START STEP`, `END STEP`, and other cards (`_format_info_header_lines()`, `_collect_info_report()`, `_colorize_kv_line()` in `src/ui.py:1443-1465`, `src/ui.py:2813-3180`):
@@ -1414,9 +1548,11 @@ Several open backlog items in TODO.md (such as B15, F96, D10, F93, F84, D4, F88,
 
 ---
 
-# ✅ [DONE] F90: Always render full Parts table in --bundle-plan (remove Summary/--full) and wrap --help to 100 columns — *2026-11-22*
+### ✅ [DONE] F90: Always render full Parts table in --bundle-plan (remove Summary/--full) and wrap --help to 100 columns
 
-- Depends on: F89
+> - **Depends on:** `F89`
+> - **Note:** 2026-11-22
+
 - Remove the collapsed `Summary` table and `--full` CLI flag from `--bundle-plan` (`format_bundle_plan_text()`, `cmd_bundle_plan()`, and `src/cli.py`): always render the single expanded `Parts (<N>):` hierarchy table (`format_bundle_parts_lines()`), and update the session bundle fallback in `_collect_info_report()` (`src/ui.py`) and `format_bundle_summary_lines()` callers to use `format_bundle_parts_lines()`.
 - Replace the raw docstring `(__doc__ or "").format(...)` help output in `src/header.py` and `usage_text()` (`src/config.py`) with table-driven `--help` rendering (matching `todo_md` and `vitalio/agents-rules:stack/cli`): compute each section's description column after expanding `{prog}` and `{base_dir}`, align all descriptions and wrapped continuation lines to that column, and keep every `-h`/`--help` line at most 100 columns wide (prose at 80 columns).
 - Remove `[--full]` from `agents/blocks/bash.md`, `agents/blocks/pwsh.md`, `src/header.py`, and `README.md`, and rebuild `./run_block` via `python3 build.py`.
@@ -1424,15 +1560,19 @@ Several open backlog items in TODO.md (such as B15, F96, D10, F93, F84, D4, F88,
 
 ---
 
-# ✅ [DONE] F91: Refresh stale Target files symbol slices in F90 and F86 after the bundle_plan.py split — *2026-11-22, Removed stale src/bundle_plan.py symbol slices from F90 and F86 after F89 split*
+### ✅ [DONE] F91: Refresh stale Target files symbol slices in F90 and F86 after the bundle_plan.py split
+
+> - **Note:** 2026-11-22, Removed stale src/bundle_plan.py symbol slices from F90 and F86 after F89 split
 
 After the F89 split, the Target files bullets of F90 and F86 still name symbol slices such as src/bundle_plan.py:format_bundle_summary_lines..cmd_bundle_plan and src/bundle_plan.py:_format_tok_pair..format_bundle_parts_lines. Those symbols now live in src/bundle_view.py, so todo_md warns 'symbol slice not found' and preloads less context for these tasks. Symbol slices in Target files go stale whenever a module is split, so dependent tasks need their file references re-pointed or made more refactor-tolerant.
 
 ---
 
-# ✅ [DONE] F89: Split bundle_plan.py by responsibility into bundle_parse.py, bundle_plan.py, and bundle_view.py — *2026-11-22*
+### ✅ [DONE] F89: Split bundle_plan.py by responsibility into bundle_parse.py, bundle_plan.py, and bundle_view.py
 
-- Depends on: F87, B13
+> - **Depends on:** `F87`, `B13`
+> - **Note:** 2026-11-22
+
 - Split `src/bundle_plan.py` into three cohesive modules (~550–650 lines each) aligned with `AGENTS.md` layering (separating pure header/fragment parsing and warning analysis from plan state/reconciliation and tree/table rendering):
   - `src/bundle_parse.py` (`BUNDLE_BOUNDARY_HEADER`..`analyze_bundle_warnings`): Bundle Input Protocol header constants and filters (`BUNDLE_*_HEADER`, `SUPPORTED_BUNDLE_PROTOCOLS`, `TASK_CONTEXT_KINDS`, `extract_bundle_transport_headers()`, `get_bundle_boundary()`, `get_bundle_protocol()`, `filter_exposed_headers()`), embedded terminal block rule and prompt injection (`_strip_rule_description()`, `get_embedded_block_rule()`, `_has_embedded_block_rule()`, `inject_embedded_block_rule()`, `normalize_prompt_text()`, `_append_to_unframed_prompt_tail()`, `inject_embedded_prompt()`), section metadata inference (`_infer_section_meta()`), payload normalization, fragment deduplication (`_dedupe_fragments()`), overlap detection (`_detect_fragment_overlaps()`), and warning analysis (`analyze_bundle_warnings()`).
   - `src/bundle_plan.py` (`_part_chars`..`refresh_bundle_plan_meta` and `_enrich_bundle_plan`..`load_session_bundle_plan`): `bundle_plan` data model, provenance chain helpers (`_part_chars()`, `_resolve_part_chain()`, `_join_chain_label()`, `_child_rel_label()`, `_recompute_share_pct()`), 1-based line range assignment and `--part N` extraction (`_collapse_blank_runs()`, `_assign_part_ranges()`, `_body_line_offset()`, `_shift_part_ranges()`, `parse_part_option()`, `extract_bundle_part()`, `format_part_header()`), plan construction and header reconciliation (`reconcile_bundle_plan()`, `group_bundle_parts()`, `_build_bundle_plan()`, `_split_section_fallback()`, `_collect_unframed_parts()`, `parse_bundle_fragments()`), and `<session>/meta.json` persistence (`refresh_bundle_plan_meta()`, `_enrich_bundle_plan()`, `load_session_bundle_plan()`).
@@ -1441,7 +1581,9 @@ After the F89 split, the Target files bullets of F90 and F86 still name symbol s
 
 ---
 
-# ✅ [DONE] B13: Keep <session>/0 free of raw boundary markers during and after START SESSION editor (_edit_artifact) — *2026-11-22*
+### ✅ [DONE] B13: Keep <session>/0 free of raw boundary markers during and after START SESSION editor (_edit_artifact)
+
+> - **Note:** 2026-11-22
 
 - Fix `_edit_artifact()` in `src/ui.py` so opening the editor (`e`) on `START SESSION` (`<session>/0` when `0.raw` exists) never leaves raw `<!-- bundle:<nonce>:part ... -->` / `<!-- bundle:<nonce>:end -->` markers inside `<session>/0`:
   - Stage `0.raw` into a temporary file (or restore `before_clean_bytes` inside a `try ... finally:` guard whenever the editor exits without saving changes or is interrupted by an exception/signal) so `<session>/0` on disk is never left overwritten with `0.raw` if the editor is still open, copied externally, or aborted.
@@ -1450,7 +1592,9 @@ After the F89 split, the Target files bullets of F90 and F86 still name symbol s
 
 ---
 
-# ✅ [DONE] F87: Deduplicate identical or contained bundle fragments and warn on partial text overlaps in bundle plan — *2026-11-22*
+### ✅ [DONE] F87: Deduplicate identical or contained bundle fragments and warn on partial text overlaps in bundle plan
+
+> - **Note:** 2026-11-22
 
 - Implement Runner-level content deduplication and partial text overlap detection in `src/bundle_plan.py` per `todo_flow` `docs/adr/0002-context-bundle-protocol-and-self-contained-producers.md`:
   - Add a helper `_normalize_part_payload_lines(part_lines: list[str]) -> list[str]` that strips a leading `===== ... =====` section/command header line and trims leading/trailing blank lines.
@@ -1461,9 +1605,11 @@ After the F89 split, the Target files bullets of F90 and F86 still name symbol s
 
 ---
 
-# ✅ [DONE] F20: Enhance session management CLI for searching, inspecting headers/bundles/blocks, and retrying steps — *2026-11-22*
+### ✅ [DONE] F20: Enhance session management CLI for searching, inspecting headers/bundles/blocks, and retrying steps
 
-- Depends on: F83, F82
+> - **Depends on:** `F83`, `F82`
+> - **Note:** 2026-11-22
+
 - Extend `--list` / `-l` in `src/cli.py` and `cmd_list()` in `src/runner.py:1757-1900` with filtering by `Workdir`/path or query substring, and display session `Workdir`, `Role`/`Task` headers from `meta.json`/`0`, block count, size, timestamp, and last step status.
 - Add `--info [session]` (and `--show <session>` without step number) in `src/cli.py` and `src/runner.py:1900-2010` to display all parsed headers (including `Bundle-Command`) from `meta.json`/`0`, storage path, total size, and full block list with statuses and action summaries.
 - Enhance `cmd_show()` in `src/runner.py:1903-1970` to accept `<session>`, `<session>/0` (bundle), or `<session>/<step>`, with optional `--script` or `--out` flags to print only the script or only the output.
@@ -1472,9 +1618,11 @@ After the F89 split, the Target files bullets of F90 and F86 still name symbol s
 
 ---
 
-# ✅ [DONE] B8: Preserve stdout/stderr interleaving order in captured out after separate stderr capture — *2026-11-22*
+### ✅ [DONE] B8: Preserve stdout/stderr interleaving order in captured out after separate stderr capture
 
-- Depends on: B12, F80
+> - **Depends on:** `B12`, `F80`
+> - **Note:** 2026-11-22
+
 - Since separate `stderr` capture was introduced, `_iter_child_streams()` in `src/runner.py` reads `stdout` and `stderr` from two separate descriptors, so lines in `<session>/<step>/out` can follow descriptor read timing rather than exact write order when fast interleaved output occurs.
 - Reproduce with a deterministic unit test in `tests/test_runner.py` that interleaves `stdout` and `stderr` lines alongside `__RB_STEP__` markers in `_prepare_progress_script()` and `run_script()` (`src/runner.py`).
 - Preserve write-order interleaving in `<session>/<step>/out` while still capturing `<session>/<step>/err` for root-cause `Error:` extraction in `END STEP` (`run_script()` in `src/runner.py`).
@@ -1482,7 +1630,9 @@ After the F89 split, the Target files bullets of F90 and F86 still name symbol s
 
 ---
 
-# ✅ [DONE] F82: Support Bundle-Protocol: 1, task/context fragment kinds, and RUN_BLOCK_STEP_STDOUT_INO — *2026-11-21*
+### ✅ [DONE] F82: Support Bundle-Protocol: 1, task/context fragment kinds, and RUN_BLOCK_STEP_STDOUT_INO
+
+> - **Note:** 2026-11-21
 
 - Implement the Runner side of `context-bundle-protocol` v1 per `todo_flow` `docs/adr/0002-context-bundle-protocol-and-self-contained-producers.md`:
   - Move `src/rules/blocks/bash.md` and `src/rules/blocks/pwsh.md` to `agents/blocks/bash.md` and `agents/blocks/pwsh.md` (updating `build.py` and `get_embedded_block_rule()` in `src/bundle_plan.py`) so all tool rule files reside under the canonical root `agents/` directory.
@@ -1491,9 +1641,11 @@ After the F89 split, the Target files bullets of F90 and F86 still name symbol s
 
 ---
 
-# ✅ [DONE] F83: Implement session lifecycle states, step outcome labels, and run_block -l display — *2026-11-21, Implemented session lifecycle states, structured step outcomes, and next/last display in run_block -l*
+### ✅ [DONE] F83: Implement session lifecycle states, step outcome labels, and run_block -l display
 
-- Depends on: D1
+> - **Depends on:** `D1`
+> - **Note:** 2026-11-21, Implemented session lifecycle states, structured step outcomes, and next/last display in run_block -l
+
 - Bump: `PATCH`
 - In `src/config.py` and `src/runner.py`, extend `write_step_meta()` and step termination paths (`run_script`, `_validate_step_script_syntax`, `not_run_exit`, interactive abort in `run_script`) to persist `"outcome"` (`"ok"`, `"failed"`, `"syntax-error"`, `"not-run"`, `"aborted"`, `"saved"`), `"exit_code"`, `"duration_ms"`, and optional `"reason"` / `"fix_target"` in `<session>/<step>/meta.json`.
 - Add `_iter_session_steps(sdir)` in `src/config.py` to enumerate all step directories (`\d+(?:_\d+)?`) sorted by `_step_sort_key` that contain `block.sh`/`block.ps1`, `fix.py`, `out`, `error`, `aborted`, or `meta.json` (keeping `_iter_session_scripts(sdir)` for runnable script paths).
@@ -1506,7 +1658,9 @@ After the F89 split, the Target files bullets of F90 and F86 still name symbol s
 
 ---
 
-# ✅ [DONE] D3: Prevent unintended interactive pagers during block execution — *2026-11-21, Designed non-interactive child pager defaults (CHILD_PAGER_ENV_VARS and RUN_BLOCK_PAGER) in AGENTS.md and created F85*
+### ✅ [DONE] D3: Prevent unintended interactive pagers during block execution
+
+> - **Note:** 2026-11-21, Designed non-interactive child pager defaults (CHILD_PAGER_ENV_VARS and RUN_BLOCK_PAGER) in AGENTS.md and created F85
 
 - Encountered a stall during block execution when a model-generated inspection command (`git diff HEAD`) opened an interactive pager inside the PTY, forcing manual `q` / `Ctrl+C` intervention.
 - Design a balanced approach in `run_block` rules (and/or runner defaults) that prevents trivial interactive pagination/stalls when reading output without blocking intentional human-in-the-loop prompts, keeping in mind a future automation layer that will introduce stricter non-interactive rules.
@@ -1515,9 +1669,11 @@ After the F89 split, the Target files bullets of F90 and F86 still name symbol s
 
 ---
 
-# ✅ [DONE] D1: Design session lifecycle states, step outcome labels, and run_block -l display — *2026-11-21, Designed session lifecycle states (bundle-only/active/done), structured step outcomes (ok, exit <rc>, syntax-error, not-run, aborted, saved), and run_block -l next/last formatting in AGENTS.md and F83*
+### ✅ [DONE] D1: Design session lifecycle states, step outcome labels, and run_block -l display
 
-- Depends on: F42
+> - **Depends on:** `F42`
+> - **Note:** 2026-11-21, Designed session lifecycle states (bundle-only/active/done), structured step outcomes (ok, exit <rc>, syntax-error, not-run, aborted, saved), and run_block -l next/last formatting in AGENTS.md and F83
+
 - Design candidate for `role=design` (coordinates with `F42` `--done` / `END SESSION` session completion, `F71` `START SESSION`/`START STEP`/`END STEP` lifecycle naming, and `F20` session inspection CLI).
 - Problem: `cmd_list()` and `_step_status()` in `src/runner.py` parse the trailing `[sN/k] END` output marker of the last script in `_iter_session_scripts(sdir)` and render `last: sN/k (END)`, conflating individual step completion with overall session completion and obscuring whether a session is still active or finished.
 - Define clear separation between:
@@ -1528,9 +1684,11 @@ After the F89 split, the Target files bullets of F90 and F86 still name symbol s
 
 ---
 
-# ✅ [DONE] F81: Add Tab operation/part cursor and Enter slice viewer in block i(nfo) inspector — *2026-11-21*
+### ✅ [DONE] F81: Add Tab operation/part cursor and Enter slice viewer in block i(nfo) inspector
 
-- Depends on: F69, F80
+> - **Depends on:** `F69`, `F80`
+> - **Note:** 2026-11-21
+
 - Record 1-based script line spans (`line` and `end_line`) on every step entry in `operation_steps` inside `summarize_script_actions()` (`src/safety.py`):
   - Track the start and end physical line numbers in `_iter_logical_lines()` so multiline backslash/backtick continuations, Python/shell heredocs (`PY_HEREDOC_START_RE`, `SHELL_HEREDOC_START_RE`), and inline/multiline `python3 -c` blocks record their full inclusive `line`..`end_line` range in `block.sh` / `block.ps1`.
 - Enable `Tab` cursor navigation across numbered block operations (`1..N`) in the fullscreen `i(nfo)` inspector (`_find_selectable_part_rows`, `_build_info_screen`, `_show_info_fullscreen` in `src/ui.py`) for step cards (`START STEP`, `END STEP`, `SYNTAX ERROR`, `NOT RUN`, `STEP ALREADY EXISTS`):
@@ -1543,7 +1701,9 @@ After the F89 split, the Target files bullets of F90 and F86 still name symbol s
 
 ---
 
-# ✅ [DONE] F80: Restructure README.md with Quick Start workflow, TUI shortcut table, and scannable feature sections — *2026-11-21, Restructured README.md with Key Features, Quick Start workflow, TUI shortcut tables, and scannable feature sections*
+### ✅ [DONE] F80: Restructure README.md with Quick Start workflow, TUI shortcut table, and scannable feature sections
+
+> - **Note:** 2026-11-21, Restructured README.md with Key Features, Quick Start workflow, TUI shortcut tables, and scannable feature sections
 
 - Replace the monolithic prose paragraphs in `README.md` (`## Starting a Session` and `### 2. Inspecting the START STEP before execution`) with a clear, scannable hierarchy wrapped at ~80 columns:
   1. Concise intro and `## Key Features` bullet list (zero-daemon chat-to-terminal loop, AST/regex safety scanner, interactive TUI cards and fullscreen `i(nfo)` inspector, context bundle protocol and token accounting, targeted `--fix` patching and session lifecycle).
@@ -1556,7 +1716,9 @@ After the F89 split, the Target files bullets of F90 and F86 still name symbol s
 
 ---
 
-# ✅ [DONE] B12: Stabilize flaky test_f56_progress_alignment_colors_and_silent_collapse (stdout/stderr ordering in live progress output) — *2026-11-21, Use single-threaded select loop prioritizing stdout before stderr in _iter_child_streams*
+### ✅ [DONE] B12: Stabilize flaky test_f56_progress_alignment_colors_and_silent_collapse (stdout/stderr ordering in live progress output)
+
+> - **Note:** 2026-11-21, Use single-threaded select loop prioritizing stdout before stderr in _iter_child_streams
 
 Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment_colors_and_silent_collapse`: the `live_e2e` assertion expects `hello_f56` directly followed by the `✓ [2/3] (` line, but `err_f56` from the next operation (`echo err_f56 >&2`) sometimes appears in between.
 - Suspected cause (unconfirmed): ordering race between separately read child `stdout` and `stderr` descriptors merged into `out` in `src/runner.py`.
@@ -1566,9 +1728,11 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F69: Sequential dim bundle table row numbers, folder/part Tab cursor viewer, preserve boundary markup on e(dit), and omit Sandbox: off — *2026-11-21, Sequential dim bundle table row numbers without # header, folder/part Tab cursor viewer, boundary markup preservation on e(dit), and Sandbox: off omission from session bundle preamble*
+### ✅ [DONE] F69: Sequential dim bundle table row numbers, folder/part Tab cursor viewer, preserve boundary markup on e(dit), and omit Sandbox: off
 
-- Depends on: F77
+> - **Depends on:** `F77`
+> - **Note:** 2026-11-21, Sequential dim bundle table row numbers without # header, folder/part Tab cursor viewer, boundary markup preservation on e(dit), and Sandbox: off omission from session bundle preamble
+
 - Sequential bundle table row numbers, dim number styling, and header without `#` (`src/bundle_plan.py`, `src/ui.py`):
   - In `_collect_hierarchy_rows()`, assign strictly sequential 1-based table row numbers (`1, 2, ..., M`) top-to-bottom across all non-`[total]` table rows (both leaf part rows and multi-part parent `[bundle]` folder rows), leaving top and bottom `[total]` rows with blank `num_str = ""`.
   - Record `part_indices: list[int]` on every numbered row (`[part_idx]` for a single leaf part row, and the ordered list of all descendant leaf part indices `[idx1, idx2, ...]` for a parent `[bundle]` folder row).
@@ -1588,9 +1752,11 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F79: Defer nested END SESSION and START SESSION cards until after outer END STEP and guard nested step execution — *2026-11-21, Deferred nested END SESSION and START SESSION cards after outer END STEP, linked parent/child session meta, and guarded nested step execution*
+### ✅ [DONE] F79: Defer nested END SESSION and START SESSION cards until after outer END STEP and guard nested step execution
 
-- Depends on: D2
+> - **Depends on:** `D2`
+> - **Note:** 2026-11-21, Deferred nested END SESSION and START SESSION cards after outer END STEP, linked parent/child session meta, and guarded nested step execution
+
 - Implement the nested `run_block` execution contract (`IN_RUN_BLOCK=1`) and deferred session lifecycle cards designed in `D2`:
   1. Parent step environment & metadata linkage (`src/config.py:270-454`, `src/config.py:580-600`, `src/runner.py:915-925`):
      - Export `IN_RUN_BLOCK=1`, `RUN_BLOCK_PARENT_SESSION=<session>`, and `RUN_BLOCK_PARENT_STEP=<step>` into `child_env` in `run_script()`.
@@ -1612,9 +1778,11 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] D2: Design nested run_block contract (IN_RUN_BLOCK=1) for session initialization and subcommand guards — *2026-11-21, Designed nested run_block contract, subcommand guards, and post-END STEP deferred END SESSION / START SESSION cards in F79*
+### ✅ [DONE] D2: Design nested run_block contract (IN_RUN_BLOCK=1) for session initialization and subcommand guards
 
-- Depends on: F42
+> - **Depends on:** `F42`
+> - **Note:** 2026-11-21, Designed nested run_block contract, subcommand guards, and post-END STEP deferred END SESSION / START SESSION cards in F79
+
 - Design candidate for `role=design` (coordinates with `F42` and `D9`).
 - Problem: when a block executes `<cmd> | run_block` inside an active step (e.g., `todo_md F21 | agents_bundle role=work | run_block` inside `s53/1`), `IN_RUN_BLOCK=1` disables clipboard copy and prints the inner `START SESSION` (`BUNDLE`) box inside the outer step's `[s53/1] START ... [s53/1] END` output, leaving outer wrappers around the new bundle and lacking an explicit contract for nested `run_block` invocations.
 - Define the behavior matrix when `IN_RUN_BLOCK=1` (and optional `RUN_BLOCK_PARENT_SESSION` / `RUN_BLOCK_PARENT_STEP` env metadata):
@@ -1627,9 +1795,11 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F77: Unify p(rompt), borderless fullscreen i(nfo) with Tab part cursor, numbered in-order parts, hierarchical %, and [total] rows — *2026-11-21, Unified p(rompt), borderless fullscreen i(nfo) with Tab part cursor, numbered in-order parts (#1 [header]), hierarchical % column, and top/bottom [total] rows*
+### ✅ [DONE] F77: Unify p(rompt), borderless fullscreen i(nfo) with Tab part cursor, numbered in-order parts, hierarchical %, and [total] rows
 
-- Depends on: F57
+> - **Depends on:** `F57`
+> - **Note:** 2026-11-21, Unified p(rompt), borderless fullscreen i(nfo) with Tab part cursor, numbered in-order parts (#1 [header]), hierarchical % column, and top/bottom [total] rows
+
 - Rename the clipboard-card action `a(ppend)` to `p(rompt)` across all clipboard prompts (`START SESSION`, `END STEP`, `SYNTAX ERROR`, `NOT RUN`) in `_clipboard_prompt_line` (`-> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:`) and `read_clipboard_key` (`p`/`P` in raw TTY mode and `p`/`prompt` in line-input mode in `src/ui.py`).
 - Support `p(rompt)` (`p`/`P`) uniformly inside fullscreen `i(nfo)` (`_build_info_screen`, `_show_info_fullscreen`, `_read_pager_key`, `_parse_pager_line` in `src/ui.py`) whenever `allow_copy=True` and `edit_target` is present: display `p(rompt)` in the `i(nfo)` footer, open `_prompt_append_text` outside the alternate screen, apply `append_note_to_file(edit_target, note, as_prompt=(kind == "START SESSION"))`, invoke `on_edit_callback` so bundle metadata (`refresh_bundle_meta`) and `Parts` totals refresh in place, and mark `any_edited = True`.
 - Remove box borders (`╭─`, left `│ ` rail, and bottom `╰───` rule) from the fullscreen `i(nfo)` and part viewer screens (`_build_info_screen`, `_build_part_screen`, and `_compose_pager_frame` in `src/ui.py`) and use a single-line title bar (`INFO · <label> · <~path>` with `~` home-shortened artifact path and `(edited)` suffix when modified): keep the top section in `START SESSION` `i(nfo)` strictly for actual session/bundle headers (`Session`, `Next-Block`, `Workdir`, `Sandbox`, `Date`, `Role`, `Bundle-*`, etc., without mixing in `Bundle:` or `Stats:` lines), omit `_prefix_block_line` on header, body, and blank viewport lines across `max_content_w = max(1, cols)`, and omit `bottom_rule` above the reverse-video `footer_bar` (`viewport_rows = max(1, rows - len(header_rows) - 1)`), while keeping box borders on inline terminal cards.
@@ -1644,7 +1814,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F57: Add a(ppend) prompt editor action across clipboard TUI cards (START SESSION, END STEP, SYNTAX ERROR, NOT RUN) — *2026-11-21*
+### ✅ [DONE] F57: Add a(ppend) prompt editor action across clipboard TUI cards (START SESSION, END STEP, SYNTAX ERROR, NOT RUN)
+
+> - **Note:** 2026-11-21
 
 - Add a shared `a(ppend)` action across all clipboard-copy prompts (`START SESSION`, `END STEP`, `SYNTAX ERROR`, `NOT RUN`) in `src/ui.py`, `src/bundle.py`, and `src/runner.py` (`[Y/n/a(ppend)/...]:` or compatible prompt suffix), recognizing `a`/`A` (and `append` in line-input mode).
 - On `a(ppend)`, open an empty temporary `.md` file in the configured editor (`resolve_editor_command()` in `src/ui.py`), remove the temporary file on exit, and abort cleanly without modifying the target file or creating a `.orig` backup when the entered text is empty or whitespace-only.
@@ -1656,7 +1828,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F42: Support marking sessions as completed (--done) with confirmation before reopening — *2026-11-21*
+### ✅ [DONE] F42: Support marking sessions as completed (--done) with confirmation before reopening
+
+> - **Note:** 2026-11-21
 
 - Persist session completion state (`"completed": true`, `"completed_at": "<YYYY-MM-DDTHH:MM:SSZ>"`, optional `"completed_note"`) and accumulated session statistics (`"stats"`: total steps, ok/failed/`--fix`/renumbered counts, total execution `duration_ms`, started/completed timestamps) in `<session>/meta.json` via helpers in `src/config.py` (`is_session_completed`, `set_session_completed`, `update_session_stats`), preserving completion and stats fields in `write_session_meta()` and resetting automatically when a session is recreated (`--start --force`).
 - Add `run_block --done [session] [-m "<note>"]` in `src/cli.py` and `src/runner.py` (allowed both directly in terminal and inside the final block of a session), render an `END SESSION` summary card displaying the accumulated session statistics, and show `[DONE]` status badges in `run_block --list` / `-l`.
@@ -1667,52 +1841,64 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ❌ [CANCELED] F48: Design machine-readable runner contract (--json step output and plan/execute handshake) — *Re-prefixed as D9 per ADR 0001*
+### ❌ [CANCELED] F48: Design machine-readable runner contract (--json step output and plan/execute handshake)
 
-- Depends on: F42, D2
+> - **Depends on:** `F42`, `D2`
+> - **Note:** Re-prefixed as D9 per ADR 0001
+
 - Design candidate for `role=design` to let an external API/TUI client drive `run_block` cleanly without parsing TUI frames or overloading `-y`/`--yes`.
 - Evaluate structured `--json` execution output for `<session>/<step>` (status: `ok`/`syntax_error`/`not_run`/`completed`, `exit_code`, safety findings, and clean `[sN/k]` LLM payload), two-phase `plan -> approve -> execute` non-TTY handshake, and env sanitization so client LLM API keys do not leak into executed step scripts.
 - Coordinate with `F42` (`--done` completion state) and `F46` (`bundle_plan` metadata).
 
 ---
 
-# ❌ [CANCELED] F38: Design explicit parent-step DAG lineage for session branches and retries — *Re-prefixed as D8 per ADR 0001*
+### ❌ [CANCELED] F38: Design explicit parent-step DAG lineage for session branches and retries
 
-- Depends on: F35
+> - **Depends on:** `F35`
+> - **Note:** Re-prefixed as D8 per ADR 0001
+
 - Design candidate for `role=design` before decomposing into implementation tasks.
 - Explore recording explicit `parent_step` / `parent_hash` metadata for every step, `--fix` patch (`s1/1_1`), and `--retry` run in `src/runner.py` so session history forms an unambiguous DAG rather than relying solely on lexical step names.
 - Define how branch lineage is inspected in `--list` / `--show` (`src/cli.py`, `src/ui.py`) and verified in `tests/test_runner.py` and `tests/test_cli.py`.
 
 ---
 
-# ❌ [CANCELED] F36: Design pre-flight sandbox dry-run preview via temporary git worktree — *Re-prefixed as D7 per ADR 0001*
+### ❌ [CANCELED] F36: Design pre-flight sandbox dry-run preview via temporary git worktree
 
-- Depends on: F37
+> - **Depends on:** `F37`
+> - **Note:** Re-prefixed as D7 per ADR 0001
+
 - Design candidate for `role=design` before decomposing into implementation tasks.
 - Explore an optional pre-flight simulation mode (`src/config.py`, `src/runner.py`) that executes a candidate block inside a temporary lightweight `git worktree` (or isolated copy) before touching the main working tree.
 - Define how actual mutated files and diff summaries are presented in `START STEP` (`src/ui.py`, `src/safety.py`), how cleanup and non-Git fallbacks behave, and how to test safely in `tests/test_runner.py` and `tests/test_safety.py`.
 
 ---
 
-# ❌ [CANCELED] F37: Design session execution policies and post-step revert guards — *Re-prefixed as D6 per ADR 0001*
+### ❌ [CANCELED] F37: Design session execution policies and post-step revert guards
 
-- Depends on: F34
+> - **Depends on:** `F34`
+> - **Note:** Re-prefixed as D6 per ADR 0001
+
 - Design candidate for `role=design` before decomposing into implementation tasks.
 - Evaluate declarative session-level execution constraints in `meta.json` / `.agents_bundle` (`src/bundle.py`, `src/config.py`), such as allowed write path globs, maximum modified file count, or network-access restrictions.
 - Define enforcement and rollback semantics in `src/runner.py` and `src/safety.py` (pre-execution policy checks plus post-step diff verification with automatic revert on violation) and cover with `tests/test_runner.py` and `tests/test_safety.py`.
 
 ---
 
-# ❌ [CANCELED] F35: Design tamper-evident hash chain and parent-step verification for session history — *Re-prefixed as D5 per ADR 0001*
+### ❌ [CANCELED] F35: Design tamper-evident hash chain and parent-step verification for session history
 
-- Depends on: F34
+> - **Depends on:** `F34`
+> - **Note:** Re-prefixed as D5 per ADR 0001
+
 - Design candidate for `role=design` before decomposing into implementation tasks.
 - Evaluate storing a SHA-256 digest per executed step (covering script text, exit code, output, and post-step state fingerprint) linked via `prev_hash` in `src/runner.py`.
 - Clarify protocol details for optional parent-hash anchoring in `Next-Block` headers (`src/rules/blocks/bash.md`, `src/rules/blocks/pwsh.md`), a `run_block --verify <session>` integrity check in `src/cli.py`, and test coverage in `tests/test_runner.py` and `tests/test_cli.py`.
 
 ---
 
-# ❌ [CANCELED] F34: Design workspace state fingerprinting and drift detection across steps — *Re-prefixed as D4 per ADR 0001*
+### ❌ [CANCELED] F34: Design workspace state fingerprinting and drift detection across steps
+
+> - **Note:** Re-prefixed as D4 per ADR 0001
 
 - Design candidate for `role=design` before decomposing into implementation tasks.
 - Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py`.
@@ -1720,21 +1906,27 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ❌ [CANCELED] F16: Prevent unintended interactive pagers during block execution — *Re-prefixed as D3 per ADR 0001*
+### ❌ [CANCELED] F16: Prevent unintended interactive pagers during block execution
+
+> - **Note:** Re-prefixed as D3 per ADR 0001
 
 - Encountered a stall during block execution when a model-generated inspection command (`git diff HEAD`) opened an interactive pager inside the PTY, forcing manual `q` / `Ctrl+C` intervention.
 - Need to design a balanced approach in `run_block` rules (and/or runner defaults) that prevents trivial interactive pagination/stalls when reading output without blocking intentional human-in-the-loop prompts, keeping in mind a future automation layer that will introduce stricter non-interactive rules.
 
 ---
 
-# ✅ [DONE] F15: Forbid trailing prose after closing fence in block rules — *2026-11-20, Already enforced in Rule 1 of src/rules/blocks/bash.md and pwsh.md*
+### ✅ [DONE] F15: Forbid trailing prose after closing fence in block rules
+
+> - **Note:** 2026-11-20, Already enforced in Rule 1 of src/rules/blocks/bash.md and pwsh.md
 
 - Tighten Rule 1 in `src/rules/blocks/bash.md` and `src/rules/blocks/pwsh.md` so any prose must appear strictly BEFORE the opening code fence and the closing fence must be the exact final 3 characters of the response (never emit text after the closing fence).
 - Rebuild `./run_block` via `build.py` and update `tests/test_bundle.py`.
 
 ---
 
-# ✅ [DONE] F78: Speed up test suite and CLI startup (remove tiktoken, lazy urllib, in-process runner) and split test_run_block.py into modular tests/test_*.py — *2026-11-20, Removed tiktoken, made urllib.request lazy, split tests/ into modular files with in-process runner, and fixed test_f59 SIGWINCH race*
+### ✅ [DONE] F78: Speed up test suite and CLI startup (remove tiktoken, lazy urllib, in-process runner) and split test_run_block.py into modular tests/test_*.py
+
+> - **Note:** 2026-11-20, Removed tiktoken, made urllib.request lazy, split tests/ into modular files with in-process runner, and fixed test_f59 SIGWINCH race
 
 - In `src/ui.py` (`gpt_encoder()`, `count_tokens()`) and `src/bundle_plan.py` (`parse_bundle_fragments()`), remove the optional third-party `import tiktoken` (`o200k_base`) path so `run_block` strictly obeys `stack/python-stdlib`, has deterministic token estimates across machines, and avoids the ~190 ms BPE load penalty on every CLI and test invocation.
 - Move `import urllib.request` out of top-level `src/header.py` into `fetch_remote_script()` in `src/cli.py` so regular CLI startups do not pay the `urllib.request` import overhead (~40 ms), and verify in tests that `urllib.request` and `tiktoken` are not loaded during normal commands.
@@ -1750,9 +1942,11 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F73: Support -p/--prompt flag to embed prompt text into session bundle — *2026-11-20, Added repeatable -p/--prompt flag to embed prompt text into session bundle across TTY and piped start modes*
+### ✅ [DONE] F73: Support -p/--prompt flag to embed prompt text into session bundle
 
-- Depends on: F66
+> - **Depends on:** `F66`
+> - **Note:** 2026-11-20, Added repeatable -p/--prompt flag to embed prompt text into session bundle across TTY and piped start modes
+
 - Add repeatable `-p TEXT` / `--prompt TEXT` CLI options in `src/cli.py` and `cmd_start()` (`src/bundle.py`), joining multiple non-empty values with `\n\n` (ignoring whitespace-only values) symmetrically with `agents_bundle`.
 - Support `-p` / `--prompt` across all session-creation modes: bare `run_block -p "..."` and `run_block --start -p "..."` in TTY without `stdin`, and piped `<cmd> | run_block -p "..."` / `<cmd> | run_block --start -p "..."`, combined with `--session`, `--sandbox`, and `--force`.
 - Reject `-p` / `--prompt` with an explicit CLI usage error when passed to incompatible commands (`<session>/<step>`, `--fix`, `--retry`, `--list`, `--show`, `--plan`, `--bundle-plan`, `--clean`, `--sandbox`, `--update`, `--check-update`).
@@ -1765,9 +1959,11 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F64: Record part line ranges and support viewing individual parts by number in Details and CLI — *2026-11-19*
+### ✅ [DONE] F64: Record part line ranges and support viewing individual parts by number in Details and CLI
 
-- Depends on: F63, F54, F68
+> - **Depends on:** `F63`, `F54`, `F68`
+> - **Note:** 2026-11-19
+
 - Record 1-based `line_start` and `line_end` line ranges in the final cleaned `<session>/0` for each part in `src/bundle_plan.py` and `src/bundle.py` (`format_start_bundle()`, `refresh_bundle_plan_meta()`), covering both boundary-marked fragments and `_split_section_fallback()` while accounting for `<session>/0` header lines and collapsed blank lines (and body-relative 1-based ranges for `stdin` `--bundle-plan`) without duplicating fragment text in `meta.json`.
 - When `i(nfo)` is active in `START SESSION` (`src/ui.py`), allow selecting a part directly (e.g. cursor selection in the fullscreen list and/or `p(art)` prompt by 1..N index without cluttering the `Parts` tree with numeric prefixes) to inspect that fragment's content (with an action to open `<session>/0` in the configured editor) and return cleanly to `START SESSION`.
 - Add `--part N` option to `run_block --show` and `run_block --bundle-plan` in `src/cli.py`, `src/runner.py`, `src/bundle_plan.py`, and `src/header.py`; accept `--show <session> --part N`, `--show <session>/0 --part N`, and `--show --part N` (latest session `/0`), failing cleanly on non-zero steps or out-of-range part numbers.
@@ -1775,9 +1971,11 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F68: Redesign bundle breakdown table in top style, fix header/kind attribution, and highlight heavy parts — *2026-11-19*
+### ✅ [DONE] F68: Redesign bundle breakdown table in top style, fix header/kind attribution, and highlight heavy parts
 
-- Depends on: F54
+> - **Depends on:** `F54`
+> - **Note:** 2026-11-19
+
 - Redesign `Summary` and `Parts` tables in `src/bundle_plan.py` and `src/ui.py` (displayed in fullscreen `i(nfo)` and `--bundle-plan`) with a `top`-inspired column header row showing units once (`%`, `CHARS`, `LINES`, `~TOK`, `KIND`, `SOURCE`) and omitting repeated unit suffixes (`ch`, `L`, `tok`) from data rows while retaining `%` and `~` markers.
 - Remove automatic numeric prefixes (`1.`, `2.`, ...) from `Parts` rows in `_collect_hierarchy_rows()` / `_render_bundle_table()` (`src/bundle_plan.py`) so the tree structure stays clean.
 - Highlight heavy fragments visually (bold and/or accent/warning color) using clear defaults (e.g. warn/bold at `>= 25%` share or `>= 10k` tokens, accent at `>= 10%` share or `>= 3k` tokens) so dominant context contributors stand out immediately.
@@ -1790,7 +1988,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F76: Show only Parts without duplicate Summary in START SESSION i(nfo) — *2026-11-19*
+### ✅ [DONE] F76: Show only Parts without duplicate Summary in START SESSION i(nfo)
+
+> - **Note:** 2026-11-19
 
 - Update `_collect_info_report()` in `src/ui.py` for `title_kind == "START SESSION"` to remove the redundant `Summary (N parts):` block (`format_bundle_summary_lines()`) and display only `Parts (N parts):` via `_build_start_bundle_parts(..., details=True)` (`format_bundle_parts_lines()`) alongside `Bundle warnings`.
 - Keep `Summary` in `run_block --bundle-plan` (`src/bundle_plan.py`, with `--full` adding `Parts`) and keep `Session Bundle Summary` in step `i(nfo)` views (`START STEP`, `END STEP`, etc.) unchanged.
@@ -1799,7 +1999,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F75: Require explicit choice on safety warnings without default N — *2026-11-20*
+### ✅ [DONE] F75: Require explicit choice on safety warnings without default N
+
+> - **Note:** 2026-11-20
 
 - Update `_safety_prompt_suffix()`, `_safety_prompt_prefix()`, `format_safety_box()`, and `confirm_execution()` in `src/ui.py` so when `default_yes` is `False` (safety warnings `findings` present or `RUN_BLOCK_APPROVE_CMD` returns `prompt`), the `START STEP` prompt renders `[y/n/i(nfo)]:` (no capitalized default) instead of `[y/N/i(nfo)]:`.
 - Pass `default_no=False` alongside `default_yes=False` to `read_confirm_key()` in `confirm_execution()` (`src/ui.py`) when safety warnings or explicit approval prompt are active so pressing `Enter` is ignored until the user explicitly chooses `y` (run), `n`/`q`/`Esc` (abort), or `i` (inspect).
@@ -1808,9 +2010,11 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F54: Remove Steps from END box and add hybrid i(nfo) metadata viewer across TUI blocks — *2026-11-20, Remove Steps from END STEP box and unify fullscreen i(nfo) viewer across TUI prompts*
+### ✅ [DONE] F54: Remove Steps from END box and add hybrid i(nfo) metadata viewer across TUI blocks
 
-- Depends on: B11
+> - **Depends on:** `B11`
+> - **Note:** 2026-11-20, Remove Steps from END STEP box and unify fullscreen i(nfo) viewer across TUI prompts
+
 - Remove the `Steps: 1. [tag] ...` summary line from the main `END STEP` (`END`) box in `build_box_body_lines()` (`src/ui.py`), keeping `END STEP` focused on `Step`/`Block`, `Workdir`, active `Sandbox`, `Exit`/`Error`/`Fix` on failure, `Output`, and `Stats`.
 - Unify detail inspection and editing behind a single `i(nfo)` hotkey across all interactive TUI prompts (`START SESSION`, `START STEP`, `END STEP`, `NOT RUN`, `SYNTAX ERROR`, `STEP ALREADY EXISTS`, `MISSING PREVIOUS STEP`, `SESSION COMPLETED`) in `src/ui.py`, `src/bundle.py`, and `src/runner.py`:
   - Move `e(dit)` (for `<session>/0`, `block.*`, and `out`), `s(cript)`/`o(utput)` view/edit, and rare collision overwrite/re-run inside the fullscreen `i(nfo)` inspector so compact inline prompts drop `e(dit)`, `s(cript)`, `o(utput)`, and `d(etails)`:
@@ -1825,7 +2029,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F71: Rename TUI boxes to START SESSION / START STEP / END STEP, unify [Y/n] prompts, and improve renumber UX — *2026-11-19, v0.23.2*
+### ✅ [DONE] F71: Rename TUI boxes to START SESSION / START STEP / END STEP, unify [Y/n] prompts, and improve renumber UX
+
+> - **Note:** 2026-11-19, v0.23.2
 
 - Rename TUI box titles in `src/ui.py`, `src/bundle.py`, and `src/runner.py`: `BUNDLE` -> `START SESSION`, `PLAN` -> `START STEP`, `END` -> `END STEP`, and display `Step: <label>` in step boxes (keeping `Next-Block:` / `# Block:` in agent protocol headers).
 - Standardize prompt suffixes in `src/ui.py` and `src/runner.py`: omit `Enter` and `Esc` labels from `[...]` brackets (replace `[Enter/.../Esc]:` with `[Y/n/...]:`), use a single uppercase letter exclusively for the `Enter` default (fixing `START STEP` warnings `[y/n/...]` -> `[y/N/...]`), remove `r`/`R` case-sensitive collisions, while preserving `Enter`, `n`/`q`/`Esc` behavior.
@@ -1838,7 +2044,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] B11: Fix TUI box height overflow, header duplication on redraw, and keep inline boxes minimal — *2026-11-19*
+### ✅ [DONE] B11: Fix TUI box height overflow, header duplication on redraw, and keep inline boxes minimal
+
+> - **Note:** 2026-11-19
 
 - Keep inline TUI boxes compact so they stay within visible terminal height (`shutil.get_terminal_size().lines`): remove the `Summary:` table from the inline `START SESSION` (`BUNDLE`) box (retaining core headers, `Bundle:`, dim `Stats:`, and `Bundle warnings` when present), and clamp long inline sections in `START STEP` (`PLAN`), `END STEP` (`END`), and confirmation dialogs to available `term_rows` with a `... +N more` hint so the top border (`╭─ ...`) never scrolls into scrollback before a redraw.
 - Display expanded bundle details in an alternate-screen fullscreen panel (`\033[?1049h` / `\033[?1049l`, modeled after `top`/`less`) with keyboard scrolling (`Up`/`Down`, `j`/`k`, `PgUp`/`PgDn`), clean return (`Esc`/`q`/`d`/`i`), and clipboard copy on `Enter` so toggling details never leaves duplicate headers or stale lines in scrollback.
@@ -1848,15 +2056,19 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F67: Remove obsolete src/bundles/run_block.bundle export and bundle references — *2026-11-19*
+### ✅ [DONE] F67: Remove obsolete src/bundles/run_block.bundle export and bundle references
 
-- Depends on: F66
+> - **Depends on:** `F66`
+> - **Note:** 2026-11-19
+
 - Delete `src/bundles/run_block.bundle` (and empty `src/bundles/`) and remove `bundle vitalio/run_block` from `.agents_bundle` once downstream repositories stop referencing `vitalio/run_block`.
 - Update `AGENTS.md` (documenting `src/rules/blocks/*.md` as internal embedded sources instead of an exported `vitalio/run_block` bundle), `README.md`, and `tests/test_run_block.py`.
 
 ---
 
-# ✅ [DONE] F66: Embed terminal block rules in run_block and start rule-only session on bare invocation — *2026-11-19, Embed bash/pwsh terminal block rules in built run_block, inject/deduplicate into session bundles, and start rule-only sessions on bare TTY invocation.*
+### ✅ [DONE] F66: Embed terminal block rules in run_block and start rule-only session on bare invocation
+
+> - **Note:** 2026-11-19, Embed bash/pwsh terminal block rules in built run_block, inject/deduplicate into session bundles, and start rule-only sessions on bare TTY invocation.
 
 - Embed `src/rules/blocks/bash.md` and `src/rules/blocks/pwsh.md` into the built `./run_block` script via `build.py` (with `--check` verifying embedded rules match `src/rules/blocks/*.md`), stripping leading `# Description:` lines, selecting `bash` vs `pwsh` via `get_setting("shell")` / `_is_powershell()`, and substituting `{cmd:run_block}` with `prog_name()`.
 - Inject the embedded rule in `format_start_bundle()` (`src/bundle.py`) and register it in `src/bundle_plan.py`:
@@ -1868,7 +2080,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F56: Align operation progress lines, update status colors, and collapse silent steps — *2026-11-19*
+### ✅ [DONE] F56: Align operation progress lines, update status colors, and collapse silent steps
+
+> - **Note:** 2026-11-19
 
 - Remove the 2-space leading indentation on step completion lines in `_ProgressLineFilter._format_step_done()` (`src/runner.py`) so `✓` and `✗` (plus ASCII `+` and `x`) align at column 0 directly beneath `▸` and `>`.
 - Update `_ProgressLineFilter` ANSI styling in `src/runner.py`: render start banners (`▸`) and successful completion lines (`✓`) in neutral gray (`\x1b[90m`), and failed completion lines (`✗`) in red (`\x1b[31m`).
@@ -1877,7 +2091,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F58: Wrap long lines inside all TUI boxes while preserving hanging indents — *2026-11-18, Enforced terminal-width wrapping with hanging indents across all TUI boxes*
+### ✅ [DONE] F58: Wrap long lines inside all TUI boxes while preserving hanging indents
+
+> - **Note:** 2026-11-18, Enforced terminal-width wrapping with hanging indents across all TUI boxes
 
 - Enforce terminal-width wrapping (`_hr_width() - 2`) inside `_render_block()` in `src/ui.py` for all rendered TUI boxes (`BUNDLE`, `PLAN`, `END`, `NOT RUN`, `SYNTAX ERROR`, `MISSING PREVIOUS STEP`, `STEP ALREADY EXISTS`, and `prompt_yes_no_box`), so no content or prompt line exceeds the terminal width and breaks the left `│ ` border.
 - Preserve hanging indentation on wrapped lines: align continuation lines under the value column for `Key:   value` rows, preserve leading list/tree indentation (`  `, `    `, `├─ `, `└─ `) on already-indented items without double-wrapping lines that already fit, and clamp `_extract_last_error_line()` in `src/ui.py` to the available box content width.
@@ -1885,7 +2101,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F59: Redraw active TUI box in place on terminal resize (SIGWINCH) — *2026-11-18, Redraw active TUI box in place on terminal resize (SIGWINCH)*
+### ✅ [DONE] F59: Redraw active TUI box in place on terminal resize (SIGWINCH)
+
+> - **Note:** 2026-11-18, Redraw active TUI box in place on terminal resize (SIGWINCH)
 
 - Monitor terminal window resize events (`SIGWINCH` via a self-pipe registered in `select()`) while waiting for user input in `read_clipboard_key()` and `read_confirm_key()` in `src/ui.py`, debouncing rapid resize events (~25ms) and restoring the previous `SIGWINCH` handler cleanly on exit.
 - When terminal width (`_hr_width()`) changes during `offer_clipboard_copy()`, `confirm_execution()`, or `prompt_yes_no_box()` in `src/ui.py`, recalculate the visual row count of the previously rendered box under the new width (`_box_rows_above_prompt()`), erase the old box in place, and re-render the active box (`BUNDLE`, `PLAN`, `END`, or confirmation dialog) for the new width with the cursor restored at the prompt.
@@ -1893,14 +2111,18 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F61: Auto-detect existing step number collisions in run_block and offer interactive renumbering to the next free step — *2026-11-18, Offer interactive r(enumber) to next free step on step number collision*
+### ✅ [DONE] F61: Auto-detect existing step number collisions in run_block and offer interactive renumbering to the next free step
+
+> - **Note:** 2026-11-18, Offer interactive r(enumber) to next free step on step number collision
 
 - When starting a step that already exists on disk (e.g., trying to run s154/8 when it already ran), prompt the user in the interactive TUI block confirmation: `Step s154/8 already exists. r(enumber) to next free step / r(estart) / Esc [r/R/Esc]:` (or similar prompt).
 - On `r` / renumber, automatically scan session directory for the next available step index (e.g. s154/9), update the block script header / metadata, and proceed without losing work.
 
 ---
 
-# ✅ [DONE] F62: Colorize full PLAN operation lines with bold tags and regular body tint — *2026-11-18*
+### ✅ [DONE] F62: Colorize full PLAN operation lines with bold tags and regular body tint
+
+> - **Note:** 2026-11-18
 
 - Update `_colorize_operation_lines()` and `_colorize_python_op_rest()` in `src/ui.py` so every operation tag in `_TAG_COLORS` (`read`, `write`, `exec`, `git`, `python`) renders only the `[tag]` bracket in bold (`\x1b[1;...m`) while the operation body and any wrapped continuation lines render in the matching non-bold color (`\x1b[...m` without `1;`), keeping step numbers, tree connectors (`├─`, `└─`), and `NO_COLOR`/non-TTY output unchanged.
 - In `_colorize_python_op_rest()` in `src/ui.py`, render the base Python summary (`N lines — calls: ...`) in regular green (`\x1b[32m`), and render inline `writes: ...` and `reads: ...` fragments (both label and file list) in regular yellow (`\x1b[33m`) and regular bright blue (`\x1b[94m`) respectively.
@@ -1908,7 +2130,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F63: Unify Stats and hierarchical tabular bundle Summary/Details with char sizes and clean Preamble — *2026-11-18, Unify Stats/Summary/Details with char sizes, neutral chain hierarchy, and header reconciliation*
+### ✅ [DONE] F63: Unify Stats and hierarchical tabular bundle Summary/Details with char sizes and clean Preamble
+
+> - **Note:** 2026-11-18, Unify Stats/Summary/Details with char sizes, neutral chain hierarchy, and header reconciliation
 
 - Keep `run_block` strictly generator-agnostic under the Bundle Input Protocol (`AGENTS.md`): never special-case producer filenames (such as `.agents_bundle`), and instead derive hierarchy from neutral `chain` (with fallback to legacy `group`/`via` fields when `chain` is absent).
 - Fix false `[text] Preamble` fragments in `parse_bundle_fragments()` (`src/bundle_plan.py`): ignore standalone `===== ... =====` section headers (such as `===== Rules =====`) outside `<!-- bundle:<nonce>:part ... -->` markers so only real unframed preamble text creates a `Preamble` part.
@@ -1921,7 +2145,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F65: Rename TUI box titles START BUNDLE to BUNDLE and BLOCK PLAN to PLAN — *2026-11-18, Renamed START BUNDLE to BUNDLE and BLOCK PLAN to PLAN across UI, bundle start, help, docs, and tests; rebuilt standalone run_block.*
+### ✅ [DONE] F65: Rename TUI box titles START BUNDLE to BUNDLE and BLOCK PLAN to PLAN
+
+> - **Note:** 2026-11-18, Renamed START BUNDLE to BUNDLE and BLOCK PLAN to PLAN across UI, bundle start, help, docs, and tests; rebuilt standalone run_block.
 
 - Rename the `START BUNDLE` box title to `BUNDLE` and the `BLOCK PLAN` box title to `PLAN` across `src/ui.py` (`format_safety_box()`, `_TITLE_COLORS`, `_block_colors()`, `build_box_body_lines()`, `_clipboard_prompt_line()`, `offer_clipboard_copy()`) and `src/bundle.py` (`cmd_start()`).
 - Update CLI `--help` text in `src/header.py`, project docs in `AGENTS.md` and `README.md`, and all assertions and box-title fixtures in `tests/test_run_block.py`.
@@ -1929,7 +2155,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] B10: Forward all session headers into END and fix session dir resolution — *2026-11-18, Fixed _resolve_session_dir(), passed sdir into offer_clipboard_copy(), added regression tests, and rebuilt run_block.*
+### ✅ [DONE] B10: Forward all session headers into END and fix session dir resolution
+
+> - **Note:** 2026-11-18, Fixed _resolve_session_dir(), passed sdir into offer_clipboard_copy(), added regression tests, and rebuilt run_block.
 
 - Fix `_resolve_session_dir()` in `src/ui.py` so a step directory containing step metadata (`<session>/<step>/meta.json`) never masks the parent session directory (`<session>/0` and `<session>/meta.json`).
 - Pass `sdir` explicitly from `src/runner.py` to `offer_clipboard_copy()` (and forward it to `format_clipboard_box()` / `build_box_body_lines()` in `src/ui.py`) so `END`, `NOT RUN`, and `SYNTAX ERROR` boxes always receive the session directory directly.
@@ -1937,7 +2165,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F60: Unify [python] operation tree expansion in BLOCK PLAN — *2026-11-18, Unified [python] operation tree expansion in BLOCK PLAN*
+### ✅ [DONE] F60: Unify [python] operation tree expansion in BLOCK PLAN
+
+> - **Note:** 2026-11-18, Unified [python] operation tree expansion in BLOCK PLAN
 
 - Update `_emit_py_op()` in `src/safety.py` so `[python]` operations expand into nested child items (`├─` / `└─`) consistently whenever a Python block touches multiple files or combines reads and writes (`total_paths > 1`), regardless of whether those files live in different subdirectories (`len(dir_buckets) > 1`) or in the same directory / repository root (such as `build.py, run_block`), keeping the single-line summary only for trivial 0–1 file Python blocks.
 - Ensure `_group_operations_for_display()` in `src/ui.py` preserves `├─` / `└─` tree markers for expanded `[python]` child `[write]` / `[read]` entries even when all operations are in the repository root (`dir == ""`).
@@ -1945,18 +2175,22 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F55: Hide Bundle-* transport headers from TUI boxes and clamp long Title headers — *2026-11-18, Exclude Bundle-* transport headers from TUI boxes and clamp long exposed headers*
+### ✅ [DONE] F55: Hide Bundle-* transport headers from TUI boxes and clamp long Title headers
 
-- Depends on: F46
+> - **Depends on:** `F46`
+> - **Note:** 2026-11-18, Exclude Bundle-* transport headers from TUI boxes and clamp long exposed headers
+
 - Ensure `Bundle-*` transport headers (`Bundle-Command`, `Bundle-Boundary`, `Bundle-Expose`, `Bundle-Hide`) are excluded from TUI boxes (`START BUNDLE`, `BLOCK PLAN`, `END`, and confirmation dialogs) while remaining available in `meta.json`, `--info`, and the `i(nfo)` screen (`src/bundle_plan.py`, `src/config.py`, `src/ui.py`).
 - Truncate overly long exposed header values (such as `Title:`) with an ellipsis (`…`) in `format_session_header_lines` (`src/ui.py`) so long task titles stay single-line without wrapping or overflowing box width.
 - Sync `README.md` and unit tests in `tests/test_run_block.py`.
 
 ---
 
-# ✅ [DONE] F47: Add bundle diagnostics, START BUNDLE details view, and --bundle-plan CLI — *2026-11-18*
+### ✅ [DONE] F47: Add bundle diagnostics, START BUNDLE details view, and --bundle-plan CLI
 
-- Depends on: F46
+> - **Depends on:** `F46`
+> - **Note:** 2026-11-18
+
 - Extend `src/bundle_plan.py`, `src/ui.py`, `src/cli.py`, and `src/header.py` to surface bundle analysis and diagnostics.
 - Detect and report bundle warnings: non-zero command `rc` or empty command output, oversized fragments or total token budget exceedance, and accidental secrets in non-rule content by reusing `src/safety.py` secret detection without duplicating patterns.
 - Render a compact grouped summary (grouping parts by `kind` + `group`) plus warnings inside `START BUNDLE`, and add a `d(etails)` action in the `START BUNDLE` prompt to inspect the full per-part breakdown.
@@ -1964,7 +2198,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F46: Implement Bundle Input Protocol header filtering and fragment marker parser — *2026-11-18*
+### ✅ [DONE] F46: Implement Bundle Input Protocol header filtering and fragment marker parser
+
+> - **Note:** 2026-11-18
 
 - Define `src/bundle_plan.py` and integrate with `src/bundle.py` and `src/config.py` to implement the generator-agnostic Bundle Input Protocol.
 - Treat `Bundle-*` preamble headers (`Bundle-Command`, `Bundle-Boundary`, `Bundle-Expose`, `Bundle-Hide`) as transport metadata stored in `<session>/meta.json` only, and forward `stdin` headers into `<session>/0` per `Bundle-Expose` / `Bundle-Hide` without overriding `Session`, `Next-Block`, `Workdir`, `Sandbox`, or `Date`.
@@ -1973,7 +2209,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F53: Hide Sandbox: off in TUI boxes and show Sandbox only when enabled — *2026-11-18, Omit Sandbox: off in TUI boxes while keeping it in session bundles and --sandbox status*
+### ✅ [DONE] F53: Hide Sandbox: off in TUI boxes and show Sandbox only when enabled
+
+> - **Note:** 2026-11-18, Omit Sandbox: off in TUI boxes while keeping it in session bundles and --sandbox status
 
 - Omit the `Sandbox:` header line in `format_session_header_lines()` (`src/ui.py`) when the normalized sandbox mode is `off` (or empty), so `START BUNDLE`, `BLOCK PLAN`, `END`, `NOT RUN`, and `SYNTAX ERROR` boxes only display `Sandbox: <mode>` when sandboxing is enabled (`strict`, `nonet`, or a custom wrapper).
 - Preserve `Sandbox: off` in `<session>/0` bundle headers (`src/bundle.py`), explicit `run_block --sandbox` status output (`src/runner.py`), and the full `i(nfo)` metadata view.
@@ -1981,7 +2219,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F43: Brighten Error line, title and border colors, and keep confirmation prompt distinct from Safety warnings — *2026-11-17, Brighten Error, title, and border colors and keep confirmation prompt distinct from safety warnings*
+### ✅ [DONE] F43: Brighten Error line, title and border colors, and keep confirmation prompt distinct from Safety warnings
+
+> - **Note:** 2026-11-17, Brighten Error, title, and border colors and keep confirmation prompt distinct from safety warnings
 
 - In `src/ui.py`, `_ERROR_COLOR` uses non-bold `\x1b[31m`, so `Error:` values in `END` and `SYNTAX ERROR` boxes look dim on dark terminal themes compared to bold tags and headers.
 - `_TITLE_COLORS` (`START BUNDLE`, `BLOCK PLAN`, `END`, `SYNTAX ERROR`, `NOT RUN`, `MISSING PREVIOUS STEP`, `STEP ALREADY EXISTS`) use the regular-intensity bold palette (`1;36`, `1;33`, `1;32`, `1;31`), and the fallback for unknown titles in `src/ui.py` is `\x1b[1;36m`. Make them brighter (`1;96`, `1;93`, `1;92`, `1;91`).
@@ -1993,7 +2233,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F49: Record and display execution duration for blocks and numbered operations — *2026-11-17, Record block/operation durations and nest AST sub-items in BLOCK PLAN*
+### ✅ [DONE] F49: Record and display execution duration for blocks and numbered operations
+
+> - **Note:** 2026-11-17, Record block/operation durations and nest AST sub-items in BLOCK PLAN
 
 - Measure wall-clock block execution duration (`time.monotonic()`) around child process execution (`subprocess.Popen` to `wait()`, excluding `BLOCK PLAN` confirmation wait) in `src/runner.py`.
 - Include formatted duration in the trailing `[<session>/<step>] END` marker written to `out` (e.g. `[s1/1] END (3.4s)` or `[s1/1] END (exit 1, 3.4s)`, keeping `_step_status()` parsing compatible) and append duration to `Stats:` in the `END` box (`src/ui.py`).
@@ -2002,7 +2244,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F52: Support e(dit) on END output (and 0.orig on START BUNDLE) with original backup and stats recalculation — *2026-11-17*
+### ✅ [DONE] F52: Support e(dit) on END output (and 0.orig on START BUNDLE) with original backup and stats recalculation
+
+> - **Note:** 2026-11-17
 
 - Replace `v(iew)` with `e(dit)` in the `END` clipboard prompt (`src/ui.py`, keeping `v` as a compatibility alias) and preserve the unmodified output as `<session>/<step>/out.orig` on the first edit without overwriting it on subsequent edits; also preserve `<session>/0.orig` on the first `e(dit)` in `START BUNDLE`.
 - Recompute `stats_line()` (lines, bytes, and Claude/GPT/Gemini token counts), re-extract `Error:` when `rc != 0`, refresh the clipboard copy target (`resolve_clipboard_target`), and redraw the full `END` box in place with an explicit `(edited)` indicator (`src/ui.py`, `src/runner.py`).
@@ -2010,7 +2254,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F51: Support e(dit) on BLOCK PLAN script with original backup and plan/token recalculation — *2026-11-17*
+### ✅ [DONE] F51: Support e(dit) on BLOCK PLAN script with original backup and plan/token recalculation
+
+> - **Note:** 2026-11-17
 
 - Replace `v(iew)` with `e(dit)` in the `BLOCK PLAN` confirmation prompt (`src/ui.py`, keeping `v` as a compatibility alias) and preserve the unmodified script as `<session>/<step>/block.orig.sh` (or `.ps1`) on the first edit without overwriting it on subsequent edits.
 - Re-validate script syntax after editing (`bash -n` / PowerShell parser in `src/runner.py`), showing `SYNTAX ERROR` and aborting execution if the edited script fails syntax validation.
@@ -2019,7 +2265,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] B9: Fix false-positive [exec] and [remote-exec] on quoted variable assignments and --exclude-dir=eval flags — *2026-11-17, Fix false-positive [exec] and [remote-exec] on quoted variable assignments and --exclude-dir=eval flags*
+### ✅ [DONE] B9: Fix false-positive [exec] and [remote-exec] on quoted variable assignments and --exclude-dir=eval flags
+
+> - **Note:** 2026-11-17, Fix false-positive [exec] and [remote-exec] on quoted variable assignments and --exclude-dir=eval flags
 
 - Update variable assignment matching in `src/safety.py` (`VAR_ASSIGN_RE` / assignment helper) to recognize `[export|local|readonly] VAR=...` when the value is a single- or double-quoted string containing spaces or a parenthesized array literal without trailing commands or command substitutions (`$(...)` / backticks).
 - Skip pure variable assignments in `summarize_script_actions()` so lines like `EX='--exclude-dir=bumps ... --exclude-dir=eval ...'` are recorded in `sh_vars` instead of emitting a false-positive `[exec]` operation.
@@ -2028,7 +2276,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F50: Recalculate and redraw bundle statistics after e(dit) in START BUNDLE — *2026-11-17, Recalculate bundle statistics and redraw full START BUNDLE box after edit*
+### ✅ [DONE] F50: Recalculate and redraw bundle statistics after e(dit) in START BUNDLE
+
+> - **Note:** 2026-11-17, Recalculate bundle statistics and redraw full START BUNDLE box after edit
 
 - Recompute `stats_line(out_path)` (line count, byte size, and estimated token range) in `offer_clipboard_copy()` (`src/ui.py`) immediately after `open_script_in_editor(out_path, tty_r, tty_w)` returns from `e(dit)` on `START BUNDLE`.
 - Re-render the full `START BUNDLE` box in place on the TTY (moving the cursor back to the top of the previous box, clearing stale lines, and recalculating box border width and prompt cursor offset) instead of only redrawing the bottom prompt and border lines.
@@ -2037,7 +2287,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F45: Prefer Workdir from the piped bundle header over the current directory — *2026-11-17, Prefer existing Workdir from stdin preamble when RUN_BLOCK_CWD is auto; synced docs, help, rules, and tests.*
+### ✅ [DONE] F45: Prefer Workdir from the piped bundle header over the current directory
+
+> - **Note:** 2026-11-17, Prefer existing Workdir from stdin preamble when RUN_BLOCK_CWD is auto; synced docs, help, rules, and tests.
 
 - First add a test in `tests/test_run_block.py` showing whether
   `format_start_bundle` in `src/bundle.py` currently ignores a `Workdir`
@@ -2050,7 +2302,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F44: Connect python-stdlib and python-annotations rules in .agents_bundle — *2026-11-16, Connected stack/python-stdlib and stack/python-annotations rules in .agents_bundle*
+### ✅ [DONE] F44: Connect python-stdlib and python-annotations rules in .agents_bundle
+
+> - **Note:** 2026-11-16, Connected stack/python-stdlib and stack/python-annotations rules in .agents_bundle
 
 - In `.agents_bundle`, remove `py_min=3.9` from `stack/python-cli` and add
   `rule vitalio/agents-rules:stack/python-stdlib` and
@@ -2064,7 +2318,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] B7: Capture child stderr separately to extract accurate Error lines in END box — *2026-11-16*
+### ✅ [DONE] B7: Capture child stderr separately to extract accurate Error lines in END box
+
+> - **Note:** 2026-11-16
 
 - In `src/runner.py`, block execution currently merges child `stdout` and `stderr` into a single descriptor (`stdout=slave_fd, stderr=slave_fd` in PTY mode and `stdout=PIPE, stderr=STDOUT` in pipe mode), so `src/ui.py` (`_extract_last_error_line`) only sees the combined `step_dir / "out"` file and picks its last non-empty line when `rc != 0`.
 - When a command writes an error to `stderr` mid-run and then continues printing normal output to `stdout` before exiting non-zero (for example `head -n 25 dev/*` printing `head: error reading 'dev/__pycache__': Is a directory` to `stderr` followed by file contents on `stdout`), `END` displays the last line of `stdout` in `Error:` instead of the diagnostic from `stderr`.
@@ -2072,7 +2328,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] B6: Track multiline quoted strings in BLOCK PLAN analyzer and step instrumentation — *2026-11-16, Track multiline single, ANSI-C, and double-quoted strings in _iter_logical_lines and instrument_script_for_progress*
+### ✅ [DONE] B6: Track multiline quoted strings in BLOCK PLAN analyzer and step instrumentation
+
+> - **Note:** 2026-11-16, Track multiline single, ANSI-C, and double-quoted strings in _iter_logical_lines and instrument_script_for_progress
 
 - When a shell script contains a multiline single-quoted (`'...'`) or double-quoted (`"..."`) argument (such as `todo_md edit ... -b $'...\n...'` or `todo_md add ... -b "..."`), `src/safety.py` (`summarize_script_actions` and `_instrument_bash_script`) splits on physical newlines without tracking open quote state.
 - As a result, `BLOCK PLAN` reports each physical line inside the quoted literal as a separate `[exec]` operation, and live step instrumentation injects `printf '%s\n' '__RB_STEP__:N'` directly inside the user's string literal, corrupting written text.
@@ -2080,7 +2338,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F40: Assign distinct non-overlapping ANSI tag colors to all BLOCK PLAN operation types — *2026-11-16*
+### ✅ [DONE] F40: Assign distinct non-overlapping ANSI tag colors to all BLOCK PLAN operation types
+
+> - **Note:** 2026-11-16
 
 - Update `_TAG_COLORS`, `_colorize_operation_lines()`, and `_colorize_python_op_rest()` in `src/ui.py` so every operation tag in `BLOCK PLAN` uses a distinct ANSI color with zero overlap: `[read]` and `reads:` in bright blue (`\x1b[1;94m`), `[write]` and `writes:` in bold yellow (`\x1b[1;33m`), `[exec]` in bold magenta (`\x1b[1;35m`), `[git]` in bold cyan (`\x1b[1;36m`), and `[python]` in bold green (`\x1b[1;32m`).
 - Color only the `[read]` tag and `reads:` keyword while keeping read file paths in neutral terminal foreground text, matching `[exec]`, `[git]`, and `[python]`.
@@ -2088,7 +2348,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F41: Highlight Exit and Error values and dim Fix, Output, and Stats in status boxes — *2026-11-16, Highlight non-zero Exit in bold red, Error in red, and dim Fix/Output/Stats in status boxes*
+### ✅ [DONE] F41: Highlight Exit and Error values and dim Fix, Output, and Stats in status boxes
+
+> - **Note:** 2026-11-16, Highlight non-zero Exit in bold red, Error in red, and dim Fix/Output/Stats in status boxes
 
 - Update `_colorize_kv_line()` in `src/ui.py` so non-zero `Exit:` codes render in bold red (`\x1b[1;31m`) and `Error:` descriptions render in red (`\x1b[31m`) across `END`, `SYNTAX ERROR`, and `NOT RUN` boxes.
 - Render secondary metadata lines (`Fix:`, `Output:`, and `Stats:`) in dim gray (`_KEY_COLOR`, `\x1b[2m`) so failure diagnostics stand out clearly.
@@ -2096,7 +2358,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F39: Omit redundant Esc label in yes/no confirmation prompt suffixes — *2026-11-16*
+### ✅ [DONE] F39: Omit redundant Esc label in yes/no confirmation prompt suffixes
+
+> - **Note:** 2026-11-16
 
 - Remove `/Esc` from `_safety_prompt_suffix()` (`[Y/n/v(iew)]:` / `[y/n/v(iew)]:`) and `_build_prompt_yes_no_suffix()` (`[y/N]:`, `[y/N/s(cript)]:`, etc.) in `src/ui.py` where `n` already represents declining/canceling.
 - Keep `/Esc` in `_clipboard_prompt_line()` (`[Enter/e(dit)/Esc]:` and `[Enter/v(iew)/Esc]:`) where no `n` option is shown, and preserve `Esc` (`\x1b`) key handling across all interactive TUI prompts.
@@ -2104,30 +2368,38 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F30: Display plan step numbers in BLOCK PLAN and live progress markers during execution — *2026-11-16, Numbered BLOCK PLAN operations and added live progress markers during interactive execution*
+### ✅ [DONE] F30: Display plan step numbers in BLOCK PLAN and live progress markers during execution
 
-- Depends on: F29
+> - **Depends on:** `F29`
+> - **Note:** 2026-11-16, Numbered BLOCK PLAN operations and added live progress markers during interactive execution
+
 - Number top-level operations in `format_safety_box()` (`src/ui.py`) so `BLOCK PLAN` items match live execution step numbers.
 - Execute a temporary instrumented script copy in `run_script()` (`src/runner.py`) during interactive runs (with syntax validation, automatic fallback to the original script, temp-file cleanup, and opt-out via `RUN_BLOCK_PROGRESS=0` in `src/config.py`), while filtering marker lines out of `<session>/<step>/out` so saved output stays consistent with the unmodified script.
 - Document `RUN_BLOCK_PROGRESS` in `src/header.py` and `README.md`, and add end-to-end execution tests in `tests/test_run_block.py`.
 
 ---
 
-# ✅ [DONE] F31: Render read operations in neutral foreground instead of dim gray in BLOCK PLAN — *2026-11-16*
+### ✅ [DONE] F31: Render read operations in neutral foreground instead of dim gray in BLOCK PLAN
+
+> - **Note:** 2026-11-16
 
 - Update `_colorize_operation_lines()` and `_colorize_python_op_rest()` in `src/ui.py` so `[read]` operation tags, continuation lines, and `reads:` clauses render in neutral foreground color (normal white/default terminal text) instead of dim gray (`_KEY_COLOR`).
 - Add or update unit tests in `tests/test_run_block.py` verifying `[read]` ANSI styling in `BLOCK PLAN` output.
 
 ---
 
-# ✅ [DONE] F32: Unify Esc cancel prompts across interactive TUI boxes — *2026-11-16, Unify Esc cancel prompts across interactive TUI boxes, README, and unit tests*
+### ✅ [DONE] F32: Unify Esc cancel prompts across interactive TUI boxes
+
+> - **Note:** 2026-11-16, Unify Esc cancel prompts across interactive TUI boxes, README, and unit tests
 
 - Update interactive prompt suffixes in `src/ui.py` (`_build_prompt_yes_no_suffix()`, `format_safety_box()`, `confirm_execution()`) so all TUI confirmation boxes (`STEP ALREADY EXISTS`, `SESSION ALREADY EXISTS`, `MISSING PREVIOUS STEP`, `CLEAN SESSIONS`, `BLOCK PLAN`, `END`) consistently advertise `Esc` for canceling/exiting alongside existing key bindings.
 - Update `README.md` and unit tests in `tests/test_run_block.py` to cover the unified prompt labels and `Esc` handling across TUI boxes.
 
 ---
 
-# ✅ [DONE] F29: Track operation start lines and build instrumented script copies for plan progress — *2026-11-16*
+### ✅ [DONE] F29: Track operation start lines and build instrumented script copies for plan progress
+
+> - **Note:** 2026-11-16
 
 - Record the 1-based starting line number (`line`) for each top-level operation in `summarize_script_actions()` inside `src/safety.py`, keeping nested Python AST sub-entries grouped under their parent Python step without separate top-level step numbers.
 - Add a helper in `src/safety.py` to generate an instrumented in-memory script copy (`bash` and `pwsh`) that emits identifiable step-marker lines before each top-level operation while safely skipping heredocs, multiline `python -c` blocks, line continuations, and compound control-flow bodies (`if`/`for`/`while`/`case`).
@@ -2135,7 +2407,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F33: Replace v(iew) with e(dit) in START BUNDLE to edit session bundle in default editor — *2026-11-16*
+### ✅ [DONE] F33: Replace v(iew) with e(dit) in START BUNDLE to edit session bundle in default editor
+
+> - **Note:** 2026-11-16
 
 - Update `format_clipboard_box()` and `offer_clipboard_copy()` in `src/ui.py` so `START BUNDLE` renders `-> Copy to clipboard? [Enter/e(dit)/Esc]:` while `END`, `NOT RUN`, and `SYNTAX ERROR` keep `[Enter/v(iew)/Esc]:`.
 - Update `read_clipboard_key()` and `offer_clipboard_copy()` in `src/ui.py` to handle `e`/`E` for `START BUNDLE`, opening `<session>/0` via `open_script_in_editor()` (`RUN_BLOCK_EDITOR`, `VISUAL`, `EDITOR`, or default editor) and returning to the `START BUNDLE` prompt after the editor exits so `Enter` copies the updated `<session>/0` to the clipboard and `Esc` skips copying.
@@ -2143,7 +2417,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F28: Parse stdin header preamble into session metadata and exclude from session 0 bundle — *2026-11-16*
+### ✅ [DONE] F28: Parse stdin header preamble into session metadata and exclude from session 0 bundle
+
+> - **Note:** 2026-11-16
 
 - Parse optional leading `Key: Value` header lines (separated from body by a blank line) from `stdin` during `format_start_bundle()` and `cmd_start()` in `src/bundle.py` and `src/config.py`.
 - Persist parsed `stdin` headers in session metadata (`<session>/meta.json`) instead of writing them into `<session>/0`, keeping `<session>/0` limited to `run_block`'s own headers (`Session`, `Next-Block`, `Workdir`, `Sandbox`, `Date`) and the prompt body.
@@ -2152,7 +2428,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F27: Improve BLOCK PLAN and TUI block visual hierarchy and colors — *2026-11-16, Removed brackets around block titles, matched dim border colors to titles, and added BLOCK PLAN color hierarchy for Workdir, Sandbox, Operations, and Safety warnings.*
+### ✅ [DONE] F27: Improve BLOCK PLAN and TUI block visual hierarchy and colors
+
+> - **Note:** 2026-11-16, Removed brackets around block titles, matched dim border colors to titles, and added BLOCK PLAN color hierarchy for Workdir, Sandbox, Operations, and Safety warnings.
 
 - Update `src/ui.py` to remove `[...]` brackets around block titles in `_format_top_rule` (e.g. `╭─ BLOCK PLAN ───`).
 - Match block border color (`╭─`, `│`, `╰─`) to the block title color in dim ANSI style, keeping plain output unchanged when `NO_COLOR` or non-TTY.
@@ -2163,14 +2441,18 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F23: Format session bundle Date header in UTC (YYYY-MM-DD HH:MM UTC) — *2026-11-16*
+### ✅ [DONE] F23: Format session bundle Date header in UTC (YYYY-MM-DD HH:MM UTC)
+
+> - **Note:** 2026-11-16
 
 - Format the `Date:` header in `src/bundle.py` using UTC (`datetime.now(timezone.utc)` or `now.astimezone(timezone.utc)`) formatted as `YYYY-MM-DD HH:MM UTC` to match bundle rules.
 - Update `tests/test_run_block.py` to verify the `YYYY-MM-DD HH:MM UTC` format in both `<session>/0` bundle headers and session initialization summary output.
 
 ---
 
-# ✅ [DONE] F26: Refine TUI block borders, key-value alignment, and TTY status colors — *2026-11-16*
+### ✅ [DONE] F26: Refine TUI block borders, key-value alignment, and TTY status colors
+
+> - **Note:** 2026-11-16
 
 - Update `src/ui.py` (`_format_top_rule`, `_format_bottom_rule`, `_prefix_block_line`, `_render_block`, and key-value formatting in `format_session_header_lines` and `build_box_body_lines`) to replace `#` borders with thin open-right box-drawing borders (`╭─ [TITLE] ───`, `│ `, `╰───`) of compact width, with an ASCII fallback (`+-`, `| `) when `stdout` is not UTF-8.
 - Align contiguous `Key: value` metadata lines in columns (`Session:`, `Next-Block:`, `Workdir:`, `Sandbox:`, `Role:`, `Task:`, `Bundle:`, `Output:`, `Stats:`, etc.) for cleaner scanning.
@@ -2179,14 +2461,18 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F24: Remove blank lines between directory groups in BLOCK PLAN Operations — *2026-11-16*
+### ✅ [DONE] F24: Remove blank lines between directory groups in BLOCK PLAN Operations
+
+> - **Note:** 2026-11-16
 
 - Remove blank separator lines between directory groups inside `Operations:` in `src/ui.py` so grouped directory entries render compactly without vertical gaps.
 - Update `BLOCK PLAN` formatting assertions in `tests/test_run_block.py` to verify compact directory group rendering.
 
 ---
 
-# ✅ [DONE] F25: Add # prefix and compact # borders around TUI blocks — *2026-11-16, Rendered all TUI blocks with compact # borders and # line prefixes*
+### ✅ [DONE] F25: Add # prefix and compact # borders around TUI blocks
+
+> - **Note:** 2026-11-16, Rendered all TUI blocks with compact # borders and # line prefixes
 
 - Render all TUI section blocks (`BLOCK PLAN`, `START BUNDLE`, `END`, `NOT RUN`, `SYNTAX ERROR`, and prompt boxes) in `src/ui.py` using a shared helper with compact `#` top and bottom borders (e.g. `min(term_cols, 48)`, padded to fit the title).
 - Format the top border with the embedded `[TITLE]` (e.g. `#### [TITLE] ####...`) and close every block with a matching `#` rule of the same width.
@@ -2196,7 +2482,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F22: Replace box-drawing horizontal rules with plain [TITLE] section headers — *2026-11-15, Replaced box-drawing horizontal rules with plain [TITLE] section headers and simplified in-place prompt redraws.*
+### ✅ [DONE] F22: Replace box-drawing horizontal rules with plain [TITLE] section headers
+
+> - **Note:** 2026-11-15, Replaced box-drawing horizontal rules with plain [TITLE] section headers and simplified in-place prompt redraws.
 
 - Replace box-drawing horizontal rules (`── <TITLE> ───...` and bottom `───...`) in `src/ui.py` with plain bracketed section headers (`[<TITLE>]`) and no trailing bottom rule so TUI sections never wrap or misalign when the terminal is resized.
 - Simplify interactive prompt redraws in `prompt_yes_no_box`, `confirm_execution`, and `offer_clipboard_copy` in `src/ui.py` to update the prompt line in place without redrawing a bottom separator line.
@@ -2204,14 +2492,18 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F17: Limit --fix to small targeted patches rather than full-block replacements — *2026-11-15*
+### ✅ [DONE] F17: Limit --fix to small targeted patches rather than full-block replacements
+
+> - **Note:** 2026-11-15
 
 - Update `src/rules/blocks/bash.md` and `src/rules/blocks/pwsh.md` (plus `README.md` if applicable) to specify that `run_block --fix` should only be used for small, targeted patches; if a fix is comparable in size to the original block or requires rewriting multiple sections, emit a fresh `<session>/<step+1>` block directly instead.
 - Bump `VERSION` (patch), rebuild `run_block` via `python3 build.py`, and update/verify tests in `tests/test_run_block.py`.
 
 ---
 
-# ✅ [DONE] B3: Keep subproject working directory when initializing session from subdir — *2026-11-15, Keep subproject working directory when initializing session from subdir*
+### ✅ [DONE] B3: Keep subproject working directory when initializing session from subdir
+
+> - **Note:** 2026-11-15, Keep subproject working directory when initializing session from subdir
 
 - In `src/config.py`, `get_work_dir()` currently falls back to `_git_toplevel_or_cwd()`, which climbs to `git rev-parse --show-toplevel` even when a session starts inside a self-contained subproject directory (e.g. `/home/user/chrome/canary`) containing its own `.agents_bundle` or `AGENTS.md`.
 - This creates a mismatch between `0` bundle outputs (collected in `pwd`) and subsequent `run_block` steps (executed in the monorepo root).
@@ -2222,7 +2514,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F11: Per-step directory layout and extensionless session/output artifacts — *2026-11-15, Implemented per-step directory layout (<session>/<step>/{block.sh|block.ps1,fix.py,out,error,aborted}) and extensionless <session>/0 bundle.*
+### ✅ [DONE] F11: Per-step directory layout and extensionless session/output artifacts
+
+> - **Note:** 2026-11-15, Implemented per-step directory layout (<session>/<step>/{block.sh|block.ps1,fix.py,out,error,aborted}) and extensionless <session>/0 bundle.
 
 - Store session context bundle at `<session>/0` (replacing `<session>/0.txt`) in `src/bundle.py`, `src/runner.py`, `src/config.py`, `src/rules/blocks/bash.md`, `src/rules/blocks/pwsh.md`, and `README.md`.
 - Store each executed step in its own directory `<session>/<step>/` (e.g. `s1/1/`, `s1/1_1/`) with `block.sh` or `block.ps1`, `out` (stdout/stderr), `error` (failed output), `aborted` (abort marker), and `fix.py` (for `--fix` steps, alongside the patched `block.sh`/`block.ps1`) in `src/runner.py` and `src/ui.py`.
@@ -2230,7 +2524,9 @@ Intermittent failure observed in `tests/test_ui.py` `test_f56_progress_alignment
 
 ---
 
-# ✅ [DONE] F21: Replace bordered TUI boxes with full-width horizontal rule separators — *2026-11-15, Replaced full-perimeter TUI box borders with full-width horizontal rule separators in v0.19.2*
+### ✅ [DONE] F21: Replace bordered TUI boxes with full-width horizontal rule separators
+
+> - **Note:** 2026-11-15, Replaced full-perimeter TUI box borders with full-width horizontal rule separators in v0.19.2
 
 Replace full-perimeter box-drawing borders (`┌─ ... ─┐`, `│ ... │`, `└─ ... ─┘`) in `src/ui.py` with terminal-width horizontal rule separators (`── <TITLE> ───...` and `───...`) so long lines (paths, errors, `--fix` reasons) wrap naturally without breaking box alignment.
 
@@ -2240,7 +2536,9 @@ Replace full-perimeter box-drawing borders (`┌─ ... ─┐`, `│ ... │`, 
 
 ---
 
-# ✅ [DONE] B5: Resolve Python <stdin> traceback lines on failure and enrich END/NOT RUN TUI cards — *2026-11-15, Resolve Python <stdin> traceback lines on failure and enrich END/NOT RUN TUI cards*
+### ✅ [DONE] B5: Resolve Python <stdin> traceback lines on failure and enrich END/NOT RUN TUI cards
+
+> - **Note:** 2026-11-15, Resolve Python <stdin> traceback lines on failure and enrich END/NOT RUN TUI cards
 
 - When a block exits with non-zero status and its output contains `File "<stdin>", line <N>` from an embedded `python3` heredoc in `src/runner.py`, extract line `<N>` from the heredoc body and append `[<label>] <stdin> line <N>: <source_line>` to the output before `[<label>] END (exit <rc>)` so the failing statement is visible in clipboard output.
 - In `END` TUI boxes when `rc != 0` (`src/runner.py`, `src/ui.py`), display `Error: <last_error_line>` from the script output and a `Fix:` status line showing either `run_block --fix <label> (<used>/<max> failed attempts)` or the `STOP --fix` guard state.
@@ -2249,7 +2547,9 @@ Replace full-perimeter box-drawing borders (`┌─ ... ─┐`, `│ ... │`, 
 
 ---
 
-# ✅ [DONE] F19: Store sessions in persistent state directory (~/.local/state/run_block) and add size/prune controls — *2026-11-15, Store sessions in XDG/LocalAppData state directory and add size/prune controls*
+### ✅ [DONE] F19: Store sessions in persistent state directory (~/.local/state/run_block) and add size/prune controls
+
+> - **Note:** 2026-11-15, Store sessions in XDG/LocalAppData state directory and add size/prune controls
 
 - Change default session storage in `src/config.py` from `/tmp/run_block` to `$XDG_STATE_HOME/run_block` (fallback `~/.local/state/run_block` on Linux/macOS) and `%LOCALAPPDATA%\\run_block\\state` (fallback `~/AppData/Local/run_block/state`) on Windows while keeping `RUN_BLOCK_DIR` as highest-priority override.
 - Ensure sandbox rules in `src/safety.py` and `src/bundle.py` treat the persistent `BASE_DIR` appropriately without conflating it with `/tmp`.
@@ -2258,7 +2558,9 @@ Replace full-perimeter box-drawing borders (`┌─ ... ─┐`, `│ ... │`, 
 
 ---
 
-# ✅ [DONE] B2: Fix BLOCK PLAN analyzer for backslash continuations, external paths, quoted echo, and multi-dir Python AST — *2026-11-15, Handled shell line continuations, quoted redirects in echo/printf, external paths and *_CWD prefixes, and multi-directory Python AST loop/deletion grouping*
+### ✅ [DONE] B2: Fix BLOCK PLAN analyzer for backslash continuations, external paths, quoted echo, and multi-dir Python AST
+
+> - **Note:** 2026-11-15, Handled shell line continuations, quoted redirects in echo/printf, external paths and *_CWD prefixes, and multi-directory Python AST loop/deletion grouping
 
 - Join shell line continuations (trailing backslash) outside heredoc and Python blocks before classifying commands and scanning risks.
 - Ignore `>` inside single or double quotes when filtering non-redirected `echo`/`printf` statements.
@@ -2267,14 +2569,18 @@ Replace full-perimeter box-drawing borders (`┌─ ... ─┐`, `│ ... │`, 
 
 ---
 
-# ✅ [DONE] F18: Reassemble split run_block payloads caused by inner triple backticks on paste/stdin — *2026-11-15, Implemented _reassemble_split_payload in src/runner.py and added unit tests*
+### ✅ [DONE] F18: Reassemble split run_block payloads caused by inner triple backticks on paste/stdin
+
+> - **Note:** 2026-11-15, Implemented _reassemble_split_payload in src/runner.py and added unit tests
 
 - When a model emits literal triple backticks inside a `run_block` heredoc (for example when editing `README.md` code fences), chat Markdown renderers split the single block into multiple fenced snippets separated by `text` or `python` fence headers, leaving the outer heredoc unclosed until the final `RUN_BLOCK` terminator.
 - Detect an unclosed `run_block ... <<'RUN_BLOCK'` (or `RUN_FIX`) header in pasted/piped input before the closing terminator and reconstruct the original payload by stripping intermediate Markdown fence lines that split the block, or emit a clear diagnostic if the terminator is missing.
 
 ---
 
-# ✅ [DONE] B4: Add --fix diagnostics, non-overwriting fix slots, and max-attempts loop guard — *2026-11-15, Implemented rich --fix exception diagnostics, non-overwriting fix slot allocation with chain fallback, RUN_BLOCK_MAX_FIX_ATTEMPTS loop guard, and updated bash/pwsh block rules.*
+### ✅ [DONE] B4: Add --fix diagnostics, non-overwriting fix slots, and max-attempts loop guard
+
+> - **Note:** 2026-11-15, Implemented rich --fix exception diagnostics, non-overwriting fix slot allocation with chain fallback, RUN_BLOCK_MAX_FIX_ATTEMPTS loop guard, and updated bash/pwsh block rules.
 
 - In `cmd_fix` (`src/runner.py`), format rich failure diagnostics when `RUN_FIX` raises an exception: include the failing line number and statement from `fix_code`, and for `AssertionError` on `assert <compare>` evaluate and print the actual left/right values (e.g. `at line 14: assert text.count(old_3) == 2 (actual: 0 == 2)`).
 - Never overwrite prior `NOT RUN` fix outputs or fail with `fix step already exists`: allocate the next free fix slot (`<step>_1`, `<step>_2`, ...) on every `--fix` call, fall back to the latest existing script in the chain if a targeted fix step had no script (`NOT RUN`), and automatically try the latest fix revision vs base script when an anchor assertion fails.
@@ -2283,52 +2589,68 @@ Replace full-perimeter box-drawing borders (`┌─ ... ─┐`, `│ ... │`, 
 
 ---
 
-# ✅ [DONE] F1: Native PowerShell (`pwsh`) block execution mode on Windows — *15f24a8*
+### ✅ [DONE] F1: Native PowerShell (`pwsh`) block execution mode on Windows
+
+> - **Note:** 15f24a8
 
 Allow `shell = pwsh` in `~/.config/run_block/config` so Windows users in PowerShell 7
 can execute native PowerShell blocks in addition to Bash blocks.
 
 ---
 
-# ✅ [DONE] F2: Custom user-defined safety rules in config — *15f24a8*
+### ✅ [DONE] F2: Custom user-defined safety rules in config
+
+> - **Note:** 15f24a8
 
 Allow adding custom regex patterns or overriding risk categories in
 `~/.config/run_block/config`.
 
 ---
 
-# ✅ [DONE] F3: Session cleanup command (`--clean`) — *15f24a8*
+### ✅ [DONE] F3: Session cleanup command (`--clean`)
+
+> - **Note:** 15f24a8
 
 Add `run_block --clean [--keep N | --all]` to prune old session directories in
 `/tmp/run_block`.
 
 ---
 
-# ✅ [DONE] F4: Smart budget-aware repository map (--tree) — *15f24a8*
+### ✅ [DONE] F4: Smart budget-aware repository map (--tree)
+
+> - **Note:** 15f24a8
 
 Add `run_block --tree` (usable in `.run_block.start` as `$ run_block --tree`) to generate a compact, token-budgeted repository file tree (respecting `.gitignore`, showing line counts for source files, and collapsing large directories into summaries instead of dumping thousands of paths).
 
 ---
 
-# ✅ [DONE] F5: Modular agent rules knowledge base (--rules) — *f618c65*
+### ✅ [DONE] F5: Modular agent rules knowledge base (--rules)
+
+> - **Note:** f618c65
 
 Add 'run_block --rules [topic ... | all | --list]' with built-in topics (workflow, semver, python-cli) and user rules in ~/.config/run_block/rules/*.md.
 
 ---
 
-# ✅ [DONE] F6: Modularize run_block source into src/ with build.py single-file bundler — *83863e7*
+### ✅ [DONE] F6: Modularize run_block source into src/ with build.py single-file bundler
+
+> - **Note:** 83863e7
 
 Split monolithic run_block into src/ Python modules and src/templates/*.md + src/rules/*.md files, compiled into standalone ./run_block by build.py.
 
 ---
 
-# ✅ [DONE] F8: Extract context bundler and engineering rules catalog into standalone agents_bundle project — *99bc5e1*
+### ✅ [DONE] F8: Extract context bundler and engineering rules catalog into standalone agents_bundle project
+
+> - **Note:** 99bc5e1
 
 Move --start, .agents_bundle spec, --tree, and universal engineering rules/presets into a separate zero-dependency 'agents_bundle' CLI with zero hardcoded coupling to run_block (connected via user config and 'run_block --bundle').
 
 ---
 
-# ✅ [DONE] F7: Plugin architecture (pre/post hooks, LLM block analyzer, and headless stdout mode) — *412de9c*
+### ✅ [DONE] F7: Plugin architecture (pre/post hooks, LLM block analyzer, and headless stdout mode)
+
+> - **Note:** 412de9c
 
 Add extensible plugin hooks for pre-execution block analysis (including LLM-based script review and auto-approval of safe blocks) and post-execution output handling (clipboard box vs raw stdout protocol mode).
 
@@ -2336,17 +2658,23 @@ Add extensible plugin hooks for pre-execution block analysis (including LLM-base
 
 ---
 
-# ✅ [DONE] F9: Audit run_block and todo_md architecture against unix-philosophy.md — *412de9c*
+### ✅ [DONE] F9: Audit run_block and todo_md architecture against unix-philosophy.md
+
+> - **Note:** 412de9c
 
 Review CLI flags, stdin/stdout/stderr separation, and composability of run_block and todo_md against core/unix-philosophy.md.
 
 ---
 
-# ✅ [DONE] F12: Standardize minimalist TUI box titles and Key: Value body fields; suppress duplicate boxes on interactive decline — *2026-11-14, Release v0.16.3*
+### ✅ [DONE] F12: Standardize minimalist TUI box titles and Key: Value body fields; suppress duplicate boxes on interactive decline
+
+> - **Note:** 2026-11-14, Release v0.16.3
 
 ---
 
-# ✅ [DONE] F10: Prompt injection defenses, safe --fix AST validator, and session Sandbox contract — *2026-11-14*
+### ✅ [DONE] F10: Prompt injection defenses, safe --fix AST validator, and session Sandbox contract
+
+> - **Note:** 2026-11-14
 
 - Validate `--fix` Python patch AST before `exec()` (allow only pure text/regex manipulation; reject imports, dunder access, and unsafe builtins).
 - Protect `<session>/0.txt` integrity across block execution (in-memory snapshot + revert on tampering; read-only `BASE_DIR` inside OS sandboxes).
@@ -2355,14 +2683,18 @@ Review CLI flags, stdin/stdout/stderr separation, and composability of run_block
 
 ---
 
-# ✅ [DONE] B1: Parse multiline python3 -c in BLOCK PLAN and prevent RUN_BLOCK closing-fence concatenation — *2026-11-14, fd3d533*
+### ✅ [DONE] B1: Parse multiline python3 -c in BLOCK PLAN and prevent RUN_BLOCK closing-fence concatenation
+
+> - **Note:** 2026-11-14, fd3d533
 
 - In src/safety.py (summarize_script_actions and scan_script_risks), detect single-line and multiline python3 -c '...' / "..." invocations, analyze their body via _analyze_python_ast, and report them as a [python] operation instead of per-line [exec] items.
 - Investigate and harden src/rules/blocks/bash.md and runner handling against LLM omitting the newline between RUN_BLOCK and the closing Markdown fence (which causes CommonMark to leave the code fence open).
 
 ---
 
-# ✅ [DONE] F13: Add src/bundles/run_block.bundle and remove --agents CLI flag — *2026-11-14*
+### ✅ [DONE] F13: Add src/bundles/run_block.bundle and remove --agents CLI flag
+
+> - **Note:** 2026-11-14
 
 - Add `src/bundles/run_block.bundle` selecting `vitalio/run_block:blocks/bash` or `vitalio/run_block:blocks/pwsh` by OS.
 - Remove hardcoded `v{version:}` placeholder from `src/rules/blocks/bash.md` and `src/rules/blocks/pwsh.md` headers.
@@ -2370,7 +2702,9 @@ Review CLI flags, stdin/stdout/stderr separation, and composability of run_block
 
 ---
 
-# ✅ [DONE] F14: Unify TUI box titles and render session headers (Block/Session, Workdir, Sandbox, Role, Task) inside every box — *2026-11-15, Unify TUI box titles and render session headers in every box*
+### ✅ [DONE] F14: Unify TUI box titles and render session headers (Block/Session, Workdir, Sandbox, Role, Task) inside every box
+
+> - **Note:** 2026-11-15, Unify TUI box titles and render session headers in every box
 
 - Strip the '<session>/<step> · ' prefix from TUI box top borders so box titles show only the block kind ('START BUNDLE', 'BLOCK PLAN', 'END', 'NOT RUN', 'SYNTAX ERROR', 'STEP ALREADY EXISTS', 'MISSING PREVIOUS STEP', 'SESSION ALREADY EXISTS').
 - Parse both run_block and stdin bundle header blocks in '0.txt' (up to the first '=====' section) so session variables ('Role', 'Task', and custom headers) are available across all steps.
