@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Offline unit tests for src/config.py settings, profiles, roles, and API key resolution."""
 
-from __future__ import annotations
-
 import os
 import unittest
 

@@ -1,25 +1,20 @@
 #!/usr/bin/env python3
-"""Safety risk categories, AST/regex scanner, sandbox env scrubbing, and confirmation rules."""
-
-from __future__ import annotations
+"""Safety risk categories, AST/regex scanner, --plan CLI, progress instrumentation, and sandbox mounts."""
 
 import contextlib
 import io
 import json
 import os
-import re
-import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
 
 try:
-    from tests.helpers import INSTALL_SH, ROOT, SCRIPT, RunBlockTestCase, load_module
+    from tests.helpers import SCRIPT, RunBlockTestCase, load_module
 except ImportError:
-    from helpers import INSTALL_SH, ROOT, SCRIPT, RunBlockTestCase, load_module  # type: ignore[no-redef]
+    from helpers import SCRIPT, RunBlockTestCase, load_module  # type: ignore[no-redef]
 
 
 class TestSafety(RunBlockTestCase):
@@ -766,6 +761,160 @@ class TestSafety(RunBlockTestCase):
         self.assertGreater(marker_lines[1], eof1_idx)
         close_subst_idx = inst_lines.index(')"')
         self.assertGreater(marker_lines[2], close_subst_idx)
+
+    def test_plan_cli_and_headless_and_approve_cmd(self):
+        r_plan = self._run(
+            [str(SCRIPT), "--plan"],
+            input="git status -sb\nrm -rf /tmp/x\n",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(r_plan.returncode, 0, r_plan.stderr)
+        plan_data = json.loads(r_plan.stdout)
+        self.assertTrue(plan_data["syntax_ok"])
+        self.assertFalse(plan_data["safe"])
+        self.assertEqual(plan_data["findings"][0]["category"], "fs-destructive")
+
+        r_bad_plan = self._run(
+            [str(SCRIPT), "--plan"],
+            input="if true; then\n",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(r_bad_plan.returncode, 1)
+        bad_data = json.loads(r_bad_plan.stdout)
+        self.assertFalse(bad_data["syntax_ok"])
+
+        r_headless = self._run(
+            [str(SCRIPT), "--headless", "s1/1"],
+            input="echo headless_ok\n",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(r_headless.returncode, 0)
+        self.assertIn("[s1/1] START\n", r_headless.stdout)
+        self.assertIn("headless_ok", r_headless.stdout)
+        self.assertRegex(r_headless.stdout, r"\[s1/1\] END \([^)\n]+\)\n")
+        self.assertNotIn("[END]", r_headless.stdout)
+        self.assertNotIn("╭─", r_headless.stdout)
+
+        r_yes_card = self._run(
+            [str(SCRIPT), "-y", "s1/2"],
+            input="echo auto_yes_ok\n",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(r_yes_card.returncode, 0)
+        self.assertIn("auto_yes_ok", r_yes_card.stdout)
+        self.assertIn("╭─ END STEP ", r_yes_card.stdout)
+
+        env_reject = {**os.environ, "RUN_BLOCK_APPROVE_CMD": "echo 'Blocked by LLM policy' && exit 1"}
+        r_rej = self._run(
+            [str(SCRIPT), "--headless", "s1/3"],
+            input="echo should_not_run\n",
+            capture_output=True,
+            text=True,
+            env=env_reject,
+            check=False,
+        )
+        self.assertEqual(r_rej.returncode, 130)
+        self.assertIn("NOT RUN: Blocked by LLM policy", r_rej.stdout)
+
+        box, _, _ = self.mod.format_safety_box(
+            "s1/3", [], default_yes=True, summary=self.mod.summarize_script_actions("ls -la\n"), note="LLM review: read-only ls"
+        )
+        self.assertIn("Analyzer:", box)
+        self.assertIn("LLM review: read-only ls", box)
+
+    def test_operation_step_lines_and_instrumented_scripts(self):
+        # 1. Top-level line mapping keeps nested Python AST sub-entries under parent Python step
+        many_src = ", ".join(f'"src/f{i}.py"' for i in range(6))
+        many_tests = ", ".join(f'"tests/t{i}.py"' for i in range(6))
+        script = (
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            "echo starting\n"
+            "git status \\\n"
+            "  --porcelain\n"
+            "python3 - <<'PY'\n"
+            "from pathlib import Path\n"
+            f"for p in ({many_src}):\n"
+            "    Path(p).write_text('x')\n"
+            f"for t in ({many_tests}):\n"
+            "    Path(t).read_text()\n"
+            "PY\n"
+            "cat <<'EOF' > note.txt\n"
+            "hello\n"
+            "EOF\n"
+            "if [ -d src ]; then\n"
+            "  ls -la src\n"
+            "fi\n"
+            "rm -f note.txt\n"
+        )
+        summary = self.mod.summarize_script_actions(script, Path("/tmp/work"))
+        steps = summary["operation_steps"]
+        self.assertEqual([s["step"] for s in steps], [1, 2, 3, 4, 5])
+        self.assertEqual([s["tag"] for s in steps], ["git", "python", "write", "read", "write"])
+        self.assertEqual([s["line"] for s in steps], [4, 6, 13, 17, 19])
+        # Nested Python AST sub-entries are still in operations, without extra step numbers
+        self.assertGreater(len(summary["operations"]), len(steps))
+
+        # 2. Bash instrumentation emits markers before top-level ops, skips heredocs/continuations/if-bodies, and passes bash -n
+        inst_bash = self.mod.instrument_script_for_progress(script)
+        ok_syn, syn_err, _ = self.mod.check_script_syntax(inst_bash, self.tmp)
+        self.assertTrue(ok_syn, syn_err)
+        self.assertIn("printf '%s\\n' '__RB_STEP__:1'\ngit status \\\n  --porcelain", inst_bash)
+        self.assertIn("printf '%s\\n' '__RB_STEP__:2'\npython3 - <<'PY'", inst_bash)
+        self.assertIn("printf '%s\\n' '__RB_STEP__:3'\ncat <<'EOF' > note.txt", inst_bash)
+        self.assertNotIn("__RB_STEP__:4", inst_bash)
+        self.assertIn("printf '%s\\n' '__RB_STEP__:5'\nrm -f note.txt", inst_bash)
+
+        # Executing instrumented bash script emits step markers in order without breaking heredocs or continuations
+        (self.tmp / "src").mkdir(exist_ok=True)
+        (self.tmp / "tests").mkdir(exist_ok=True)
+        for i in range(6):
+            (self.tmp / f"tests/t{i}.py").write_text("ok", encoding="utf-8")
+        proc = subprocess.run(
+            ["bash", "-c", "git() { echo GIT_OK; }; rm() { echo RM_OK; }; " + inst_bash],
+            cwd=str(self.tmp),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        markers = [ln for ln in proc.stdout.splitlines() if ln.startswith("__RB_STEP__:")]
+        self.assertEqual(markers, ["__RB_STEP__:1", "__RB_STEP__:2", "__RB_STEP__:3", "__RB_STEP__:5"])
+
+        # 3. Multiline python3 -c, for/while/case bodies are safely skipped and valid syntax
+        complex_bash = (
+            "python3 -c '\n"
+            "x = 1\n"
+            "print(x)\n"
+            "'\n"
+            "for item in a b; do\n"
+            "  cat missing_or_ok\n"
+            "done\n"
+            "case x in\n"
+            "  x)\n"
+            "    ls\n"
+            "    ;;\n"
+            "esac\n"
+            "while false; do\n"
+            "  rm -f x\n"
+            "done\n"
+            "git status -sb\n"
+        )
+        inst_complex = self.mod.instrument_script_for_progress(complex_bash)
+        ok_c, err_c, _ = self.mod.check_script_syntax(inst_complex, self.tmp)
+        self.assertTrue(ok_c, err_c)
+        self.assertIn("printf '%s\\n' '__RB_STEP__:1'\npython3 -c '", inst_complex)
+        self.assertIn("printf '%s\\n' '__RB_STEP__:7'\ngit status -sb", inst_complex)
+        for skipped in ("__RB_STEP__:2", "__RB_STEP__:3", "__RB_STEP__:4", "__RB_STEP__:5", "__RB_STEP__:6"):
+            self.assertNotIn(skipped, inst_complex)
 
 
 class TestSandboxMounts(RunBlockTestCase):

@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the fullscreen step dialogue (src/ui_dialogue.py)."""
 
-from __future__ import annotations
-
 import io
 import os
 import re

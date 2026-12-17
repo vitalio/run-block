@@ -1,0 +1,463 @@
+#!/usr/bin/env python3
+"""Bundle parts hierarchy table, operation table, --bundle-plan CLI, and part viewer."""
+
+import io
+import json
+import os
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+try:
+    from tests.helpers import ROOT, SCRIPT, RunBlockTestCase
+except ImportError:
+    from helpers import ROOT, SCRIPT, RunBlockTestCase  # type: ignore[no-redef]
+
+
+class TestBundleView(RunBlockTestCase):
+    def test_top_style_table_kinds_groups_heavy_and_header(self) -> None:
+        def _part(idx, kind, name, chain, chars, share):
+            return {
+                "index": idx, "kind": kind, "name": name, "chain": chain, "lines": 1,
+                "chars": chars, "bytes": chars, "gpt": chars // 4, "claude": chars // 3,
+                "share_pct": share,
+            }
+
+        plan = {
+            "protocol": "boundary", "part_count": 3, "lines": 3, "chars": 1000,
+            "bytes": 1000, "gpt": 250, "claude": 330,
+            "parts": [
+                _part(1, "rule", "g:solo", ["g"], 300, 30.0),
+                _part(2, "rule", "root:r", [], 100, 10.0),
+                _part(3, "prompt", "Prompt", [], 50, 5.0),
+            ],
+            "warnings": [],
+        }
+        lines = self.mod.format_bundle_parts_lines(plan, max_width=100)
+        text = "\n".join(lines)
+        self.assertRegex(lines[0], r"^\s+% +CHARS +~TOKENS +KIND +SOURCE$")
+        self.assertNotIn("#", lines[0])
+        self.assertIn("[total]   3 parts", lines[1])
+        self.assertIn("[total]   3 parts", lines[-1])
+        self.assertEqual(self.mod.bundle_row_heavy_level(lines[1]), "")
+        self.assertNotIn(".context.bundle", text)
+        self.assertNotIn("external", text)
+        self.assertNotRegex(text, r"\d+L\b|\d+ ch\b| tok\b|[├└]─ \d+\.")
+        self.assertIn("[bundle]  g:solo", text)
+        self.assertIn("[rule]    root:r", text)
+        self.assertLess(text.index("[rule]    root:r"), text.index("[prompt]  Prompt"))
+        levels = {}
+        for ln in lines:
+            for name in ("g:solo", "root:r", "Prompt"):
+                if ln.endswith(name):
+                    levels[name] = self.mod.bundle_row_heavy_level(ln)
+        self.assertEqual(levels, {"g:solo": "warn", "root:r": "accent", "Prompt": ""})
+
+        full = "Session: s1\nRole: work\n\nalpha\nbeta\n"
+        rec = self.mod.reconcile_bundle_plan(
+            {
+                "protocol": "boundary",
+                "parts": [
+                    {"index": 1, "kind": "prompt", "name": "Prompt", "lines": 10,
+                     "chars": 500, "bytes": 500, "gpt": 100, "claude": 100},
+                ],
+            },
+            full,
+        )
+        self.assertNotIn("header", rec)
+        self.assertEqual(rec["part_count"], 2)
+        hdr = rec["parts"][0]
+        self.assertEqual(hdr["index"], 1)
+        self.assertEqual(hdr["kind"], "header")
+        self.assertEqual(hdr["name"], "Headers & spacing")
+        self.assertEqual(hdr["chain"], [])
+        self.assertEqual((hdr["line_start"], hdr["line_end"]), (1, 3))
+        self.assertEqual(rec["parts"][1]["index"], 2)
+        self.assertGreater(hdr["chars"], 0)
+
+    def test_bundle_diagnostics_details_view_and_cli(self):
+        proj = self.tmp / "f47_proj"
+        proj.mkdir()
+        sessions = self.tmp / "f47_sessions"
+        env = {**os.environ, "RUN_BLOCK_DIR": str(sessions), "RUN_BLOCK_CWD": str(proj)}
+        nonce = "f47nonce99"
+        cmd_prefix = chr(36)
+
+        # 1. Warnings: non-zero rc, empty cmd output (raw and header-only), oversized fragment/total,
+        #    and secret detection in non-rule parts while ignoring rule parts and never leaking secret literals.
+        secret_tok = "ghp_" + ("A1b2C3d4E5" * 3)
+        env_secret = "SECRET_" + "TOKEN_VALUE_12345"
+        big_text = "word " * 400
+        bundle_warn = (
+            "Bundle-Command: context role=execute task=F47\n"
+            f"Bundle-Boundary: {nonce}\n"
+            "Role: execute\n"
+            "Task: F47\n\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"rule\", \"id\": \"r:bash\", \"group\": \"vitalio/run-block\"}} -->\n"
+            f"Rule mentions {secret_tok} and OPENAI_API_KEY={env_secret} and ~/.ssh/id_rsa\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"rule\", \"id\": \"r:pwsh\", \"group\": \"vitalio/run-block\"}} -->\n"
+            "PowerShell rule body\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"cmd\", \"name\": \"git diff\", \"group\": \".context.bundle\", \"rc\": 0, \"ms\": 5}} -->\n"
+            f"===== {cmd_prefix} git diff =====\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"cmd\", \"name\": \"failing_cmd\", \"group\": \".context.bundle\", \"rc\": 2, \"ms\": 9}} -->\n"
+            "error output\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f"<!-- bundle:{nonce}:part {{\"kind\": \"file\", \"name\": \".env.bak\", \"group\": \"files\"}} -->\n"
+            f"OPENAI_API_KEY={env_secret}\n"
+            f"{big_text}\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+        )
+
+        env_thresh = {
+            **env,
+            "RUN_BLOCK_FRAGMENT_MAX_TOKENS": "100",
+            "RUN_BLOCK_BUNDLE_MAX_TOKENS": "150",
+        }
+        r_start = self._run(
+            [str(SCRIPT)],
+            input=bundle_warn,
+            capture_output=True,
+            text=True,
+            cwd=str(proj),
+            env=env_thresh,
+            check=False,
+        )
+        self.assertEqual(r_start.returncode, 0, r_start.stderr)
+        # Inline BUNDLE stays compact (headers, Bundle:, Stats:, warnings) without Summary table or leaking secret value
+        self.assertIn("(7 parts)\n│\n│ Bundle warnings (6):", r_start.stdout)
+        self.assertNotIn("│ Summary:", r_start.stdout)
+        self.assertIn("Bundle warnings (6):", r_start.stdout)
+        self.assertIn("[cmd_empty]", r_start.stdout)
+        self.assertIn("[cmd_rc]", r_start.stdout)
+        self.assertIn("[fragment_oversized]", r_start.stdout)
+        self.assertIn("[secret_detected]", r_start.stdout)
+        self.assertIn("[token_budget]", r_start.stdout)
+        self.assertNotIn(env_secret, r_start.stdout)
+
+        meta = self.mod.read_session_meta(sessions / "s1")
+        plan_meta = meta.get("bundle_plan")
+        self.assertIsInstance(plan_meta, dict)
+        warn_codes = [w["code"] for w in plan_meta.get("warnings", [])]
+        self.assertEqual(
+            warn_codes,
+            ["fragment_oversized", "cmd_empty", "cmd_rc", "fragment_oversized", "secret_detected", "token_budget"],
+        )
+        self.assertNotIn(env_secret, (sessions / "s1" / "meta.json").read_text(encoding="utf-8"))
+        # Rule fragments (parts 2 and 3, after #1 header) must not trigger secret_detected
+        self.assertTrue(all(w.get("part_index") not in (1, 2, 3) for w in plan_meta["warnings"] if w["code"] == "secret_detected"))
+
+        # 2. Interactive START SESSION i(nfo) toggle (with d(etails) alias) in offer_clipboard_copy
+        self.assertEqual(self.mod.read_clipboard_key(io.StringIO("d\n")), "info")
+        self.assertEqual(self.mod.read_clipboard_key(io.StringIO("D\n")), "info")
+        self.assertEqual(self.mod.read_clipboard_key(io.StringIO("i\n")), "info")
+        b0_path = sessions / "s1" / "0"
+
+        class _KeepOpenStringIO(io.StringIO):
+            def close(self) -> None:
+                pass
+
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        tty_w = _KeepOpenStringIO()
+        tty_r = io.StringIO("d\nq\nesc\n")
+        old_dir = os.environ.get("RUN_BLOCK_DIR")
+        os.environ["RUN_BLOCK_DIR"] = str(sessions)
+        saved_frag = os.environ.get("RUN_BLOCK_FRAGMENT_MAX_TOKENS")
+        saved_bud = os.environ.get("RUN_BLOCK_BUNDLE_MAX_TOKENS")
+        os.environ["RUN_BLOCK_FRAGMENT_MAX_TOKENS"] = "100"
+        os.environ["RUN_BLOCK_BUNDLE_MAX_TOKENS"] = "150"
+        try:
+            with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+                 unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
+                 unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["pbcopy"], f"pbcopy < {b0_path}")), \
+                 unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, tty_r)), \
+                 unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 36))), \
+                 unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+                self.mod.offer_clipboard_copy(
+                    "s1/0",
+                    b0_path,
+                    title_kind="START SESSION",
+                    extra_lines=[f"Bundle: {b0_path}"],
+                )
+        finally:
+            if old_dir is None:
+                os.environ.pop("RUN_BLOCK_DIR", None)
+            else:
+                os.environ["RUN_BLOCK_DIR"] = old_dir
+            if saved_frag is None:
+                os.environ.pop("RUN_BLOCK_FRAGMENT_MAX_TOKENS", None)
+            else:
+                os.environ["RUN_BLOCK_FRAGMENT_MAX_TOKENS"] = saved_frag
+            if saved_bud is None:
+                os.environ.pop("RUN_BLOCK_BUNDLE_MAX_TOKENS", None)
+            else:
+                os.environ["RUN_BLOCK_BUNDLE_MAX_TOKENS"] = saved_bud
+
+        tty_out = tty_w.getvalue()
+        self.assertEqual(tty_out.count("╭─ START SESSION "), 1)
+        self.assertNotIn("│ Summary:", tty_out)
+        self.assertIn("\033[?1049h", tty_out)
+        self.assertIn("\033[?1049l", tty_out)
+        self.assertIn("[1] Step 0 [LATEST]", tty_out)
+        self.assertNotIn("╭─ INFO", tty_out)
+        self.assertNotIn("Parts (7 parts):", tty_out)
+        self.assertNotIn("[total]", tty_out)
+        self.assertIn("[rule]    ├─ r:bash", tty_out)
+        self.assertIn("%   CHARS", tty_out)
+        self.assertIn("[header]  Headers & spacing", tty_out)
+        self.assertIn("[cmd]     └─ failing_cmd", tty_out)
+        self.assertIn("rc=2", tty_out)
+        self.assertIn("Skipped clipboard copy.", tty_out)
+
+        # 3. run --bundle-plan CLI: session mode, rejected --full, --json, stdin mode, legacy 0 fallback, and errors
+        import json
+        r_bp_sess = self._run(
+            [str(SCRIPT), "--bundle-plan", "s1"],
+            capture_output=True,
+            text=True,
+            cwd=str(proj),
+            env=env_thresh,
+            check=False,
+        )
+        self.assertEqual(r_bp_sess.returncode, 0, r_bp_sess.stderr)
+        self.assertIn("Bundle Plan (s1, protocol: boundary):", r_bp_sess.stdout)
+        self.assertIn("Parts (7):", r_bp_sess.stdout)
+        self.assertNotIn("Summary (", r_bp_sess.stdout)
+        self.assertIn("failing_cmd", r_bp_sess.stdout)
+        self.assertIn("rc=2", r_bp_sess.stdout)
+        self.assertIn("Warnings (6):", r_bp_sess.stdout)
+
+        r_bp_full = self._run(
+            [str(SCRIPT), "--bundle-plan", "--full", "s1"],
+            capture_output=True,
+            text=True,
+            cwd=str(proj),
+            env=env_thresh,
+            check=False,
+        )
+        self.assertNotEqual(r_bp_full.returncode, 0)
+        self.assertIn("usage:", r_bp_full.stderr)
+
+        r_bp_json = self._run(
+            [str(SCRIPT), "--bundle-plan", "s1", "--json"],
+            capture_output=True,
+            text=True,
+            cwd=str(proj),
+            env=env_thresh,
+            check=False,
+        )
+        self.assertEqual(r_bp_json.returncode, 0, r_bp_json.stderr)
+        j_sess = json.loads(r_bp_json.stdout)
+        self.assertEqual(j_sess["session"], "s1")
+        self.assertEqual(j_sess["part_count"], 7)
+        self.assertEqual(len(j_sess["warnings"]), 6)
+
+        r_bp_stdin = self._run(
+            [str(SCRIPT), "--bundle-plan", "--json"],
+            input=bundle_warn,
+            capture_output=True,
+            text=True,
+            cwd=str(proj),
+            env=env_thresh,
+            check=False,
+        )
+        self.assertEqual(r_bp_stdin.returncode, 0, r_bp_stdin.stderr)
+        j_stdin = json.loads(r_bp_stdin.stdout)
+        self.assertEqual(j_stdin["protocol"], "boundary")
+        self.assertEqual(len(j_stdin["warnings"]), 5)
+
+        # Fallback to <session>/0 when meta.json lacks bundle_plan
+        legacy_s = sessions / "s_legacy"
+        legacy_s.mkdir(parents=True)
+        (legacy_s / "0").write_text(
+            f"Session: s_legacy\nNext-Block: s_legacy/1\nWorkdir: {proj}\nSandbox: off\nDate: 2026-11-18 08:00 UTC\n\n"
+            f"===== {cmd_prefix} git status -sb =====\n===== Prompt =====\nDo task\n",
+            encoding="utf-8",
+        )
+        r_bp_leg = self._run(
+            [str(SCRIPT), "--bundle-plan", "s_legacy"],
+            capture_output=True,
+            text=True,
+            cwd=str(proj),
+            env=env,
+            check=False,
+        )
+        self.assertEqual(r_bp_leg.returncode, 0, r_bp_leg.stderr)
+        self.assertIn("protocol: sections", r_bp_leg.stdout)
+        self.assertIn("[cmd_empty]", r_bp_leg.stdout)
+
+        # Missing session fails explicitly
+        r_bp_missing = self._run(
+            [str(SCRIPT), "--bundle-plan", "no_such_sess"],
+            capture_output=True,
+            text=True,
+            cwd=str(proj),
+            env=env,
+            check=False,
+        )
+        self.assertNotEqual(r_bp_missing.returncode, 0)
+
+        # 4. Help & documentation sync
+        r_help = self._run([str(SCRIPT), "-h"], capture_output=True, text=True, check=False)
+        self.assertEqual(r_help.returncode, 0, r_help.stderr)
+        self.assertIn("--bundle-plan", r_help.stdout)
+        self.assertIn("--bundle-plan", (ROOT / "README.md").read_text(encoding="utf-8"))
+        self.assertNotIn("--bundle-plan", (ROOT / "agents/run.md").read_text(encoding="utf-8"))
+
+    def test_info_part_viewer_and_part_prompt(self):
+        nonce = "abc"
+        stdin_text = (
+            f"Bundle-Boundary: {nonce}\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"rule","name":"r1"}} -->\n'
+            "## Rule one\nline a\n\n\nline b\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"prompt","name":"p1"}} -->\n'
+            "Do the task\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            sdir = Path(td) / "s1"
+            sdir.mkdir()
+            res = self.mod.format_start_bundle(
+                "s1", stdin_body=stdin_text, work_dir=Path(td), sandbox_mode="off"
+            )
+            bundle_path = sdir / "0"
+            bundle_path.write_text(str(res["full"]), encoding="utf-8")
+            self.mod.write_session_meta(sdir, list(res["stdin_headers"]), bundle_plan=res["bundle_plan"])
+            idx = {p.get("name"): p["index"] for p in res["bundle_plan"]["parts"]}
+            total = len(res["bundle_plan"]["parts"])
+
+            panels0 = self.mod.bundle_card_panels(sdir, "s1/0", self.mod.PanelState(), 96)
+            self.assertEqual(sorted(panels0), ["Bundle Log", "Prompt", "Script"])
+            self.assertTrue(str(panels0["Bundle Log"]["subs"][0]["title"]).startswith("Bundle Log · [Bundle] Part"))
+
+            buf = io.StringIO()
+            # b focuses the parts table at #1 (header), down moves to r1, Enter opens PART, next_part moves to
+            # p1, back returns to the ribbon, and back leaves the TUI
+            steps_to_r1 = idx["r1"] - 1
+            keys = iter(["hist_bundle", *(["down"] * steps_to_r1), "enter", "next_part", "back", "back"])
+            with unittest.mock.patch.object(
+                self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys)
+            ), unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
+                out = self.mod._show_info_fullscreen(
+                    title_kind="START SESSION",
+                    label="s1/0",
+                    tty_r=io.StringIO(),
+                    tty_w=buf,
+                    sdir=sdir,
+                    out_path=bundle_path,
+                    edit_target=bundle_path,
+                    allow_copy=True,
+                )
+            self.assertEqual(out["action"], "back")
+            shown = buf.getvalue()
+            self.assertIn("Enter: open part", shown)
+            self.assertIn(f"PART {idx['r1']}/{total}", shown)
+            self.assertIn("line a", shown)
+            self.assertIn(f"PART {idx['p1']}/{total}", shown)
+            self.assertIn("Do the task", shown)
+
+    def test_in_order_parts_hierarchical_pct_and_total_rows(self):
+        nonce = "f77bnd"
+        stdin_text = (
+            f"Bundle-Boundary: {nonce}\n"
+            "Role: work\n"
+            "Task: F77\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"rule","id":"pkgA:r1","chain":["pkgA","subB"]}} -->\n'
+            "Rule A1 body\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"rule","id":"pkgA:r2","chain":["pkgA","subB"]}} -->\n'
+            "Rule A2 body\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"cmd","name":"git status -sb","chain":[],"rc":0,"ms":5}} -->\n'
+            "## main\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"prompt","name":"Prompt","chain":[]}} -->\n'
+            "Final prompt text\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+        )
+        res = self.mod.format_start_bundle("s77", stdin_body=stdin_text, work_dir=self.tmp, sandbox_mode="off")
+        full_txt = str(res["full"])
+        plan = res["bundle_plan"]
+        self.assertIsInstance(plan, dict)
+        parts = plan["parts"]
+        # #1 header, #2 injected block rule, #3 pkgA:r1, #4 pkgA:r2, #5 cmd, #6 prompt
+        self.assertEqual(plan["part_count"], 6)
+        self.assertEqual([p["index"] for p in parts], [1, 2, 3, 4, 5, 6])
+        self.assertEqual([p["kind"] for p in parts], ["header", "rule", "rule", "rule", "cmd", "prompt"])
+        # Part #1 is extractable and contains the session headers
+        hdr_entry, hdr_chunk = self.mod.extract_bundle_part(plan, full_txt, 1)
+        self.assertEqual(hdr_entry["kind"], "header")
+        self.assertIn("Session: s77\n", hdr_chunk)
+        self.assertIn("Task: F77\n", hdr_chunk)
+
+        table_lines = self.mod.format_bundle_parts_lines(plan, max_width=120, edited=True)
+        table_text = "\n".join(table_lines)
+        self.assertNotIn(".context.bundle", table_text)
+        self.assertNotIn("external", table_text)
+        # Header row omits # and starts with blank num column padding before %
+        self.assertRegex(table_lines[0], r"^   \s+%\s+CHARS\s+~TOKENS\s+KIND\s+SOURCE$")
+        self.assertNotIn("#", table_lines[0])
+        # Top and bottom [total] rows at depth=0 with blank num_str and (edited)
+        self.assertIn("100.0%", table_lines[1])
+        self.assertIn("[total]   6 parts (edited)", table_lines[1])
+        self.assertEqual(table_lines[1], table_lines[-1])
+        self.assertEqual(self.mod.bundle_row_heavy_level(table_lines[1]), "")
+        h_rows = self.mod._collect_hierarchy_rows(plan, edited=True)
+        self.assertEqual([r["num_str"] for r in h_rows], ["", "1", "2", "3", "4", "5", "6", "7", "8", ""])
+        self.assertEqual(
+            [r["part_indices"] for r in h_rows[1:-1]],
+            [[1], [2], [3, 4], [3, 4], [3], [4], [5], [6]],
+        )
+
+        # Physical appearance order: #1 [header] -> #2 run-block -> pkgA -> subB -> #3 r1 -> #4 r2 -> #5 cmd -> #6 prompt
+        idx_hdr = next(i for i, ln in enumerate(table_lines) if "[header]" in ln)
+        idx_rb = next(i for i, ln in enumerate(table_lines) if "vitalio/run-block:run" in ln)
+        idx_pkga = next(i for i, ln in enumerate(table_lines) if "pkgA (2)" in ln)
+        idx_subb = next(i for i, ln in enumerate(table_lines) if "subB (2)" in ln)
+        idx_r1 = next(i for i, ln in enumerate(table_lines) if ln.endswith("r1"))
+        idx_r2 = next(i for i, ln in enumerate(table_lines) if ln.endswith("r2"))
+        idx_cmd = next(i for i, ln in enumerate(table_lines) if "git status -sb" in ln)
+        idx_prm = next(i for i, ln in enumerate(table_lines) if "[prompt]" in ln)
+        self.assertLess(idx_hdr, idx_rb)
+        self.assertLess(idx_rb, idx_pkga)
+        self.assertLess(idx_pkga, idx_subb)
+        self.assertLess(idx_subb, idx_r1)
+        self.assertLess(idx_r1, idx_r2)
+        self.assertLess(idx_r2, idx_cmd)
+        self.assertLess(idx_cmd, idx_prm)
+
+        # Hierarchical % column indentation: depth 0 vs depth 1 (subB) vs depth 2 (r1, r2)
+        pct_end_0 = table_lines[idx_pkga].index("%")
+        pct_end_1 = table_lines[idx_subb].index("%")
+        pct_end_2 = table_lines[idx_r1].index("%")
+        self.assertEqual(pct_end_1 - pct_end_0, 2)
+        self.assertEqual(pct_end_2 - pct_end_1, 2)
+
+    def test_fullscreen_operation_table(self):
+        ops = [
+            {"step": 1, "tag": "read", "desc": "cat a", "duration_ms": 200, "lines": 1, "chars": 10,
+             "gpt": 3, "claude": 3, "share_pct": 20.0},
+            {"step": 2, "tag": "exec", "desc": "make", "duration_ms": 800, "lines": 9, "chars": 40000,
+             "gpt": 10000, "claude": 11500, "share_pct": 80.0},
+        ]
+        total = {"lines": 10, "chars": 50000, "gpt": 12500, "claude": 14400, "duration_ms": 1000}
+        lines = self.mod.format_operation_table_lines(ops, total, max_width=100, failed_step=2)
+        plain = [self.mod.ANSI_RE.sub("", ln) for ln in lines]
+        self.assertRegex(plain[0], r"%\s+CHARS\s+~TOKENS\s+TIME\s+KIND\s+SOURCE$")
+        self.assertEqual(len(plain), 3)
+        self.assertNotIn("[total]", "\n".join(plain))
+        self.assertNotRegex("\n".join(plain[1:]), r"\s~\d")
+        self.assertRegex(plain[1], r"20\.0%\s+\S+\s+3\s+200ms\s+\[read\]\s+cat a$")
+        self.assertTrue(any("make (failed)" in ln and "800ms" in ln for ln in plain))
+        self.assertEqual(self.mod.bundle_row_heavy_level(plain[2]), "warn")
+        self.assertEqual(self.mod.bundle_row_heavy_level(plain[1]), "accent")
+
+
+if __name__ == "__main__":
+    unittest.main()

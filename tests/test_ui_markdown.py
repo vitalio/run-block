@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Offline unit tests for src/ui_markdown.py: terminal Markdown rendering of model reasoning."""
 
-from __future__ import annotations
-
 import unittest
 
 from helpers import RunBlockTestCase

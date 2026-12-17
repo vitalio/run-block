@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # run-block-repo: vitalio/run-block
 """Safe, sequential terminal block execution protocol for AI coding agents."""
-from __future__ import annotations
 
 if __doc__ is None:
     raise SystemExit("missing usage documentation")

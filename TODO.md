@@ -37,9 +37,10 @@
 
 ---
 
-### 🎯 [NEXT] B33: Align test suite with Python rules: safe_repr override, postponed annotations, in-process CLI checks, and mirrored test files
+### 🔎 [REVIEW] B33: Align test suite with Python rules: safe_repr override, postponed annotations, in-process CLI checks, and mirrored test files
 
 > - **Depends on:** `B27 -> B31 -> B32 -> B37 -> B35`
+> - **Note:** Aligned test suite with Python rules: safe_repr override, postponed annotations cleanup, in-process CLI/build checks, and mirrored test modules <= 1200 lines
 
 - Bump: `PATCH`
 - Bring `tests/` and `src/header.py` into full compliance with `vitalio/agents-rules:lang/python` and testing layout rules:
