@@ -2,7 +2,6 @@
 """Offline unit tests for src/ui_viewers.py: part/operation screens and viewer loops."""
 
 import io
-import json
 import re
 import unittest
 import unittest.mock

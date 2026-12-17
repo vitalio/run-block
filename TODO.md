@@ -1,7 +1,7 @@
-### 🎯 [NEXT] B33: Align test suite with Python rules: safe_repr override, postponed annotations, in-process CLI checks, and mirrored test files
+### 🔎 [REVIEW] B33: Align test suite with Python rules: safe_repr override, postponed annotations, in-process CLI checks, and mirrored test files
 
 > - **Depends on:** `B27 -> B31 -> B32 -> B37 -> B35`
-> - **Note:** changes requested: restore from __future__ import annotations in src/header.py for assembled ./run Python 3.9 compatibility and drop unused test imports
+> - **Note:** Restored from __future__ import annotations in src/header.py, rebuilt ./run with AST BitOr annotation coverage test in tests/test_cli.py, and removed unused imports across 5 test modules
 
 - Bump: `PATCH`
 - Bring `tests/` and `src/header.py` into full compliance with `vitalio/agents-rules:lang/python` and testing layout rules:
