@@ -15883,7 +15883,27 @@ def _has_valid_angle_placeholders(token: str) -> bool:
     return True
 
 
-def _is_backtick_span_possessive(text: str, i: int) -> bool:
+def _is_apostrophe_post_boundary(
+    text: str,
+    post_end: int,
+    *,
+    allow_closing_single_quote: bool = False,
+) -> bool:
+    n = len(text)
+    if post_end == n or text[post_end].isspace() or text[post_end] in ',.;:)!?]}"':
+        return True
+    if allow_closing_single_quote and text[post_end] == "'":
+        nxt = post_end + 1
+        return nxt == n or text[nxt].isspace() or text[nxt] in ',.;:)!?]}"'
+    return False
+
+
+def _is_backtick_span_possessive(
+    text: str,
+    i: int,
+    *,
+    allow_leading_single_quote: bool = False,
+) -> bool:
     """Return True if text[i] == "'" is a possessive apostrophe right after a closed inline code span."""
     n = len(text)
     bt_start = i - 1
@@ -15908,7 +15928,8 @@ def _is_backtick_span_possessive(text: str, i: int) -> bool:
     m_open = open_start
     while m_open > 0 and text[m_open - 1] in "*_~":
         m_open -= 1
-    if m_open > 0 and not (text[m_open - 1].isspace() or text[m_open - 1] in '([{"'):
+    lead_punct = '([{"' + ("'" if allow_leading_single_quote else "")
+    if m_open > 0 and not (text[m_open - 1].isspace() or text[m_open - 1] in lead_punct):
         return False
     inner = text[open_start + tick_len : bt_start].strip()
     if not inner or not any(ch.isalnum() for ch in inner):
@@ -15922,22 +15943,35 @@ def _is_backtick_span_possessive(text: str, i: int) -> bool:
         post_end = alpha_end
         while post_end < n and text[post_end] in "*_~":
             post_end += 1
-        return post_end == n or text[post_end].isspace() or text[post_end] in ',.;:)!?]}"'
+        return _is_apostrophe_post_boundary(
+            text,
+            post_end,
+            allow_closing_single_quote=allow_leading_single_quote,
+        )
     if len(inner) >= 2 and inner[-1] in ("s", "S") and inner[-2].isalnum():
         post_end = i + 1
         while post_end < n and text[post_end] in "*_~":
             post_end += 1
-        return post_end == n or text[post_end].isspace() or text[post_end] in ',.;:)!?]}"'
+        return _is_apostrophe_post_boundary(text, post_end)
     return False
 
 
-def _is_prose_apostrophe(text: str, i: int) -> bool:
+def _is_prose_apostrophe(
+    text: str,
+    i: int,
+    *,
+    allow_leading_single_quote: bool = False,
+) -> bool:
     """Return True if text[i] == "'" is an English contraction or possessive apostrophe."""
     n = len(text)
     if i == 0:
         return False
     if text[i - 1] == "`":
-        return _is_backtick_span_possessive(text, i)
+        return _is_backtick_span_possessive(
+            text,
+            i,
+            allow_leading_single_quote=allow_leading_single_quote,
+        )
     core_end = i
     closing_emph = ""
     if not (text[i - 1].isalnum() or text[i - 1] in "_>"):
@@ -15970,14 +16004,16 @@ def _is_prose_apostrophe(text: str, i: int) -> bool:
     m_start = w_start
     while m_start > 0 and text[m_start - 1] in "*_~":
         m_start -= 1
-    if m_start > 0 and not (text[m_start - 1].isspace() or text[m_start - 1] in '([{"'):
+    lead_punct = '([{"' + ("'" if allow_leading_single_quote else "")
+    if m_start > 0 and not (text[m_start - 1].isspace() or text[m_start - 1] in lead_punct):
         return False
     if closing_emph:
         has_open_emph = text[m_start:core_end].startswith(closing_emph)
         if not has_open_emph:
+            emph_lead = lead_punct + "*_~"
             pos_e = text.find(closing_emph, 0, m_start)
             while pos_e != -1:
-                if pos_e == 0 or text[pos_e - 1].isspace() or text[pos_e - 1] in '([{"*_~':
+                if pos_e == 0 or text[pos_e - 1].isspace() or text[pos_e - 1] in emph_lead:
                     has_open_emph = True
                     break
                 pos_e = text.find(closing_emph, pos_e + 1, m_start)
@@ -16000,7 +16036,11 @@ def _is_prose_apostrophe(text: str, i: int) -> bool:
         post_end = alpha_end
         while post_end < n and text[post_end] in "*_~":
             post_end += 1
-        if post_end < n and not (text[post_end].isspace() or text[post_end] in ',.;:)!?]}"'):
+        if not _is_apostrophe_post_boundary(
+            text,
+            post_end,
+            allow_closing_single_quote=allow_leading_single_quote,
+        ):
             return False
         suffix_low = text[i + 1 : alpha_end].lower()
         if closing_emph and suffix_low != "s":
@@ -16032,13 +16072,23 @@ def _is_prose_apostrophe(text: str, i: int) -> bool:
     return False
 
 
-def _scan_inline_prefix_quotes_and_code_spans(raw_prefix: str) -> tuple[bool, list[tuple[int, int]]]:
+def _scan_inline_prefix_quotes_and_code_spans(
+    raw_prefix: str,
+    *,
+    _start_idx: int = 0,
+    _initial_open_quote: str | None = None,
+    _memo: dict[tuple[int, str | None], bool] | None = None,
+) -> tuple[bool, list[tuple[int, int]]]:
     """Scan raw_prefix for unclosed prose quotes while skipping closed inline backtick code spans."""
-    open_quote: str | None = None
+    memo = {} if _memo is None else _memo
+    state_key = (_start_idx, _initial_open_quote)
+    if _start_idx > 0 and state_key in memo:
+        return memo[state_key], []
+    open_quote: str | None = _initial_open_quote
     closed_spans: list[tuple[int, int]] = []
     trimmed_len = len(raw_prefix.rstrip())
     n = len(raw_prefix)
-    i = 0
+    i = _start_idx
     while i < n:
         ch = raw_prefix[i]
         if ch == "\\" and open_quote != "'":
@@ -16085,12 +16135,14 @@ def _scan_inline_prefix_quotes_and_code_spans(raw_prefix: str) -> tuple[bool, li
                     k += 2
                     continue
                 if qk == open_quote:
-                    if (
-                        qk == "'"
-                        and k > 0
-                        and k + 1 < n
-                        and (raw_prefix[k - 1].isalnum() or raw_prefix[k - 1] in "*_`")
-                        and raw_prefix[k + 1].isalpha()
+                    if qk == "'" and (
+                        _is_prose_apostrophe(raw_prefix, k, allow_leading_single_quote=True)
+                        or (
+                            k > 0
+                            and k + 1 < n
+                            and (raw_prefix[k - 1].isalnum() or raw_prefix[k - 1] in "*_~>`")
+                            and raw_prefix[k + 1].isalpha()
+                        )
                     ):
                         k += 1
                         continue
@@ -16109,15 +16161,28 @@ def _scan_inline_prefix_quotes_and_code_spans(raw_prefix: str) -> tuple[bool, li
             continue
         if open_quote is not None:
             if ch == open_quote:
-                if (
-                    ch == "'"
-                    and i > 0
-                    and i + 1 < n
-                    and (raw_prefix[i - 1].isalnum() or raw_prefix[i - 1] in "*_`")
-                    and raw_prefix[i + 1].isalpha()
+                if ch == "'" and _is_prose_apostrophe(
+                    raw_prefix, i, allow_leading_single_quote=True
                 ):
-                    i += 1
-                    continue
+                    if i + 1 < n and raw_prefix[i + 1].isalpha():
+                        i += 1
+                        continue
+                    if (
+                        not _scan_inline_prefix_quotes_and_code_spans(
+                            raw_prefix,
+                            _start_idx=i + 1,
+                            _initial_open_quote="'",
+                            _memo=memo,
+                        )[0]
+                        and _scan_inline_prefix_quotes_and_code_spans(
+                            raw_prefix,
+                            _start_idx=i + 1,
+                            _initial_open_quote=None,
+                            _memo=memo,
+                        )[0]
+                    ):
+                        i += 1
+                        continue
                 open_quote = None
             i += 1
             continue
@@ -16134,7 +16199,9 @@ def _scan_inline_prefix_quotes_and_code_spans(raw_prefix: str) -> tuple[bool, li
                 continue
             open_quote = "'"
         i += 1
-    return open_quote is not None, closed_spans
+    has_unclosed = open_quote is not None
+    memo[state_key] = has_unclosed
+    return has_unclosed, closed_spans
 
 
 def _has_unclosed_quote_span(raw_prefix: str) -> bool:
@@ -16251,48 +16318,107 @@ def _is_inner_open_fence(lines: list[str], idx: int, limit: int, fence_depth: in
     return not lang and fence_depth == 0 and _next_nonblank_is_run_header(lines, idx + 1, limit)
 
 
-def _posix_line_quotes_balanced(line: str, start_idx: int) -> bool:
-    """Return True if line[start_idx:] closes all POSIX shell single/double quotes on the same line."""
-    pq: str | None = None
-    p_ansi = False
-    dollar_ch = chr(36)
-    j = start_idx
+def _is_prose_quote_open_boundary(text: str, col: int) -> bool:
+    return col == 0 or text[col - 1].isspace() or text[col - 1] in '([{"'
+
+
+def _is_fenced_run_open(lines: list[str], idx: int, limit: int) -> bool:
+    ln = lines[idx]
+    if FENCE_OPEN_RE.match(ln) is not None and _next_nonblank_is_run_header(lines, idx + 1, limit):
+        return True
+    if ln.lstrip().startswith("`" * 3):
+        return (
+            _match_standard_reply_cmd_header(ln) is not None
+            or _match_inline_reply_cmd_header(ln) is not None
+        )
+    return False
+
+
+def _make_posix_line_balancer(line: str):
+    """Return memoized can_balance(idx, q_mode) predicate for single-line POSIX quote/apostrophe analysis."""
     n = len(line)
-    while j < n:
-        ch = line[j]
-        if pq is None:
-            if ch == "#" and (j == 0 or line[j - 1] in " \t;|&("):
-                break
-            if ch == "\\":
-                j += 2
-                continue
-            if ch == "'":
-                if _is_prose_apostrophe(line, j):
+    dollar_ch = chr(36)
+    memo: dict[tuple[int, str], bool] = {}
+
+    def can_balance(idx: int, q_mode: str) -> bool:
+        state = (idx, q_mode)
+        cached = memo.get(state)
+        if cached is not None:
+            return cached
+        j = idx
+        mode = q_mode
+        while j < n:
+            ch = line[j]
+            if mode == "none":
+                if ch == "#" and (j == 0 or line[j - 1] in " \t;|&("):
+                    memo[state] = True
+                    return True
+                if ch == "\\":
+                    if j + 1 >= n:
+                        memo[state] = True
+                        return True
+                    j += 2
+                    continue
+                if ch == '"':
+                    mode = "dq"
                     j += 1
                     continue
-                pq = "'"
-                p_ansi = j > 0 and line[j - 1] == dollar_ch
-            elif ch == '"':
-                pq = '"'
-        elif pq == "'":
-            if p_ansi and ch == "\\":
-                if j + 1 == n:
-                    return False
-                j += 2
-                continue
-            if ch == "'":
-                pq = None
-                p_ansi = False
-        else:
-            if ch == "\\":
-                if j + 1 == n:
-                    return False
-                j += 2
-                continue
-            if ch == '"':
-                pq = None
-        j += 1
-    return pq is None
+                if ch == "'":
+                    if _is_prose_apostrophe(line, j):
+                        if can_balance(j + 1, "none") or can_balance(j + 1, "sq_posix"):
+                            memo[state] = True
+                            return True
+                        memo[state] = False
+                        return False
+                    if j > 0 and line[j - 1] == dollar_ch:
+                        mode = "sq_ansi"
+                    elif _is_prose_quote_open_boundary(line, j):
+                        mode = "sq_prose"
+                    else:
+                        mode = "sq_posix"
+                    j += 1
+                    continue
+            elif mode == "dq":
+                if ch == "\\":
+                    if j + 1 >= n:
+                        memo[state] = False
+                        return False
+                    j += 2
+                    continue
+                if ch == '"':
+                    mode = "none"
+            elif mode == "sq_ansi":
+                if ch == "\\":
+                    if j + 1 >= n:
+                        memo[state] = False
+                        return False
+                    j += 2
+                    continue
+                if ch == "'":
+                    mode = "none"
+            elif mode == "sq_posix":
+                if ch == "'":
+                    mode = "none"
+            else:
+                if ch == "'":
+                    close_ok = can_balance(j + 1, "none")
+                    if _is_prose_apostrophe(line, j, allow_leading_single_quote=True):
+                        if can_balance(j + 1, "sq_prose") and not close_ok:
+                            memo[state] = True
+                            return True
+                    memo[state] = close_ok
+                    return close_ok
+            j += 1
+        res = mode == "none"
+        memo[state] = res
+        return res
+
+    return can_balance
+
+
+def _posix_line_quotes_balanced(line: str, start_idx: int) -> bool:
+    """Return True if line[start_idx:] closes all POSIX shell single/double quotes on the same line."""
+    return _make_posix_line_balancer(line)(start_idx, "none")
 
 
 def _is_unclosed_shell_triple_quote(
@@ -16301,27 +16427,50 @@ def _is_unclosed_shell_triple_quote(
     col: int,
     limit: int,
     tq: str,
+    _memo: dict[tuple[int, int, str], bool] | None = None,
 ) -> bool:
     """Return True if tq at lines[line_idx][col:col+3] starts a multiline triple-quoted block."""
+    memo = {} if _memo is None else _memo
+    key = (line_idx, col, tq)
+    if key in memo:
+        return memo[key]
+    memo[key] = False
+
     ch = tq[0]
     ln = lines[line_idx]
     if ln[col + 3 : col + 4] == ch:
         return False
-    j = col + 3
-    n = len(ln)
-    while j < n:
-        c = ln[j]
-        if ch == '"' and c == "\\":
-            if j + 1 == n:
-                break
-            j += 2
-            continue
-        if c == ch:
-            return False
-        j += 1
+    tail_after_open = ln[col + 3 :]
+    has_inline_head = False
+    if not tail_after_open.lstrip().startswith("#"):
+        j = col + 3
+        n = len(ln)
+        while j < n:
+            c = ln[j]
+            if ch == '"' and c == "\\":
+                if j + 1 == n:
+                    break
+                j += 2
+                continue
+            if c == ch:
+                return False
+            j += 1
+        has_inline_head = bool(tail_after_open.strip())
+
     opp_ch = '"' if ch == "'" else "'"
-    for m in range(line_idx + 1, limit):
+    saw_raw_ch = False
+    m = line_idx + 1
+    while m < limit:
         mln = lines[m]
+        if _is_fenced_run_open(lines, m, limit):
+            return False
+        if mln.lstrip().startswith("#"):
+            m += 1
+            continue
+        close_hd = _find_inner_heredoc_close(lines, m, limit)
+        if close_hd != -1:
+            m = close_hd + 1
+            continue
         mn = len(mln)
         mj = 0
         opp_open = False
@@ -16336,14 +16485,35 @@ def _is_unclosed_shell_triple_quote(
                     opp_open = False
                 mj += 1
                 continue
+            if mc == "#" and ch_count % 2 == 0:
+                break
             if mc == "\\":
                 mj += 2
                 continue
             if mln[mj : mj + 3] == tq and mln[mj + 3 : mj + 4] != ch:
-                if _posix_line_quotes_balanced(mln, mj + 3):
-                    return True
+                after_tq = mln[mj + 3 :]
+                if after_tq and (after_tq[0].isalnum() or after_tq[0] in ("_", "'", '"')):
+                    return False
+                if not _posix_line_quotes_balanced(mln, mj + 3):
+                    return False
+                prefix_before_tq = mln[:mj]
+                is_standalone_or_quoted_term = (
+                    not prefix_before_tq.strip()
+                    or _line_prefix_has_quoted_delim_or_header(prefix_before_tq, after_tq)
+                )
+                if not is_standalone_or_quoted_term and saw_raw_ch:
+                    return False
+                if (
+                    not after_tq.strip() or after_tq.lstrip().startswith("#")
+                ) and _is_unclosed_shell_triple_quote(
+                    lines, m, mj, limit, tq, memo
+                ):
+                    return False
+                memo[key] = True
+                return True
             if mc == ch:
-                if ch == "'" and _is_prose_apostrophe(mln, mj):
+                saw_raw_ch = True
+                if not has_inline_head and ch == "'" and _is_prose_apostrophe(mln, mj):
                     mj += 1
                     continue
                 ch_count += 1
@@ -16364,8 +16534,9 @@ def _is_unclosed_shell_triple_quote(
                 if has_close:
                     opp_open = True
             mj += 1
-        if ch_count % 2 == 1:
+        if has_inline_head and ch_count % 2 == 1:
             return False
+        m += 1
     return False
 
 
@@ -16413,13 +16584,20 @@ def _compute_shell_quote_closes(
     closes: dict[int, int] = {}
     q: str | None = None
     ansi_c = False
+    q_prose_open = False
     open_lines: list[int] = []
     dollar_ch = chr(36)
     sq3 = "'" * 3
     dq3 = '"' * 3
+    tq_memo: dict[tuple[int, int, str], bool] = {}
     k = start
     while k < limit:
         ln = lines[k]
+        if not python_mode and q is not None and _is_fenced_run_open(lines, k, limit):
+            q = None
+            ansi_c = False
+            q_prose_open = False
+            open_lines.clear()
         line_started_in_quote = q is not None
         if q is None:
             if ln.lstrip().startswith("#"):
@@ -16432,6 +16610,7 @@ def _compute_shell_quote_closes(
                     continue
         else:
             open_lines.append(k)
+        can_bal = _make_posix_line_balancer(ln) if ((not python_mode) and "'" in ln) else None
         i = 0
         n = len(ln)
         continued_line = False
@@ -16446,21 +16625,32 @@ def _compute_shell_quote_closes(
                 if ln[i : i + 3] in (sq3, dq3):
                     tq = ln[i : i + 3]
                     if python_mode or _is_unclosed_shell_triple_quote(
-                        lines, k, i, limit, tq
+                        lines, k, i, limit, tq, tq_memo
                     ):
                         q = tq
                         ansi_c = False
+                        q_prose_open = False
                         i += 3
                         continue
                 if ch == "'":
-                    if _is_prose_apostrophe(ln, i):
+                    if _is_prose_apostrophe(ln, i) and (
+                        can_bal is None
+                        or can_bal(i + 1, "none")
+                        or not can_bal(i + 1, "sq_posix")
+                    ):
                         i += 1
                         continue
                     q = "'"
                     ansi_c = (not python_mode) and i > 0 and ln[i - 1] == dollar_ch
+                    q_prose_open = (
+                        (not python_mode)
+                        and (not ansi_c)
+                        and _is_prose_quote_open_boundary(ln, i)
+                    )
                 elif ch == '"':
                     q = '"'
                     ansi_c = False
+                    q_prose_open = False
             elif q in (sq3, dq3):
                 if ch == "\\":
                     i += 2
@@ -16470,6 +16660,7 @@ def _compute_shell_quote_closes(
                         closes, open_lines, k, line_started_in_quote, ln, i, 3
                     )
                     q = None
+                    q_prose_open = False
                     line_started_in_quote = False
                     i += 3
                     continue
@@ -16482,11 +16673,23 @@ def _compute_shell_quote_closes(
                     i += 2
                     continue
                 if ch == "'":
+                    if (
+                        (not python_mode)
+                        and (not line_started_in_quote)
+                        and q_prose_open
+                        and _is_prose_apostrophe(ln, i, allow_leading_single_quote=True)
+                        and can_bal is not None
+                        and can_bal(i + 1, "sq_prose")
+                        and not can_bal(i + 1, "none")
+                    ):
+                        i += 1
+                        continue
                     _record_multiline_quote_close(
                         closes, open_lines, k, line_started_in_quote, ln, i, 1
                     )
                     q = None
                     ansi_c = False
+                    q_prose_open = False
                     line_started_in_quote = False
             else:
                 if ch == "\\":
@@ -16501,11 +16704,13 @@ def _compute_shell_quote_closes(
                         closes, open_lines, k, line_started_in_quote, ln, i, 1
                     )
                     q = None
+                    q_prose_open = False
                     line_started_in_quote = False
             i += 1
         if python_mode and q in ("'", '"') and not continued_line:
             q = None
             ansi_c = False
+            q_prose_open = False
             open_lines.clear()
         k += 1
     return closes
@@ -16680,6 +16885,8 @@ def _strip_shell_line_comment(line: str) -> str:
     """Strip an unquoted trailing POSIX shell `#` comment from a single line."""
     q: str | None = None
     ansi_c = False
+    q_prose_open = False
+    can_bal = _make_posix_line_balancer(line) if "'" in line else None
     dollar_ch = chr(36)
     i = 0
     n = len(line)
@@ -16692,26 +16899,43 @@ def _strip_shell_line_comment(line: str) -> str:
                 i += 2
                 continue
             if ch == "'":
-                if _is_prose_apostrophe(line, i):
+                if _is_prose_apostrophe(line, i) and (
+                    can_bal is None
+                    or can_bal(i + 1, "none")
+                    or not can_bal(i + 1, "sq_posix")
+                ):
                     i += 1
                     continue
                 q = "'"
                 ansi_c = i > 0 and line[i - 1] == dollar_ch
+                q_prose_open = (not ansi_c) and _is_prose_quote_open_boundary(line, i)
             elif ch == '"':
                 q = '"'
+                q_prose_open = False
         elif q == "'":
             if ansi_c and ch == "\\":
                 i += 2
                 continue
             if ch == "'":
+                if (
+                    q_prose_open
+                    and _is_prose_apostrophe(line, i, allow_leading_single_quote=True)
+                    and can_bal is not None
+                    and can_bal(i + 1, "sq_prose")
+                    and not can_bal(i + 1, "none")
+                ):
+                    i += 1
+                    continue
                 q = None
                 ansi_c = False
+                q_prose_open = False
         else:
             if ch == "\\":
                 i += 2
                 continue
             if ch == '"':
                 q = None
+                q_prose_open = False
         i += 1
     return line
 
