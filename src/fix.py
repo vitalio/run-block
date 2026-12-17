@@ -650,7 +650,7 @@ def cmd_fix(
         reply_transport=reply_transport or "text",
         protocol_violations=merged_violations,
     )
-    ext = chosen_script.suffix or _script_ext()
+    ext = chosen_script.suffix or ".sh"
     new_step_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     _persist_step_reasoning(new_step_dir, reasoning)
     _persist_step_reply_raw(new_step_dir, reply_raw)

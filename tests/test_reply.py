@@ -18,7 +18,7 @@ except ImportError:
 
 class TestReply(RunBlockTestCase):
     def test_reassemble_split_payload_first_terminator_and_recovery(self):
-        fn = self.mod._reassemble_split_payload
+        fn = self.mod._reassemble_split_payload_with_meta
         fence = chr(96) * 3
         hdr = "run s1/1 <<'RUN_BLOCK'\n"
         body = "echo one\n"
@@ -33,7 +33,7 @@ class TestReply(RunBlockTestCase):
         }
         for name, payload in cases.items():
             with self.subTest(case=name):
-                out, err = fn(payload)
+                out, err, _ = fn(payload)
                 self.assertIsNone(err)
                 self.assertEqual(out, body)
         with self.subTest(case="headless_consumed_outer_header"):
@@ -44,19 +44,19 @@ class TestReply(RunBlockTestCase):
                 "fix_terminator_and_prose": "text = text.replace('a', 'b')\n  RUN_FIX\ntrailing prose\n",
             }
             for h_name, h_payload in headless_cases.items():
-                h_out, h_err = fn(h_payload)
+                h_out, h_err, _ = fn(h_payload)
                 self.assertIsNone(h_err, h_name)
                 expected_h = "text = text.replace('a', 'b')\n" if "fix" in h_name else body
                 self.assertEqual(h_out, expected_h, h_name)
         with self.subTest(case="unclosed_without_fence"):
-            out, err = fn(hdr + body)
+            out, err, _ = fn(hdr + body)
             self.assertIsNotNone(err)
             self.assertIn("unclosed RUN_BLOCK heredoc", err)
         with self.subTest(case="run_and_fix_headers"):
-            out_run, err_run = fn("run s1/1 <<'RUN_BLOCK'\n" + body + "RUN_BLOCK\n")
+            out_run, err_run, _ = fn("run s1/1 <<'RUN_BLOCK'\n" + body + "RUN_BLOCK\n")
             self.assertIsNone(err_run)
             self.assertEqual(out_run, body)
-            out_fix, err_fix = fn("run --fix s1/1 <<'RUN_FIX'\n" + body + "RUN_FIX\n")
+            out_fix, err_fix, _ = fn("run --fix s1/1 <<'RUN_FIX'\n" + body + "RUN_FIX\n")
             self.assertIsNone(err_fix)
             self.assertEqual(out_fix, body)
             self.assertEqual(
@@ -155,7 +155,7 @@ class TestReply(RunBlockTestCase):
         self.assertIn("cat <<'EOF' > example.md", res_nested["payload"])
         self.assertIn("run s1/1 <<'RUN_BLOCK'", res_nested["payload"])
         self.assertIn("echo after_nested_doc", res_nested["payload"])
-        out_split, err_split = self.mod._reassemble_split_payload(
+        out_split, err_split, _ = self.mod._reassemble_split_payload_with_meta(
             "run s453/2 <<'RUN_BLOCK'\n" + res_nested["payload"] + "RUN_BLOCK\n"
         )
         self.assertIsNone(err_split)
@@ -603,14 +603,14 @@ class TestReply(RunBlockTestCase):
         fn = self.mod.extract_reply_block
         split_fn = self.mod._reassemble_split_payload_with_meta
 
-        # 1. RUN_BLOCK glued directly to closing fence and Cyrillic/English prose on the same line
+        # 1. RUN_BLOCK glued directly to closing fence and trailing prose (with UTF-8 tokens) on the same line
         glued_term_reply = (
-            "Выполняю проверку статуса репозитория.\n\n"
+            "Checking repository status first.\n\n"
             + fence + "bash\n"
             "run s479/4 <<'RUN_BLOCK'\n"
             "echo clean_step_4\n"
-            "RUN_BLOCK" + fence + "Отлично! Шаг выполнен, теперь перейдём к следующему.\n"
-            "Дополнительный текст после блока.\n"
+            "RUN_BLOCK" + fence + "Great! Step completed (café / 日本語), moving to the next one.\n"
+            "Extra trailing text after the block.\n"
         )
         res1 = fn(glued_term_reply)
         self.assertTrue(res1["ok"])
@@ -619,8 +619,8 @@ class TestReply(RunBlockTestCase):
         self.assertEqual(res1["payload"], "echo clean_step_4\n")
         self.assertTrue(res1["repaired"])
         self.assertTrue(res1["glued_fence"])
-        self.assertIn("Отлично! Шаг выполнен", res1["trailing_prose"])
-        self.assertIn("Дополнительный текст после блока.", res1["trailing_prose"])
+        self.assertIn("Great! Step completed (café / 日本語)", res1["trailing_prose"])
+        self.assertIn("Extra trailing text after the block.", res1["trailing_prose"])
 
         # 2. Missing RUN_BLOCK where closing fence has trailing prose glued onto the same line (<fence>Trailing text...)
         glued_fence_only = (
@@ -659,9 +659,9 @@ class TestReply(RunBlockTestCase):
         for name, raw_in, exp_body, exp_prose in (
             (
                 "with_header_glued_term",
-                "run s1/1 <<'RUN_BLOCK'\necho split_ok\nRUN_BLOCK" + fence + "Отлично!\n",
+                "run s1/1 <<'RUN_BLOCK'\necho split_ok\nRUN_BLOCK" + fence + "Done (café)!\n",
                 "echo split_ok\n",
-                "Отлично!",
+                "Done (café)!",
             ),
             (
                 "with_header_glued_fence_no_term",
@@ -705,7 +705,7 @@ class TestReply(RunBlockTestCase):
             + fence + "bash\n"
             "run s479/4 <<'RUN_BLOCK'\n"
             "echo step_4_ran\n"
-            "RUN_BLOCK" + fence + "Отлично! Теперь выполним шаги 5, 6 и 7:\n\n"
+            "RUN_BLOCK" + fence + "Done! Now let us run steps 5, 6, and 7:\n\n"
             + fence + "bash\n"
             "run s479/5 <<'RUN_BLOCK'\n"
             "echo step_5_discarded\n"
@@ -721,15 +721,15 @@ class TestReply(RunBlockTestCase):
             "echo step_7_discarded\n"
             "RUN_BLOCK\n"
             + fence + "\n\n"
-            "Итоговое резюме после блоков.\n"
+            "Final summary after the blocks.\n"
         )
         ex = self.mod.extract_reply_block(multi_reply)
         self.assertTrue(ex["ok"])
         self.assertEqual(ex["ignored_trailing_blocks"], 3)
         self.assertEqual(ex["ignored_trailing_refs"], ["s479/5", "s479/6", "s479/7"])
         self.assertTrue(ex["glued_fence"])
-        self.assertIn("Отлично!", ex["trailing_prose"])
-        self.assertIn("Итоговое резюме после блоков.", ex["trailing_prose"])
+        self.assertIn("Done! Now let us run steps 5, 6, and 7:", ex["trailing_prose"])
+        self.assertIn("Final summary after the blocks.", ex["trailing_prose"])
 
         with contextlib.redirect_stdout(io.StringIO()):
             rc4 = self.mod.cmd_run_reply("s479", multi_reply, auto_yes=True)
@@ -749,7 +749,7 @@ class TestReply(RunBlockTestCase):
         self.assertEqual(pv4.get("ignored_trailing_blocks"), 3)
         self.assertEqual(pv4.get("ignored_trailing_refs"), ["s479/5", "s479/6", "s479/7"])
         self.assertTrue(pv4.get("glued_fence"))
-        self.assertIn("Отлично!", str(pv4.get("trailing_prose")))
+        self.assertIn("Done!", str(pv4.get("trailing_prose")))
 
         # 2. Clean manual reply emits zero warning or rule reminder lines
         clean_reply = (
