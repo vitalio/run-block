@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Offline unit tests for src/ui_ribbon.py: session cards, panel hotkeys, content-fitted rows, and step cards."""
 
-from __future__ import annotations
-
 import types
 import unittest
 import unittest.mock

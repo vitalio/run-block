@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """CLI entrypoint, build.py, install.sh, self-update, and session state tests."""
 
-from __future__ import annotations
-
 import contextlib
 import io
 import json
@@ -20,6 +18,10 @@ try:
     from tests.helpers import INSTALL_SH, ROOT, SCRIPT, RunBlockTestCase, load_module
 except ImportError:
     from helpers import INSTALL_SH, ROOT, SCRIPT, RunBlockTestCase, load_module  # type: ignore[no-redef]
+
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+import build
 
 
 class TestCli(RunBlockTestCase):
@@ -59,9 +61,7 @@ class TestCli(RunBlockTestCase):
         self.assertEqual(r_lazy.returncode, 0, msg=f"stdout:\n{r_lazy.stdout}\nstderr:\n{r_lazy.stderr}")
 
     def test_help_layout_width_and_alignment(self):
-        import re
-
-        r = self._run_subprocess([str(SCRIPT), "-h"])
+        r = self._run([str(SCRIPT), "-h"])
         self._assert_ok(r)
         self.assertNotIn("--full", r.stdout)
         sections: dict[str, list[str]] = {}
@@ -108,7 +108,7 @@ class TestCli(RunBlockTestCase):
                     self.assertEqual(self.mod.prog_name(), "run")
 
     def test_help_lists_session_inspection_flags(self):
-        r = self._run_subprocess([str(SCRIPT), "-h"])
+        r = self._run([str(SCRIPT), "-h"])
         self._assert_ok(r)
         for flag in (
             "--show [session[/step]]",
@@ -312,7 +312,7 @@ class TestCli(RunBlockTestCase):
         self.assertFalse((self.tmp / "s8").exists())
 
     def test_done_cli_flags_and_help(self):
-        r = self._run_subprocess([str(SCRIPT), "-h"])
+        r = self._run([str(SCRIPT), "-h"])
         self._assert_ok(r)
         self.assertIn("--done [session] [-m NOTE]", r.stdout)
         self.assertIn("[DONE]", r.stdout)
@@ -441,11 +441,14 @@ class TestCli(RunBlockTestCase):
         self.assertIn("Installed: run_cli", r2.stdout)
 
     def test_clean_sessions_and_build_py_check(self):
-        r_bhelp = subprocess.run([sys.executable, str(ROOT / "build.py"), "-h"], capture_output=True, text=True, check=False)
-        self.assertEqual(r_bhelp.returncode, 0)
-        self.assertIn("Usage:", r_bhelp.stdout)
-        r_bchk = subprocess.run([sys.executable, str(ROOT / "build.py"), "--check"], capture_output=True, text=True, check=False)
-        self.assertEqual(r_bchk.returncode, 0, r_bchk.stderr)
+        bhelp_out = io.StringIO()
+        with contextlib.redirect_stdout(bhelp_out):
+            self.assertEqual(build.main(["-h"]), 0)
+        self.assertIn("Usage:", bhelp_out.getvalue())
+        bchk_err = io.StringIO()
+        with contextlib.redirect_stderr(bchk_err):
+            rc_bchk = build.main(["--check"])
+        self.assertEqual(rc_bchk, 0, bchk_err.getvalue())
 
         for idx in range(1, 5):
             sdir = self.tmp / f"s{idx}"
@@ -958,6 +961,14 @@ class TestCli(RunBlockTestCase):
         for argv in (["-i", "s1", "s1/1"], ["--info", "-x"], ["--info", "-p", "note"]):
             with self.subTest(argv=argv):
                 self.assertNotEqual(self._run(argv).returncode, 0)
+
+    def test_safe_repr_truncates_large_containers_by_default(self):
+        big = "alpha_" + ("x" * 400) + "_omega"
+        rendered = unittest.case.safe_repr(big)
+        self.assertLess(len(rendered), 120)
+        with self.assertRaises(AssertionError) as cm:
+            self.assertIn("missing_needle", big)
+        self.assertLess(len(str(cm.exception)), 200)
 
 
 if __name__ == "__main__":
