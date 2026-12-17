@@ -1,4 +1,4 @@
-# 🎯 [NEXT] B32: Remove dead legacy symbols, redundant globals() lookups, duplicate redraw code, and non-English literals across src/ and tests/
+# 🔵 [WIP] B32: Remove dead legacy symbols, redundant globals() lookups, duplicate redraw code, and non-English literals across src/ and tests/
 
 - Depends on: B27 -> B31
 - Bump: `PATCH`
@@ -19,9 +19,21 @@
   - `split_bundle_for_api()` delegates part partitioning to `classify_bundle_parts_for_api()`, and both `classify_bundle_parts_for_api()` and `append_user_reply_turn()` are covered in `tests/test_agent.py`.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
-# 🎯 [NEXT] B35: Split src/reply.py and tests/test_reply.py into modular block parser and reply dispatch layers
+# 🎯 [NEXT] B37: Preserve unfenced --fix target in normalize_api_tool_script and strip indented bullet prefixes in inline headers
 
 - Depends on: B27 -> B31 -> B32
+- Bump: `PATCH`
+- Address two minor out-of-scope edge cases spotted during the `B27` audit in `src/reply.py`:
+  - **Unfenced multiline `--fix` heredocs in `normalize_api_tool_script()` (`src/reply.py:1530`)**: `REPLY_CMD_HEADER_RE.search(raw)` runs against a multiline `raw` tool script without `re.MULTILINE`, so an unfenced multiline `run --fix <session>/<target> <<'RUN_FIX'` wrapper passed via the API `script` tool argument (with `fix_target=None`) misses `has_fence_or_heredoc`, falls back to `_reassemble_split_payload_with_meta()`, and returns `kind="normal"` with `fix_target=None` instead of extracting `kind="fix"` and `fix_target="<session>/<target>"`. Check `any(REPLY_CMD_HEADER_RE.match(ln) for ln in raw.splitlines())` in `has_fence_or_heredoc`.
+  - **Indented list-bullet markers in `_match_inline_reply_cmd_header()` (`src/reply.py:338-340`)**: `_strip_inline_prefix_fences()` preserves leading indentation (`.rstrip()`), so `re.fullmatch(r"[-*+]|\d+\.", inline_prefix)` clears unindented `- ` / `1. ` prefixes on inline-recovered headers but leaves a dangling `-` or `1.` line at the end of `reasoning` when the list item is indented (e.g. `  - ` or `  1. `). Match `re.fullmatch(r"\s*(?:[-*+]|\d+\.)", inline_prefix)` so leading indentation before a bare list marker is stripped cleanly.
+- Acceptance criteria:
+  - `normalize_api_tool_script()` preserves `kind="fix"` and `fix_target` on both fenced and unfenced multiline `run --fix <session>/<target>` heredoc wrappers.
+  - Indented and unindented bare Markdown list markers (`-`, `*`, `+`, `<N>.`) before an end-of-reply inline `run` header are stripped cleanly without leaving a trailing bullet token in `reasoning`.
+  - Covered by unit tests in `tests/test_reply.py`, and `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
+# 🎯 [NEXT] B35: Split src/reply.py and tests/test_reply.py into modular block parser and reply dispatch layers
+
+- Depends on: B27 -> B31 -> B32 -> B37
 - Bump: `PATCH`
 - Decompose `src/reply.py` and `tests/test_reply.py` (after `B27` removes the obsolete quote lexer) via programmatic AST slicing (`ast.parse` `node.lineno`..`node.end_lineno`) into two cohesive, single-responsibility source modules (~550-750L each) and two mirrored unit-test modules (`<= ~1000L` each):
   - **`src/reply_parse.py` (fence/heredoc matchers, two-pass block extraction & split-fence reassembly layer)**:
@@ -40,7 +52,7 @@
 
 # 🎯 [NEXT] B33: Align test suite with Python rules: safe_repr override, postponed annotations, in-process CLI checks, and mirrored test files
 
-- Depends on: B27 -> B31 -> B32 -> B35
+- Depends on: B27 -> B31 -> B32 -> B37 -> B35
 - Bump: `PATCH`
 - Bring `tests/` and `src/header.py` into full compliance with `vitalio/agents-rules:lang/python` and testing layout rules:
   - **Bounded `safe_repr` diagnostics (`tests/helpers.py`)**: override `unittest.case.safe_repr = lambda obj, short=True: unittest.util.safe_repr(obj, short=short)` in `tests/helpers.py` so failed `assertIn` / `assertNotIn` assertions truncate large buffers instead of dumping full text with `short=False`.
@@ -55,7 +67,7 @@
 
 # 🎯 [NEXT] B34: Mark generated single-file run executable as -diff in .gitattributes
 
-- Depends on: B27 -> B31 -> B32 -> B35 -> B33
+- Depends on: B27 -> B31 -> B32 -> B37 -> B35 -> B33
 - Bump: `PATCH`
 - Add `.gitattributes` at the repository root marking the generated standalone executable `run -diff` so `git diff`, `git show`, and `git log -p` omit duplicated multi-thousand-line text patches from the built artifact while preserving `--stat` summaries and explicit `git diff --text` inspection.
 - Acceptance criteria:
@@ -64,7 +76,7 @@
 
 # 🎯 [NEXT] B36: Normalize inline progress command width, whitespace, and multiline span suffix
 
-- Depends on: B27 -> B31 -> B32 -> B35 -> B33 -> B34
+- Depends on: B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34
 - Bump: `PATCH`
 - Unify single-line operation description formatting across `_ProgressLineFilter._format_step_banner()` and `_ProgressLineFilter._format_step_done()` in `src/runner.py`:
   - **Whitespace collapsing**: normalize `info["desc"]` runs of whitespace, tabs, and indentation across newlines via `re.sub(r"\s+", " ", raw_desc).strip()` instead of `.replace("\n", " ")` so multiline commands (`node -e`, `jq`, `awk`, `curl`) do not waste terminal columns on leading indentation.
@@ -81,7 +93,7 @@
 - Depends on: F102
 - Depends on: F108
 - Depends on: F126
-- Depends on: B27 -> B31 -> B32 -> B35 -> B33 -> B34 -> B36
+- Depends on: B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36
 - Bump: `MINOR`
 - Move the dynamic session preamble below the static `[system]` prefix in `<session>/0` and add an explicit model-delivery order view mode alongside the source-chain tree in `src/bundle.py`, `src/bundle_plan.py`, `src/bundle_view.py`, `src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/header.py`, and `README.md`:
   - **Cache-friendly `<session>/0` prefix ordering (`src/bundle.py`, `src/bundle_plan.py`, `src/agent.py`)**:
@@ -97,7 +109,7 @@
 
 - Depends on: F79
 - Depends on: F83
-- Depends on: B27 -> B31 -> B32 -> B35 -> B33 -> B34 -> B36 -> F106
+- Depends on: B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36 -> F106
 - Author an ADR under `docs/adr/` (superseding the in-process LLM transport sections of `docs/adr/0001-built-in-api-agent-mode.md`) scoping `run` strictly as a zero-dependency single-file session ledger, static risk scanner (`src/safety.py`), OS sandbox executor (`bwrap` / `sandbox-exec`), clipboard handler, and lightweight `i(nfo)` bundle/step inspector, while delegating LLM API loops and rich fullscreen TUI frontends to external tools over a machine-readable CLI and filesystem contract.
 - Define the `--json` / NDJSON CLI contract across `src/cli.py`, `src/runner.py`, `src/bundle.py`, `src/fix.py`, `src/safety.py`, and `src/inspect_cmd.py`:
   - `run --start --json [-p TEXT] [--session NAME] [--sandbox MODE]`: ingest `Bundle-Protocol: 1` `stdin` into `<session>/0` (running `Bundle-Post-Run` and persisting `bundle_plan` `[system]`/`[user]` part offsets from `F106`) and emit JSON (`session`, `session_dir`, `workdir`, `sandbox`, `next_step`, `headers`, `bundle_plan`).
@@ -142,7 +154,7 @@
 # 🎯 [NEXT] F123: Add session archiving to run --clean (with --purge for deletion) and auto-archiving on session completion
 
 - Depends on: F126
-- Depends on: B27 -> B31 -> B32 -> B35 -> B33 -> B34
+- Depends on: B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34
 - Bump: `MINOR`
 - Scope: session archiving, `--clean` / `--purge`, and auto-archive on completion (`src/inspect_cmd.py`, `src/session_meta.py`, `src/config.py`, `src/cli.py`, `src/header.py`, `README.md`).
 - **Archive-by-default in `run --clean` with explicit `--purge` for deletion**:
@@ -152,17 +164,6 @@
 - **Archive listing & transparent restoration**:
   - Surface archived sessions in `run --list` (or `run --list --archive`) and transparently unpack/read archived sessions when accessed via `run -i <session>`, `run --show <session>`, or `run --retry <session>`.
 - Add unit tests in `tests/test_inspect_cmd.py` and `tests/test_cli.py`.
-
-# ⚪ [NEW] B37: Preserve unfenced --fix target in normalize_api_tool_script and strip indented bullet prefixes in inline headers
-
-- Bump: `PATCH`
-- Address two minor out-of-scope edge cases spotted during the `B27` audit in `src/reply.py`:
-  - **Unfenced multiline `--fix` heredocs in `normalize_api_tool_script()` (`src/reply.py:1530`)**: `REPLY_CMD_HEADER_RE.search(raw)` runs against a multiline `raw` tool script without `re.MULTILINE`, so an unfenced multiline `run --fix <session>/<target> <<'RUN_FIX'` wrapper passed via the API `script` tool argument (with `fix_target=None`) misses `has_fence_or_heredoc`, falls back to `_reassemble_split_payload_with_meta()`, and returns `kind="normal"` with `fix_target=None` instead of extracting `kind="fix"` and `fix_target="<session>/<target>"`.
-  - **Indented list-bullet markers in `_match_inline_reply_cmd_header()` (`src/reply.py:338-340`)**: `_strip_inline_prefix_fences()` preserves leading indentation (`.rstrip()`), so `re.fullmatch(r"[-*+]|\d+\.", inline_prefix)` clears unindented `- ` / `1. ` prefixes on inline-recovered headers but leaves a dangling `-` or `1.` line at the end of `reasoning` when the list item is indented (e.g. `  - ` or `  1. `).
-- Acceptance criteria:
-  - `normalize_api_tool_script()` preserves `kind="fix"` and `fix_target` on both fenced and unfenced multiline `run --fix <session>/<target>` heredoc wrappers.
-  - Indented and unindented bare Markdown list markers (`-`, `*`, `+`, `<N>.`) before an end-of-reply inline `run` header are stripped cleanly without leaving a trailing bullet token in `reasoning`.
-  - Covered by unit tests, and `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
 # ⏸️ [HOLD] D4: Design workspace state fingerprinting and drift detection across steps — *Defer workspace fingerprinting, sandbox policies, and step-DAG lineage until after --json runner extraction (D9)*
 
