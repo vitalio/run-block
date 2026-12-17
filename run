@@ -15779,14 +15779,19 @@ def _detect_output_prompt_injection_warning(label: str, child_output: str) -> st
     return None
 
 
-def _match_heredoc_terminator(line: str, delim: str) -> tuple[bool, bool, str]:
+def _match_heredoc_terminator(
+    line: str,
+    delim: str,
+    *,
+    allow_inline_backtick: bool = True,
+) -> tuple[bool, bool, str]:
     """Return (is_terminator, is_glued_fence_or_prose, trailing_prose) for a line against delim."""
     stripped = line.strip()
     if not stripped:
         return False, False, ""
     if stripped == delim:
         return True, False, ""
-    # Leading backticks glued to delim: ```RUN_BLOCK or ```RUN_BLOCK```prose
+    # Leading backticks glued to delim: opening fence glued to RUN_BLOCK/RUN_FIX
     m_lead = re.match(
         rf"^`{{3,}}\s*{re.escape(delim)}(?:\s*`{{3,}}[A-Za-z0-9_-]*\s*(.*)|\s+(.*))?$",
         stripped,
@@ -15794,7 +15799,7 @@ def _match_heredoc_terminator(line: str, delim: str) -> tuple[bool, bool, str]:
     if m_lead:
         tail = (m_lead.group(1) or m_lead.group(2) or "").strip()
         return True, True, tail
-    # Delim followed by glued closing fence and optional trailing prose: RUN_BLOCK``` or RUN_BLOCK```Отлично!
+    # Delim followed by glued closing fence and optional trailing prose
     m_fence = re.match(
         rf"^{re.escape(delim)}\s*`{{3,}}(.*)$",
         stripped,
@@ -15806,16 +15811,17 @@ def _match_heredoc_terminator(line: str, delim: str) -> tuple[bool, bool, str]:
         if m_lang and m_lang.group(1).lower() in _KNOWN_FENCE_LANGS:
             raw_tail = (m_lang.group(2) or "").strip()
         return True, True, raw_tail
-    # Delim followed by a trailing inline backtick (1-2 backticks) and optional trailing prose: RUN_BLOCK`
-    m_bt = re.match(
-        rf"^{re.escape(delim)}\s*`{{1,2}}(?:\s*(.*))?$",
-        stripped,
-    )
-    if m_bt:
-        return True, True, (m_bt.group(1) or "").strip()
-    # Delim at column 0 (or indented) followed by glued prose on the same line (excluding shell assignments/operators)
+    if allow_inline_backtick:
+        # Delim followed by a trailing inline backtick (1-2 backticks) and optional trailing prose
+        m_bt = re.match(
+            rf"^{re.escape(delim)}\s*`{{1,2}}(?:\s*(.*))?$",
+            stripped,
+        )
+        if m_bt:
+            return True, True, (m_bt.group(1) or "").strip()
+    # Delim at column 0 (or indented) followed by glued prose on the same line (excluding shell operators/quotes)
     m_prose = re.match(
-        rf"^{re.escape(delim)}\s+([^=\s|&;><)].*)$",
+        rf"^{re.escape(delim)}\s+([^=\s|&;><)'\"].*)$",
         stripped,
     )
     if m_prose and not HEREDOC_RUN_TAIL_RE.search(stripped):
@@ -15823,8 +15829,15 @@ def _match_heredoc_terminator(line: str, delim: str) -> tuple[bool, bool, str]:
     return False, False, ""
 
 
-def _is_heredoc_terminator(line: str, delim: str) -> bool:
-    is_term, _, _ = _match_heredoc_terminator(line, delim)
+def _is_heredoc_terminator(
+    line: str,
+    delim: str,
+    *,
+    allow_inline_backtick: bool = True,
+) -> bool:
+    is_term, _, _ = _match_heredoc_terminator(
+        line, delim, allow_inline_backtick=allow_inline_backtick
+    )
     return is_term
 
 
@@ -15838,7 +15851,7 @@ def _match_closing_fence_line(line: str) -> tuple[bool, bool, str]:
     tail = m.group(1).strip()
     if not tail:
         return True, False, ""
-    # Single ASCII language tag like ```bash is an opening fence, not a glued closing fence
+    # Single ASCII language tag on an opening fence, not a glued closing fence
     if re.fullmatch(r"[A-Za-z0-9_-]+", tail) and tail.lower() in _KNOWN_FENCE_LANGS:
         return False, False, ""
     if tail.startswith("`"):
@@ -15848,25 +15861,36 @@ def _match_closing_fence_line(line: str) -> tuple[bool, bool, str]:
     return True, True, tail
 
 
+def _find_inner_heredoc_close(lines: list[str], open_idx: int, limit: int) -> int:
+    """Return closing line index for a non-RUN_* shell heredoc opened on open_idx, or -1."""
+    st = lines[open_idx].strip()
+    if st.startswith("#"):
+        return -1
+    m_hd = ANY_HEREDOC_OPEN_RE.search(lines[open_idx])
+    if not m_hd:
+        return -1
+    tok = m_hd.group(1)
+    if tok in ("RUN_BLOCK", "RUN_FIX"):
+        return -1
+    return next((k for k in range(open_idx + 1, limit) if lines[k].strip() == tok), -1)
+
+
 def _strip_orphan_fences_preserving_heredocs(lines: list[str]) -> tuple[list[str], bool]:
     rebuilt: list[str] = []
-    inner_hd_eof: str | None = None
+    inner_hd_end = -1
     repaired = False
+    n_lines = len(lines)
     for idx, ln in enumerate(lines):
-        st = ln.strip()
-        if inner_hd_eof is not None:
-            if st == inner_hd_eof:
-                inner_hd_eof = None
+        if idx <= inner_hd_end:
             rebuilt.append(ln)
             continue
-        m_hd = ANY_HEREDOC_OPEN_RE.search(ln)
-        if m_hd and not st.startswith("#"):
-            tok = m_hd.group(1)
-            if tok not in ("RUN_BLOCK", "RUN_FIX"):
-                if any(lines[k].strip() == tok for k in range(idx + 1, len(lines))):
-                    inner_hd_eof = tok
-                    rebuilt.append(ln)
-                    continue
+        st = ln.strip()
+        if not st.startswith("#"):
+            close_k = _find_inner_heredoc_close(lines, idx, n_lines)
+            if close_k != -1:
+                inner_hd_end = close_k
+                rebuilt.append(ln)
+                continue
         if FENCE_LINE_RE.match(st):
             repaired = True
             continue
@@ -15874,340 +15898,76 @@ def _strip_orphan_fences_preserving_heredocs(lines: list[str]) -> tuple[list[str
     return rebuilt, repaired
 
 
-def _has_valid_angle_placeholders(token: str) -> bool:
-    """Return True if every '<'/'>' inside token forms balanced <placeholder> path segments."""
-    for seg in token.split("/"):
-        if "<" in seg or ">" in seg:
-            if not re.fullmatch(r"<[A-Za-z0-9._-]+>(?:-[A-Za-z0-9._-]+)?", seg):
-                return False
-    return True
-
-
-def _is_apostrophe_post_boundary(
-    text: str,
-    post_end: int,
-    *,
-    allow_closing_single_quote: bool = False,
-) -> bool:
-    n = len(text)
-    if post_end == n or text[post_end].isspace() or text[post_end] in ',.;:)!?]}"':
-        return True
-    if allow_closing_single_quote and text[post_end] == "'":
-        nxt = post_end + 1
-        return nxt == n or text[nxt].isspace() or text[nxt] in ',.;:)!?]}"'
-    return False
-
-
-def _is_backtick_span_possessive(
-    text: str,
-    i: int,
-    *,
-    allow_leading_single_quote: bool = False,
-) -> bool:
-    """Return True if text[i] == "'" is a possessive apostrophe right after a closed inline code span."""
-    n = len(text)
-    bt_start = i - 1
-    while bt_start > 0 and text[bt_start - 1] == "`":
-        bt_start -= 1
-    tick_len = i - bt_start
-    open_start = -1
-    p = bt_start - 1
-    while p >= 0:
-        if text[p] == "`":
-            q = p
-            while q > 0 and text[q - 1] == "`":
-                q -= 1
-            if p + 1 - q == tick_len:
-                open_start = q
-                break
-            p = q - 1
-        else:
-            p -= 1
-    if open_start == -1:
-        return False
-    m_open = open_start
-    while m_open > 0 and text[m_open - 1] in "*_~":
-        m_open -= 1
-    lead_punct = '([{"' + ("'" if allow_leading_single_quote else "")
-    if m_open > 0 and not (text[m_open - 1].isspace() or text[m_open - 1] in lead_punct):
-        return False
-    inner = text[open_start + tick_len : bt_start].strip()
-    if not inner or not any(ch.isalnum() for ch in inner):
-        return False
-    if i + 1 < n and text[i + 1].isalpha():
-        alpha_end = i + 1
-        while alpha_end < n and text[alpha_end].isalpha():
-            alpha_end += 1
-        if text[i + 1 : alpha_end].lower() != "s":
-            return False
-        post_end = alpha_end
-        while post_end < n and text[post_end] in "*_~":
-            post_end += 1
-        return _is_apostrophe_post_boundary(
-            text,
-            post_end,
-            allow_closing_single_quote=allow_leading_single_quote,
-        )
-    if len(inner) >= 2 and inner[-1] in ("s", "S") and inner[-2].isalnum():
-        post_end = i + 1
-        while post_end < n and text[post_end] in "*_~":
-            post_end += 1
-        return _is_apostrophe_post_boundary(text, post_end)
-    return False
-
-
-def _is_prose_apostrophe(
-    text: str,
-    i: int,
-    *,
-    allow_leading_single_quote: bool = False,
-) -> bool:
-    """Return True if text[i] == "'" is an English contraction or possessive apostrophe."""
-    n = len(text)
-    if i == 0:
-        return False
-    if text[i - 1] == "`":
-        return _is_backtick_span_possessive(
-            text,
-            i,
-            allow_leading_single_quote=allow_leading_single_quote,
-        )
-    core_end = i
-    closing_emph = ""
-    if not (text[i - 1].isalnum() or text[i - 1] in "_>"):
-        if text[i - 1] not in "*~":
-            return False
-        e_start = i - 1
-        while e_start > 0 and text[e_start - 1] == text[i - 1]:
-            e_start -= 1
-        closing_emph = text[e_start:i]
-        if e_start == 0 or not (text[e_start - 1].isalnum() or text[e_start - 1] in "_>"):
-            return False
-        core_end = e_start
-
-    w_start = core_end - 1
-    while w_start > 0:
-        prev_ch = text[w_start - 1]
-        if prev_ch.isalnum() or prev_ch in "._/<>":
-            w_start -= 1
-        elif prev_ch == "~" and w_start < core_end and text[w_start] == "/":
-            w_start -= 1
-        elif (
-            prev_ch == "-"
-            and w_start >= 2
-            and (text[w_start - 2].isalnum() or text[w_start - 2] in "._>")
-        ):
-            w_start -= 1
-        else:
-            break
-
-    m_start = w_start
-    while m_start > 0 and text[m_start - 1] in "*_~":
-        m_start -= 1
-    lead_punct = '([{"' + ("'" if allow_leading_single_quote else "")
-    if m_start > 0 and not (text[m_start - 1].isspace() or text[m_start - 1] in lead_punct):
-        return False
-    if closing_emph:
-        has_open_emph = text[m_start:core_end].startswith(closing_emph)
-        if not has_open_emph:
-            emph_lead = lead_punct + "*_~"
-            pos_e = text.find(closing_emph, 0, m_start)
-            while pos_e != -1:
-                if pos_e == 0 or text[pos_e - 1].isspace() or text[pos_e - 1] in emph_lead:
-                    has_open_emph = True
-                    break
-                pos_e = text.find(closing_emph, pos_e + 1, m_start)
-        if not has_open_emph:
-            return False
-
-    core_token = text[w_start:core_end].strip("*_~")
-    if not core_token or not any(ch.isalnum() for ch in core_token):
-        return False
-    if ("<" in core_token or ">" in core_token) and not _has_valid_angle_placeholders(core_token):
-        return False
-    core_low = core_token.lower()
-    if core_low in ("r", "f", "b", "u", "rf", "fr", "rb", "br"):
-        return False
-
-    if i + 1 < n and text[i + 1].isalpha():
-        alpha_end = i + 1
-        while alpha_end < n and text[alpha_end].isalpha():
-            alpha_end += 1
-        post_end = alpha_end
-        while post_end < n and text[post_end] in "*_~":
-            post_end += 1
-        if not _is_apostrophe_post_boundary(
-            text,
-            post_end,
-            allow_closing_single_quote=allow_leading_single_quote,
-        ):
-            return False
-        suffix_low = text[i + 1 : alpha_end].lower()
-        if closing_emph and suffix_low != "s":
-            return False
-        if suffix_low == "s":
-            return len(core_low) >= 2 or core_low.isdigit()
-        if suffix_low in ("d", "ll", "re", "ve"):
-            return len(core_low) >= 2 or (core_low == "i" and suffix_low in ("d", "ll", "ve"))
-        if suffix_low == "t":
-            return len(core_low) >= 2 and core_token[-1] in ("n", "N")
-        if suffix_low == "m":
-            return core_low == "i"
-        if suffix_low == "clock":
-            return core_low == "o"
-        if suffix_low == "all":
-            return core_low == "y"
-        return False
-
-    if (
-        len(core_token) >= 2
-        and core_token[-1] in ("s", "S")
-        and core_token[-2].isalnum()
-    ):
-        post_end = i + 1
-        while post_end < n and text[post_end] in "*_~":
-            post_end += 1
-        if post_end == n or text[post_end].isspace() or text[post_end] in ',.;:)!?]}"':
-            return True
-    return False
-
-
-def _scan_inline_prefix_quotes_and_code_spans(
-    raw_prefix: str,
-    *,
-    _start_idx: int = 0,
-    _initial_open_quote: str | None = None,
-    _memo: dict[tuple[int, str | None], bool] | None = None,
-) -> tuple[bool, list[tuple[int, int]]]:
-    """Scan raw_prefix for unclosed prose quotes while skipping closed inline backtick code spans."""
-    memo = {} if _memo is None else _memo
-    state_key = (_start_idx, _initial_open_quote)
-    if _start_idx > 0 and state_key in memo:
-        return memo[state_key], []
-    open_quote: str | None = _initial_open_quote
+def _scan_inline_header_prefix(raw_prefix: str) -> tuple[str | None, list[tuple[int, int]]]:
+    """Scan an inline header prefix for unclosed quotes and closed backtick spans."""
+    open_quote: str | None = None
     closed_spans: list[tuple[int, int]] = []
-    trimmed_len = len(raw_prefix.rstrip())
     n = len(raw_prefix)
-    i = _start_idx
+    i = 0
     while i < n:
         ch = raw_prefix[i]
-        if ch == "\\" and open_quote != "'":
-            i += 2
+        if open_quote is not None:
+            if ch == "\\" and open_quote == '"':
+                i += 2
+                continue
+            if (
+                ch == "'"
+                and open_quote == "'"
+                and 0 < i < n - 1
+                and raw_prefix[i - 1].isascii()
+                and raw_prefix[i - 1].isalpha()
+                and raw_prefix[i + 1].isascii()
+                and raw_prefix[i + 1].isalpha()
+            ):
+                i += 1
+                continue
+            if ch == open_quote:
+                open_quote = None
+            i += 1
             continue
         if ch == "`":
             j = i
             while j < n and raw_prefix[j] == "`":
                 j += 1
             tick_len = j - i
-            closed_end = -1
-            if open_quote is None:
-                k = j
-                while k < n:
-                    if raw_prefix[k] == "`":
-                        m = k
-                        while m < n and raw_prefix[m] == "`":
-                            m += 1
-                        if m - k == tick_len:
-                            closed_end = m
-                            break
-                        k = m
-                    else:
-                        k += 1
-                if closed_end != -1:
-                    closed_spans.append((i, closed_end))
-                    i = closed_end
-                else:
-                    i = j
-                continue
-            if (
-                j < n
-                and raw_prefix[j] == open_quote
-                and raw_prefix[j + 1 : j + 1 + tick_len] == "`" * tick_len
-                and (j + 1 + tick_len == n or raw_prefix[j + 1 + tick_len] != "`")
-                and not (i > 0 and raw_prefix[i - 1] == open_quote and j + 1 + tick_len == trimmed_len)
-            ):
-                i = j + 1 + tick_len
-                continue
             k = j
+            close_end = -1
             while k < n:
-                qk = raw_prefix[k]
-                if qk == "\\" and open_quote != "'":
-                    k += 2
-                    continue
-                if qk == open_quote:
-                    if qk == "'" and (
-                        _is_prose_apostrophe(raw_prefix, k, allow_leading_single_quote=True)
-                        or (
-                            k > 0
-                            and k + 1 < n
-                            and (raw_prefix[k - 1].isalnum() or raw_prefix[k - 1] in "*_~>`")
-                            and raw_prefix[k + 1].isalpha()
-                        )
-                    ):
-                        k += 1
-                        continue
-                    break
-                if qk == "`":
-                    m = k
-                    while m < n and raw_prefix[m] == "`":
-                        m += 1
-                    if m - k == tick_len:
-                        closed_end = m
-                        break
-                    k = m
-                else:
+                if raw_prefix[k] != "`":
                     k += 1
-            i = closed_end if closed_end != -1 else j
+                    continue
+                m = k
+                while m < n and raw_prefix[m] == "`":
+                    m += 1
+                if m - k == tick_len:
+                    close_end = m
+                    break
+                k = m
+            if close_end != -1:
+                closed_spans.append((i, close_end))
+                i = close_end
+            else:
+                i = j
             continue
-        if open_quote is not None:
-            if ch == open_quote:
-                if ch == "'" and _is_prose_apostrophe(
-                    raw_prefix, i, allow_leading_single_quote=True
-                ):
-                    if i + 1 < n and raw_prefix[i + 1].isalpha():
-                        i += 1
-                        continue
-                    if (
-                        not _scan_inline_prefix_quotes_and_code_spans(
-                            raw_prefix,
-                            _start_idx=i + 1,
-                            _initial_open_quote="'",
-                            _memo=memo,
-                        )[0]
-                        and _scan_inline_prefix_quotes_and_code_spans(
-                            raw_prefix,
-                            _start_idx=i + 1,
-                            _initial_open_quote=None,
-                            _memo=memo,
-                        )[0]
-                    ):
-                        i += 1
-                        continue
-                open_quote = None
+        if ch == "'":
+            if (
+                0 < i < n - 1
+                and raw_prefix[i - 1].isascii()
+                and raw_prefix[i - 1].isalpha()
+                and raw_prefix[i + 1].isascii()
+                and raw_prefix[i + 1].isalpha()
+            ):
+                i += 1
+                continue
+            open_quote = "'"
             i += 1
             continue
         if ch == '"':
             open_quote = '"'
-        elif ch == "'":
-            is_unmatched_bt = (
-                i > 0
-                and raw_prefix[i - 1] == "`"
-                and not (closed_spans and closed_spans[-1][1] == i)
-            )
-            if not is_unmatched_bt and _is_prose_apostrophe(raw_prefix, i):
-                i += 1
-                continue
-            open_quote = "'"
+            i += 1
+            continue
         i += 1
-    has_unclosed = open_quote is not None
-    memo[state_key] = has_unclosed
-    return has_unclosed, closed_spans
-
-
-def _has_unclosed_quote_span(raw_prefix: str) -> bool:
-    """Return True if raw_prefix opens an unclosed single- or double-quoted span outside closed code spans."""
-    has_unclosed, _ = _scan_inline_prefix_quotes_and_code_spans(raw_prefix)
-    return has_unclosed
+    return open_quote, closed_spans
 
 
 def _strip_unclosed_trailing_backticks(prefix: str) -> str:
@@ -16216,7 +15976,7 @@ def _strip_unclosed_trailing_backticks(prefix: str) -> str:
     m_bt = re.search(r"(?<!`)`{1,2}$", trimmed)
     if not m_bt:
         return prefix
-    _, closed_spans = _scan_inline_prefix_quotes_and_code_spans(trimmed)
+    _, closed_spans = _scan_inline_header_prefix(trimmed)
     if any(close_end == len(trimmed) for _, close_end in closed_spans):
         return trimmed
     return trimmed[: m_bt.start()].rstrip()
@@ -16229,7 +15989,7 @@ def _strip_inline_prefix_fences(raw_prefix: str) -> str:
     m_fence = re.search(r"\s*`{3,}([A-Za-z0-9_-]*)$", trimmed)
     if m_fence:
         has_lang = bool(m_fence.group(1))
-        _, closed_spans = _scan_inline_prefix_quotes_and_code_spans(trimmed)
+        _, closed_spans = _scan_inline_header_prefix(trimmed)
         if has_lang or not any(close_end == len(trimmed) for _, close_end in closed_spans):
             prefix = trimmed[: m_fence.start()]
             prefix = _strip_unclosed_trailing_backticks(prefix)
@@ -16248,6 +16008,7 @@ def _match_standard_reply_cmd_header(line: str) -> dict[str, object] | None:
         return None
     return _parse_reply_cmd_tokens(m.group("args"), m.group("delim"))
 
+
 def _match_inline_reply_cmd_header(line: str) -> tuple[dict[str, object], str] | None:
     """Match an inline-prefixed `run <ref> <<'RUN_BLOCK'` / `--fix` header without closed inline spans."""
     if "<<" not in line or "RUN_" not in line:
@@ -16265,9 +16026,8 @@ def _match_inline_reply_cmd_header(line: str) -> tuple[dict[str, object], str] |
         raw_prefix = before_hd[: m_run.start()]
         if raw_prefix and raw_prefix[-1] in "-_.":
             continue
-        if re.search(r"""(?:^|[\s(\[{:=,])['"]\s*$""", raw_prefix):
-            continue
-        if _has_unclosed_quote_span(raw_prefix):
+        open_quote, _ = _scan_inline_header_prefix(raw_prefix)
+        if open_quote is not None:
             continue
         arg_str = before_hd[m_run.end() :]
         if "`" in arg_str or arg_str.count("'") % 2 == 1 or arg_str.count('"') % 2 == 1:
@@ -16284,30 +16044,6 @@ def _match_inline_reply_cmd_header(line: str) -> tuple[dict[str, object], str] |
     return None
 
 
-def _find_inner_heredoc_close(lines: list[str], open_idx: int, limit: int) -> int:
-    """Return closing line index for a non-RUN_* shell heredoc opened on open_idx, or -1."""
-    st = lines[open_idx].strip()
-    if st.startswith("#"):
-        return -1
-    m_hd = ANY_HEREDOC_OPEN_RE.search(lines[open_idx])
-    if not m_hd:
-        return -1
-    tok = m_hd.group(1)
-    if tok in ("RUN_BLOCK", "RUN_FIX"):
-        return -1
-    return next((k for k in range(open_idx + 1, limit) if lines[k].strip() == tok), -1)
-
-
-def _next_nonblank_is_run_header(lines: list[str], start: int, limit: int) -> bool:
-    nxt = next((k for k in range(start, limit) if lines[k].strip()), -1)
-    if nxt == -1:
-        return False
-    ln = lines[nxt]
-    if _match_standard_reply_cmd_header(ln) is not None:
-        return True
-    return _match_inline_reply_cmd_header(ln) is not None
-
-
 def _is_inner_open_fence(lines: list[str], idx: int, limit: int, fence_depth: int) -> bool:
     m_open = FENCE_OPEN_RE.match(lines[idx])
     if not m_open:
@@ -16315,476 +16051,10 @@ def _is_inner_open_fence(lines: list[str], idx: int, limit: int, fence_depth: in
     lang = (m_open.group(1) or "").lower()
     if lang in _KNOWN_FENCE_LANGS:
         return True
-    return not lang and fence_depth == 0 and _next_nonblank_is_run_header(lines, idx + 1, limit)
-
-
-def _is_prose_quote_open_boundary(text: str, col: int) -> bool:
-    return col == 0 or text[col - 1].isspace() or text[col - 1] in '([{"'
-
-
-def _is_fenced_run_open(lines: list[str], idx: int, limit: int) -> bool:
-    ln = lines[idx]
-    if FENCE_OPEN_RE.match(ln) is not None and _next_nonblank_is_run_header(lines, idx + 1, limit):
-        return True
-    if ln.lstrip().startswith("`" * 3):
-        return (
-            _match_standard_reply_cmd_header(ln) is not None
-            or _match_inline_reply_cmd_header(ln) is not None
-        )
-    return False
-
-
-def _make_posix_line_balancer(line: str):
-    """Return memoized can_balance(idx, q_mode) predicate for single-line POSIX quote/apostrophe analysis."""
-    n = len(line)
-    dollar_ch = chr(36)
-    memo: dict[tuple[int, str], bool] = {}
-
-    def can_balance(idx: int, q_mode: str) -> bool:
-        state = (idx, q_mode)
-        cached = memo.get(state)
-        if cached is not None:
-            return cached
-        j = idx
-        mode = q_mode
-        while j < n:
-            ch = line[j]
-            if mode == "none":
-                if ch == "#" and (j == 0 or line[j - 1] in " \t;|&("):
-                    memo[state] = True
-                    return True
-                if ch == "\\":
-                    if j + 1 >= n:
-                        memo[state] = True
-                        return True
-                    j += 2
-                    continue
-                if ch == '"':
-                    mode = "dq"
-                    j += 1
-                    continue
-                if ch == "'":
-                    if _is_prose_apostrophe(line, j):
-                        if can_balance(j + 1, "none") or can_balance(j + 1, "sq_posix"):
-                            memo[state] = True
-                            return True
-                        memo[state] = False
-                        return False
-                    if j > 0 and line[j - 1] == dollar_ch:
-                        mode = "sq_ansi"
-                    elif _is_prose_quote_open_boundary(line, j):
-                        mode = "sq_prose"
-                    else:
-                        mode = "sq_posix"
-                    j += 1
-                    continue
-            elif mode == "dq":
-                if ch == "\\":
-                    if j + 1 >= n:
-                        memo[state] = False
-                        return False
-                    j += 2
-                    continue
-                if ch == '"':
-                    mode = "none"
-            elif mode == "sq_ansi":
-                if ch == "\\":
-                    if j + 1 >= n:
-                        memo[state] = False
-                        return False
-                    j += 2
-                    continue
-                if ch == "'":
-                    mode = "none"
-            elif mode == "sq_posix":
-                if ch == "'":
-                    mode = "none"
-            else:
-                if ch == "'":
-                    close_ok = can_balance(j + 1, "none")
-                    if _is_prose_apostrophe(line, j, allow_leading_single_quote=True):
-                        if can_balance(j + 1, "sq_prose") and not close_ok:
-                            memo[state] = True
-                            return True
-                    memo[state] = close_ok
-                    return close_ok
-            j += 1
-        res = mode == "none"
-        memo[state] = res
-        return res
-
-    return can_balance
-
-
-def _posix_line_quotes_balanced(line: str, start_idx: int) -> bool:
-    """Return True if line[start_idx:] closes all POSIX shell single/double quotes on the same line."""
-    return _make_posix_line_balancer(line)(start_idx, "none")
-
-
-def _is_unclosed_shell_triple_quote(
-    lines: list[str],
-    line_idx: int,
-    col: int,
-    limit: int,
-    tq: str,
-    _memo: dict[tuple[int, int, str], bool] | None = None,
-) -> bool:
-    """Return True if tq at lines[line_idx][col:col+3] starts a multiline triple-quoted block."""
-    memo = {} if _memo is None else _memo
-    key = (line_idx, col, tq)
-    if key in memo:
-        return memo[key]
-    memo[key] = False
-
-    ch = tq[0]
-    ln = lines[line_idx]
-    if ln[col + 3 : col + 4] == ch:
+    if lang or fence_depth != 0:
         return False
-    tail_after_open = ln[col + 3 :]
-    has_inline_head = False
-    if not tail_after_open.lstrip().startswith("#"):
-        j = col + 3
-        n = len(ln)
-        while j < n:
-            c = ln[j]
-            if ch == '"' and c == "\\":
-                if j + 1 == n:
-                    break
-                j += 2
-                continue
-            if c == ch:
-                return False
-            j += 1
-        has_inline_head = bool(tail_after_open.strip())
-
-    opp_ch = '"' if ch == "'" else "'"
-    saw_raw_ch = False
-    m = line_idx + 1
-    while m < limit:
-        mln = lines[m]
-        if _is_fenced_run_open(lines, m, limit):
-            return False
-        if mln.lstrip().startswith("#"):
-            m += 1
-            continue
-        close_hd = _find_inner_heredoc_close(lines, m, limit)
-        if close_hd != -1:
-            m = close_hd + 1
-            continue
-        mn = len(mln)
-        mj = 0
-        opp_open = False
-        ch_count = 0
-        while mj < mn:
-            mc = mln[mj]
-            if opp_open:
-                if mc == "\\":
-                    mj += 2
-                    continue
-                if mc == opp_ch:
-                    opp_open = False
-                mj += 1
-                continue
-            if mc == "#" and ch_count % 2 == 0:
-                break
-            if mc == "\\":
-                mj += 2
-                continue
-            if mln[mj : mj + 3] == tq and mln[mj + 3 : mj + 4] != ch:
-                after_tq = mln[mj + 3 :]
-                if after_tq and (after_tq[0].isalnum() or after_tq[0] in ("_", "'", '"')):
-                    return False
-                if not _posix_line_quotes_balanced(mln, mj + 3):
-                    return False
-                prefix_before_tq = mln[:mj]
-                is_standalone_or_quoted_term = (
-                    not prefix_before_tq.strip()
-                    or _line_prefix_has_quoted_delim_or_header(prefix_before_tq, after_tq)
-                )
-                if not is_standalone_or_quoted_term and saw_raw_ch:
-                    return False
-                if (
-                    not after_tq.strip() or after_tq.lstrip().startswith("#")
-                ) and _is_unclosed_shell_triple_quote(
-                    lines, m, mj, limit, tq, memo
-                ):
-                    return False
-                memo[key] = True
-                return True
-            if mc == ch:
-                saw_raw_ch = True
-                if not has_inline_head and ch == "'" and _is_prose_apostrophe(mln, mj):
-                    mj += 1
-                    continue
-                ch_count += 1
-            elif mc == opp_ch:
-                if opp_ch == "'" and _is_prose_apostrophe(mln, mj):
-                    mj += 1
-                    continue
-                rk = mj + 1
-                has_close = False
-                while rk < mn:
-                    if mln[rk] == "\\":
-                        rk += 2
-                        continue
-                    if mln[rk] == opp_ch:
-                        has_close = True
-                        break
-                    rk += 1
-                if has_close:
-                    opp_open = True
-            mj += 1
-        if has_inline_head and ch_count % 2 == 1:
-            return False
-        m += 1
-    return False
-
-
-def _line_prefix_has_quoted_delim_or_header(prefix: str, after_close: str) -> bool:
-    """Return True if prefix (before a multiline quote closed on the same line) is a quoted terminator or run header."""
-    if not prefix.strip() or HEREDOC_RUN_TAIL_RE.search(after_close):
-        return False
-    if _is_heredoc_terminator(prefix, "RUN_BLOCK") or _is_heredoc_terminator(prefix, "RUN_FIX"):
-        return True
-    if _match_standard_reply_cmd_header(prefix) is not None:
-        return True
-    return _match_inline_reply_cmd_header(prefix) is not None
-
-
-def _record_multiline_quote_close(
-    closes: dict[int, int],
-    open_lines: list[int],
-    k: int,
-    line_started_in_quote: bool,
-    ln: str,
-    close_col: int,
-    q_len: int,
-) -> None:
-    if not open_lines:
-        return
-    for idx_open in open_lines:
-        if idx_open < k:
-            closes[idx_open] = k
-    if line_started_in_quote and _line_prefix_has_quoted_delim_or_header(
-        ln[:close_col], ln[close_col + q_len :]
-    ):
-        closes[k] = k
-    open_lines.clear()
-
-
-def _compute_shell_quote_closes(
-    lines: list[str],
-    start: int,
-    limit: int,
-    *,
-    delim: str = "RUN_BLOCK",
-) -> dict[int, int]:
-    """Map line indices inside multiline single-, double-, or triple-quoted strings to their closing line index."""
-    python_mode = delim == "RUN_FIX"
-    closes: dict[int, int] = {}
-    q: str | None = None
-    ansi_c = False
-    q_prose_open = False
-    open_lines: list[int] = []
-    dollar_ch = chr(36)
-    sq3 = "'" * 3
-    dq3 = '"' * 3
-    tq_memo: dict[tuple[int, int, str], bool] = {}
-    k = start
-    while k < limit:
-        ln = lines[k]
-        if not python_mode and q is not None and _is_fenced_run_open(lines, k, limit):
-            q = None
-            ansi_c = False
-            q_prose_open = False
-            open_lines.clear()
-        line_started_in_quote = q is not None
-        if q is None:
-            if ln.lstrip().startswith("#"):
-                k += 1
-                continue
-            if not python_mode:
-                close_hd = _find_inner_heredoc_close(lines, k, limit)
-                if close_hd != -1:
-                    k = close_hd + 1
-                    continue
-        else:
-            open_lines.append(k)
-        can_bal = _make_posix_line_balancer(ln) if ((not python_mode) and "'" in ln) else None
-        i = 0
-        n = len(ln)
-        continued_line = False
-        while i < n:
-            ch = ln[i]
-            if q is None:
-                if ch == "#" and (python_mode or i == 0 or ln[i - 1] in " \t;|&("):
-                    break
-                if ch == "\\":
-                    i += 2
-                    continue
-                if ln[i : i + 3] in (sq3, dq3):
-                    tq = ln[i : i + 3]
-                    if python_mode or _is_unclosed_shell_triple_quote(
-                        lines, k, i, limit, tq, tq_memo
-                    ):
-                        q = tq
-                        ansi_c = False
-                        q_prose_open = False
-                        i += 3
-                        continue
-                if ch == "'":
-                    if _is_prose_apostrophe(ln, i) and (
-                        can_bal is None
-                        or can_bal(i + 1, "none")
-                        or not can_bal(i + 1, "sq_posix")
-                    ):
-                        i += 1
-                        continue
-                    q = "'"
-                    ansi_c = (not python_mode) and i > 0 and ln[i - 1] == dollar_ch
-                    q_prose_open = (
-                        (not python_mode)
-                        and (not ansi_c)
-                        and _is_prose_quote_open_boundary(ln, i)
-                    )
-                elif ch == '"':
-                    q = '"'
-                    ansi_c = False
-                    q_prose_open = False
-            elif q in (sq3, dq3):
-                if ch == "\\":
-                    i += 2
-                    continue
-                if ln[i : i + 3] == q:
-                    _record_multiline_quote_close(
-                        closes, open_lines, k, line_started_in_quote, ln, i, 3
-                    )
-                    q = None
-                    q_prose_open = False
-                    line_started_in_quote = False
-                    i += 3
-                    continue
-            elif q == "'":
-                if (python_mode or ansi_c) and ch == "\\":
-                    if i + 1 == n:
-                        continued_line = True
-                        i += 1
-                        continue
-                    i += 2
-                    continue
-                if ch == "'":
-                    if (
-                        (not python_mode)
-                        and (not line_started_in_quote)
-                        and q_prose_open
-                        and _is_prose_apostrophe(ln, i, allow_leading_single_quote=True)
-                        and can_bal is not None
-                        and can_bal(i + 1, "sq_prose")
-                        and not can_bal(i + 1, "none")
-                    ):
-                        i += 1
-                        continue
-                    _record_multiline_quote_close(
-                        closes, open_lines, k, line_started_in_quote, ln, i, 1
-                    )
-                    q = None
-                    ansi_c = False
-                    q_prose_open = False
-                    line_started_in_quote = False
-            else:
-                if ch == "\\":
-                    if i + 1 == n:
-                        continued_line = True
-                        i += 1
-                        continue
-                    i += 2
-                    continue
-                if ch == '"':
-                    _record_multiline_quote_close(
-                        closes, open_lines, k, line_started_in_quote, ln, i, 1
-                    )
-                    q = None
-                    q_prose_open = False
-                    line_started_in_quote = False
-            i += 1
-        if python_mode and q in ("'", '"') and not continued_line:
-            q = None
-            ansi_c = False
-            q_prose_open = False
-            open_lines.clear()
-        k += 1
-    return closes
-
-def _is_quoted_literal_terminator(
-    lines: list[str],
-    idx: int,
-    quote_close: dict[int, int] | None,
-    *,
-    nested_bounds: list[int] | None = None,
-    outer_quote_end: int | None = None,
-    limit: int | None = None,
-) -> bool:
-    """Return True if terminator line idx sits inside a closed string literal rather than closing a block."""
-    if quote_close is None:
-        return False
-    q_end = quote_close.get(idx)
-    if q_end is None or q_end == outer_quote_end:
-        return False
-    if limit is not None and q_end >= limit:
-        return False
-    if nested_bounds and nested_bounds[-1] <= q_end:
-        return False
-    if "`" * 3 in lines[idx]:
-        return False
-    bound = min(len(lines), q_end + 1)
-    if any(_match_closing_fence_line(lines[m])[0] for m in range(idx + 1, bound)):
-        return False
-    return True
-
-
-def _inline_hdr_has_direct_terminator(
-    lines: list[str],
-    start: int,
-    limit: int,
-    delim: str,
-    quote_close: dict[int, int] | None = None,
-) -> bool:
-    """Return True if a terminator for delim appears in lines[start:limit] before another active run header."""
-    outer_quote_end = (
-        quote_close.get(start - 1) if (quote_close is not None and start > 0) else None
-    )
-    k = start
-    while k < limit:
-        ln = lines[k]
-        if _is_heredoc_terminator(ln, delim):
-            if _is_quoted_literal_terminator(
-                lines,
-                k,
-                quote_close,
-                outer_quote_end=outer_quote_end,
-                limit=limit,
-            ):
-                k += 1
-                continue
-            return True
-        std_k = _match_standard_reply_cmd_header(ln)
-        inl_k = _match_inline_reply_cmd_header(ln) if std_k is None else None
-        parsed_k = std_k if std_k is not None else (inl_k[0] if inl_k is not None else None)
-        if parsed_k is not None and str(parsed_k["delim"]) == delim:
-            q_end = quote_close.get(k) if quote_close is not None else None
-            if q_end is not None and not any(
-                _is_heredoc_terminator(lines[m], delim)
-                for m in range(k + 1, min(limit, q_end + 1))
-            ):
-                k += 1
-                continue
-            return False
-        close_k = _find_inner_heredoc_close(lines, k, limit)
-        if close_k != -1:
-            k = close_k + 1
-            continue
-        k += 1
-    return False
+    nxt = next((k for k in range(idx + 1, limit) if lines[k].strip()), -1)
+    return nxt != -1 and _match_standard_reply_cmd_header(lines[nxt]) is not None
 
 
 def _count_available_delim_terminators(
@@ -16795,66 +16065,41 @@ def _count_available_delim_terminators(
     *,
     inner_fence_depth: int = 0,
     stop_at_outer_close_fence: bool = False,
-    quote_close: dict[int, int] | None = None,
+    allow_inline_backtick: bool = False,
 ) -> int:
-    """Count RUN_BLOCK/RUN_FIX terminators in lines[start:limit] outside inner heredocs and later blocks."""
+    """Count RUN_BLOCK/RUN_FIX terminators in lines[start:limit] outside comments, inner heredocs, and nested blocks."""
     terms = 0
-    pending_bounds: list[int] = []
-    outer_quote_end = (
-        quote_close.get(start - 1) if (quote_close is not None and start > 0) else None
-    )
+    pending_nested = 0
     fence_depth = inner_fence_depth
     triple_bt = "`" * 3
     k = start
     while k < limit:
         ln = lines[k]
-        is_term, _, _ = _match_heredoc_terminator(ln, delim)
+        if ln.lstrip().startswith("#"):
+            k += 1
+            continue
+        is_term, _, _ = _match_heredoc_terminator(
+            ln, delim, allow_inline_backtick=allow_inline_backtick
+        )
         if is_term:
-            if _is_quoted_literal_terminator(
-                lines,
-                k,
-                quote_close,
-                nested_bounds=pending_bounds,
-                outer_quote_end=outer_quote_end,
-                limit=limit,
-            ):
-                k += 1
-                continue
-            if pending_bounds:
-                pending_bounds.pop()
+            if pending_nested > 0:
+                pending_nested -= 1
             else:
                 terms += 1
             if triple_bt in ln:
                 if fence_depth > 0:
                     fence_depth -= 1
-                elif stop_at_outer_close_fence and not pending_bounds:
+                elif stop_at_outer_close_fence and pending_nested == 0:
                     break
-            elif stop_at_outer_close_fence and fence_depth == 0 and not pending_bounds:
+            elif stop_at_outer_close_fence and fence_depth == 0 and pending_nested == 0:
                 nxt_nb = next((m for m in range(k + 1, limit) if lines[m].strip()), -1)
                 if nxt_nb != -1 and _match_closing_fence_line(lines[nxt_nb])[0]:
                     break
             k += 1
             continue
         std_k = _match_standard_reply_cmd_header(ln)
-        inl_k = _match_inline_reply_cmd_header(ln) if std_k is None else None
-        parsed_k = std_k if std_k is not None else (inl_k[0] if inl_k is not None else None)
-        if parsed_k is not None and str(parsed_k["delim"]) == delim:
-            q_end = quote_close.get(k) if quote_close is not None else None
-            if q_end is not None and q_end < limit:
-                if (
-                    _count_available_delim_terminators(
-                        lines, k + 1, q_end + 1, delim, quote_close=quote_close
-                    )
-                    == 0
-                ):
-                    k += 1
-                    continue
-            elif inl_k is not None and not _inline_hdr_has_direct_terminator(
-                lines, k + 1, limit, delim, quote_close=quote_close
-            ):
-                k += 1
-                continue
-            pending_bounds.append(q_end if (q_end is not None and q_end < limit) else limit)
+        if std_k is not None and str(std_k["delim"]) == delim:
+            pending_nested += 1
             k += 1
             continue
         if _is_inner_open_fence(lines, k, limit, fence_depth):
@@ -16873,276 +16118,32 @@ def _count_available_delim_terminators(
     return terms
 
 
-_SHELL_COMPOUND_CLOSE_RE = re.compile(r"^\s*(fi|done|esac)(?:$|\s|[;#|&)])")
-_SHELL_INLINE_CLOSE_RE = {
-    "fi": re.compile(r"(?:^|[;&|\s])fi(?:$|\s|[;#|&)])"),
-    "done": re.compile(r"(?:^|[;&|\s])done(?:$|\s|[;#|&)])"),
-    "esac": re.compile(r"(?:^|[;&|\s])esac(?:$|\s|[;#|&)])"),
-}
-
-
-def _strip_shell_line_comment(line: str) -> str:
-    """Strip an unquoted trailing POSIX shell `#` comment from a single line."""
-    q: str | None = None
-    ansi_c = False
-    q_prose_open = False
-    can_bal = _make_posix_line_balancer(line) if "'" in line else None
-    dollar_ch = chr(36)
-    i = 0
-    n = len(line)
-    while i < n:
-        ch = line[i]
-        if q is None:
-            if ch == "#" and (i == 0 or line[i - 1] in " \t;|&("):
-                return line[:i]
-            if ch == "\\":
-                i += 2
-                continue
-            if ch == "'":
-                if _is_prose_apostrophe(line, i) and (
-                    can_bal is None
-                    or can_bal(i + 1, "none")
-                    or not can_bal(i + 1, "sq_posix")
-                ):
-                    i += 1
-                    continue
-                q = "'"
-                ansi_c = i > 0 and line[i - 1] == dollar_ch
-                q_prose_open = (not ansi_c) and _is_prose_quote_open_boundary(line, i)
-            elif ch == '"':
-                q = '"'
-                q_prose_open = False
-        elif q == "'":
-            if ansi_c and ch == "\\":
-                i += 2
-                continue
-            if ch == "'":
-                if (
-                    q_prose_open
-                    and _is_prose_apostrophe(line, i, allow_leading_single_quote=True)
-                    and can_bal is not None
-                    and can_bal(i + 1, "sq_prose")
-                    and not can_bal(i + 1, "none")
-                ):
-                    i += 1
-                    continue
-                q = None
-                ansi_c = False
-                q_prose_open = False
-        else:
-            if ch == "\\":
-                i += 2
-                continue
-            if ch == '"':
-                q = None
-                q_prose_open = False
-        i += 1
-    return line
-
-
-def _classify_shell_compound_step(
-    code: str, pending_kw: str | None
-) -> tuple[str | None, str | None, str | None]:
-    """Return (opened_close_tok, closed_tok, next_pending_kw) for a comment-stripped shell line."""
-    if not code.strip():
-        return None, None, None
-    if pending_kw == "if":
-        if re.match(r"^\s*then\s*$", code) or re.search(r";\s*then(?:$|\s|[;|&)])", code):
-            return (None if _SHELL_INLINE_CLOSE_RE["fi"].search(code) else "fi"), None, None
-        if code.rstrip().endswith(("\\", "&&", "||", "|")):
-            return None, None, pending_kw
-        pending_kw = None
-    elif pending_kw == "loop":
-        if re.match(r"^\s*do\s*$", code) or re.search(r";\s*do(?:$|\s|[;|&)])", code):
-            return (None if _SHELL_INLINE_CLOSE_RE["done"].search(code) else "done"), None, None
-        if code.rstrip().endswith(("\\", "&&", "||", "|")):
-            return None, None, pending_kw
-        pending_kw = None
-    elif pending_kw == "case":
-        if re.match(r"^\s*in\s*$", code):
-            return (None if _SHELL_INLINE_CLOSE_RE["esac"].search(code) else "esac"), None, None
-        pending_kw = None
-
-    m_close = _SHELL_COMPOUND_CLOSE_RE.match(code)
-    if m_close:
-        return None, m_close.group(1), None
-
-    prose_punct = (".", ",", "?", "!", ":")
-    if re.match(r"^\s*if\s+\S", code):
-        if re.search(r";\s*then(?:$|\s|[;|&)])", code):
-            return (None if _SHELL_INLINE_CLOSE_RE["fi"].search(code) else "fi"), None, None
-        if not code.rstrip().endswith(prose_punct):
-            return None, None, "if"
-    elif re.match(r"^\s*(?:while|until)\s+\S", code):
-        if re.search(r";\s*do(?:$|\s|[;|&)])", code):
-            return (None if _SHELL_INLINE_CLOSE_RE["done"].search(code) else "done"), None, None
-        if not code.rstrip().endswith(prose_punct):
-            return None, None, "loop"
-    elif re.match(r"^\s*for\s+(?:[A-Za-z_][A-Za-z0-9_]*(?:\s+in\b|\s*;|\s*$)|\(\()", code):
-        if re.search(r";\s*do(?:$|\s|[;|&)])", code):
-            return (None if _SHELL_INLINE_CLOSE_RE["done"].search(code) else "done"), None, None
-        if not code.rstrip().endswith(prose_punct):
-            return None, None, "loop"
-    elif re.match(r"^\s*case\s+\S+", code):
-        if re.match(r"^\s*case\s+\S+\s+in(?:$|\s|[;|&)])", code):
-            return (None if _SHELL_INLINE_CLOSE_RE["esac"].search(code) else "esac"), None, None
-        if re.match(r"^\s*case\s+\S+\s*$", code) and not code.rstrip().endswith(prose_punct):
-            return None, None, "case"
-    return None, None, None
-
-
-def _shell_compound_straddles(
-    lines: list[str],
-    body_start: int,
-    split_idx: int,
-    end_idx: int,
-    quote_close: dict[int, int],
-    *,
-    delim: str = "RUN_BLOCK",
-) -> bool:
-    """Return True if split_idx sits inside a genuine shell if/loop/case opened after body_start and closed before end_idx."""
-    if delim != "RUN_BLOCK":
-        return False
-    pre_depths = {"fi": 0, "done": 0, "esac": 0}
-    pending_kw: str | None = None
-    inner_hd_end = -1
-    for k in range(body_start, split_idx):
-        if k <= inner_hd_end or k in quote_close:
-            continue
-        ln = lines[k]
-        if ln.lstrip().startswith("#"):
-            continue
-        if FENCE_OPEN_RE.match(ln) or _match_closing_fence_line(ln)[0]:
-            return False
-        close_hd = _find_inner_heredoc_close(lines, k, end_idx)
-        if close_hd != -1:
-            inner_hd_end = close_hd
-            continue
-        opened, closed, pending_kw = _classify_shell_compound_step(
-            _strip_shell_line_comment(ln), pending_kw
-        )
-        if closed is not None and pre_depths[closed] > 0:
-            pre_depths[closed] -= 1
-        elif opened is not None:
-            pre_depths[opened] += 1
-    if not any(d > 0 for d in pre_depths.values()):
-        return False
-    post_depths = {"fi": 0, "done": 0, "esac": 0}
-    pending_after: str | None = None
-    inner_hd_after = -1
-    for k in range(split_idx + 1, end_idx):
-        if k <= inner_hd_after or k in quote_close:
-            continue
-        ln = lines[k]
-        if ln.lstrip().startswith("#"):
-            continue
-        if FENCE_OPEN_RE.match(ln) or _match_closing_fence_line(ln)[0]:
-            return False
-        close_hd = _find_inner_heredoc_close(lines, k, end_idx)
-        if close_hd != -1:
-            inner_hd_after = close_hd
-            continue
-        opened, closed, pending_after = _classify_shell_compound_step(
-            _strip_shell_line_comment(ln), pending_after
-        )
-        if closed is not None:
-            if post_depths[closed] > 0:
-                post_depths[closed] -= 1
-            elif pre_depths[closed] > 0:
-                return True
-        elif opened is not None:
-            post_depths[opened] += 1
-    return False
-
-
-def _inline_header_swallows_later_block(
-    lines: list[str],
-    body_start: int,
-    end_idx: int,
-    delim: str,
-) -> bool:
-    """Return True if end_idx belongs to a later standalone/inline run block rather than body_start."""
-    quote_close = _compute_shell_quote_closes(lines, body_start, len(lines), delim=delim)
-    inner_heredoc_end = -1
-    nested_bounds: list[int] = []
-    for j in range(body_start, end_idx):
-        if j <= inner_heredoc_end:
-            continue
-        ln = lines[j]
-        if _is_heredoc_terminator(ln, delim):
-            if _is_quoted_literal_terminator(
-                lines, j, quote_close, nested_bounds=nested_bounds, limit=end_idx
-            ):
-                continue
-            if nested_bounds:
-                nested_bounds.pop()
-            continue
-        std_j = _match_standard_reply_cmd_header(ln)
-        inl_j = _match_inline_reply_cmd_header(ln) if std_j is None else None
-        parsed_j = std_j if std_j is not None else (inl_j[0] if inl_j is not None else None)
-        if parsed_j is not None:
-            q_end = quote_close.get(j)
-            j_delim = str(parsed_j["delim"])
-            if j_delim != delim:
-                if q_end is not None and q_end < end_idx:
-                    continue
-                if inl_j is not None and not _inline_hdr_has_direct_terminator(
-                    lines, j + 1, len(lines), j_delim, quote_close=quote_close
-                ):
-                    continue
-                if _shell_compound_straddles(lines, body_start, j, end_idx, quote_close, delim=delim):
-                    continue
-                return True
-            if q_end is not None and q_end < end_idx:
-                in_q_depth = sum(1 for b in nested_bounds if b <= q_end)
-                avail_in_q = _count_available_delim_terminators(
-                    lines, j + 1, q_end + 1, delim, quote_close=quote_close
-                )
-                if avail_in_q < in_q_depth + 1:
-                    continue
-            elif inl_j is not None and not _inline_hdr_has_direct_terminator(
-                lines, j + 1, end_idx + 1, delim, quote_close=quote_close
-            ):
-                continue
-            avail_before_end = _count_available_delim_terminators(
-                lines, j + 1, end_idx, delim, quote_close=quote_close
-            )
-            if avail_before_end >= len(nested_bounds) + 1:
-                nested_bounds.append(q_end if q_end is not None else end_idx)
-                continue
-            if std_j is None and inl_j is not None:
-                if _shell_compound_straddles(lines, body_start, j, end_idx, quote_close, delim=delim):
-                    continue
-            return True
-        close_k = _find_inner_heredoc_close(lines, j, len(lines))
-        if close_k != -1:
-            inner_heredoc_end = close_k
-    return False
-
-
 def _find_outer_heredoc_end_detailed(
-    lines: list[str], body_start: int, delim: str
+    lines: list[str],
+    body_start: int,
+    delim: str,
+    *,
+    allow_inline_backtick: bool = False,
 ) -> tuple[int, bool, bool, str]:
-    """Locate the closing terminator for an outer RUN_BLOCK/RUN_FIX while skipping nested doc/script examples."""
+    """Locate the closing terminator for an outer RUN_BLOCK/RUN_FIX while skipping comments, inner heredocs, and nested column-0 examples."""
     n_lines = len(lines)
-    quote_close = _compute_shell_quote_closes(lines, body_start, n_lines, delim=delim)
     first_nb = next((i for i in range(body_start, n_lines) if lines[i].strip()), None)
     inner_heredoc_end = -1
-    nested_bounds: list[int] = []
+    nested_delim_depth = 0
     inner_fence_depth = 0
     triple_bt = "`" * 3
     for j in range(body_start, n_lines):
         if j <= inner_heredoc_end:
             continue
         ln = lines[j]
-        is_term, is_glued, glued_tail = _match_heredoc_terminator(ln, delim)
+        if ln.lstrip().startswith("#"):
+            continue
+        is_term, is_glued, glued_tail = _match_heredoc_terminator(
+            ln, delim, allow_inline_backtick=allow_inline_backtick
+        )
         if is_term:
-            if _is_quoted_literal_terminator(
-                lines, j, quote_close, nested_bounds=nested_bounds
-            ):
-                continue
-            if nested_bounds:
-                nested_bounds.pop()
+            if nested_delim_depth > 0:
+                nested_delim_depth -= 1
                 if triple_bt in ln and inner_fence_depth > 0:
                     inner_fence_depth -= 1
                 continue
@@ -17153,31 +16154,9 @@ def _find_outer_heredoc_end_detailed(
         if inner_fence_depth > 0 and _match_closing_fence_line(ln)[0]:
             inner_fence_depth -= 1
             continue
-        inner_hdr_delim: str | None = None
-        inl_inner: tuple[dict[str, object], str] | None = None
         if j != first_nb:
             std_inner = _match_standard_reply_cmd_header(ln)
-            if std_inner is not None:
-                inner_hdr_delim = str(std_inner["delim"])
-        if inner_hdr_delim is None:
-            inl_inner = _match_inline_reply_cmd_header(ln)
-            if inl_inner is not None:
-                inner_hdr_delim = str(inl_inner[0]["delim"])
-        if inner_hdr_delim == delim:
-            q_end = quote_close.get(j)
-            quote_ok = True
-            if q_end is not None:
-                in_q_depth = sum(1 for b in nested_bounds if b <= q_end)
-                avail_in_q = _count_available_delim_terminators(
-                    lines, j + 1, q_end + 1, delim, quote_close=quote_close
-                )
-                if avail_in_q < in_q_depth + 1:
-                    quote_ok = False
-            elif inl_inner is not None and not _inline_hdr_has_direct_terminator(
-                lines, j + 1, n_lines, delim, quote_close=quote_close
-            ):
-                quote_ok = False
-            if quote_ok:
+            if std_inner is not None and str(std_inner["delim"]) == delim:
                 later_terms = _count_available_delim_terminators(
                     lines,
                     j + 1,
@@ -17185,10 +16164,10 @@ def _find_outer_heredoc_end_detailed(
                     delim,
                     inner_fence_depth=inner_fence_depth,
                     stop_at_outer_close_fence=True,
-                    quote_close=quote_close,
+                    allow_inline_backtick=allow_inline_backtick,
                 )
-                if later_terms >= len(nested_bounds) + 2:
-                    nested_bounds.append(q_end if q_end is not None else n_lines)
+                if later_terms >= nested_delim_depth + 2:
+                    nested_delim_depth += 1
                     continue
         close_k = _find_inner_heredoc_close(lines, j, n_lines)
         if close_k != -1:
@@ -17213,46 +16192,48 @@ def _clean_trailing_prose(lines: list[str]) -> str:
     return "\n".join(cleaned).strip()
 
 
-def _infer_headerless_payload_delim(
-    c_lines: list[str],
-    c_quote_close_map: dict[str, dict[int, int]],
-) -> str:
-    """Infer whether a headerless payload uses Python RUN_FIX or POSIX shell RUN_BLOCK quoting."""
-    joined = "\n".join(c_lines)
-    if _looks_like_shell_script(joined):
-        return "RUN_BLOCK"
-    try:
-        ast.parse(joined)
-    except SyntaxError:
-        pass
-    else:
-        if (
-            '"' * 3 in joined
-            or "'" * 3 in joined
-            or any(tok in joined for tok in ("text.", "text =", "text=", "re."))
-        ):
-            return "RUN_FIX"
-    fix_qc = c_quote_close_map["RUN_FIX"]
-    for idx, ln in enumerate(c_lines):
-        if _is_heredoc_terminator(ln, "RUN_FIX") and not _is_quoted_literal_terminator(
-            c_lines, idx, fix_qc
-        ):
-            prefix_code = "\n".join(c_lines[:idx])
-            try:
-                ast.parse(prefix_code)
-            except SyntaxError:
-                if not _is_quoted_literal_terminator(
-                    c_lines, idx, c_quote_close_map["RUN_BLOCK"]
-                ):
-                    return "RUN_FIX"
-            else:
-                return "RUN_FIX"
-            break
-    if ('"' * 3 in joined or "'" * 3 in joined) and any(
-        tok in joined for tok in ("text.", "text =", "text=", "assert ")
-    ):
-        return "RUN_FIX"
-    return "RUN_BLOCK"
+def _collect_after_terminator_meta(
+    after_lines: list[str],
+    meta: dict[str, object],
+) -> None:
+    if not any(ln.strip() for ln in after_lines):
+        return
+    trailing_blocks: list[str] = []
+    prose_lines: list[str] = []
+    t_idx = 0
+    while t_idx < len(after_lines):
+        t_ln = after_lines[t_idx]
+        parsed_t = _match_standard_reply_cmd_header(t_ln)
+        is_inline_t = False
+        if parsed_t is None:
+            inl_t = _match_inline_reply_cmd_header(t_ln)
+            if inl_t is not None:
+                parsed_t = inl_t[0]
+                is_inline_t = True
+        if parsed_t is not None:
+            t_delim = str(parsed_t["delim"])
+            t_end, _, _, _ = _find_outer_heredoc_end_detailed(
+                after_lines,
+                t_idx + 1,
+                t_delim,
+                allow_inline_backtick=is_inline_t,
+            )
+            if not is_inline_t or t_end != -1:
+                t_ref = str(parsed_t.get("ref") or parsed_t.get("session") or t_delim)
+                trailing_blocks.append(t_ref)
+                if t_end != -1:
+                    t_idx = t_end + 1
+                    if t_idx < len(after_lines) and _match_closing_fence_line(after_lines[t_idx])[0]:
+                        t_idx += 1
+                    continue
+        prose_lines.append(t_ln)
+        t_idx += 1
+    if trailing_blocks:
+        meta["ignored_trailing_blocks"] = len(trailing_blocks)
+        meta["ignored_trailing_refs"] = trailing_blocks
+    cleaned_prose = _clean_trailing_prose(prose_lines)
+    if cleaned_prose:
+        meta["trailing_prose"] = cleaned_prose
 
 
 def _reassemble_split_payload_with_meta(
@@ -17287,7 +16268,7 @@ def _reassemble_split_payload_with_meta(
     header_line = lines[first_nonempty]
     m = SPLIT_HEADER_RE.match(header_line)
     if not m:
-        # Check if payload is a fenced block without a run header
+        # Check if payload is a fenced or headerless block
         if had_open_fence:
             meta["had_wrapper"] = True
             meta["repaired"] = True
@@ -17299,55 +16280,39 @@ def _reassemble_split_payload_with_meta(
         c_lines = cleaned.split("\n")
         if had_open_fence and c_lines and FENCE_OPEN_RE.match(c_lines[first_nonempty]):
             c_lines = c_lines[:first_nonempty] + c_lines[first_nonempty + 1 :]
-        c_quote_close_map = {
-            d_tok: _compute_shell_quote_closes(c_lines, 0, len(c_lines), delim=d_tok)
-            for d_tok in ("RUN_BLOCK", "RUN_FIX")
-        }
-        lex_delim = (
-            delim
-            if delim in ("RUN_BLOCK", "RUN_FIX")
-            else _infer_headerless_payload_delim(c_lines, c_quote_close_map)
+        cand_delims: tuple[str, ...] = (
+            (delim,) if delim in ("RUN_BLOCK", "RUN_FIX") else ("RUN_BLOCK", "RUN_FIX")
         )
-        script_quote_close = c_quote_close_map[lex_delim]
         has_outer_term = {
-            d_tok: _count_available_delim_terminators(
-                c_lines, 0, len(c_lines), d_tok, quote_close=script_quote_close
-            )
-            >= 1
-            for d_tok in ("RUN_BLOCK", "RUN_FIX")
+            d_tok: _count_available_delim_terminators(c_lines, 0, len(c_lines), d_tok) >= 1
+            for d_tok in cand_delims
         }
-        inner_hd_eof: str | None = None
-        nested_bounds_map: dict[str, list[int]] = {"RUN_BLOCK": [], "RUN_FIX": []}
+        inner_hd_end = -1
+        nested_depth: dict[str, int] = {d_tok: 0 for d_tok in cand_delims}
         unmatched_end: int | None = None
         inferred_delim: str | None = None
         term_glued = False
         term_glued_tail = ""
         for idx, ln in enumerate(c_lines):
-            st = ln.strip()
-            if inner_hd_eof is not None:
-                if st == inner_hd_eof:
-                    inner_hd_eof = None
+            if idx <= inner_hd_end:
+                continue
+            if ln.lstrip().startswith("#"):
                 continue
             matched_term: str | None = None
             is_glued_t = False
             glued_tail_t = ""
-            for d_tok in ("RUN_BLOCK", "RUN_FIX"):
-                ok_t, g_t, tail_t = _match_heredoc_terminator(ln, d_tok)
+            for d_tok in cand_delims:
+                ok_t, g_t, tail_t = _match_heredoc_terminator(
+                    ln, d_tok, allow_inline_backtick=False
+                )
                 if ok_t:
                     matched_term = d_tok
                     is_glued_t = g_t
                     glued_tail_t = tail_t
                     break
             if matched_term is not None:
-                if _is_quoted_literal_terminator(
-                    c_lines,
-                    idx,
-                    script_quote_close,
-                    nested_bounds=nested_bounds_map[matched_term],
-                ):
-                    continue
-                if nested_bounds_map[matched_term]:
-                    nested_bounds_map[matched_term].pop()
+                if nested_depth[matched_term] > 0:
+                    nested_depth[matched_term] -= 1
                     continue
                 unmatched_end = idx
                 inferred_delim = matched_term
@@ -17357,42 +16322,24 @@ def _reassemble_split_payload_with_meta(
             is_cf, cf_glued, cf_tail = _match_closing_fence_line(ln)
             if is_cf and (cf_glued or had_open_fence):
                 unmatched_end = idx
-                inferred_delim = "RUN_BLOCK"
+                inferred_delim = delim if delim in ("RUN_BLOCK", "RUN_FIX") else "RUN_BLOCK"
                 term_glued = cf_glued
                 term_glued_tail = cf_tail
                 break
             std_hdr = _match_standard_reply_cmd_header(ln)
-            inl_hdr = _match_inline_reply_cmd_header(ln) if std_hdr is None else None
-            if std_hdr is not None or inl_hdr is not None:
-                d_tok = str((std_hdr or inl_hdr[0])["delim"])  # type: ignore[index]
-                d_quote_close = script_quote_close
-                q_end = d_quote_close.get(idx)
-                quote_ok = True
-                if q_end is not None:
-                    in_q_depth = sum(1 for b in nested_bounds_map[d_tok] if b <= q_end)
-                    avail_in_q = _count_available_delim_terminators(
-                        c_lines, idx + 1, q_end + 1, d_tok, quote_close=d_quote_close
-                    )
-                    if avail_in_q < in_q_depth + 1:
-                        quote_ok = False
-                elif inl_hdr is not None and not _inline_hdr_has_direct_terminator(
-                    c_lines, idx + 1, len(c_lines), d_tok, quote_close=d_quote_close
-                ):
-                    quote_ok = False
-                if quote_ok:
+            if std_hdr is not None:
+                d_tok = str(std_hdr["delim"])
+                if d_tok in nested_depth:
                     later_terms = _count_available_delim_terminators(
-                        c_lines, idx + 1, len(c_lines), d_tok, quote_close=d_quote_close
+                        c_lines, idx + 1, len(c_lines), d_tok
                     )
-                    need_terms = len(nested_bounds_map[d_tok]) + (2 if has_outer_term[d_tok] else 1)
+                    need_terms = nested_depth[d_tok] + (2 if has_outer_term[d_tok] else 1)
                     if later_terms >= need_terms:
-                        nested_bounds_map[d_tok].append(q_end if q_end is not None else len(c_lines))
+                        nested_depth[d_tok] += 1
                         continue
-            m_hd = ANY_HEREDOC_OPEN_RE.search(ln)
-            if m_hd and not st.startswith("#"):
-                tok = m_hd.group(1)
-                if tok not in ("RUN_BLOCK", "RUN_FIX"):
-                    if any(c_lines[k].strip() == tok for k in range(idx + 1, len(c_lines))):
-                        inner_hd_eof = tok
+            close_k = _find_inner_heredoc_close(c_lines, idx, len(c_lines))
+            if close_k != -1:
+                inner_hd_end = close_k
         if unmatched_end is not None and inferred_delim is not None:
             meta["repaired"] = True
             meta["had_wrapper"] = True
@@ -17409,42 +16356,16 @@ def _reassemble_split_payload_with_meta(
                             after_lines.insert(0, cf_next_tail)
             if term_glued_tail:
                 after_lines.insert(0, term_glued_tail)
-            after_text = "\n".join(after_lines)
-            if after_text.strip():
-                trailing_blocks: list[str] = []
-                prose_lines: list[str] = []
-                t_idx = 0
-                while t_idx < len(after_lines):
-                    t_ln = after_lines[t_idx]
-                    parsed_t = _match_standard_reply_cmd_header(t_ln)
-                    if parsed_t is None:
-                        inl_t = _match_inline_reply_cmd_header(t_ln)
-                        if inl_t is not None:
-                            parsed_t = inl_t[0]
-                    if parsed_t is not None:
-                        t_delim = str(parsed_t["delim"])
-                        t_end, _, _, _ = _find_outer_heredoc_end_detailed(after_lines, t_idx + 1, t_delim)
-                        t_ref = str(parsed_t.get("ref") or parsed_t.get("session") or t_delim)
-                        trailing_blocks.append(t_ref)
-                        if t_end != -1:
-                            t_idx = t_end + 1
-                            if t_idx < len(after_lines) and _match_closing_fence_line(after_lines[t_idx])[0]:
-                                t_idx += 1
-                            continue
-                    prose_lines.append(t_ln)
-                    t_idx += 1
-                if trailing_blocks:
-                    meta["ignored_trailing_blocks"] = len(trailing_blocks)
-                    meta["ignored_trailing_refs"] = trailing_blocks
-                cleaned_prose = _clean_trailing_prose(prose_lines)
-                if cleaned_prose:
-                    meta["trailing_prose"] = cleaned_prose
+            _collect_after_terminator_meta(after_lines, meta)
             c_lines = c_lines[:unmatched_end]
             while True:
                 first = next((i for i, ln in enumerate(c_lines) if ln.strip()), None)
                 if first is None or not SPLIT_HEADER_RE.match(c_lines[first]):
                     break
-                if any(_is_heredoc_terminator(ln, inferred_delim) for ln in c_lines[first + 1 :]):
+                if any(
+                    _is_heredoc_terminator(ln, inferred_delim, allow_inline_backtick=False)
+                    for ln in c_lines[first + 1 :]
+                ):
                     break
                 c_lines = c_lines[first + 1 :]
         else:
@@ -17454,7 +16375,10 @@ def _reassemble_split_payload_with_meta(
                     break
                 m_lead_hdr = SPLIT_HEADER_RE.match(c_lines[first])
                 d_lead = m_lead_hdr.group("delim") if m_lead_hdr else "RUN_BLOCK"
-                if any(_is_heredoc_terminator(ln, d_lead) for ln in c_lines[first + 1 :]):
+                if any(
+                    _is_heredoc_terminator(ln, d_lead, allow_inline_backtick=False)
+                    for ln in c_lines[first + 1 :]
+                ):
                     break
                 c_lines = c_lines[first + 1 :]
                 meta["repaired"] = True
@@ -17470,16 +16394,27 @@ def _reassemble_split_payload_with_meta(
     meta["had_wrapper"] = True
     delim = m.group("delim")
     body_lines = lines[first_nonempty + 1 :]
-    end_rel, term_repaired, term_glued, term_glued_tail = _find_outer_heredoc_end_detailed(body_lines, 0, delim)
+    end_rel, term_repaired, term_glued, term_glued_tail = _find_outer_heredoc_end_detailed(
+        body_lines, 0, delim, allow_inline_backtick=False
+    )
     if term_repaired:
         meta["repaired"] = True
     if term_glued:
         meta["glued_fence"] = True
     if end_rel == -1:
-        close_candidates = [
-            i for i, ln in enumerate(body_lines)
-            if _match_closing_fence_line(ln)[0] or FENCE_LINE_RE.match(ln.strip())
-        ]
+        close_candidates: list[int] = []
+        inner_cf_hd_end = -1
+        for i, ln in enumerate(body_lines):
+            if i <= inner_cf_hd_end:
+                continue
+            if ln.lstrip().startswith("#"):
+                continue
+            close_k = _find_inner_heredoc_close(body_lines, i, len(body_lines))
+            if close_k != -1:
+                inner_cf_hd_end = close_k
+                continue
+            if _match_closing_fence_line(ln)[0] or FENCE_LINE_RE.match(ln.strip()):
+                close_candidates.append(i)
         if close_candidates:
             end_rel = close_candidates[-1]
             meta["repaired"] = True
@@ -17506,42 +16441,17 @@ def _reassemble_split_payload_with_meta(
                     after_lines.insert(0, cf_next_tail)
     if term_glued_tail:
         after_lines.insert(0, term_glued_tail)
-    if any(ln.strip() for ln in after_lines):
-        trailing_blocks_b: list[str] = []
-        prose_lines_b: list[str] = []
-        t_idx = 0
-        while t_idx < len(after_lines):
-            t_ln = after_lines[t_idx]
-            parsed_t = _match_standard_reply_cmd_header(t_ln)
-            if parsed_t is None:
-                inl_t = _match_inline_reply_cmd_header(t_ln)
-                if inl_t is not None:
-                    parsed_t = inl_t[0]
-            if parsed_t is not None:
-                t_delim = str(parsed_t["delim"])
-                t_end, _, _, _ = _find_outer_heredoc_end_detailed(after_lines, t_idx + 1, t_delim)
-                t_ref = str(parsed_t.get("ref") or parsed_t.get("session") or t_delim)
-                trailing_blocks_b.append(t_ref)
-                if t_end != -1:
-                    t_idx = t_end + 1
-                    if t_idx < len(after_lines) and _match_closing_fence_line(after_lines[t_idx])[0]:
-                        t_idx += 1
-                    continue
-            prose_lines_b.append(t_ln)
-            t_idx += 1
-        if trailing_blocks_b:
-            meta["ignored_trailing_blocks"] = len(trailing_blocks_b)
-            meta["ignored_trailing_refs"] = trailing_blocks_b
-        cleaned_prose = _clean_trailing_prose(prose_lines_b)
-        if cleaned_prose:
-            meta["trailing_prose"] = cleaned_prose
+    _collect_after_terminator_meta(after_lines, meta)
 
     inner = body_lines[:end_rel]
     while True:
         first = next((i for i, ln in enumerate(inner) if ln.strip()), None)
         if first is None or not SPLIT_HEADER_RE.match(inner[first]):
             break
-        if any(_is_heredoc_terminator(ln, delim) for ln in inner[first + 1 :]):
+        if any(
+            _is_heredoc_terminator(ln, delim, allow_inline_backtick=False)
+            for ln in inner[first + 1 :]
+        ):
             break
         inner = inner[first + 1 :]
         meta["repaired"] = True
@@ -17552,7 +16462,6 @@ def _reassemble_split_payload_with_meta(
     joined = "\n".join(rebuilt)
     out = (joined + "\n") if joined and not joined.endswith("\n") else joined
     return out, None, meta
-
 
 def _reassemble_split_payload(payload: str) -> tuple[str, str | None]:
     """Reconstruct payloads split by chat Markdown fences when inner triple backticks appear."""
@@ -17813,6 +16722,138 @@ def extract_done_marker(reply_text: str, default_session: str | None = None) -> 
     return {"session": sess, "note": note, "reasoning": reasoning}
 
 
+def _match_end_of_reply_inline_terminator(line: str) -> tuple[str, bool] | None:
+    """Match a strict end-of-reply RUN_BLOCK/RUN_FIX terminator (optionally with trailing backtick or glued fence)."""
+    stripped = line.strip()
+    if not stripped:
+        return None
+    for d_tok in ("RUN_BLOCK", "RUN_FIX"):
+        if stripped == d_tok:
+            return d_tok, False
+        if re.fullmatch(rf"{re.escape(d_tok)}\s*`{{1,2}}", stripped):
+            return d_tok, False
+        if re.fullmatch(rf"`{{3,}}\s*{re.escape(d_tok)}(?:\s*`{{3,}})?", stripped):
+            return d_tok, True
+        if re.fullmatch(rf"{re.escape(d_tok)}\s*`{{3,}}", stripped):
+            return d_tok, True
+    return None
+
+
+def _extract_end_of_reply_inline_candidate(lines: list[str]) -> dict[str, object] | None:
+    """Pass 2: pair an explicit end-of-reply terminator with the last matching inline-prefixed header above it."""
+    n_lines = len(lines)
+    last_nb = next((k for k in range(n_lines - 1, -1, -1) if lines[k].strip()), None)
+    if last_nb is None:
+        return None
+    if FENCE_CLOSE_RE.match(lines[last_nb]):
+        term_idx = next((k for k in range(last_nb - 1, -1, -1) if lines[k].strip()), None)
+        if term_idx is None:
+            return None
+        block_end = last_nb + 1
+    else:
+        term_idx = last_nb
+        block_end = last_nb + 1
+
+    term_match = _match_end_of_reply_inline_terminator(lines[term_idx])
+    if term_match is None:
+        return None
+    delim, glued_fence = term_match
+
+    last_hdr: tuple[int, dict[str, object], str] | None = None
+    inner_hd_end = -1
+    for j in range(0, term_idx):
+        if j <= inner_hd_end:
+            continue
+        ln = lines[j]
+        if ln.lstrip().startswith("#"):
+            continue
+        inl = _match_inline_reply_cmd_header(ln)
+        if inl is not None and str(inl[0]["delim"]) == delim:
+            last_hdr = (j, inl[0], inl[1])
+            continue
+        close_k = _find_inner_heredoc_close(lines, j, term_idx)
+        if close_k != -1:
+            inner_hd_end = close_k
+
+    if last_hdr is None:
+        return None
+
+    hdr_idx, parsed, inline_prefix = last_hdr
+    inner = list(lines[hdr_idx + 1 : term_idx])
+    rebuilt, _ = _strip_orphan_fences_preserving_heredocs(inner)
+    payload_body = "\n".join(rebuilt).strip("\n")
+    payload = (payload_body + "\n") if payload_body else ""
+    return {
+        **parsed,
+        "payload": payload,
+        "start_line": hdr_idx,
+        "end_line": block_end,
+        "repaired": True,
+        "glued_fence": glued_fence,
+        "glued_tail": "",
+        "inline_prefix": inline_prefix,
+        "fenced_fallback": False,
+    }
+
+
+def _split_trailing_segment_inline_blocks(
+    seg_lines: list[str],
+    base_line: int,
+) -> tuple[list[str], list[tuple[int, str]]]:
+    """Separate hallucinated inline-prefixed blocks from trailing prose lines after a chosen column-0 block."""
+    prose_lines: list[str] = []
+    extra_blocks: list[tuple[int, str]] = []
+    t_idx = 0
+    while t_idx < len(seg_lines):
+        inl_t = _match_inline_reply_cmd_header(seg_lines[t_idx])
+        if inl_t is not None:
+            parsed_t = inl_t[0]
+            t_delim = str(parsed_t["delim"])
+            t_end, _, _, _ = _find_outer_heredoc_end_detailed(
+                seg_lines,
+                t_idx + 1,
+                t_delim,
+                allow_inline_backtick=True,
+            )
+            if t_end != -1:
+                if any(ln.strip() for ln in seg_lines[t_idx + 1 : t_end]):
+                    t_ref = str(parsed_t.get("ref") or parsed_t.get("session") or "")
+                    extra_blocks.append((base_line + t_idx, t_ref))
+                t_idx = t_end + 1
+                if t_idx < len(seg_lines) and _match_closing_fence_line(seg_lines[t_idx])[0]:
+                    t_idx += 1
+                continue
+        prose_lines.append(seg_lines[t_idx])
+        t_idx += 1
+    return prose_lines, extra_blocks
+
+
+def _build_done_extract_result(
+    done_info: dict[str, object],
+    reply_transport: str,
+) -> dict[str, object]:
+    return {
+        "ok": True,
+        "kind": "done",
+        "session": done_info["session"],
+        "step": None,
+        "ref": None,
+        "payload": "",
+        "reasoning": done_info["reasoning"],
+        "note": done_info["note"],
+        "repaired": False,
+        "glued_fence": False,
+        "trailing_prose": "",
+        "fenced_fallback": False,
+        "duplicate_count": 0,
+        "ignored_trailing_blocks": 0,
+        "ignored_trailing_refs": [],
+        "candidate_count": 0,
+        "reply_transport": "api_tool" if reply_transport == "api_tool" else "text",
+        "had_wrapper": False,
+    }
+
+
 def extract_reply_block(
     reply_text: str,
     default_session: str | None = None,
@@ -17827,129 +16868,144 @@ def extract_reply_block(
         return {"ok": False, "error": artifact_err}
     lines = norm.split("\n")
 
+    # Pass 1: Standard column-0 blocks only
     candidates: list[dict[str, object]] = []
     idx = 0
     n_lines = len(lines)
     while idx < n_lines:
         line = lines[idx]
-        std_parsed = _match_standard_reply_cmd_header(line)
-        inline_match = _match_inline_reply_cmd_header(line) if std_parsed is None else None
-        if std_parsed is not None or inline_match is not None:
-            inline_prefix: str | None = inline_match[1] if inline_match is not None else None
-            parsed = std_parsed if std_parsed is not None else inline_match[0]  # type: ignore[index]
-            if parsed is not None:
-                delim = str(parsed["delim"])
-                start_line = idx
-                has_glued_open_fence = line.lstrip().startswith("`" * 3)
-                if not has_glued_open_fence:
-                    prev_bound = int(candidates[-1]["end_line"]) if candidates else 0
-                    unmatched_open = _find_unmatched_open_fence(lines, prev_bound, idx)
-                    if unmatched_open is not None and not any(
-                        lines[k].strip() for k in range(unmatched_open + 1, idx)
-                    ):
-                        start_line = unmatched_open
-                body_start = idx + 1
-                end_idx, repaired, glued_fence, glued_tail = _find_outer_heredoc_end_detailed(
-                    lines, body_start, delim
-                )
-                if has_glued_open_fence:
-                    repaired = True
-                if inline_prefix is not None:
-                    repaired = True
-                    if end_idx != -1 and _inline_header_swallows_later_block(
-                        lines, body_start, end_idx, delim
-                    ):
-                        end_idx = -1
-                if end_idx == -1 and inline_prefix is None:
-                    repaired = True
-                    next_hdr_idx = n_lines
-                    inner_hd_next_end = -1
-                    for j in range(body_start, n_lines):
-                        if j <= inner_hd_next_end:
-                            continue
-                        if _match_standard_reply_cmd_header(lines[j]) is not None:
-                            next_hdr_idx = j
-                            break
-                        close_next_k = _find_inner_heredoc_close(lines, j, n_lines)
-                        if close_next_k != -1:
-                            inner_hd_next_end = close_next_k
-                    first_close_fence: int | None = None
-                    inner_hd_fence_end = -1
-                    for j in range(body_start, next_hdr_idx):
-                        if j <= inner_hd_fence_end:
-                            continue
-                        close_fence_k = _find_inner_heredoc_close(lines, j, next_hdr_idx)
-                        if close_fence_k != -1:
-                            inner_hd_fence_end = close_fence_k
-                            continue
-                        is_cf_j, _, _ = _match_closing_fence_line(lines[j])
-                        if is_cf_j:
-                            first_close_fence = j
-                            break
-                    if first_close_fence is not None:
-                        # Stop at the first closing fence outside inner heredocs so fenced
-                        # examples in trailing prose are never swallowed into the payload
-                        end_idx = first_close_fence
-                        _, first_cf_glued, first_cf_tail = _match_closing_fence_line(lines[end_idx])
-                        if first_cf_glued:
-                            glued_fence = True
-                            glued_tail = first_cf_tail
-                    elif next_hdr_idx < n_lines:
-                        end_idx = next_hdr_idx
-                        while end_idx > body_start and FENCE_OPEN_RE.match(lines[end_idx - 1]):
-                            end_idx -= 1
-                    else:
-                        nonblank = [j for j in range(body_start, n_lines) if lines[j].strip()]
-                        if nonblank:
-                            end_idx = n_lines
-                if end_idx != -1:
-                    inner = list(lines[body_start:end_idx])
-                    while True:
-                        first_nb = next((k for k, ln in enumerate(inner) if ln.strip()), None)
-                        if first_nb is None:
-                            break
-                        if _match_standard_reply_cmd_header(inner[first_nb]) is None:
-                            break
-                        if any(_is_heredoc_terminator(ln, delim) for ln in inner[first_nb + 1 :]):
-                            break
-                        inner = inner[first_nb + 1 :]
-                        repaired = True
-                    rebuilt, stripped_fences = _strip_orphan_fences_preserving_heredocs(inner)
-                    if stripped_fences:
-                        repaired = True
-                    payload_body = "\n".join(rebuilt).strip("\n")
-                    payload = (payload_body + "\n") if payload_body else ""
-                    block_end = end_idx + 1
-                    while block_end < n_lines:
-                        if not lines[block_end].strip():
-                            block_end += 1
-                            continue
-                        is_cf_end, cf_end_glued, cf_end_tail = _match_closing_fence_line(lines[block_end])
-                        if is_cf_end:
-                            block_end += 1
-                            if cf_end_glued:
-                                repaired = True
-                                glued_fence = True
-                                if cf_end_tail:
-                                    glued_tail = f"{glued_tail}\n{cf_end_tail}".strip() if glued_tail else cf_end_tail
-                            break
+        parsed = _match_standard_reply_cmd_header(line)
+        if parsed is not None:
+            delim = str(parsed["delim"])
+            start_line = idx
+            has_glued_open_fence = line.lstrip().startswith("`" * 3)
+            if not has_glued_open_fence:
+                prev_bound = int(candidates[-1]["end_line"]) if candidates else 0
+                unmatched_open = _find_unmatched_open_fence(lines, prev_bound, idx)
+                if unmatched_open is not None and not any(
+                    lines[k].strip() for k in range(unmatched_open + 1, idx)
+                ):
+                    start_line = unmatched_open
+            body_start = idx + 1
+            end_idx, repaired, glued_fence, glued_tail = _find_outer_heredoc_end_detailed(
+                lines, body_start, delim, allow_inline_backtick=False
+            )
+            if has_glued_open_fence:
+                repaired = True
+            if end_idx == -1:
+                repaired = True
+                next_hdr_idx = n_lines
+                inner_hd_next_end = -1
+                for j in range(body_start, n_lines):
+                    if j <= inner_hd_next_end:
+                        continue
+                    if lines[j].lstrip().startswith("#"):
+                        continue
+                    if _match_standard_reply_cmd_header(lines[j]) is not None:
+                        next_hdr_idx = j
                         break
-                    candidates.append({
-                        **parsed,
-                        "payload": payload,
-                        "start_line": start_line,
-                        "end_line": block_end,
-                        "repaired": repaired,
-                        "glued_fence": glued_fence,
-                        "glued_tail": glued_tail,
-                        "inline_prefix": inline_prefix or "",
-                        "fenced_fallback": False,
-                    })
-                    idx = max(idx + 1, end_idx + 1)
-                    continue
+                    close_next_k = _find_inner_heredoc_close(lines, j, n_lines)
+                    if close_next_k != -1:
+                        inner_hd_next_end = close_next_k
+                first_close_fence: int | None = None
+                inner_hd_fence_end = -1
+                for j in range(body_start, next_hdr_idx):
+                    if j <= inner_hd_fence_end:
+                        continue
+                    if lines[j].lstrip().startswith("#"):
+                        continue
+                    close_fence_k = _find_inner_heredoc_close(lines, j, next_hdr_idx)
+                    if close_fence_k != -1:
+                        inner_hd_fence_end = close_fence_k
+                        continue
+                    is_cf_j, _, _ = _match_closing_fence_line(lines[j])
+                    if is_cf_j:
+                        first_close_fence = j
+                        break
+                if first_close_fence is not None:
+                    # Stop at the first closing fence outside inner heredocs so fenced
+                    # examples in trailing prose are never swallowed into the payload
+                    end_idx = first_close_fence
+                    _, first_cf_glued, first_cf_tail = _match_closing_fence_line(lines[end_idx])
+                    if first_cf_glued:
+                        glued_fence = True
+                        glued_tail = first_cf_tail
+                elif next_hdr_idx < n_lines:
+                    end_idx = next_hdr_idx
+                    while end_idx > body_start and FENCE_OPEN_RE.match(lines[end_idx - 1]):
+                        end_idx -= 1
+                else:
+                    nonblank = [j for j in range(body_start, n_lines) if lines[j].strip()]
+                    if nonblank:
+                        end_idx = n_lines
+            if end_idx != -1:
+                inner = list(lines[body_start:end_idx])
+                while True:
+                    first_nb = next((k for k, ln in enumerate(inner) if ln.strip()), None)
+                    if first_nb is None:
+                        break
+                    if _match_standard_reply_cmd_header(inner[first_nb]) is None:
+                        break
+                    if any(
+                        _is_heredoc_terminator(ln, delim, allow_inline_backtick=False)
+                        for ln in inner[first_nb + 1 :]
+                    ):
+                        break
+                    inner = inner[first_nb + 1 :]
+                    repaired = True
+                rebuilt, stripped_fences = _strip_orphan_fences_preserving_heredocs(inner)
+                if stripped_fences:
+                    repaired = True
+                payload_body = "\n".join(rebuilt).strip("\n")
+                payload = (payload_body + "\n") if payload_body else ""
+                block_end = end_idx + 1
+                while block_end < n_lines:
+                    if not lines[block_end].strip():
+                        block_end += 1
+                        continue
+                    is_cf_end, cf_end_glued, cf_end_tail = _match_closing_fence_line(lines[block_end])
+                    if is_cf_end:
+                        block_end += 1
+                        if cf_end_glued:
+                            repaired = True
+                            glued_fence = True
+                            if cf_end_tail:
+                                glued_tail = f"{glued_tail}\n{cf_end_tail}".strip() if glued_tail else cf_end_tail
+                        break
+                    break
+                candidates.append({
+                    **parsed,
+                    "payload": payload,
+                    "start_line": start_line,
+                    "end_line": block_end,
+                    "repaired": repaired,
+                    "glued_fence": glued_fence,
+                    "glued_tail": glued_tail,
+                    "inline_prefix": "",
+                    "fenced_fallback": False,
+                })
+                idx = max(idx + 1, end_idx + 1)
+                continue
         idx += 1
 
-    if not candidates and (allow_fenced_fallback or default_session is not None):
+    non_empty = [c for c in candidates if str(c.get("payload") or "").strip()]
+    if not non_empty:
+        if candidates:
+            return {"ok": False, "error": "extracted block is empty"}
+        # Standalone [<session>] DONE takes strict precedence over inline-prefixed fallback
+        done_info = extract_done_marker(norm, default_session=default_session)
+        if done_info is not None:
+            return _build_done_extract_result(done_info, reply_transport)
+
+        # Pass 2: Strict end-of-reply inline-prefixed fallback
+        inline_cand = _extract_end_of_reply_inline_candidate(lines)
+        if inline_cand is not None:
+            candidates = [inline_cand]
+            non_empty = [c for c in candidates if str(c.get("payload") or "").strip()]
+            if not non_empty:
+                return {"ok": False, "error": "extracted block is empty"}
+
+    if not non_empty and (allow_fenced_fallback or default_session is not None):
         fenced_blocks: list[dict[str, object]] = []
         i = 0
         while i < n_lines:
@@ -17985,6 +17041,7 @@ def extract_reply_block(
                         "repaired": repaired_fence,
                         "glued_fence": f_glued,
                         "glued_tail": f_glued_tail,
+                        "inline_prefix": "",
                         "fenced_fallback": True,
                     })
                 i = close_idx + 1
@@ -17992,32 +17049,9 @@ def extract_reply_block(
             i += 1
         if fenced_blocks:
             candidates = fenced_blocks
+            non_empty = [c for c in candidates if str(c.get("payload") or "").strip()]
 
-    non_empty = [c for c in candidates if str(c.get("payload") or "").strip()]
     if not non_empty:
-        if not candidates:
-            done_info = extract_done_marker(norm, default_session=default_session)
-            if done_info is not None:
-                return {
-                    "ok": True,
-                    "kind": "done",
-                    "session": done_info["session"],
-                    "step": None,
-                    "ref": None,
-                    "payload": "",
-                    "reasoning": done_info["reasoning"],
-                    "note": done_info["note"],
-                    "repaired": False,
-                    "glued_fence": False,
-                    "trailing_prose": "",
-                    "fenced_fallback": False,
-                    "duplicate_count": 0,
-                    "ignored_trailing_blocks": 0,
-                    "ignored_trailing_refs": [],
-                    "candidate_count": 0,
-                    "reply_transport": "api_tool" if reply_transport == "api_tool" else "text",
-                    "had_wrapper": False,
-                }
         if candidates:
             return {"ok": False, "error": "extracted block is empty"}
         return {
@@ -18069,17 +17103,13 @@ def extract_reply_block(
             chosen_idx = matched_idx
     chosen = unique_candidates[chosen_idx]
     trailing_cands = unique_candidates[chosen_idx + 1 :]
-    ignored_trailing_blocks = len(trailing_cands)
     # Duplicates of the chosen or later blocks are discarded trailing blocks;
     # duplicated templates before the chosen block are not
     post_dups = [d for u, d in duplicates if u >= chosen_idx]
-    duplicate_count = len(post_dups)
-    discarded = sorted(trailing_cands + post_dups, key=lambda c: int(c["start_line"]))
-    ignored_trailing_refs: list[str] = []
-    for tc in discarded:
-        t_ref = tc.get("ref") or tc.get("session")
-        if isinstance(t_ref, str) and t_ref:
-            ignored_trailing_refs.append(t_ref)
+    discarded_entries: list[tuple[int, str]] = [
+        (int(tc["start_line"]), str(tc.get("ref") or tc.get("session") or ""))
+        for tc in (trailing_cands + post_dups)
+    ]
 
     chosen_inline_prefix = str(chosen.get("inline_prefix") or "").strip()
     if chosen_idx > 0:
@@ -18098,9 +17128,10 @@ def extract_reply_block(
             lead_lines.append(chosen_inline_prefix)
         reasoning = _clean_reply_reasoning(lead_lines)
 
-    # Collect non-empty trailing prose after the closing fence of the chosen block (excluding trailing candidate spans)
+    # Collect non-empty trailing prose and any hallucinated inline-prefixed blocks after chosen
     chosen_end_line = int(chosen["end_line"])
     trailing_prose_lines: list[str] = []
+    extra_inline_blocks: list[tuple[int, str]] = []
     glued_tail_str = str(chosen.get("glued_tail") or "").strip()
     if glued_tail_str:
         trailing_prose_lines.append(glued_tail_str)
@@ -18110,11 +17141,25 @@ def extract_reply_block(
         tc_end = int(tc["end_line"])
         if tc_start >= cursor:
             if tc_start > cursor:
-                trailing_prose_lines.extend(lines[cursor:tc_start])
+                seg_prose, seg_inline = _split_trailing_segment_inline_blocks(
+                    lines[cursor:tc_start], cursor
+                )
+                trailing_prose_lines.extend(seg_prose)
+                extra_inline_blocks.extend(seg_inline)
             cursor = max(cursor, tc_end)
     if cursor < n_lines:
-        trailing_prose_lines.extend(lines[cursor:n_lines])
+        seg_prose, seg_inline = _split_trailing_segment_inline_blocks(
+            lines[cursor:n_lines], cursor
+        )
+        trailing_prose_lines.extend(seg_prose)
+        extra_inline_blocks.extend(seg_inline)
     trailing_prose = _clean_trailing_prose(trailing_prose_lines)
+
+    ignored_trailing_blocks = len(trailing_cands) + len(extra_inline_blocks)
+    duplicate_count = len(post_dups)
+    discarded_entries.extend(extra_inline_blocks)
+    discarded_entries.sort(key=lambda item: item[0])
+    ignored_trailing_refs = [ref for _, ref in discarded_entries if ref]
 
     session = str(chosen["session"]) if chosen.get("session") else default_session
     step = str(chosen["step"]) if chosen.get("step") else None
@@ -18149,7 +17194,6 @@ def extract_reply_block(
         "reply_transport": transport,
         "had_wrapper": True,
     }
-
 
 def clipboard_reply_error(reply_text: str, session: str) -> str | None:
     """Return why a pasted reply cannot run in <session>, or None when it holds a runnable block for it."""
