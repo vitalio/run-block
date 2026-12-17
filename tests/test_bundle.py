@@ -1422,6 +1422,11 @@ class TestBundle(RunBlockTestCase):
         self.assertNotIn("Session completion & handoff", flat_rule)
         self.assertNotIn("to initialize a new session", flat_rule)
         self.assertIn("- Session completion (`[<session>] DONE`):", self.mod.EMBEDDED_RULE_BASH)
+        self.assertIn("bounded by single-turn output budget", flat_rule)
+        self.assertIn("roughly `> 150-200` script lines", flat_rule)
+        self.assertIn("mid-block output token truncation", flat_rule)
+        self.assertIn("concludes the current autonomous step chain", flat_rule)
+        self.assertIn("continuing sequentially from `<session>/<last_step + 1>`", flat_rule)
         self.assertIn("Never pass `-y` or `--yes` on a `{{cmd:run}}` command line.", flat_rule)
         self.assertTrue(all(len(ln) <= 80 for ln in self.mod.EMBEDDED_RULE_BASH.splitlines()))
 

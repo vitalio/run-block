@@ -223,6 +223,40 @@ class TestUiDialogue(RunBlockTestCase):
         self.assertIn("Skipped clipboard copy.", shown)
         self.assertFalse(self.mod._ALT_SCREEN["held"])
 
+    def test_inline_syntax_error_and_not_run_cards_bind_end_dialogue_in_info(self):
+        class _KeepOpen(io.StringIO):
+            def close(self) -> None:
+                pass
+
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        cases = (
+            ("SYNTAX ERROR", "[s1/1] SYNTAX ERROR (exit 2)\nline 1: unexpected EOF\n"),
+            ("NOT RUN", "[s1/1] NOT RUN: skipped by user\n"),
+        )
+        sdir, step_dir, _ = self._dialogue_step()
+        out = step_dir / "out"
+        for title_kind, out_body in cases:
+            with self.subTest(title_kind=title_kind):
+                out.write_text(out_body, encoding="utf-8")
+                tty_w = _KeepOpen()
+                pager_keys = iter(["quit", "enter"])
+                with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+                     unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
+                     unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["cat"], "cat")), \
+                     unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO("i\nesc\n"))), \
+                     unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(pager_keys)), \
+                     unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True), \
+                     unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 40)), \
+                     unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+                    self.mod.offer_clipboard_copy("s1/1", out, rc=2, title_kind=title_kind, sdir=sdir)
+                frames = [self.mod.ANSI_RE.sub("", fr) for fr in tty_w.getvalue().split("\x1b[H")[1:]]
+                self.assertGreaterEqual(len(frames), 1)
+                self.assertEqual(frames[0].count("› Copy to clipboard"), 1)
+                self.assertEqual(frames[0].count("Copy prompt only"), 1)
+                self.assertEqual(frames[0].count("Paste from clipboard"), 1)
+                self.assertEqual(frames[0].count("(no actions for this card)"), 0)
+
     def test_actions_dialogue_large_output_guard_and_prompt_only_copy(self):
         sdir, step_dir, _ = self._dialogue_step()
         out = step_dir / "out"

@@ -99,6 +99,11 @@ class TestFix(RunBlockTestCase):
         self.assertIn(">   1 | old = 'abc", out_syn)
         self.assertIn("Hint: the RUN_FIX heredoc passes text literally", out_syn)
 
+        py39_eol = SyntaxError("EOL while scanning string literal", ("<unknown>", 1, 12, "old = 'abc\n"))
+        with unittest.mock.patch.object(self.mod.ast, "parse", side_effect=py39_eol):
+            eol_ctx = self.mod._fix_syntax_context("old = 'abc\nassert text.count(old) == 1\n")
+        self.assertTrue(any("Hint: the RUN_FIX heredoc passes text literally" in ln for ln in eol_ctx))
+
         # Shell commands that happen to be valid Python AST expressions (ls -la, cd /tmp, pwd, git)
         # and next_seq_ref when later steps already exist in session
         with contextlib.redirect_stdout(io.StringIO()):

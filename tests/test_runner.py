@@ -1599,6 +1599,12 @@ class TestStepOutputColors(RunBlockTestCase):
         self.assertEqual(self.mod.ANSI_RE.sub("", ansi), out)
         self.assertFalse((self.tmp / "s1/2" / self.mod.STEP_OUT_ANSI_FILE).exists())
 
+        # Retrying a step that previously produced out.ansi clears stale out.ansi even on syntax failure
+        (self.tmp / "s1/1/block.sh").write_text("if true; then\n", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertNotEqual(self.mod.cmd_retry("s1/1", auto_yes=True), 0)
+        self.assertFalse((self.tmp / "s1/1" / self.mod.STEP_OUT_ANSI_FILE).exists())
+
 
 class TestBundlePreRunAndPostRunStepHooks(RunBlockTestCase):
     def test_bundle_pre_run_persists_env_functions_and_shell_options_across_steps(self):
