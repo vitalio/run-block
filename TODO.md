@@ -1,24 +1,3 @@
-# 🔎 [REVIEW] B32: Remove dead legacy symbols, redundant globals() lookups, duplicate redraw code, and non-English literals across src/ and tests/ — *Removed dead symbols, globals() indirection, duplicate redraw code, and non-English literals*
-
-- Depends on: B27 -> B31
-- Bump: `PATCH`
-- Consolidates `B23`.
-- Remove unused legacy definitions, redundant wrappers, dynamic `globals().get(...)` lookups, duplicated code, and remaining non-English test/comment literals across the repository:
-  - **Dead top-level symbols and legacy aliases in `src/`**:
-    - Remove unreferenced `HELP_COMMANDS` (`src/header.py:90`), `LOG_VIEW_ORDER` (`src/ui_sections.py:41`), `PANEL_HOTKEYS_HINT` (`src/ui_sections.py:13`), `_info_part_total()` (`src/ui_viewers.py:14`), `_prompt_yes_no_box` alias (`src/ui_prompt.py:316`), `_safety_prompt_prefix()` (`src/ui_prompt.py:457`), `_reassemble_split_payload()` wrapper (`src/reply.py:463`), `_char_display_width` alias (`src/ui.py:390`), and `_script_ext()` (`src/session_meta.py:1`), updating callers/tests to use the canonical functions directly (`prompt_yes_no_box`, `_reassemble_split_payload_with_meta`, `char_width`, `format_safety_box`).
-    - Remove legacy `SectionLayout` class (`src/ui_sections.py:53`, whose `caps` dict is never mutated after `+/-` removal in `F125`/`F126`) and compute `max(3, rows // SECTION_OVERVIEW_ROW_DIVISOR)` directly in `_run_sections()` (`src/ui_ribbon.py:725`).
-    - Remove unused `lines_cnt` parameter and `"lines_str"` key from `_make_table_row()` (`src/bundle_view.py:121,137`) and stale `\S+L\s+` token from `_BOX_TAG_ITEM_RE` (`src/ui.py:514`).
-  - **Canonical function calls instead of `globals().get(...)` & duplicate wrappers**:
-    - Replace `globals().get(...)` indirection across `src/bundle.py`, `src/safety.py`, `src/ui.py`, `src/ui_artifacts.py`, `src/ui_info.py`, `src/ui_prompt.py`, and `src/ui_viewers.py` with direct calls (adjusting `MODULE_ORDER` in `build.py` if needed so all callees precede callers or resolve directly at call time).
-    - Reuse `classify_bundle_parts_for_api()` inside `split_bundle_for_api()` (`src/agent.py:261,345`) instead of duplicating the `[system]` / `[user]` part-classification loop, and add unit test coverage for `classify_bundle_parts_for_api()` and `append_user_reply_turn()` in `tests/test_agent.py`.
-    - Deduplicate the 20-line inline card redraw block in `offer_clipboard_copy()` (`src/ui_prompt.py:1168-1187`) by calling the local `_redraw_box()` helper (`src/ui_prompt.py:1106`).
-  - **English-only comments, test fixtures, and archive text (`src/reply.py`, `tests/`, `TODO_ARCHIVE.md`, from `B23`)**:
-    - Replace remaining non-English comments, sample headers (such as `Chat-Lang`), and sample reply prose across `src/reply.py` (`_match_heredoc_terminator()` comment), `tests/test_bundle.py`, `tests/test_reply.py`, `tests/test_ui.py`, and `TODO_ARCHIVE.md` (`F104` example line) with English text, keeping neutral Unicode tokens (`café`, `日本語`) for multi-byte UTF-8 test cases.
-- Acceptance criteria:
-  - Zero unused top-level symbols, `globals().get(...)` indirections, or non-English prose/language tags remain in `src/`, `tests/`, `TODO.md`, or `TODO_ARCHIVE.md`.
-  - `split_bundle_for_api()` delegates part partitioning to `classify_bundle_parts_for_api()`, and both `classify_bundle_parts_for_api()` and `append_user_reply_turn()` are covered in `tests/test_agent.py`.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
 # 🎯 [NEXT] B37: Preserve unfenced --fix target in normalize_api_tool_script and strip indented bullet prefixes in inline headers
 
 - Depends on: B27 -> B31 -> B32
@@ -38,7 +17,7 @@
 - Decompose `src/reply.py` and `tests/test_reply.py` (after `B27` removes the obsolete quote lexer) via programmatic AST slicing (`ast.parse` `node.lineno`..`node.end_lineno`) into two cohesive, single-responsibility source modules (~550-750L each) and two mirrored unit-test modules (`<= ~1000L` each):
   - **`src/reply_parse.py` (fence/heredoc matchers, two-pass block extraction & split-fence reassembly layer)**:
     - Fence, heredoc, and command-header regexes/matchers (`_match_heredoc_terminator()`, `_is_heredoc_terminator()`, `_match_closing_fence_line()`, `_strip_orphan_fences_preserving_heredocs()`, `_parse_reply_cmd_tokens()`, `_match_standard_reply_cmd_header()`, `_match_inline_reply_cmd_header()`, `_find_inner_heredoc_close()`, `_is_inner_open_fence()`, `_strip_unclosed_trailing_backticks()`, `_strip_inline_prefix_fences()`).
-    - Outer heredoc boundary detection, split-payload reassembly, reasoning/prose cleaners, `extract_done_marker()`, and two-pass `extract_reply_block()` (`_count_available_delim_terminators()`, `_find_outer_heredoc_end_detailed()`, `_clean_trailing_prose()`, `_reassemble_split_payload_with_meta()`, `_reassemble_split_payload()`, `_find_unmatched_open_fence()`, `_clean_reply_reasoning()`, `extract_done_marker()`, `extract_reply_block()`).
+    - Outer heredoc boundary detection, split-payload reassembly, reasoning/prose cleaners, `extract_done_marker()`, and two-pass `extract_reply_block()` (`_count_available_delim_terminators()`, `_find_outer_heredoc_end_detailed()`, `_clean_trailing_prose()`, `_reassemble_split_payload_with_meta()`, `_find_unmatched_open_fence()`, `_clean_reply_reasoning()`, `extract_done_marker()`, `extract_reply_block()`).
   - **`src/reply.py` (protocol diagnostics, clipboard/API normalization & session CLI dispatch layer)**:
     - Prompt-injection detection and protocol violation reminders (`_detect_output_prompt_injection_warning()`, `_format_discarded_refs_range()`, `format_protocol_reminder_lines()`).
     - Clipboard validation, API tool-script normalization, session/fix-target resolution, and `cmd_run_reply()` (`_candidate_session_tiers()`, `_is_non_reply_clipboard_artifact()`, `clipboard_reply_error()`, `normalize_api_tool_script()`, `_resolve_reply_session()`, `_resolve_latest_fix_target()`, `cmd_run_reply()`).
