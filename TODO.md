@@ -80,12 +80,6 @@
        - When scanning continuation lines (`m > line_idx`) of a candidate `'''` (`ch == "'"`), `_is_unclosed_shell_triple_quote()` (`src/reply.py:644-646`) skips `'` via `_is_prose_apostrophe(mln, mj)` even though in a multiline POSIX concatenated quote (`echo '''hello\nusers'` or `echo '''hello\nworld's`) line `m` starts inside the open single-quoted string started by the third `'` of `'''`, where the first `'` closes that string. If a later command in the same `RUN_BLOCK` uses `'''` (such as `python3 -c '''` ... `'''` embedding `RUN_BLOCK`), `_is_unclosed_shell_triple_quote()` sees `ch_count == 0` on `users'` / `world's`, pairs `echo '''hello` with `python3 -c '''`, and either truncates the outer `RUN_BLOCK` mid-script at the quoted delimiter or leaves a phantom unclosed `'''` that corrupts subsequent quoted mentions (`payload="'\necho done_ok\n"`).
        - Conversely, on a genuine multiline triple-quoted example after an unterminated inline prose mention (such as `"Do not emit " + backtick + "run s141/3 <<'RUN_BLOCK'"` followed by a `'''` or `"""` block containing `# check 'foo` or `# check "foo` and a quoted delimiter line before `[s141] DONE`), an interior line with an odd number of `'` / `"` triggers `if ch_count % 2 == 1: return False` (`src/reply.py:665-666`) before reaching the closing `'''` / `"""` line; `_compute_shell_quote_closes()` then closes the quote on `# check`, treats the quoted delimiter line as an executable terminator, and runs the prose snippet `"when quoting '''\n# check 'foo\n"` as `s141/3` instead of returning `kind == "done"`. Fix both cases and add regression tests in `tests/test_reply.py`.
 
-# 🎯 [NEXT] D4: Design workspace state fingerprinting and drift detection across steps
-
-- Depends on: F92, F93
-- Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py`.
-- Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in `src/ui.py` (`START STEP` / `END STEP`), and classified as mutating vs read-only in `src/safety.py` and `tests/test_runner.py` and `tests/test_safety.py`.
-
 # 🎯 [NEXT] B31: Fix SESSION COMPLETED prompt arrow, SYNTAX ERROR/NOT RUN info dialogue, stale out.ansi on --retry, Python 3.9 --fix EOL hint, and post-DONE rule/doc sync
 
 - Depends on: B27
@@ -165,9 +159,18 @@
   - Every `src/<module>.py` (except `header.py`) has a corresponding `tests/test_<module>.py`, and no test file exceeds ~1200 lines.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
-# 🎯 [NEXT] B36: Normalize inline progress command width, whitespace, and multiline span suffix
+# 🎯 [NEXT] B34: Mark generated single-file run executable as -diff in .gitattributes
 
 - Depends on: B27 -> B31 -> B32 -> B35 -> B33
+- Bump: `PATCH`
+- Add `.gitattributes` at the repository root marking the generated standalone executable `run -diff` so `git diff`, `git show`, and `git log -p` omit duplicated multi-thousand-line text patches from the built artifact while preserving `--stat` summaries and explicit `git diff --text` inspection.
+- Acceptance criteria:
+  - `.gitattributes` marks `run -diff` so default `git log -p -1 -- run` omits the generated text patch while `git diff --text` remains available.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
+# 🎯 [NEXT] B36: Normalize inline progress command width, whitespace, and multiline span suffix
+
+- Depends on: B27 -> B31 -> B32 -> B35 -> B33 -> B34
 - Bump: `PATCH`
 - Unify single-line operation description formatting across `_ProgressLineFilter._format_step_banner()` and `_ProgressLineFilter._format_step_done()` in `src/runner.py`:
   - **Whitespace collapsing**: normalize `info["desc"]` runs of whitespace, tabs, and indentation across newlines via `re.sub(r"\s+", " ", raw_desc).strip()` instead of `.replace("\n", " ")` so multiline commands (`node -e`, `jq`, `awk`, `curl`) do not waste terminal columns on leading indentation.
@@ -179,21 +182,12 @@
   - Truncated multiline non-`python`/non-heredoc operations append `... (<N> lines)` when width permits and omit the suffix when the command fits without truncation or when `desc` already reports line count.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
-# 🎯 [NEXT] B34: Mark generated single-file run executable as -diff in .gitattributes
-
-- Depends on: B27 -> B31 -> B32 -> B33
-- Bump: `PATCH`
-- Add `.gitattributes` at the repository root marking the generated standalone executable `run -diff` so `git diff`, `git show`, and `git log -p` omit duplicated multi-thousand-line text patches from the built artifact while preserving `--stat` summaries and explicit `git diff --text` inspection.
-- Acceptance criteria:
-  - `.gitattributes` marks `run -diff` so default `git log -p -1 -- run` omits the generated text patch while `git diff --text` remains available.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
 # 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
 
 - Depends on: F102
 - Depends on: F108
 - Depends on: F126
-- Depends on: B27 -> B31 -> B32 -> B33 -> B34
+- Depends on: B27 -> B31 -> B32 -> B35 -> B33 -> B34 -> B36
 - Bump: `MINOR`
 - Move the dynamic session preamble below the static `[system]` prefix in `<session>/0` and add an explicit model-delivery order view mode alongside the source-chain tree in `src/bundle.py`, `src/bundle_plan.py`, `src/bundle_view.py`, `src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/header.py`, and `README.md`:
   - **Cache-friendly `<session>/0` prefix ordering (`src/bundle.py`, `src/bundle_plan.py`, `src/agent.py`)**:
@@ -209,8 +203,7 @@
 
 - Depends on: F79
 - Depends on: F83
-- Depends on: B27 -> B31 -> B32 -> B35 -> B33 -> B36
-- Depends on: F106
+- Depends on: B27 -> B31 -> B32 -> B35 -> B33 -> B34 -> B36 -> F106
 - Author an ADR under `docs/adr/` (superseding the in-process LLM transport sections of `docs/adr/0001-built-in-api-agent-mode.md`) scoping `run` strictly as a zero-dependency single-file session ledger, static risk scanner (`src/safety.py`), OS sandbox executor (`bwrap` / `sandbox-exec`), clipboard handler, and lightweight `i(nfo)` bundle/step inspector, while delegating LLM API loops and rich fullscreen TUI frontends to external tools over a machine-readable CLI and filesystem contract.
 - Define the `--json` / NDJSON CLI contract across `src/cli.py`, `src/runner.py`, `src/bundle.py`, `src/fix.py`, `src/safety.py`, and `src/inspect_cmd.py`:
   - `run --start --json [-p TEXT] [--session NAME] [--sandbox MODE]`: ingest `Bundle-Protocol: 1` `stdin` into `<session>/0` (running `Bundle-Post-Run` and persisting `bundle_plan` `[system]`/`[user]` part offsets from `F106`) and emit JSON (`session`, `session_dir`, `workdir`, `sandbox`, `next_step`, `headers`, `bundle_plan`).
@@ -254,8 +247,8 @@
 
 # 🎯 [NEXT] F123: Add session archiving to run --clean (with --purge for deletion) and auto-archiving on session completion
 
-- Depends on: B27 -> B31 -> B32 -> B33
 - Depends on: F126
+- Depends on: B27 -> B31 -> B32 -> B35 -> B33 -> B34
 - Bump: `MINOR`
 - Scope: session archiving, `--clean` / `--purge`, and auto-archive on completion (`src/inspect_cmd.py`, `src/session_meta.py`, `src/config.py`, `src/cli.py`, `src/header.py`, `README.md`).
 - **Archive-by-default in `run --clean` with explicit `--purge` for deletion**:
@@ -265,3 +258,9 @@
 - **Archive listing & transparent restoration**:
   - Surface archived sessions in `run --list` (or `run --list --archive`) and transparently unpack/read archived sessions when accessed via `run -i <session>`, `run --show <session>`, or `run --retry <session>`.
 - Add unit tests in `tests/test_inspect_cmd.py` and `tests/test_cli.py`.
+
+# ⏸️ [HOLD] D4: Design workspace state fingerprinting and drift detection across steps — *Defer workspace fingerprinting, sandbox policies, and step-DAG lineage until after --json runner extraction (D9)*
+
+- Depends on: F92, F93
+- Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py`.
+- Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in `src/ui.py` (`START STEP` / `END STEP`), and classified as mutating vs read-only in `src/safety.py` and `tests/test_runner.py` and `tests/test_safety.py`.
