@@ -836,6 +836,80 @@ class TestReply(RunBlockTestCase):
         self.assertEqual(meta8.get("reply_transport"), "api_tool")
         self.assertEqual(meta8.get("protocol_violations"), {"wrapped_tool_script": True})
 
+    def test_normalize_api_tool_script_preserves_fix_target_on_fenced_and_unfenced_wrappers(self):
+        fence = chr(96) * 3
+        rb = "RUN_" + "BLOCK"
+        rf = "RUN_" + "FIX"
+        norm_fn = self.mod.normalize_api_tool_script
+        fix_body = (
+            "old = 'alpha'\n"
+            "new = 'beta'\n"
+            "assert text.count(old) == 1\n"
+            "text = text.replace(old, new, 1)\n"
+        )
+
+        wrapper_cases = (
+            (f"run --fix s141/1 <<'{rf}'\n{fix_body}{rf}\n", "s141/1", False),
+            (f"run --fix s141/1_1 <<'{rf}'\n{fix_body}{rf}", "s141/1_1", False),
+            (f"  run --fix s141/2 <<-{rf}\r\n{fix_body}{rf}\r\n", "s141/2", False),
+            (f"Applying targeted patch:\nrun --fix s141/3 <<\"{rf}\"\n{fix_body}{rf}\n", "s141/3", False),
+            (f"{fence}bash\nrun --fix s141/4 <<'{rf}'\n{fix_body}{rf}\n{fence}\n", "s141/4", False),
+            (f"{fence}python\nrun --fix s141/4_1 <<'{rf}'\n{fix_body}{rf}{fence}\n", "s141/4_1", True),
+        )
+        for idx_w, (raw_script, exp_target, exp_glued) in enumerate(wrapper_cases):
+            with self.subTest(idx_w=idx_w):
+                res = norm_fn(raw_script, session="s141", fix_target=None)
+                self.assertEqual(res["kind"], "fix")
+                self.assertEqual(res["fix_target"], exp_target)
+                self.assertEqual(res["payload"], fix_body)
+                self.assertTrue(res["had_wrapper"])
+                self.assertEqual(res["glued_fence"], exp_glued)
+                exp_pv = {"wrapped_tool_script": True}
+                if exp_glued:
+                    exp_pv["glued_fence"] = True
+                self.assertEqual(res["protocol_violations"], exp_pv)
+
+        # Explicit fix_target argument takes precedence over embedded wrapper target
+        res_explicit = norm_fn(
+            f"run --fix s141/1 <<'{rf}'\n{fix_body}{rf}\n",
+            session="s141",
+            fix_target="s141/2",
+        )
+        self.assertEqual(res_explicit["kind"], "fix")
+        self.assertEqual(res_explicit["fix_target"], "s141/2")
+        self.assertEqual(res_explicit["payload"], fix_body)
+        self.assertTrue(res_explicit["had_wrapper"])
+
+        # Raw Python fix payload without wrapper stays clean
+        res_raw_fix = norm_fn(fix_body, session="s141", fix_target="s141/1")
+        self.assertEqual(res_raw_fix["kind"], "fix")
+        self.assertEqual(res_raw_fix["fix_target"], "s141/1")
+        self.assertEqual(res_raw_fix["payload"], fix_body)
+        self.assertFalse(res_raw_fix["had_wrapper"])
+        self.assertIsNone(res_raw_fix["protocol_violations"])
+
+        # Unfenced normal RUN_BLOCK wrapper stays kind="normal" with fix_target=None
+        res_norm_wrap = norm_fn(
+            f"run s141/2 <<'{rb}'\necho ok\n{rb}\n",
+            session="s141",
+            fix_target=None,
+        )
+        self.assertEqual(res_norm_wrap["kind"], "normal")
+        self.assertIsNone(res_norm_wrap["fix_target"])
+        self.assertEqual(res_norm_wrap["payload"], "echo ok\n")
+        self.assertTrue(res_norm_wrap["had_wrapper"])
+
+        # Shell commands mistakenly wrapped in --fix are downgraded to normal
+        res_shell_in_fix = norm_fn(
+            f"run --fix s141/1 <<'{rf}'\ngit status -sb\n{rf}\n",
+            session="s141",
+            fix_target=None,
+        )
+        self.assertEqual(res_shell_in_fix["kind"], "normal")
+        self.assertIsNone(res_shell_in_fix["fix_target"])
+        self.assertEqual(res_shell_in_fix["payload"], "git status -sb\n")
+        self.assertTrue(res_shell_in_fix["had_wrapper"])
+
     def test_output_prompt_injection_and_protocol_spoofing_warnings(self):
         self.mod.start_session("spi")
         expected_warn_suffix = (
@@ -1280,6 +1354,56 @@ class TestReply(RunBlockTestCase):
                 self.assertTrue(res_rc["ok"])
                 self.assertTrue(res_rc["repaired"])
                 self.assertEqual(res_rc["reasoning"], exp_reasoning)
+
+        # 4. Indented and unindented bare Markdown list markers before inline headers
+        bullet_prefixes = (
+            "- ",
+            "* ",
+            "+ ",
+            "1. ",
+            "12. ",
+            "  - ",
+            "    * ",
+            "\t+ ",
+            "  1. ",
+            "   42. ",
+            f"  - {fence}bash ",
+            f"   3. {fence} ",
+        )
+        for idx_bp, bp in enumerate(bullet_prefixes):
+            for use_bt in (False, True):
+                hdr_open = bt if use_bt else ""
+                hdr_close = bt if use_bt else ""
+                with self.subTest(idx_bp=idx_bp, use_bt=use_bt):
+                    with_prose = (
+                        "Steps completed:\n"
+                        "  1. Inspected target module\n"
+                        f"{bp}{hdr_open}run s141/4 <<'{rb}'\necho bullet_ok\n{rb}{hdr_close}\n"
+                    )
+                    res_wp = fn(with_prose, default_session="s141")
+                    self.assertTrue(res_wp["ok"])
+                    self.assertEqual(res_wp["kind"], "normal")
+                    self.assertEqual(res_wp["payload"], "echo bullet_ok\n")
+                    self.assertEqual(
+                        res_wp["reasoning"],
+                        "Steps completed:\n  1. Inspected target module",
+                    )
+
+                    bare_only = f"{bp}{hdr_open}run --fix s141/1 <<'{rf}'\ntext = text.replace('a', 'b', 1)\n{rf}{hdr_close}\n"
+                    res_bo = fn(bare_only, default_session="s141")
+                    self.assertTrue(res_bo["ok"])
+                    self.assertEqual(res_bo["kind"], "fix")
+                    self.assertEqual(res_bo["ref"], "s141/1")
+                    self.assertEqual(res_bo["reasoning"], "")
+
+        # Indented bullet carrying real prose keeps its text in reasoning
+        prose_bullet = (
+            "Summary:\n"
+            f"  - Run check now: {bt}run s141/4 <<'{rb}'\necho with_prose\n{rb}{bt}\n"
+        )
+        res_pb = fn(prose_bullet, default_session="s141")
+        self.assertTrue(res_pb["ok"])
+        self.assertEqual(res_pb["reasoning"], "Summary:\n- Run check now:")
 
     def test_inline_closed_spans_quoted_mentions_and_mid_reply_mentions_rejected(self):
         bt = chr(96)
