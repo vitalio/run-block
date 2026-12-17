@@ -15944,7 +15944,7 @@ def _match_inline_reply_cmd_header(line: str) -> tuple[dict[str, object], str] |
         if parsed.get("ref") is None and parsed.get("kind") != "fix":
             continue
         inline_prefix = _strip_inline_prefix_fences(raw_prefix)
-        if re.fullmatch(r"[-*+]|\d+\.", inline_prefix):
+        if re.fullmatch(r"\s*(?:[-*+]|\d+\.)", inline_prefix):
             inline_prefix = ""
         return parsed, inline_prefix
     return None
@@ -17130,7 +17130,7 @@ def normalize_api_tool_script(
     stripped = raw.strip()
     has_fence_or_heredoc = bool(
         FENCE_OPEN_RE.match(stripped.split("\n", 1)[0])
-        or REPLY_CMD_HEADER_RE.search(raw)
+        or any(REPLY_CMD_HEADER_RE.match(ln) for ln in raw.splitlines())
         or TRAILING_FENCE_RE.search(raw)
     )
     had_wrapper = False
