@@ -288,7 +288,7 @@ def _fix_syntax_context(fix_code: str) -> list[str]:
         for n in range(max(1, lineno - 2), min(len(lines), lineno + 2) + 1):
             mark = ">" if n == lineno else " "
             out.append(f"{mark} {n:>3} | {lines[n - 1]}")
-    if any(k in msg for k in ("unterminated", "continuation", "unicode", "unexpected character", "EOF")):
+    if any(k in msg for k in ("unterminated", "continuation", "unicode", "unexpected character", "EOF", "EOL")):
         out.append(
             "Hint: the RUN_FIX heredoc passes text literally; write newlines as \\n inside Python "
             "string literals and build triple backticks via chr(96) * 3"

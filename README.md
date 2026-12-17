@@ -260,12 +260,13 @@ lowercase `[y/n]` and require an explicit `y` or `n`.
   `<!-- bundle:<nonce>:end -->` markers are parsed into per-part metrics and
   stripped from `<session>/0` (keeping raw markers in `<session>/0.raw` for
   `e(dit)`, and falling back to `===== ... =====` sections when no boundary is
-  set). The `Parts` table (`i(nfo)` and `--bundle-plan`) shows `%`,
-  `LINES`, `CHARS`, `~TOKENS` (row values without `~`), `KIND`, and `SOURCE`
-  columns bracketed by top and bottom `100.0%` `[total]` rows, with sequential
-  dim row numbers `1..M`,
-  `chain`-indented `[bundle]` / `[rule]` tree shares, and automatic highlights
-  for large parts (>=10% or ~3k tokens accented; >=25% or ~10k tokens warning).
+  set). The `Parts` table (`i(nfo)` and `--bundle-plan`) shows `%`, `CHARS`,
+  `~TOKENS` (row values without `~`), `KIND`, and `SOURCE` columns (bracketed
+  by top and bottom `100.0%` `[total]` rows in `--bundle-plan` and inline
+  `START SESSION` tables; `totals=False` in fullscreen `Step 0`), with
+  sequential dim row numbers `1..M`, `chain`-indented `[bundle]` / `[rule]`
+  tree shares, and automatic highlights for large parts (>=10% or ~3k tokens
+  accented; >=25% or ~10k tokens warning).
 - **Bundle protocol version & fragment kinds**: `Bundle-Protocol: 1` declares
   `context-bundle-protocol` v1; an unsupported version prints a warning on
   `stderr` while the bundle is still ingested. Fragments use the 4 canonical

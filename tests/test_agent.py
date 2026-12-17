@@ -134,9 +134,25 @@ class TestAgentProtocolAndClients(RunBlockTestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertEqual(raw_md.count(forbidden), 0)
 
-        for required in ("fix_target", "--done", "Workdir", "START", "END", "script"):
+        body_lines = [ln for ln in raw_md.splitlines() if not ln.startswith("# Description:")]
+        self.assertTrue(all(len(ln) <= 80 for ln in body_lines))
+        self.assertTrue(all(len(ln) <= 80 for ln in rendered.splitlines()))
+        flat_api = " ".join(rendered.split())
+        for required in (
+            "fix_target",
+            "--done",
+            "Workdir",
+            "START",
+            "END",
+            "script",
+            "bounded by single-turn output budget",
+            "roughly `> 150-200` script lines",
+            "mid-argument output token truncation",
+            "concludes the current autonomous step chain",
+            "continuing sequentially from `<session>/<last_step + 1>` with `fix_target` unset",
+        ):
             with self.subTest(required=required):
-                self.assertGreaterEqual(rendered.count(required), 1)
+                self.assertGreaterEqual(flat_api.count(required), 1)
 
     def test_bundle_prefix_splitter_lossless_and_cross_session_immutable(self) -> None:
         s1_dir = self._init_session_from_bundle(

@@ -13,20 +13,24 @@ the step view.
 - `run_script()` owns one `_StepExecution` class for both modes: it spawns the
   child on one merged PTY/pipe descriptor, feeds `_ProgressLineFilter`, and
   persists `<step>/out` and `meta.json` in `finish()`.
-- `confirm_execution()` passes an executor callback to the fullscreen view.
-  `Execute block` starts `_StepExecution(live=True)` and the `_run_sections()`
-  loop keeps the alternate screen: it waits on keys, `SIGWINCH`, and the child
+- `confirm_execution()` passes an executor callback (`_execute_in_place()`) to
+  the fullscreen view. `Execute script` re-validates scripts edited inside the
+  view with `bash -n` (refreshing the action summary and deferring to
+  `run_script()`'s `SYNTAX ERROR` handling only when validation fails), starts
+  `_StepExecution(live=True)`, and keeps the alternate screen in the
+  `_run_sections()` loop: it waits on keys, `SIGWINCH`, and the child
   descriptor in one `select` (`_read_pager_key(wake_fd=..., timeout=...)`),
   pumps output in a time-boxed `_pump_live()`, and redraws `Actions` status,
   live `Output` operations, and the `Output Log` tail.
 - On EOF `_finish_live()` persists the step and switches the same view to
-  `END STEP` with the dialogue on `Copy output`; the view returns `reopen`
-  kwargs so `_show_info_fullscreen()` history navigation reopens `END STEP` and
-  `confirm_execution()` prints an inline status instead of re-prompting.
+  `END STEP` with the dialogue on `Copy to clipboard`; the view returns
+  `reopen` kwargs so `_show_info_fullscreen()` history navigation reopens
+  `END STEP` and `confirm_execution()` prints an inline status instead of
+  re-prompting.
 - The live child runs in a new session with `stdin` from `/dev/null`, so it
-  cannot read keys from or draw on the terminal the TUI owns; `Interrupt
-  (SIGINT)` signals its process group after an in-place `[y/N]`
-  confirmation, and leaving the view is blocked while it runs.
+  cannot read keys from or draw on the terminal the TUI owns; `Stop execution
+  (SIGINT)` signals its process group after an in-place modal confirmation,
+  and leaving the view is blocked while it runs.
 
 ## Rejected alternatives
 
@@ -34,8 +38,9 @@ the step view.
   filter and step artifacts for no gain over a single `select` loop.
 - Writing a partial `<step>/out` during the run: a crash would leave a step
   that looks finished to conflict detection and history views.
-- Running scripts edited inside the view in place: their syntax errors are
-  reported by inline `SYNTAX ERROR` handling, so they defer to the inline run.
+- Deferring all scripts edited inside the view to the inline run: valid edits
+  pass `bash -n` in `_execute_in_place()` and run in place, returning `None` to
+  `run_script()` only when syntax validation fails.
 
 ## Consequences
 

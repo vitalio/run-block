@@ -1143,7 +1143,7 @@ def offer_clipboard_copy(
                     info_state = _show_info_fullscreen(
                         title_kind=title_kind,
                         history_start=action if action in HISTORY_NAV else None,
-                        dialogue="end" if is_end_box else ("session" if is_start_bundle else None),
+                        dialogue="session" if is_start_bundle else "end",
                         label=label,
                         tty_r=tty_r,
                         tty_w=tty_w,

@@ -1496,7 +1496,7 @@ def _guard_completed_session(
         choice = prompt_yes_no_box(
             "SESSION COMPLETED",
             _completed_lines(),
-            f"-> Reopen session {session}?",
+            f"Reopen session {session}?",
             default_yes=False,
             yes_status="✓ Session reopened.",
             no_status="✗ Session stays completed.",
@@ -1763,6 +1763,7 @@ def cmd_retry(
         return rc_done
     out_path.unlink(missing_ok=True)
     (step_dir / "out.orig").unlink(missing_ok=True)
+    (step_dir / STEP_OUT_ANSI_FILE).unlink(missing_ok=True)
     (step_dir / "meta.json").unlink(missing_ok=True)
     (step_dir / "error").unlink(missing_ok=True)
     (step_dir / "aborted").unlink(missing_ok=True)

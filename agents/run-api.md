@@ -9,8 +9,12 @@ optional `fix_target` when patching a failed step).
 
 1. ONE `{{cmd:run}}` CALL PER TURN (BATCH COMMANDS INSIDE `script`):
    Batch all related file reads, edits, and checks into a single `{{cmd:run}}`
-   tool call (never emit parallel tool calls or read one file per turn). Once
-   you invoke `{{cmd:run}}`, stop and wait for the `[<session>/<step>]`
+   tool call (never emit parallel tool calls or read one file per turn),
+   bounded by single-turn output budget: when an edit or generated payload is
+   large or spans many files/hunks (roughly `> 150-200` script lines), split
+   mutations across sequential `<session>/<step>` turns rather than emitting an
+   oversized `script` that risks mid-argument output token truncation. Once you
+   invoke `{{cmd:run}}`, stop and wait for the `[<session>/<step>]`
    `tool_result` output before taking the next step — never anticipate or
    simulate command output.
 2. RAW `script` ARGUMENT (NO MARKDOWN FENCES OR HEREDOC WRAPPERS):
@@ -60,7 +64,10 @@ optional `fix_target` when patching a failed step).
   no further actions are planned unless requested by the user, do NOT invoke
   the `{{cmd:run}}` tool or call `--done`. Instead, end your final summary
   reply with a standalone line `[<session>] DONE` (or
-  `[<session>] DONE: <concise note>`) at column 0.
+  `[<session>] DONE: <concise note>`) at column 0. `[<session>] DONE` only
+  concludes the current autonomous step chain; the `{{cmd:run}}` tool protocol
+  stays active across follow-up user turns (continuing sequentially from
+  `<session>/<last_step + 1>` with `fix_target` unset).
 - Terminal execution boundary: Scope file mutations and deletions in
   `{{cmd:run}}` steps to `Workdir` (or explicit target workspace repositories
   and mounted session paths); never access `$HOME` secrets (`~/.ssh`,

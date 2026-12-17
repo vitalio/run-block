@@ -177,7 +177,7 @@ class TestInspectCmd(RunBlockTestCase):
         box.assert_called_once()
         args, kwargs = box.call_args
         self.assertEqual(args[0], "SESSION COMPLETED")
-        self.assertEqual(args[2], "-> Reopen session s1?")
+        self.assertEqual(args[2], "Reopen session s1?")
         self.assertFalse(kwargs["default_yes"])
         box_lines = args[1]
         self.assertIn("", box_lines)
@@ -193,6 +193,19 @@ class TestInspectCmd(RunBlockTestCase):
         self.assertRegex(body_part, r"Note:\s+done for today")
         self.assertTrue(self.mod.is_session_completed(sdir))
         self.assertFalse(self.mod._step_dir(sdir, "2").exists())
+
+        class _KeepOpen(io.StringIO):
+            def close(self) -> None:
+                pass
+
+        tty_w = _KeepOpen()
+        with unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO("n\n"))), \
+                unittest.mock.patch.object(self.mod, "offer_clipboard_copy"), \
+                contextlib.redirect_stdout(_Tty()):
+            self.assertEqual(self.mod.cmd_normal("s1/2", "echo two\n"), 130)
+        rendered = self.mod.ANSI_RE.sub("", tty_w.getvalue())
+        self.assertEqual(rendered.count("-> Reopen session s1? [y/N/i(nfo)]:"), 1)
+        self.assertEqual(rendered.count("-> ->"), 0)
 
         with unittest.mock.patch.object(self.mod, "prompt_yes_no_box", return_value=True), \
                 unittest.mock.patch.object(self.mod, "run_script", return_value=0) as run, \
