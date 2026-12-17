@@ -1,4 +1,4 @@
-# 🎯 [NEXT] B27: Recover run blocks prefixed by inline prose/backtick without matching inline or nested examples — *simplified scope: two-pass end-of-reply inline fallback without prose/shell quote lexer*
+# 🔎 [REVIEW] B27: Recover run blocks prefixed by inline prose/backtick without matching inline or nested examples — *simplified inline block recovery to two-pass end-of-reply fallback and removed prose/shell quote lexer*
 
 - Bump: `PATCH`
 - Simplify `B27` in `src/reply.py` and `tests/test_reply.py` to a clean, two-pass end-of-reply fallback for inline-prefixed `run` blocks, removing the ~1550-line multi-language prose/shell quote-and-apostrophe lexer introduced in `aad81f1..74bd450` so standard column-0 blocks never run prose heuristics:
