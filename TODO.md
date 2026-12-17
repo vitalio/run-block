@@ -193,7 +193,7 @@
 - Depends on: F102
 - Depends on: F108
 - Depends on: F126
-- Depends on: B27 -> B31 -> B32 -> B33
+- Depends on: B27 -> B31 -> B32 -> B33 -> B34
 - Bump: `MINOR`
 - Move the dynamic session preamble below the static `[system]` prefix in `<session>/0` and add an explicit model-delivery order view mode alongside the source-chain tree in `src/bundle.py`, `src/bundle_plan.py`, `src/bundle_view.py`, `src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/header.py`, and `README.md`:
   - **Cache-friendly `<session>/0` prefix ordering (`src/bundle.py`, `src/bundle_plan.py`, `src/agent.py`)**:
