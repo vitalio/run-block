@@ -1,6 +1,8 @@
-# 🔎 [REVIEW] B37: Preserve unfenced --fix target in normalize_api_tool_script and strip indented bullet prefixes in inline headers — *Preserved unfenced --fix target in normalize_api_tool_script and stripped indented bare list markers in inline headers*
+### 🔎 [REVIEW] B37: Preserve unfenced --fix target in normalize_api_tool_script and strip indented bullet prefixes in inline headers
 
-- Depends on: B27 -> B31 -> B32
+> - **Depends on:** `B27 -> B31 -> B32`
+> - **Note:** Preserved unfenced --fix target in normalize_api_tool_script and stripped indented bare list markers in inline headers
+
 - Bump: `PATCH`
 - Address two minor out-of-scope edge cases spotted during the `B27` audit in `src/reply.py`:
   - **Unfenced multiline `--fix` heredocs in `normalize_api_tool_script()` (`src/reply.py:1530`)**: `REPLY_CMD_HEADER_RE.search(raw)` runs against a multiline `raw` tool script without `re.MULTILINE`, so an unfenced multiline `run --fix <session>/<target> <<'RUN_FIX'` wrapper passed via the API `script` tool argument (with `fix_target=None`) misses `has_fence_or_heredoc`, falls back to `_reassemble_split_payload_with_meta()`, and returns `kind="normal"` with `fix_target=None` instead of extracting `kind="fix"` and `fix_target="<session>/<target>"`. Check `any(REPLY_CMD_HEADER_RE.match(ln) for ln in raw.splitlines())` in `has_fence_or_heredoc`.
@@ -10,9 +12,13 @@
   - Indented and unindented bare Markdown list markers (`-`, `*`, `+`, `<N>.`) before an end-of-reply inline `run` header are stripped cleanly without leaving a trailing bullet token in `reasoning`.
   - Covered by unit tests in `tests/test_reply.py`, and `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
-# 🎯 [NEXT] B35: Split src/reply.py and tests/test_reply.py into modular block parser and reply dispatch layers
+---
 
-- Depends on: B27 -> B31 -> B32 -> B37
+### 🔎 [REVIEW] B35: Split src/reply.py and tests/test_reply.py into modular block parser and reply dispatch layers
+
+> - **Depends on:** `B27 -> B31 -> B32 -> B37`
+> - **Note:** Split src/reply_parse.py and src/reply.py with mirrored test suites
+
 - Bump: `PATCH`
 - Decompose `src/reply.py` and `tests/test_reply.py` (after `B27` removes the obsolete quote lexer) via programmatic AST slicing (`ast.parse` `node.lineno`..`node.end_lineno`) into two cohesive, single-responsibility source modules (~550-750L each) and two mirrored unit-test modules (`<= ~1000L` each):
   - **`src/reply_parse.py` (fence/heredoc matchers, two-pass block extraction & split-fence reassembly layer)**:
@@ -29,9 +35,12 @@
   - Both `tests/test_reply_parse.py` and `tests/test_reply.py` mirror their corresponding `src/` modules and stay under ~1000 lines.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly with zero symbol drift.
 
-# 🎯 [NEXT] B33: Align test suite with Python rules: safe_repr override, postponed annotations, in-process CLI checks, and mirrored test files
+---
 
-- Depends on: B27 -> B31 -> B32 -> B37 -> B35
+### 🎯 [NEXT] B33: Align test suite with Python rules: safe_repr override, postponed annotations, in-process CLI checks, and mirrored test files
+
+> - **Depends on:** `B27 -> B31 -> B32 -> B37 -> B35`
+
 - Bump: `PATCH`
 - Bring `tests/` and `src/header.py` into full compliance with `vitalio/agents-rules:lang/python` and testing layout rules:
   - **Bounded `safe_repr` diagnostics (`tests/helpers.py`)**: override `unittest.case.safe_repr = lambda obj, short=True: unittest.util.safe_repr(obj, short=short)` in `tests/helpers.py` so failed `assertIn` / `assertNotIn` assertions truncate large buffers instead of dumping full text with `short=False`.
@@ -44,18 +53,24 @@
   - Every `src/<module>.py` (except `header.py`) has a corresponding `tests/test_<module>.py`, and no test file exceeds ~1200 lines.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
-# 🎯 [NEXT] B34: Mark generated single-file run executable as -diff in .gitattributes
+---
 
-- Depends on: B27 -> B31 -> B32 -> B37 -> B35 -> B33
+### 🎯 [NEXT] B34: Mark generated single-file run executable as -diff in .gitattributes
+
+> - **Depends on:** `B27 -> B31 -> B32 -> B37 -> B35 -> B33`
+
 - Bump: `PATCH`
 - Add `.gitattributes` at the repository root marking the generated standalone executable `run -diff` so `git diff`, `git show`, and `git log -p` omit duplicated multi-thousand-line text patches from the built artifact while preserving `--stat` summaries and explicit `git diff --text` inspection.
 - Acceptance criteria:
   - `.gitattributes` marks `run -diff` so default `git log -p -1 -- run` omits the generated text patch while `git diff --text` remains available.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
-# 🎯 [NEXT] B36: Normalize inline progress command width, whitespace, and multiline span suffix
+---
 
-- Depends on: B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34
+### 🎯 [NEXT] B36: Normalize inline progress command width, whitespace, and multiline span suffix
+
+> - **Depends on:** `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34`
+
 - Bump: `PATCH`
 - Unify single-line operation description formatting across `_ProgressLineFilter._format_step_banner()` and `_ProgressLineFilter._format_step_done()` in `src/runner.py`:
   - **Whitespace collapsing**: normalize `info["desc"]` runs of whitespace, tabs, and indentation across newlines via `re.sub(r"\s+", " ", raw_desc).strip()` instead of `.replace("\n", " ")` so multiline commands (`node -e`, `jq`, `awk`, `curl`) do not waste terminal columns on leading indentation.
@@ -67,12 +82,12 @@
   - Truncated multiline non-`python`/non-heredoc operations append `... (<N> lines)` when width permits and omit the suffix when the command fits without truncation or when `desc` already reports line count.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
 
-# 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
+---
 
-- Depends on: F102
-- Depends on: F108
-- Depends on: F126
-- Depends on: B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36
+### 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
+
+> - **Depends on:** `F102`, `F108`, `F126`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36`
+
 - Bump: `MINOR`
 - Move the dynamic session preamble below the static `[system]` prefix in `<session>/0` and add an explicit model-delivery order view mode alongside the source-chain tree in `src/bundle.py`, `src/bundle_plan.py`, `src/bundle_view.py`, `src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/header.py`, and `README.md`:
   - **Cache-friendly `<session>/0` prefix ordering (`src/bundle.py`, `src/bundle_plan.py`, `src/agent.py`)**:
@@ -84,11 +99,12 @@
     - In the `Step 0` card's `b(undle)` panel in the fullscreen TUI, bind hotkey `o` (`o(rder): model/tree` in the bottom bar) to toggle live between the collapsible source-chain tree and the model-delivery order table while keeping part selection (`#1..#N`) synchronized with the `l(og)` panel (`Bundle` / `Part` tabs).
 - Add unit tests in `tests/test_bundle.py`, `tests/test_bundle_plan.py`, `tests/test_bundle_view.py`, `tests/test_agent.py`, `tests/test_ui_ribbon.py`, `tests/test_ui_info.py`, and `tests/test_ui.py` covering cache-first `<session>/0` preamble placement, `--bundle-plan --order`, `[system]`/`[user]` grouping metrics, and interactive `o` mode toggling in `Step 0`.
 
-# 🎯 [NEXT] D9: Design machine-readable --json runner contract and extract built-in LLM API client
+---
 
-- Depends on: F79
-- Depends on: F83
-- Depends on: B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36 -> F106
+### 🎯 [NEXT] D9: Design machine-readable --json runner contract and extract built-in LLM API client
+
+> - **Depends on:** `F79`, `F83`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36 -> F106`
+
 - Author an ADR under `docs/adr/` (superseding the in-process LLM transport sections of `docs/adr/0001-built-in-api-agent-mode.md`) scoping `run` strictly as a zero-dependency single-file session ledger, static risk scanner (`src/safety.py`), OS sandbox executor (`bwrap` / `sandbox-exec`), clipboard handler, and lightweight `i(nfo)` bundle/step inspector, while delegating LLM API loops and rich fullscreen TUI frontends to external tools over a machine-readable CLI and filesystem contract.
 - Define the `--json` / NDJSON CLI contract across `src/cli.py`, `src/runner.py`, `src/bundle.py`, `src/fix.py`, `src/safety.py`, and `src/inspect_cmd.py`:
   - `run --start --json [-p TEXT] [--session NAME] [--sandbox MODE]`: ingest `Bundle-Protocol: 1` `stdin` into `<session>/0` (running `Bundle-Post-Run` and persisting `bundle_plan` `[system]`/`[user]` part offsets from `F106`) and emit JSON (`session`, `session_dir`, `workdir`, `sandbox`, `next_step`, `headers`, `bundle_plan`).
@@ -99,41 +115,53 @@
   - Remove built-in HTTP/SSE LLM provider transport, model profile/role routing, and `chat.json` compaction code (`src/agent.py`, `tests/test_agent.py`, `agents/run-api.md`, `EMBEDDED_RULE_API` in `src/header.py` and `build.py`, and model profile settings in `src/config.py`), while retaining pure `Bundle-Protocol: 1` `[system]`/`[user]` part classification in `src/bundle_plan.py` and `src/bundle_view.py` (`F106`) and keeping `scrub_child_env()` stripping provider and cloud secret environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`).
   - Freeze the built-in `run -i` / `i(nfo)` fullscreen inspector (`src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`) at its current lightweight zero-dependency bundle, step, and output inspection scope.
 
-# 🎯 [NEXT] D6: Design session execution policies and post-step revert guards
+---
 
-- Depends on: D4, F114
+### 🎯 [NEXT] D6: Design session execution policies and post-step revert guards
+
+> - **Depends on:** `D4`, `F114`
+
 - Evaluate declarative session-level execution constraints, granular per-step sandbox permissions, and network domain allowlisting on top of `Bundle-Workdir` and `Bundle-Mount` (`F114`) in `meta.json` / `context-bundle-protocol` preamble headers (`src/bundle.py`, `src/config.py`, `src/runner.py`, `src/safety.py`, `src/ui.py`, `src/ui_ribbon.py`, `src/ui_dialogue.py`):
   - Role & path write policies: support role-based allowed write globs (e.g. `role=plan` restricted to `TODO*.md`, `role=design` restricted to `docs/adr/**`, `AGENTS.md`, and `TODO*.md`, `role=review` restricted to `TODO*.md`), hard blocks on destructive patterns (`rm -rf /`, `rm -rf ~`, outside-`Workdir` deletes, `.git/hooks` or `~/.ssh` tampering), and pre-step working-tree snapshots (`git stash create`) with one-key revert in `END STEP` / `Step #: Output` `a(ctions)` (or automatic rollback on policy violation).
   - Granular per-step sandbox elevation in `START STEP` / `Step #: Input`: building on the tool-agnostic `Bundle-Workdir` and `Bundle-Mount` file/directory mounts from `F114` (keeping `run-block` completely decoupled from `todo-md` file formats), default to `nonet` / `strict` OS-level isolation (`bwrap` / `sandbox-exec`, hiding `~` and `~/.ssh` so even obfuscated Python/Node commands triggered by a prompt injection cannot exfiltrate secrets or access the network at the syscall level), detect when a step requires network access (`git push`/`pull`, `curl`) or extra directory mounts in `src/safety.py`, and let the user grant one-step network or extra-folder access interactively in `START STEP` (`s(andbox)` in inline cards, or an `a(ctions)` choice / non-conflicting hotkey in the fullscreen `Step #: Input` card where `s` focuses `s(cript)`) without disabling isolation for the rest of the session.
   - Network domain allowlist proxy (`allowed_domains`): design a lightweight stdlib-only localhost HTTP `CONNECT` / SOCKS proxy inside the parent `run` process bridged into the `nonet` / `strict` sandbox so steps can be restricted to explicit trusted domains (e.g. `github.com`, `api.github.com`, `pypi.org`) while blocking all direct outbound sockets, arbitrary domains, and DNS exfiltration.
 - Cover enforcement, per-step permission prompts, domain proxy filtering, and rollback semantics in `tests/test_runner.py`, `tests/test_safety.py`, and `tests/test_ui.py`.
 
-# 🎯 [NEXT] D7: Design pre-flight sandbox dry-run preview via temporary git worktree
+---
 
-- Depends on: D6
+### 🎯 [NEXT] D7: Design pre-flight sandbox dry-run preview via temporary git worktree
+
+> - **Depends on:** `D6`
+
 - Explore an optional pre-flight simulation mode (`src/config.py`, `src/runner.py`) that executes a candidate block inside a temporary lightweight `git worktree` (or isolated copy) before touching the main working tree.
 - Define how actual mutated files and diff summaries are presented in `START STEP` (`src/ui.py`, `src/safety.py`), how cleanup and non-Git fallbacks behave, and how to test safely in `tests/test_runner.py` and `tests/test_safety.py`.
 
-# 🎯 [NEXT] D5: Design tamper-evident hash chain and parent-step verification for session history
+---
 
-- Depends on: D4
+### 🎯 [NEXT] D5: Design tamper-evident hash chain and parent-step verification for session history
+
+> - **Depends on:** `D4`
+
 - Evaluate storing a SHA-256 digest per executed step (covering script text, exit code, output, and post-step state fingerprint) linked via `prev_hash` in `src/runner.py`.
 - Clarify protocol details for optional parent-hash anchoring in `Next-Block` headers (`agents/run.md`), a `run --verify <session>` integrity check in `src/cli.py`, and test coverage in `tests/test_runner.py` and `tests/test_cli.py`.
 
-# 🎯 [NEXT] D8: Design explicit parent-step DAG lineage for session branches and retries
+---
 
-- Depends on: D5
-- Depends on: F116
-- Depends on: F126
+### 🎯 [NEXT] D8: Design explicit parent-step DAG lineage for session branches and retries
+
+> - **Depends on:** `D5`, `F116`, `F126`
+
 - Explore recording explicit `parent_step` / `parent_hash` metadata for every step, `--fix` patch (`s1/1_1`), and `--retry` run in `src/runner.py` so session history forms an unambiguous DAG rather than relying solely on lexical step names.
 - Align the parent-step DAG and time-travel model with the multi-card state ribbon (`Step 0`, `Step #: Input`, `Step #: Output`) from `F126`:
   - Support two distinct branching points on the card ribbon: pre-execution branching from `Step #: Input` (`parent_step = k - 1`: re-generating, editing, or patching a proposed `Reasoning` + `Script` reply against the post-`k-1` workspace state) and post-execution branching from `Step #: Output` (`parent_step = k`: forking from a completed step `k`'s `Result`/`Output` by editing or adding a user `Prompt` in `p(rompt)` or reverting the workspace snapshot).
   - Define how branch lineage is inspected in `--list` / `--show` and navigated via `[`/`]` and `{`/`}` across the card ribbon in the TUI, and how it is verified in `tests/test_runner.py` and `tests/test_cli.py`.
 
-# 🎯 [NEXT] F123: Add session archiving to run --clean (with --purge for deletion) and auto-archiving on session completion
+---
 
-- Depends on: F126
-- Depends on: B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34
+### 🎯 [NEXT] F123: Add session archiving to run --clean (with --purge for deletion) and auto-archiving on session completion
+
+> - **Depends on:** `F126`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34`
+
 - Bump: `MINOR`
 - Scope: session archiving, `--clean` / `--purge`, and auto-archive on completion (`src/inspect_cmd.py`, `src/session_meta.py`, `src/config.py`, `src/cli.py`, `src/header.py`, `README.md`).
 - **Archive-by-default in `run --clean` with explicit `--purge` for deletion**:
@@ -144,8 +172,12 @@
   - Surface archived sessions in `run --list` (or `run --list --archive`) and transparently unpack/read archived sessions when accessed via `run -i <session>`, `run --show <session>`, or `run --retry <session>`.
 - Add unit tests in `tests/test_inspect_cmd.py` and `tests/test_cli.py`.
 
-# ⏸️ [HOLD] D4: Design workspace state fingerprinting and drift detection across steps — *Defer workspace fingerprinting, sandbox policies, and step-DAG lineage until after --json runner extraction (D9)*
+---
 
-- Depends on: F92, F93
+### ⏸️ [HOLD] D4: Design workspace state fingerprinting and drift detection across steps
+
+> - **Depends on:** `F92`, `F93`
+> - **Note:** Defer workspace fingerprinting, sandbox policies, and step-DAG lineage until after --json runner extraction (D9)
+
 - Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py`.
 - Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in `src/ui.py` (`START STEP` / `END STEP`), and classified as mutating vs read-only in `src/safety.py` and `tests/test_runner.py` and `tests/test_safety.py`.
