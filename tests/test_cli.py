@@ -450,6 +450,69 @@ class TestCli(RunBlockTestCase):
             rc_bchk = build.main(["--check"])
         self.assertEqual(rc_bchk, 0, bchk_err.getvalue())
 
+        gitattributes = ROOT / ".gitattributes"
+        self.assertTrue(gitattributes.is_file())
+        attr_rules = [
+            ln.strip()
+            for ln in gitattributes.read_text(encoding="utf-8").splitlines()
+            if ln.strip() and not ln.lstrip().startswith("#")
+        ]
+        self.assertIn("run -diff", attr_rules)
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            attr_repo = td_path / "repo"
+            (attr_repo / "src").mkdir(parents=True)
+            shutil.copy2(gitattributes, attr_repo / ".gitattributes")
+            (attr_repo / "run").write_text("#!/usr/bin/env python3\nprint('v1_built')\n", encoding="utf-8")
+            (attr_repo / "src" / "mod.py").write_text("VALUE = 'v1_src'\n", encoding="utf-8")
+            git_env = {
+                **os.environ,
+                "HOME": str(td_path / "home"),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "LC_ALL": "C",
+            }
+
+            def git_run(*args: str) -> subprocess.CompletedProcess[str]:
+                proc = subprocess.run(
+                    ["git", *args],
+                    cwd=str(attr_repo),
+                    env=git_env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self._assert_ok(proc)
+                return proc
+
+            git_run("init", "-q")
+            attr_out = git_run("check-attr", "diff", "--", "run", "src/mod.py").stdout
+            self.assertIn("run: diff: unset", attr_out)
+            self.assertIn("src/mod.py: diff: unspecified", attr_out)
+
+            commit_cfg = ("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false")
+            git_run("add", ".gitattributes", "run", "src/mod.py")
+            git_run(*commit_cfg, "commit", "-q", "-m", "Initial build")
+            (attr_repo / "run").write_text("#!/usr/bin/env python3\nprint('v2_built_marker')\n", encoding="utf-8")
+            (attr_repo / "src" / "mod.py").write_text("VALUE = 'v2_src_marker'\n", encoding="utf-8")
+            git_run("add", "run", "src/mod.py")
+            git_run(*commit_cfg, "commit", "-q", "-m", "Rebuild executable")
+            (attr_repo / "run").write_text("#!/usr/bin/env python3\nprint('v3_worktree_marker')\n", encoding="utf-8")
+
+            for case, git_args, hidden_marker in (
+                ("log", ("log", "-p", "-1", "--", "run"), "v2_built_marker"),
+                ("show", ("show", "--format=", "HEAD", "--", "run"), "v2_built_marker"),
+                ("diff", ("diff", "--", "run"), "v3_worktree_marker"),
+            ):
+                with self.subTest(case=case):
+                    out = git_run(*git_args).stdout
+                    self.assertIn("Binary files a/run and b/run differ", out)
+                    self.assertNotIn(hidden_marker, out)
+
+            self.assertIn("run |", git_run("log", "--stat", "-1", "--", "run").stdout)
+            self.assertIn("+print('v3_worktree_marker')", git_run("diff", "--text", "--", "run").stdout)
+            self.assertIn("+VALUE = 'v2_src_marker'", git_run("log", "-p", "-1", "--", "src/mod.py").stdout)
+
         for idx in range(1, 5):
             sdir = self.tmp / f"s{idx}"
             step1 = sdir / "1"

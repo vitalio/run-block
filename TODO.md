@@ -56,9 +56,10 @@
 
 ---
 
-### 🎯 [NEXT] B34: Mark generated single-file run executable as -diff in .gitattributes
+### 🔎 [REVIEW] B34: Mark generated single-file run executable as -diff in .gitattributes
 
 > - **Depends on:** `B27 -> B31 -> B32 -> B37 -> B35 -> B33`
+> - **Note:** Added .gitattributes marking run -diff and unit tests verifying suppressed default patches, --stat summaries, and --text diffs.
 
 - Bump: `PATCH`
 - Add `.gitattributes` at the repository root marking the generated standalone executable `run -diff` so `git diff`, `git show`, and `git log -p` omit duplicated multi-thousand-line text patches from the built artifact while preserving `--stat` summaries and explicit `git diff --text` inspection.
