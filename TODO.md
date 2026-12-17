@@ -1,32 +1,3 @@
-### 🔎 [REVIEW] B33: Align test suite with Python rules: safe_repr override, postponed annotations, in-process CLI checks, and mirrored test files
-
-> - **Depends on:** `B27 -> B31 -> B32 -> B37 -> B35`
-> - **Note:** Restored from __future__ import annotations in src/header.py, rebuilt ./run with AST BitOr annotation coverage test in tests/test_cli.py, and removed unused imports across 5 test modules
-
-- Bump: `PATCH`
-- Bring `tests/` and `src/header.py` into full compliance with `vitalio/agents-rules:lang/python` and testing layout rules:
-  - **Bounded `safe_repr` diagnostics (`tests/helpers.py`)**: override `unittest.case.safe_repr = lambda obj, short=True: unittest.util.safe_repr(obj, short=short)` in `tests/helpers.py` so failed `assertIn` / `assertNotIn` assertions truncate large buffers instead of dumping full text with `short=False`.
-  - **Postponed annotations rule (`from __future__ import annotations`)**: remove unnecessary `from __future__ import annotations` from files that have no annotations (`src/header.py`, `tests/test_config.py`, `tests/test_inspect_cmd.py`, `tests/test_ui_markdown.py`, `tests/test_ui_ribbon.py`) or only Python 3.9-compatible annotations (`tests/test_agent.py`, `tests/test_bundle.py`, `tests/test_cli.py`, `tests/test_fix.py`, `tests/test_reply.py`, `tests/test_safety.py`, `tests/test_ui.py`, `tests/test_ui_dialogue.py`, `tests/test_ui_history.py`, `tests/test_ui_sections.py`), keeping it only in files whose annotations use `X | Y` or forward references.
-  - **In-process CLI tests (`tests/test_cli.py`)**: replace redundant `self._run_subprocess([str(SCRIPT), "-h"])` calls in `test_help_layout_width_and_alignment`, `test_help_lists_session_inspection_flags`, and `test_done_cli_flags_and_help` with in-process `self._run(...)` (keeping a single process-boundary smoke test in `test_help_and_version`), and test `build.main(["-h"])` / `build.main(["--check"])` in-process instead of spawning `subprocess.run([sys.executable, str(ROOT / "build.py"), ...])`.
-  - **Mirrored modular test files (`tests/test_*.py`)**: split oversized `tests/test_bundle.py` (2498L) and `tests/test_ui.py` (2447L) into mirrored test modules matching `src/` (`tests/test_bundle_parse.py`, `tests/test_bundle_plan.py`, `tests/test_bundle_view.py`, `tests/test_ui_info.py`, `tests/test_ui_prompt.py`).
-- Acceptance criteria:
-  - `tests/helpers.py` overrides `unittest.case.safe_repr` to default `short=True`.
-  - Only files using Python 3.10+ annotation syntax (`|`) or forward references import `from __future__ import annotations`.
-  - Every `src/<module>.py` (except `header.py`) has a corresponding `tests/test_<module>.py`, and no test file exceeds ~1200 lines.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
-- Review (9d0f067 — changes requested):
-  - Delivered & verified:
-    - Bounded `unittest.case.safe_repr` override (`short=True` by default) in `tests/helpers.py` and truncation regression test `TestCli.test_safe_repr_truncates_large_containers_by_default` in `tests/test_cli.py`.
-    - Removal of unnecessary `from __future__ import annotations` from the 14 `tests/test_*.py` modules that do not use `X | Y` unions or forward references (retaining it in `tests/helpers.py`, `tests/test_runner.py`, and `tests/test_ui_layout.py`).
-    - In-process CLI help and `build.main(["-h"])` / `build.main(["--check"])` invocations in `tests/test_cli.py` (keeping a single process-boundary smoke test in `test_help_and_version`).
-    - Mirrored test module split (`tests/test_bundle_parse.py`, `tests/test_bundle_plan.py`, `tests/test_bundle_view.py`, `tests/test_ui_info.py`, `tests/test_ui_prompt.py`, plus relocated suites in `tests/test_safety.py` and `tests/test_session_meta.py`), giving every non-header `src/<module>.py` a mirrored `tests/test_<module>.py` under 1200 lines with all 319 unit tests preserved.
-  - To fix:
-    1. `src/header.py` (`assemble_source()` in `build.py` and generated `./run`): restore `from __future__ import annotations` at the top of `src/header.py` (right after the module docstring) and rebuild `./run` (`python3 build.py && python3 build.py --check`). Although `src/header.py` has no annotations of its own (and the initial `B33` spec erroneously listed `src/header.py` alongside annotation-free test files), `src/header.py` is the single top-of-file import header concatenated ahead of all 27 other `src/*.py` modules into `./run` (`AGENTS.md`: `Single-header stdlib imports & module order`). Because `./run` contains 802 Python 3.10+ `X | Y` union annotations across `src/*.py` (starting at `./run:143` with `str | None`) and Python forbids `from __future__` imports mid-file, removing `from __future__ import annotations` from `src/header.py` stripped it from `./run`, violating the `Postponed annotations` rule on the built executable and crashing on import/startup under Python 3.9 with `TypeError: unsupported operand type(s) for |: 'type' and 'NoneType'`. Add a unit check in `tests/test_cli.py` asserting via `ast.parse` that `./run` includes `from __future__ import annotations` whenever its AST contains `ast.BitOr` (`X | Y`) annotation nodes.
-    2. `tests/test_cli.py`, `tests/test_fix.py`, `tests/test_inspect_cmd.py`, `tests/test_ui_dialogue.py`, and `tests/test_ui_viewers.py`: remove unused top-level imports (`load_module` in `tests/test_cli.py`; `INSTALL_SH`, `ROOT`, `SCRIPT`, and `load_module` in `tests/test_fix.py`; `INSTALL_SH`, `ROOT`, and `load_module` in `tests/test_inspect_cmd.py`; `re` in `tests/test_ui_dialogue.py`; `json` in `tests/test_ui_viewers.py`) so all test modules have zero unused imports.
-
----
-
 ### 🎯 [NEXT] B36: Normalize inline progress command width, whitespace, and multiline span suffix
 
 > - **Depends on:** `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34`
@@ -41,6 +12,22 @@
   - Both `_format_step_banner()` and collapsed `_format_step_done()` collapse internal whitespace runs and never exceed `_hr_width()` display columns across narrow terminals and wide Unicode characters.
   - Truncated multiline non-`python`/non-heredoc operations append `... (<N> lines)` when width permits and omit the suffix when the command fits without truncation or when `desc` already reports line count.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
+---
+
+### 🎯 [NEXT] F123: Add session archiving to run --clean (with --purge for deletion) and auto-archiving on session completion
+
+> - **Depends on:** `F126`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34`
+
+- Bump: `MINOR`
+- Scope: session archiving, `--clean` / `--purge`, and auto-archive on completion (`src/inspect_cmd.py`, `src/session_meta.py`, `src/config.py`, `src/cli.py`, `src/header.py`, `README.md`).
+- **Archive-by-default in `run --clean` with explicit `--purge` for deletion**:
+  - Update `run --clean [--keep N | --older-than DAYS | --max-size MB | --all] [--purge] [--yes] [session...]` so that by default it packs target session directories (including `<step>/reply.raw` and `<session>/chat.json`) into `<base_dir>/archive/<session>.tar.gz` and removes the unpacked directory from active `<base_dir>/`, while `--purge` permanently deletes target sessions (and/or matching archives).
+- **Auto-archiving on session completion (`--done` and fullscreen TUI completion)**:
+  - Automatically archive completed sessions upon `run --done` (or fullscreen TUI session completion), controlled by `auto_archive` / `RUN_BLOCK_AUTO_ARCHIVE`.
+- **Archive listing & transparent restoration**:
+  - Surface archived sessions in `run --list` (or `run --list --archive`) and transparently unpack/read archived sessions when accessed via `run -i <session>`, `run --show <session>`, or `run --retry <session>`.
+- Add unit tests in `tests/test_inspect_cmd.py` and `tests/test_cli.py`.
 
 ---
 
@@ -115,22 +102,6 @@
 - Align the parent-step DAG and time-travel model with the multi-card state ribbon (`Step 0`, `Step #: Input`, `Step #: Output`) from `F126`:
   - Support two distinct branching points on the card ribbon: pre-execution branching from `Step #: Input` (`parent_step = k - 1`: re-generating, editing, or patching a proposed `Reasoning` + `Script` reply against the post-`k-1` workspace state) and post-execution branching from `Step #: Output` (`parent_step = k`: forking from a completed step `k`'s `Result`/`Output` by editing or adding a user `Prompt` in `p(rompt)` or reverting the workspace snapshot).
   - Define how branch lineage is inspected in `--list` / `--show` and navigated via `[`/`]` and `{`/`}` across the card ribbon in the TUI, and how it is verified in `tests/test_runner.py` and `tests/test_cli.py`.
-
----
-
-### 🎯 [NEXT] F123: Add session archiving to run --clean (with --purge for deletion) and auto-archiving on session completion
-
-> - **Depends on:** `F126`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34`
-
-- Bump: `MINOR`
-- Scope: session archiving, `--clean` / `--purge`, and auto-archive on completion (`src/inspect_cmd.py`, `src/session_meta.py`, `src/config.py`, `src/cli.py`, `src/header.py`, `README.md`).
-- **Archive-by-default in `run --clean` with explicit `--purge` for deletion**:
-  - Update `run --clean [--keep N | --older-than DAYS | --max-size MB | --all] [--purge] [--yes] [session...]` so that by default it packs target session directories (including `<step>/reply.raw` and `<session>/chat.json`) into `<base_dir>/archive/<session>.tar.gz` and removes the unpacked directory from active `<base_dir>/`, while `--purge` permanently deletes target sessions (and/or matching archives).
-- **Auto-archiving on session completion (`--done` and fullscreen TUI completion)**:
-  - Automatically archive completed sessions upon `run --done` (or fullscreen TUI session completion), controlled by `auto_archive` / `RUN_BLOCK_AUTO_ARCHIVE`.
-- **Archive listing & transparent restoration**:
-  - Surface archived sessions in `run --list` (or `run --list --archive`) and transparently unpack/read archived sessions when accessed via `run -i <session>`, `run --show <session>`, or `run --retry <session>`.
-- Add unit tests in `tests/test_inspect_cmd.py` and `tests/test_cli.py`.
 
 ---
 
