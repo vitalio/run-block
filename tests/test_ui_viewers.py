@@ -155,7 +155,6 @@ class TestUiViewers(RunBlockTestCase):
     def test_info_table_rows_without_bundle_is_empty(self):
         self.assertEqual(self.mod._info_table_rows(None, None), (None, []))
         self.assertEqual(self.mod._info_table_rows(self.tmp, self.tmp / "missing" / "0"), (None, []))
-        self.assertEqual(self.mod._info_part_total(None, None), 0)
 
     def test_find_selectable_part_rows_ignores_non_table_rows(self):
         rows = ["", "  plain text", "\x1b[1m  1  heading\x1b[0m"]

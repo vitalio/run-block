@@ -85,9 +85,7 @@ def format_start_bundle(
     total_lines = int(full_tok["lines"])
     total_chars = int(full_tok["chars"])
     total_tokens = int(full_tok["gpt"])
-    fn_reconcile = globals().get("reconcile_bundle_plan")
-    if callable(fn_reconcile):
-        bundle_plan = fn_reconcile(bundle_plan, full_text)
+    bundle_plan = reconcile_bundle_plan(bundle_plan, full_text)
     console_lines = [
         f"Session: {session_name}",
         f"Next-Block: {session_name}/1",
@@ -303,9 +301,7 @@ def refresh_bundle_meta(bundle_path: Path) -> None:
     sdir = _resolve_session_dir(path_hint=bundle_path)
     if sdir is None:
         return
-    fn_plan = globals().get("refresh_bundle_plan_meta")
-    if callable(fn_plan):
-        fn_plan(sdir, bundle_path)
+    refresh_bundle_plan_meta(sdir, bundle_path)
 
 
 def ensure_session_bundle(

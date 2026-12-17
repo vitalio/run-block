@@ -34,9 +34,7 @@ def _apply_edit_callbacks(view: InfoViewState, target: Path) -> dict[str, object
     view.any_edited = True
     is_bundle = _is_bundle_target(view, target)
     if is_bundle and view.kind != "START SESSION":
-        fn_refresh = globals().get("refresh_bundle_meta")
-        if callable(fn_refresh):
-            fn_refresh(target)
+        refresh_bundle_meta(target)
         return None
     view.cur_edited = True
     if callable(view.on_edit_callback):
@@ -53,9 +51,7 @@ def _apply_edit_callbacks(view: InfoViewState, target: Path) -> dict[str, object
             if cb_res.get("reject_msg"):
                 return cb_res
     elif is_bundle:
-        fn_refresh = globals().get("refresh_bundle_meta")
-        if callable(fn_refresh):
-            fn_refresh(target)
+        refresh_bundle_meta(target)
     return None
 
 

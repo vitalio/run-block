@@ -227,7 +227,7 @@ class TestSafety(RunBlockTestCase):
         dc_risks = self.mod.scan_script_risks(dc_risk_script)
         self.assertTrue(any(r["category"] == "fs-destructive" for r in dc_risks))
         F3 = chr(96) * 3
-        self.assertEqual(self.mod._reassemble_split_payload(f"echo ok\nRUN_BLOCK{F3}\n"), ("echo ok\n", None))
+        self.assertEqual(self.mod._reassemble_split_payload_with_meta(f"echo ok\nRUN_BLOCK{F3}\n")[:2], ("echo ok\n", None))
         split_paste = (
             f"run s4/1 <<'RUN_BLOCK'\n"
             f"echo before_fence\n"
@@ -237,7 +237,7 @@ class TestSafety(RunBlockTestCase):
             f"RUN_BLOCK\n"
             f"{F3}\n"
         )
-        rebuilt, split_err = self.mod._reassemble_split_payload(split_paste)
+        rebuilt, split_err, _ = self.mod._reassemble_split_payload_with_meta(split_paste)
         self.assertIsNone(split_err)
         self.assertEqual(rebuilt, "echo before_fence\necho after_fence\n")
 
@@ -248,7 +248,7 @@ class TestSafety(RunBlockTestCase):
             f"echo line_two\n"
         )
         self.assertEqual(
-            self.mod._reassemble_split_payload(headerless_split),
+            self.mod._reassemble_split_payload_with_meta(headerless_split)[:2],
             ("echo line_one\necho line_two\n", None),
         )
 
@@ -614,8 +614,8 @@ class TestSafety(RunBlockTestCase):
         # 1. Suffix/prefix/box formatting without default N when default_yes=False
         self.assertEqual(self.mod._safety_prompt_suffix(True), "[Y/n] · i(nfo):")
         self.assertEqual(self.mod._safety_prompt_suffix(False), "[y/n] · i(nfo):")
-        self.assertIn("-> Execute this block? [y/n] · i(nfo):", self.mod._safety_prompt_prefix(False, False, ""))
-        self.assertIn("-> Execute this block? [Y/n] · i(nfo):", self.mod._safety_prompt_prefix(True, False, ""))
+        self.assertIn("-> Execute this block? [y/n] · i(nfo):", self.mod.format_safety_box("s1/1", [], default_yes=False)[0])
+        self.assertIn("-> Execute this block? [Y/n] · i(nfo):", self.mod.format_safety_box("s1/1", [], default_yes=True)[0])
 
         # 2. _parse_confirm_line distinguishes newline ('invalid') from EOF ('no') when both defaults are False
         self.assertEqual(self.mod._parse_confirm_line("\n", default_yes=False, default_no=False), "invalid")

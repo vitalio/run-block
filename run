@@ -87,7 +87,6 @@ HELP_COMMAND_SECTIONS = (
     ("Configuration & Maintenance Commands:", HELP_CONFIG_COMMANDS),
 )
 
-HELP_COMMANDS = (*HELP_SESSION_COMMANDS, *HELP_INSPECT_COMMANDS, *HELP_CONFIG_COMMANDS)
 
 HELP_OPTIONS = (
     ("-r, --run [session]", "Full-reply mode: extract block & reasoning from clipboard (-c), editor (TTY), or piped stdin"),
@@ -783,10 +782,6 @@ def clipboard_mode() -> str:
 
 def no_clipboard() -> bool:
     return clipboard_mode() == "never"
-
-
-def _script_ext() -> str:
-    return ".sh"
 
 
 def _step_dir(sdir: Path, step: str) -> Path:
@@ -2613,11 +2608,9 @@ def summarize_script_actions(
     else:
         meta += f", {sh_tag}"
     if get_setting("token_stats")[0] != "false":
-        fn_stats = globals().get("format_stats")
-        if callable(fn_stats):
-            stats_s = str(fn_stats(script_text.encode("utf-8")))
-            if " · " in stats_s:
-                meta += " · " + stats_s.split(" · ", 1)[1]
+        stats_s = str(format_stats(script_text.encode("utf-8")))
+        if " · " in stats_s:
+            meta += " · " + stats_s.split(" · ", 1)[1]
     return {
         "meta": meta,
         "rows": rows,
@@ -3678,7 +3671,6 @@ def _colorize_bundle_lines(lines: list[str]) -> list[str]:
         r"^(\s{2})((?:#\s+|\s+)%\s+CHARS\s+" + re.escape(TABLE_TOKENS_HEADER) + r"\s+(?:TIME\s+)?KIND\s+SOURCE)\s*$"
     )
     heavy_colors = {"warn": _WARN_COLOR, "accent": _HIGHLIGHT_COLOR}
-    fn_heavy = globals().get("bundle_row_heavy_level")
     for line in lines:
         m_hdr = hdr_re.match(line)
         if m_hdr:
@@ -3688,7 +3680,7 @@ def _colorize_bundle_lines(lines: list[str]) -> list[str]:
         if m_tab:
             lead_sp, row_num_part, metrics_prefix, tag_br, tag, spaces, rest = m_tab.groups()
             num_col_s = f"{lead_sp}{_KEY_COLOR}{row_num_part}{_ANSI_RESET}" if row_num_part else lead_sp
-            level = fn_heavy(line) if callable(fn_heavy) else ""
+            level = bundle_row_heavy_level(line)
             if level in heavy_colors:
                 metrics_prefix = f"{heavy_colors[level]}{metrics_prefix}{_ANSI_RESET}"
             t_col = _BUNDLE_TAG_COLORS.get(tag, _TAG_COLORS.get(tag, _BORDER_COLOR))
@@ -3714,9 +3706,6 @@ def char_width(ch: str) -> int:
     return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
 
 
-_char_display_width = char_width
-
-
 def display_width(text: str) -> int:
     clean = ANSI_RE.sub("", text)
     col = 0
@@ -3726,7 +3715,7 @@ def display_width(text: str) -> int:
         elif ch in ("\n", "\r"):
             continue
         else:
-            col += _char_display_width(ch)
+            col += char_width(ch)
     return col
 
 
@@ -3753,7 +3742,7 @@ def _expand_tabs(text: str, tabsize: int = 8) -> str:
             col = 0
         else:
             out.append(ch)
-            col += _char_display_width(ch)
+            col += char_width(ch)
         pos += 1
     return "".join(out)
 
@@ -3834,7 +3823,7 @@ def _prefix_block_line(line: str, border_color: str | None = None) -> str:
 
 
 _BOX_TAG_ITEM_RE = re.compile(
-    r"^(\s*(?:\S+%\s+\S+\s+ch\s+\S+L\s+~\S+\s+tok\s+)?(?:\d+\.\s+)?"
+    r"^(\s*(?:\S+%\s+\S+\s+ch\s+~\S+\s+tok\s+)?(?:\d+\.\s+)?"
     r"(?:(?:├─|└─|\|-|`-)\s+)?\[[^\]]+\]\s+(?:(?:│  |\|  |   )*(?:├─ |└─ |\|- |`- ))?(?:\d+\.\s+)?)(.*)$"
 )
 _BOX_TREE_ITEM_RE = re.compile(
@@ -3902,7 +3891,7 @@ def _split_ansi_prefix(line: str, visible_count: int) -> tuple[str, str, str]:
     while pos < n:
         if ANSI_RE.match(line, pos):
             break
-        if _char_display_width(line[pos]) == 0:
+        if char_width(line[pos]) == 0:
             pos += 1
             continue
         break
@@ -4361,10 +4350,9 @@ def _format_end_fix_status(label: str, resolved_sdir: Path | None) -> str:
     except Exception:
         max_attempts = 2
     used = 0
-    fn_failed = globals().get("_consecutive_failed_fixes")
-    if callable(fn_failed) and resolved_sdir is not None:
+    if resolved_sdir is not None:
         try:
-            used = int(fn_failed(resolved_sdir, base_step))
+            used = int(_consecutive_failed_fixes(resolved_sdir, base_step))
         except Exception:
             used = 0
     if used >= max_attempts:
@@ -4401,23 +4389,19 @@ def _build_start_bundle_parts(
     totals: bool = True,
 ) -> tuple[list[str], list[str]]:
     if plan is None:
-        fn_load = globals().get("load_session_bundle_plan")
-        if callable(fn_load):
-            loaded = fn_load(sdir, bundle_path)
-            if isinstance(loaded, dict):
-                plan = loaded
+        loaded = load_session_bundle_plan(sdir, bundle_path)
+        if isinstance(loaded, dict):
+            plan = loaded
     if not isinstance(plan, dict):
         return [], []
     max_row_len = max_width if max_width is not None else max(24, _hr_width() - 2)
     breakdown: list[str] = []
     if details:
-        fn_parts = globals().get("format_bundle_parts_lines")
-        part_lines = fn_parts(plan, max_width=max_row_len, edited=edited, totals=totals) if callable(fn_parts) else []
+        part_lines = format_bundle_parts_lines(plan, max_width=max_row_len, edited=edited, totals=totals)
         if part_lines:
             breakdown.extend(_colorize_bundle_lines(part_lines))
     warnings_sec: list[str] = []
-    fn_warns = globals().get("format_bundle_warning_items")
-    warn_items = fn_warns(plan) if callable(fn_warns) else []
+    warn_items = format_bundle_warning_items(plan)
     if warn_items:
         whdr = f"Bundle warnings ({len(warn_items)}):"
         warnings_sec.append(f"{_WARN_COLOR}{whdr}{_ANSI_RESET}" if _use_color() else whdr)
@@ -4630,11 +4614,9 @@ def build_box_body_lines(
     is_bundle_box = bool(title_kind and title_kind.strip() == "START SESSION")
     bundle_plan_obj: dict[str, object] | None = None
     if is_bundle_box:
-        fn_load = globals().get("load_session_bundle_plan")
-        if callable(fn_load):
-            loaded_plan = fn_load(resolved_sdir, err_src)
-            if isinstance(loaded_plan, dict):
-                bundle_plan_obj = loaded_plan
+        loaded_plan = load_session_bundle_plan(resolved_sdir, err_src)
+        if isinstance(loaded_plan, dict):
+            bundle_plan_obj = loaded_plan
     if (duration_s is None or op_timings is None) and err_src.name == "out":
         step_meta = read_step_meta(err_src.parent)
         if duration_s is None and isinstance(step_meta.get("duration_ms"), (int, float)):
@@ -6953,12 +6935,8 @@ def _collect_info_report(
         if bpath is not None:
             orig_b = _orig_file_backup_path(bpath)
             b_edited = _is_file_edited(bpath, orig_b) if edited is None else bool(edited)
-            plan_obj = None
-            fn_load = globals().get("load_session_bundle_plan")
-            if callable(fn_load):
-                loaded = fn_load(resolved_sdir, bpath)
-                if isinstance(loaded, dict):
-                    plan_obj = loaded
+            loaded = load_session_bundle_plan(resolved_sdir, bpath)
+            plan_obj = loaded if isinstance(loaded, dict) else None
             body_sections: list[str] = []
             breakdown, warnings_sec = _build_start_bundle_parts(
                 resolved_sdir,
@@ -7080,17 +7058,14 @@ def _collect_info_report(
     if for_sections:
         return _align_kv_lines([*hdr_lines, *meta_kv]), body_sections
     if not body_sections and resolved_sdir is not None and (resolved_sdir / "0").is_file():
-        fn_load = globals().get("load_session_bundle_plan")
-        if callable(fn_load):
-            s_plan = fn_load(resolved_sdir, resolved_sdir / "0")
-            if isinstance(s_plan, dict):
-                fn_parts = globals().get("format_bundle_parts_lines")
-                part_lines = fn_parts(s_plan, max_width=max_content_w, totals=False) if callable(fn_parts) else []
-                if part_lines:
-                    p_cnt = int(s_plan.get("part_count") or 0)
-                    shdr = f"Session Bundle Parts ({p_cnt}):"
-                    body_sections.append(f"{_KEY_COLOR}{shdr}{_ANSI_RESET}" if _use_color() else shdr)
-                    body_sections.extend(_colorize_bundle_lines(part_lines))
+        s_plan = load_session_bundle_plan(resolved_sdir, resolved_sdir / "0")
+        if isinstance(s_plan, dict):
+            part_lines = format_bundle_parts_lines(s_plan, max_width=max_content_w, totals=False)
+            if part_lines:
+                p_cnt = int(s_plan.get("part_count") or 0)
+                shdr = f"Session Bundle Parts ({p_cnt}):"
+                body_sections.append(f"{_KEY_COLOR}{shdr}{_ANSI_RESET}" if _use_color() else shdr)
+                body_sections.extend(_colorize_bundle_lines(part_lines))
 
     if not body_sections:
         body_sections = ["(no additional details)"]
@@ -7435,9 +7410,7 @@ def _apply_edit_callbacks(view: InfoViewState, target: Path) -> dict[str, object
     view.any_edited = True
     is_bundle = _is_bundle_target(view, target)
     if is_bundle and view.kind != "START SESSION":
-        fn_refresh = globals().get("refresh_bundle_meta")
-        if callable(fn_refresh):
-            fn_refresh(target)
+        refresh_bundle_meta(target)
         return None
     view.cur_edited = True
     if callable(view.on_edit_callback):
@@ -7454,9 +7427,7 @@ def _apply_edit_callbacks(view: InfoViewState, target: Path) -> dict[str, object
             if cb_res.get("reject_msg"):
                 return cb_res
     elif is_bundle:
-        fn_refresh = globals().get("refresh_bundle_meta")
-        if callable(fn_refresh):
-            fn_refresh(target)
+        refresh_bundle_meta(target)
     return None
 
 
@@ -7585,21 +7556,14 @@ def _edit_for_key(view: InfoViewState, target: Path, key: str) -> dict[str, obje
 
 
 def _info_table_rows(sdir: Path | None, bundle_path: Path | None) -> tuple[dict[str, object] | None, list[dict[str, object]]]:
-    fn_load = globals().get("load_session_bundle_plan")
-    fn_rows = globals().get("_collect_hierarchy_rows")
-    if not callable(fn_load) or not callable(fn_rows) or sdir is None or bundle_path is None or not bundle_path.is_file():
+    if sdir is None or bundle_path is None or not bundle_path.is_file():
         return None, []
-    plan = fn_load(sdir, bundle_path)
+    plan = load_session_bundle_plan(sdir, bundle_path)
     if not isinstance(plan, dict):
         return None, []
-    all_rows = fn_rows(plan)
+    all_rows = _collect_hierarchy_rows(plan)
     numbered = [r for r in all_rows if isinstance(r, dict) and str(r.get("num_str") or "").isdigit()]
     return plan, numbered
-
-
-def _info_part_total(sdir: Path | None, bundle_path: Path | None) -> int:
-    _, numbered = _info_table_rows(sdir, bundle_path)
-    return len(numbered)
 
 
 _PART_ROW_NUM_RE = re.compile(
@@ -7799,13 +7763,12 @@ def _build_part_screen(
 
 def bundle_row_part(sdir: Path | None, bundle_path: Path | None, row_no: int) -> dict[str, object]:
     """Text of numbered bundle table row row_no: one fragment, or each fragment of a folder row with delimiters."""
-    fn_extract = globals().get("extract_bundle_part")
     plan, numbered_rows = _info_table_rows(sdir, bundle_path)
     res: dict[str, object] = {
         "entry": None, "folder_entries": [], "lines": [], "error": "", "row": None, "indices": [],
         "total_rows": len(numbered_rows), "total_parts": 0,
     }
-    if not callable(fn_extract) or not isinstance(plan, dict) or bundle_path is None or not numbered_rows:
+    if not isinstance(plan, dict) or bundle_path is None or not numbered_rows:
         res["total_rows"] = 0
         return res
     total_parts = len([p for p in (plan.get("parts") or []) if isinstance(p, dict)])
@@ -7819,12 +7782,12 @@ def bundle_row_part(sdir: Path | None, bundle_path: Path | None, row_no: int) ->
     try:
         bundle_txt = bundle_path.read_text(encoding="utf-8", errors="replace")
         if len(p_indices) == 1:
-            entry, chunk = fn_extract(plan, bundle_txt, p_indices[0])
+            entry, chunk = extract_bundle_part(plan, bundle_txt, p_indices[0])
             res["entry"] = entry
             body_lines = chunk.splitlines()
         else:
             for idx_pos, p_idx in enumerate(p_indices):
-                p_entry, p_chunk = fn_extract(plan, bundle_txt, p_idx)
+                p_entry, p_chunk = extract_bundle_part(plan, bundle_txt, p_idx)
                 folder_entries.append(p_entry)
                 if idx_pos > 0:
                     body_lines.append("")
@@ -7908,9 +7871,8 @@ def bundle_log_source(sdir: Path | None, bundle_path: Path | None, part_cursor: 
 
 def bundle_prompt_lines(sdir: Path | None, bundle_path: Path | None) -> list[str]:
     """Lines of the trailing root user Prompt fragment of <session>/0 (chain [], name "Prompt"), or []."""
-    fn_extract = globals().get("extract_bundle_part")
     plan, _ = _info_table_rows(sdir, bundle_path)
-    if not callable(fn_extract) or not isinstance(plan, dict) or bundle_path is None:
+    if not isinstance(plan, dict) or bundle_path is None:
         return []
     parts = list(plan.get("parts") or [])
     idx = next(
@@ -7921,7 +7883,7 @@ def bundle_prompt_lines(sdir: Path | None, bundle_path: Path | None) -> list[str
     if idx is None:
         return []
     try:
-        _, chunk = fn_extract(plan, bundle_path.read_text(encoding="utf-8", errors="replace"), idx)
+        _, chunk = extract_bundle_part(plan, bundle_path.read_text(encoding="utf-8", errors="replace"), idx)
     except (ValueError, OSError):
         return []
     return chunk.splitlines()
@@ -8497,7 +8459,6 @@ PANELS = (
     ("Prompt", "prompt_panel", ("Prompt",)),
     ("Actions", "actions", ("Actions",)),
 )
-PANEL_HOTKEYS_HINT = "b/r/s/l/p/a"
 FULLSCREEN_PANELS = frozenset({*(name for name, _, _ in PANELS if name != "Actions"), BUNDLE_LOG})
 HEADER_SECTIONS = PANELS[0][2]
 PARTS_PANEL = "Script"
@@ -8525,7 +8486,6 @@ LOG_VIEWS = (
     ("bundle", "Bundle", "(empty bundle)"),
     ("part_bundle", "Part", "(no part selected)"),
 )
-LOG_VIEW_ORDER = tuple(key for key, _, _ in LOG_VIEWS)
 LOG_PANELS = {
     INPUT_LOG: ("input", "part_in", "response"),
     OUTPUT_LOG: ("output", "part_out", "request"),
@@ -8535,18 +8495,6 @@ PART_LOG_MODES = frozenset(modes[1] for modes in LOG_PANELS.values())
 LOG_VIEW_HINT = "L Left/Right: log tab"
 STEP_SECTION_NAMES = (*HEADER_SECTIONS, "Reasoning", "Script", "Output", INPUT_LOG, OUTPUT_LOG, "Prompt")
 SCROLL_KEYS = frozenset({"up", "down", "pgup", "pgdn", "half_up", "half_down", "top", "bottom"})
-
-
-class SectionLayout:
-    """Overview geometry: per-panel maximum row heights adjusted with +/-."""
-
-    __slots__ = ("caps",)
-
-    def __init__(self) -> None:
-        self.caps = {}
-
-    def cap_for(self, name: str, rows: int) -> int:
-        return self.caps.get(name, max(3, rows // SECTION_OVERVIEW_ROW_DIVISOR))
 
 
 class PanelState:
@@ -10061,7 +10009,6 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
     head_state = ribbon_state_for(rib, view.label, ribbon_head_role(view))
     focus_card = view.focus_card
     view.focus_card = None
-    lay = SectionLayout()
     search = PagerSearch()
     first = True
     follow_log = False
@@ -10247,7 +10194,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             if state.fullscreen == PARTS_PANEL:
                 log_name = RIBBON_LOGS[act_role]
                 _, _, vp_probe = _compose_pager_frame(header, [], cols, rows, 0, tail, **frame_kw)
-                log_h = max(SECTION_MIN_ROWS, min(lay.cap_for(log_name, rows), vp_probe // 2))
+                log_h = max(SECTION_MIN_ROWS, min(max(3, rows // SECTION_OVERVIEW_ROW_DIVISOR), vp_probe // 2))
                 split_h = max(1, vp_probe - log_h - 1)
                 rule, top_rows, _ = render_panel(cur, cols, state, height=split_h, active=True, wrap=True)
                 header = [*top, rule]
@@ -11279,9 +11226,6 @@ def prompt_yes_no_box(
         return default_yes
 
 
-_prompt_yes_no_box = prompt_yes_no_box
-
-
 def resolve_editor_command() -> list[str]:
     cfg_ed, _ = get_setting("editor")
     if cfg_ed and cfg_ed.lower() != "auto":
@@ -11418,13 +11362,6 @@ def _is_file_edited(file_path: Path | None, orig_path: Path | None = None) -> bo
         return file_path.read_bytes() != resolved_orig.read_bytes()
     except OSError:
         return False
-
-
-def _safety_prompt_prefix(default_yes: bool, has_findings: bool, border_color: str) -> str:
-    raw_prompt = f"-> Execute this block? {_safety_prompt_suffix(default_yes)}"
-    if has_findings and _use_color():
-        raw_prompt = f"{_PROMPT_WARN_COLOR}{raw_prompt}{_ANSI_RESET}"
-    return _prefix_block_line(raw_prompt, border_color=border_color)
 
 
 def confirm_execution(
@@ -12054,9 +11991,7 @@ def offer_clipboard_copy(
             def _on_clip_edit(edited_path: Path) -> dict[str, object]:
                 nonlocal copy_target, cmd, cmd_str, is_edited
                 if is_start_bundle:
-                    fn_refresh = globals().get("refresh_bundle_meta")
-                    if callable(fn_refresh):
-                        fn_refresh(edited_path)
+                    refresh_bundle_meta(edited_path)
                 elif edited_path == edit_target:
                     try:
                         after_text = edited_path.read_text(encoding="utf-8", errors="replace")
@@ -12135,31 +12070,9 @@ def offer_clipboard_copy(
                     if info_state.get("action") == "copy":
                         action = "copy"
                     else:
-                        new_cols, new_rows = _term_size()
                         if info_state.get("edited"):
                             is_edited = _is_file_edited(edit_target, orig_path)
-                            up_rows = _box_rows_above_prompt(box, new_cols)
-                            box, rule_width, cursor_offset = format_clipboard_box(
-                                label,
-                                copy_target,
-                                rc=rc,
-                                stats=stats_line(copy_target),
-                                title_kind=title_kind,
-                                extra_lines=extra_lines,
-                                edited=is_edited,
-                                error_source=edit_target,
-                                duration_s=duration_s,
-                                op_timings=op_timings,
-                                failed_step=failed_step,
-                                bundle_details=False,
-                                sdir=sdir,
-                                term_cols=new_cols,
-                                term_rows=max(6, new_rows - 1),
-                            )
-                            bottom = _format_bottom_rule(rule_width, border_color=border_col)
-                            move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
-                            tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
-                            tty_w.flush()
+                            _redraw_box()
                         continue
                 if action == "prompt":
                     if is_end_box:
@@ -13564,7 +13477,6 @@ def _make_table_row(
     *,
     kind: str,
     desc: str,
-    lines_cnt: int,
     chars_cnt: int,
     gpt_cnt: int,
     claude_cnt: int,
@@ -13580,7 +13492,6 @@ def _make_table_row(
         "depth": depth,
         "pct_str": f"{share_pct:.1f}%",
         "chars_str": re.sub(r"\s*ch$", "", _human_chars(chars_cnt, short=True)),
-        "lines_str": str(lines_cnt),
         "tok_str": _format_tok_pair(gpt_cnt, claude_cnt, unit=False).lstrip("~"),
         "kind": kind,
         "tree_prefix": tree_prefix,
@@ -13649,7 +13560,6 @@ def _collect_hierarchy_rows(
             _make_table_row(
                 kind=str(p.get("kind") or "part"),
                 desc=lbl,
-                lines_cnt=int(p.get("lines") or 0),
                 chars_cnt=_part_chars(p),
                 gpt_cnt=int(p.get("gpt") or 0),
                 claude_cnt=int(p.get("claude") or 0),
@@ -13682,7 +13592,6 @@ def _collect_hierarchy_rows(
                 _make_table_row(
                     kind=p_kind,
                     desc=lbl,
-                    lines_cnt=int(p.get("lines") or 0),
                     chars_cnt=_part_chars(p),
                     gpt_cnt=int(p.get("gpt") or 0),
                     claude_cnt=int(p.get("claude") or 0),
@@ -13702,7 +13611,6 @@ def _collect_hierarchy_rows(
             _make_table_row(
                 kind="bundle",
                 desc=lbl,
-                lines_cnt=int(node.get("lines") or 0),
                 chars_cnt=int(node.get("chars") or 0),
                 gpt_cnt=int(node.get("gpt") or 0),
                 claude_cnt=int(node.get("claude") or 0),
@@ -13729,7 +13637,6 @@ def _collect_hierarchy_rows(
             _emit_part(it_obj, "", [], None, 0)
 
     part_cnt = len(parts)
-    tot_lines = int(plan.get("lines") if plan.get("lines") is not None else sum(int(p.get("lines") or 0) for p in parts))
     tot_chars = int(plan.get("chars") if plan.get("chars") is not None else (plan.get("bytes") or sum(_part_chars(p) for p in parts)))
     tot_gpt = int(plan.get("gpt") if plan.get("gpt") is not None else sum(int(p.get("gpt") or 0) for p in parts))
     tot_claude = int(plan.get("claude") if plan.get("claude") is not None else sum(int(p.get("claude") or 0) for p in parts))
@@ -13737,7 +13644,6 @@ def _collect_hierarchy_rows(
     tot_row = _make_table_row(
         kind="total",
         desc=tot_desc,
-        lines_cnt=tot_lines,
         chars_cnt=tot_chars,
         gpt_cnt=tot_gpt,
         claude_cnt=tot_claude,
@@ -13810,7 +13716,6 @@ def _collect_operation_rows(
             _make_table_row(
                 kind=str(op.get("tag") or "exec"),
                 desc=desc,
-                lines_cnt=int(op.get("lines") or 0),
                 chars_cnt=int(op.get("chars") or 0),
                 gpt_cnt=int(op.get("gpt") or 0),
                 claude_cnt=int(op.get("claude") or 0),
@@ -16464,11 +16369,6 @@ def _reassemble_split_payload_with_meta(
     out = (joined + "\n") if joined and not joined.endswith("\n") else joined
     return out, None, meta
 
-def _reassemble_split_payload(payload: str) -> tuple[str, str | None]:
-    """Reconstruct payloads split by chat Markdown fences when inner triple backticks appear."""
-    out, err, _ = _reassemble_split_payload_with_meta(payload)
-    return out, err
-
 
 def _parse_reply_cmd_tokens(arg_str: str, delim: str) -> dict[str, object] | None:
     try:
@@ -18177,7 +18077,7 @@ def cmd_fix(
         reply_transport=reply_transport or "text",
         protocol_violations=merged_violations,
     )
-    ext = chosen_script.suffix or _script_ext()
+    ext = chosen_script.suffix or ".sh"
     new_step_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     _persist_step_reasoning(new_step_dir, reasoning)
     _persist_step_reply_raw(new_step_dir, reply_raw)
@@ -19361,6 +19261,9 @@ def split_bundle_for_api(
 
     parts = [dict(p) for p in (bundle_plan.get("parts") or []) if isinstance(p, dict)]
     sliced = _slice_bundle_parts_with_gaps(bundle_text, parts)
+    tagged_sys, tagged_usr = classify_bundle_parts_for_api({
+        "parts": [{**item["part"], "_slice_idx": idx} for idx, item in enumerate(sliced)],
+    })
 
     _, api_rule_text = get_embedded_api_rule()
     _, bash_rule_text = get_embedded_block_rule()
@@ -19373,16 +19276,15 @@ def split_bundle_for_api(
     system_parts: list[dict[str, object]] = []
     user_parts: list[dict[str, object]] = []
 
-    for item in sliced:
-        part = item["part"]
-        assert isinstance(part, dict)
+    for tagged in tagged_sys:
+        item = sliced[int(tagged["_slice_idx"])]
+        part = dict(item["part"])
+        system_parts.append(part)
         prefix_lines = list(item["prefix_lines"])
         body_lines = list(item["body_lines"])
         had_blank = bool(item["had_blank_before"])
         kind = normalize_fragment_kind(part.get("kind"), default="part")
-
         if kind in ("rule", "rules"):
-            system_parts.append(part)
             if not swapped_rule and _is_embedded_run_rule_part(part):
                 if body_lines and SECTION_HEADER_RE.match(body_lines[0].strip()):
                     prefix_lines.append(body_lines[0])
@@ -19399,14 +19301,16 @@ def split_bundle_for_api(
                         swapped_rule = True
             if full_rule_lines:
                 rule_items.append((full_rule_lines, had_blank))
-        elif agents_md_lines is None and is_root_agents_md_part(part):
-            system_parts.append(part)
-            agents_md_lines = [*prefix_lines, *body_lines]
         else:
-            user_parts.append(part)
-            chunk_lines = [*prefix_lines, *body_lines]
-            if chunk_lines:
-                user_chunks.append("\n".join(chunk_lines))
+            agents_md_lines = [*prefix_lines, *body_lines]
+
+    for tagged in tagged_usr:
+        item = sliced[int(tagged["_slice_idx"])]
+        part = dict(item["part"])
+        user_parts.append(part)
+        chunk_lines = [*item["prefix_lines"], *item["body_lines"]]
+        if chunk_lines:
+            user_chunks.append("\n".join(chunk_lines))
 
     rules_pieces: list[str] = []
     for idx, (r_lines, had_blank) in enumerate(rule_items):
@@ -20727,9 +20631,7 @@ def format_start_bundle(
     total_lines = int(full_tok["lines"])
     total_chars = int(full_tok["chars"])
     total_tokens = int(full_tok["gpt"])
-    fn_reconcile = globals().get("reconcile_bundle_plan")
-    if callable(fn_reconcile):
-        bundle_plan = fn_reconcile(bundle_plan, full_text)
+    bundle_plan = reconcile_bundle_plan(bundle_plan, full_text)
     console_lines = [
         f"Session: {session_name}",
         f"Next-Block: {session_name}/1",
@@ -20945,9 +20847,7 @@ def refresh_bundle_meta(bundle_path: Path) -> None:
     sdir = _resolve_session_dir(path_hint=bundle_path)
     if sdir is None:
         return
-    fn_plan = globals().get("refresh_bundle_plan_meta")
-    if callable(fn_plan):
-        fn_plan(sdir, bundle_path)
+    refresh_bundle_plan_meta(sdir, bundle_path)
 
 
 def ensure_session_bundle(

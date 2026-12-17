@@ -821,6 +821,98 @@ class TestAgentProtocolAndClients(RunBlockTestCase):
         self.assertIn("invalid x-api-key", str(ctx.exception))
 
 
+    def test_classify_bundle_parts_for_api_ordering_and_dedup(self) -> None:
+        self.assertEqual(self.mod.classify_bundle_parts_for_api({}), ([], []))
+        plan: dict[str, object] = {
+            "parts": [
+                {"index": 1, "kind": "header", "name": "Headers & spacing"},
+                {"index": 2, "kind": "rule", "id": "pkg:first", "chain": [".context.bundle"]},
+                {"index": 3, "kind": "file", "name": "AGENTS.md", "chain": [".context.bundle"]},
+                {"index": 4, "kind": "file", "name": "AGENTS.md", "chain": ["local"]},
+                {"index": 5, "kind": "file", "name": "sub/AGENTS.md", "chain": ["subproject"]},
+                {"index": 6, "kind": "file", "name": "AGENTS.md", "chain": ["subproject"]},
+                {"index": 7, "kind": "rules", "id": "pkg:second", "chain": ["root"]},
+                "not-a-dict",
+                {"index": 8, "kind": "cmd", "name": "git status -sb"},
+                {"index": 9, "kind": "prompt", "name": "Prompt"},
+            ],
+        }
+        sys_parts, usr_parts = self.mod.classify_bundle_parts_for_api(plan)
+        self.assertEqual([p["index"] for p in sys_parts], [2, 7, 3])
+        self.assertEqual([p["index"] for p in usr_parts], [1, 4, 5, 6, 8, 9])
+        sys_parts[0]["mutated"] = True
+        self.assertNotIn("mutated", plan["parts"][1])  # type: ignore[index]
+
+        nonce = "cls99"
+        interleaved_bundle = (
+            "Bundle-Protocol: 1\n"
+            f"Bundle-Boundary: {nonce}\n"
+            "Role: work\nTask: B32\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"rule","id":"vitalio/agents-rules:first","chain":[".context.bundle"]}} -->\n'
+            "- First rule.\n"
+            f"<!-- bundle:{nonce}:end -->\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"file","name":"AGENTS.md","chain":[".context.bundle"]}} -->\n'
+            "===== $ cat AGENTS.md =====\n# Root Agents\n"
+            f"<!-- bundle:{nonce}:end -->\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"rule","id":"vitalio/agents-rules:second","chain":[".context.bundle"]}} -->\n'
+            "- Second rule.\n"
+            f"<!-- bundle:{nonce}:end -->\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"prompt","name":"Prompt"}} -->\n'
+            "===== Prompt =====\nRun check.\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+        )
+        sdir = self._init_session_from_bundle("s_cls", interleaved_bundle)
+        loaded_plan = self.mod.load_session_bundle_plan(sdir)
+        exp_sys, exp_usr = self.mod.classify_bundle_parts_for_api(loaded_plan)
+        split = self.mod.split_bundle_for_api(sdir)
+        self.assertEqual(split["system_parts"], exp_sys)
+        self.assertEqual(split["user_parts"], exp_usr)
+        self.assertTrue(all("_slice_idx" not in part for part in (*split["system_parts"], *split["user_parts"])))
+        self.assertLess(split["rules_text"].index("- First rule."), split["rules_text"].index("- Second rule."))
+
+    def test_append_user_reply_turn_persists_serializes_and_compacts(self) -> None:
+        sdir = self._init_session_from_bundle("s_reply", _build_boundary_bundle())
+        self.mod.init_session_chat(sdir)
+        big_out = "[s_reply/1] START\n" + ("line of step 1 output\n" * 180) + "[s_reply/1] END (8ms)\n"
+        self.mod.append_assistant_turn(
+            sdir,
+            {"content": "Inspecting.", "tool_calls": [{"id": "c1", "name": "run", "input": {"script": "echo 1"}}]},
+            step="1",
+        )
+        self.mod.append_tool_result_turn(sdir, tool_use_id="c1", content=big_out, step="1")
+        self.mod.append_assistant_turn(
+            sdir,
+            {"content": "Checking more.", "tool_calls": [{"id": "c2", "name": "run", "input": {"script": "echo 2"}}]},
+            step="2",
+        )
+        self.mod.append_tool_result_turn(sdir, tool_use_id="c2", content="[s_reply/2] START\nok\n[s_reply/2] END (1ms)\n", step="2")
+        self.mod.append_assistant_turn(sdir, {"content": "Should I proceed with option A?", "tool_calls": []})
+
+        updated = self.mod.append_user_reply_turn(
+            sdir,
+            "Proceed with option A.",
+            compact_tokens=120,
+        )
+        disk_chat = self.mod.read_session_chat(sdir)
+        self.assertEqual(updated["messages"][-1], {"role": "user", "content": "Proceed with option A."})
+        self.assertEqual(disk_chat["messages"][-1], {"role": "user", "content": "Proceed with option A."})
+        self.assertTrue(disk_chat["messages"][2]["tool_results"][0].get("compacted"))
+
+        anth_req = self.mod.build_anthropic_request(
+            disk_chat,
+            {"provider": "anthropic", "model": "claude-sonnet-4-5"},
+            cache_mode="off",
+        )
+        self.assertEqual(anth_req["messages"][-1]["role"], "user")
+        self.assertEqual(anth_req["messages"][-1]["content"], [{"type": "text", "text": "Proceed with option A."}])
+
+        oai_req = self.mod.build_openai_request(
+            disk_chat,
+            {"provider": "openai", "model": "gpt-4.1"},
+        )
+        self.assertEqual(oai_req["messages"][-1], {"role": "user", "content": "Proceed with option A."})
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

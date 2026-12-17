@@ -313,9 +313,6 @@ def prompt_yes_no_box(
         return default_yes
 
 
-_prompt_yes_no_box = prompt_yes_no_box
-
-
 def resolve_editor_command() -> list[str]:
     cfg_ed, _ = get_setting("editor")
     if cfg_ed and cfg_ed.lower() != "auto":
@@ -452,13 +449,6 @@ def _is_file_edited(file_path: Path | None, orig_path: Path | None = None) -> bo
         return file_path.read_bytes() != resolved_orig.read_bytes()
     except OSError:
         return False
-
-
-def _safety_prompt_prefix(default_yes: bool, has_findings: bool, border_color: str) -> str:
-    raw_prompt = f"-> Execute this block? {_safety_prompt_suffix(default_yes)}"
-    if has_findings and _use_color():
-        raw_prompt = f"{_PROMPT_WARN_COLOR}{raw_prompt}{_ANSI_RESET}"
-    return _prefix_block_line(raw_prompt, border_color=border_color)
 
 
 def confirm_execution(
@@ -1088,9 +1078,7 @@ def offer_clipboard_copy(
             def _on_clip_edit(edited_path: Path) -> dict[str, object]:
                 nonlocal copy_target, cmd, cmd_str, is_edited
                 if is_start_bundle:
-                    fn_refresh = globals().get("refresh_bundle_meta")
-                    if callable(fn_refresh):
-                        fn_refresh(edited_path)
+                    refresh_bundle_meta(edited_path)
                 elif edited_path == edit_target:
                     try:
                         after_text = edited_path.read_text(encoding="utf-8", errors="replace")
@@ -1169,31 +1157,9 @@ def offer_clipboard_copy(
                     if info_state.get("action") == "copy":
                         action = "copy"
                     else:
-                        new_cols, new_rows = _term_size()
                         if info_state.get("edited"):
                             is_edited = _is_file_edited(edit_target, orig_path)
-                            up_rows = _box_rows_above_prompt(box, new_cols)
-                            box, rule_width, cursor_offset = format_clipboard_box(
-                                label,
-                                copy_target,
-                                rc=rc,
-                                stats=stats_line(copy_target),
-                                title_kind=title_kind,
-                                extra_lines=extra_lines,
-                                edited=is_edited,
-                                error_source=edit_target,
-                                duration_s=duration_s,
-                                op_timings=op_timings,
-                                failed_step=failed_step,
-                                bundle_details=False,
-                                sdir=sdir,
-                                term_cols=new_cols,
-                                term_rows=max(6, new_rows - 1),
-                            )
-                            bottom = _format_bottom_rule(rule_width, border_color=border_col)
-                            move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
-                            tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
-                            tty_w.flush()
+                            _redraw_box()
                         continue
                 if action == "prompt":
                     if is_end_box:

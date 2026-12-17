@@ -1,19 +1,12 @@
 def _info_table_rows(sdir: Path | None, bundle_path: Path | None) -> tuple[dict[str, object] | None, list[dict[str, object]]]:
-    fn_load = globals().get("load_session_bundle_plan")
-    fn_rows = globals().get("_collect_hierarchy_rows")
-    if not callable(fn_load) or not callable(fn_rows) or sdir is None or bundle_path is None or not bundle_path.is_file():
+    if sdir is None or bundle_path is None or not bundle_path.is_file():
         return None, []
-    plan = fn_load(sdir, bundle_path)
+    plan = load_session_bundle_plan(sdir, bundle_path)
     if not isinstance(plan, dict):
         return None, []
-    all_rows = fn_rows(plan)
+    all_rows = _collect_hierarchy_rows(plan)
     numbered = [r for r in all_rows if isinstance(r, dict) and str(r.get("num_str") or "").isdigit()]
     return plan, numbered
-
-
-def _info_part_total(sdir: Path | None, bundle_path: Path | None) -> int:
-    _, numbered = _info_table_rows(sdir, bundle_path)
-    return len(numbered)
 
 
 _PART_ROW_NUM_RE = re.compile(
@@ -213,13 +206,12 @@ def _build_part_screen(
 
 def bundle_row_part(sdir: Path | None, bundle_path: Path | None, row_no: int) -> dict[str, object]:
     """Text of numbered bundle table row row_no: one fragment, or each fragment of a folder row with delimiters."""
-    fn_extract = globals().get("extract_bundle_part")
     plan, numbered_rows = _info_table_rows(sdir, bundle_path)
     res: dict[str, object] = {
         "entry": None, "folder_entries": [], "lines": [], "error": "", "row": None, "indices": [],
         "total_rows": len(numbered_rows), "total_parts": 0,
     }
-    if not callable(fn_extract) or not isinstance(plan, dict) or bundle_path is None or not numbered_rows:
+    if not isinstance(plan, dict) or bundle_path is None or not numbered_rows:
         res["total_rows"] = 0
         return res
     total_parts = len([p for p in (plan.get("parts") or []) if isinstance(p, dict)])
@@ -233,12 +225,12 @@ def bundle_row_part(sdir: Path | None, bundle_path: Path | None, row_no: int) ->
     try:
         bundle_txt = bundle_path.read_text(encoding="utf-8", errors="replace")
         if len(p_indices) == 1:
-            entry, chunk = fn_extract(plan, bundle_txt, p_indices[0])
+            entry, chunk = extract_bundle_part(plan, bundle_txt, p_indices[0])
             res["entry"] = entry
             body_lines = chunk.splitlines()
         else:
             for idx_pos, p_idx in enumerate(p_indices):
-                p_entry, p_chunk = fn_extract(plan, bundle_txt, p_idx)
+                p_entry, p_chunk = extract_bundle_part(plan, bundle_txt, p_idx)
                 folder_entries.append(p_entry)
                 if idx_pos > 0:
                     body_lines.append("")
@@ -322,9 +314,8 @@ def bundle_log_source(sdir: Path | None, bundle_path: Path | None, part_cursor: 
 
 def bundle_prompt_lines(sdir: Path | None, bundle_path: Path | None) -> list[str]:
     """Lines of the trailing root user Prompt fragment of <session>/0 (chain [], name "Prompt"), or []."""
-    fn_extract = globals().get("extract_bundle_part")
     plan, _ = _info_table_rows(sdir, bundle_path)
-    if not callable(fn_extract) or not isinstance(plan, dict) or bundle_path is None:
+    if not isinstance(plan, dict) or bundle_path is None:
         return []
     parts = list(plan.get("parts") or [])
     idx = next(
@@ -335,7 +326,7 @@ def bundle_prompt_lines(sdir: Path | None, bundle_path: Path | None) -> list[str
     if idx is None:
         return []
     try:
-        _, chunk = fn_extract(plan, bundle_path.read_text(encoding="utf-8", errors="replace"), idx)
+        _, chunk = extract_bundle_part(plan, bundle_path.read_text(encoding="utf-8", errors="replace"), idx)
     except (ValueError, OSError):
         return []
     return chunk.splitlines()

@@ -49,7 +49,6 @@ class TestUiSections(RunBlockTestCase):
         panels = self.mod.step_panels([{"name": n} for n in self.mod.STEP_SECTION_NAMES])
         self.assertEqual([p["name"] for p in panels], ["Headers", "Reasoning", "Script", "Input Log", "Output Log", "Prompt"])
         self.assertEqual([len(p["subs"]) for p in panels], [2, 1, 2, 1, 1, 1])
-        self.assertEqual(self.mod.PANEL_HOTKEYS_HINT, "b/r/s/l/p/a")
         self.assertEqual(
             self.mod.LOG_PANELS, {"Input Log": ("input", "part_in", "response"), "Output Log": ("output", "part_out", "request"),
              "Bundle Log": ("bundle", "part_bundle")}
@@ -200,7 +199,7 @@ class TestUiSections(RunBlockTestCase):
             with self.subTest(title=title):
                 self.assertEqual(frames[0].count(title), count)
         self.assertEqual(frames[0].count("Session Headers"), 0)
-        self.assertEqual(frames[0].count(f"{self.mod.PANEL_HOTKEYS_HINT}: panel"), 0)
+        self.assertEqual(frames[0].count("b/r/s/l/p/a: panel"), 0)
         self.assertEqual(frames[0].count("Enter: fullscreen"), 0)
         self.assertEqual(frames[1].count("Enter: fullscreen"), 1)
         self.assertEqual((frames[2].count("Esc: back"), frames[2].count("Step 1: Output")), (1, 0))
@@ -421,11 +420,10 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(len(re.findall(r"/hello 1/\d+", shown)), 1)
         self.assertEqual(len(re.findall(r"/hello 2/\d+", shown)), 1)
 
-    def test_section_layout_caps_and_even_split(self):
-        lay = self.mod.SectionLayout()
-        self.assertEqual(lay.cap_for("Log", 30), 10)
-        self.assertFalse(hasattr(lay, "set_cap"))
-        self.assertFalse(hasattr(lay, "split_pct"))
+    def test_overview_row_divisor_and_even_split(self):
+        self.assertFalse(hasattr(self.mod, "SectionLayout"))
+        self.assertEqual(max(3, 30 // self.mod.SECTION_OVERVIEW_ROW_DIVISOR), 10)
+        self.assertEqual(max(3, 6 // self.mod.SECTION_OVERVIEW_ROW_DIVISOR), 3)
         with unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True):
             self.assertEqual(self.mod._split_widths(103, 50), (50, 50))
 

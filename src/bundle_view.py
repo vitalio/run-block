@@ -118,7 +118,6 @@ def _make_table_row(
     *,
     kind: str,
     desc: str,
-    lines_cnt: int,
     chars_cnt: int,
     gpt_cnt: int,
     claude_cnt: int,
@@ -134,7 +133,6 @@ def _make_table_row(
         "depth": depth,
         "pct_str": f"{share_pct:.1f}%",
         "chars_str": re.sub(r"\s*ch$", "", _human_chars(chars_cnt, short=True)),
-        "lines_str": str(lines_cnt),
         "tok_str": _format_tok_pair(gpt_cnt, claude_cnt, unit=False).lstrip("~"),
         "kind": kind,
         "tree_prefix": tree_prefix,
@@ -203,7 +201,6 @@ def _collect_hierarchy_rows(
             _make_table_row(
                 kind=str(p.get("kind") or "part"),
                 desc=lbl,
-                lines_cnt=int(p.get("lines") or 0),
                 chars_cnt=_part_chars(p),
                 gpt_cnt=int(p.get("gpt") or 0),
                 claude_cnt=int(p.get("claude") or 0),
@@ -236,7 +233,6 @@ def _collect_hierarchy_rows(
                 _make_table_row(
                     kind=p_kind,
                     desc=lbl,
-                    lines_cnt=int(p.get("lines") or 0),
                     chars_cnt=_part_chars(p),
                     gpt_cnt=int(p.get("gpt") or 0),
                     claude_cnt=int(p.get("claude") or 0),
@@ -256,7 +252,6 @@ def _collect_hierarchy_rows(
             _make_table_row(
                 kind="bundle",
                 desc=lbl,
-                lines_cnt=int(node.get("lines") or 0),
                 chars_cnt=int(node.get("chars") or 0),
                 gpt_cnt=int(node.get("gpt") or 0),
                 claude_cnt=int(node.get("claude") or 0),
@@ -283,7 +278,6 @@ def _collect_hierarchy_rows(
             _emit_part(it_obj, "", [], None, 0)
 
     part_cnt = len(parts)
-    tot_lines = int(plan.get("lines") if plan.get("lines") is not None else sum(int(p.get("lines") or 0) for p in parts))
     tot_chars = int(plan.get("chars") if plan.get("chars") is not None else (plan.get("bytes") or sum(_part_chars(p) for p in parts)))
     tot_gpt = int(plan.get("gpt") if plan.get("gpt") is not None else sum(int(p.get("gpt") or 0) for p in parts))
     tot_claude = int(plan.get("claude") if plan.get("claude") is not None else sum(int(p.get("claude") or 0) for p in parts))
@@ -291,7 +285,6 @@ def _collect_hierarchy_rows(
     tot_row = _make_table_row(
         kind="total",
         desc=tot_desc,
-        lines_cnt=tot_lines,
         chars_cnt=tot_chars,
         gpt_cnt=tot_gpt,
         claude_cnt=tot_claude,
@@ -364,7 +357,6 @@ def _collect_operation_rows(
             _make_table_row(
                 kind=str(op.get("tag") or "exec"),
                 desc=desc,
-                lines_cnt=int(op.get("lines") or 0),
                 chars_cnt=int(op.get("chars") or 0),
                 gpt_cnt=int(op.get("gpt") or 0),
                 claude_cnt=int(op.get("claude") or 0),

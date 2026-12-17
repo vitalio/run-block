@@ -355,6 +355,9 @@ def split_bundle_for_api(
 
     parts = [dict(p) for p in (bundle_plan.get("parts") or []) if isinstance(p, dict)]
     sliced = _slice_bundle_parts_with_gaps(bundle_text, parts)
+    tagged_sys, tagged_usr = classify_bundle_parts_for_api({
+        "parts": [{**item["part"], "_slice_idx": idx} for idx, item in enumerate(sliced)],
+    })
 
     _, api_rule_text = get_embedded_api_rule()
     _, bash_rule_text = get_embedded_block_rule()
@@ -367,16 +370,15 @@ def split_bundle_for_api(
     system_parts: list[dict[str, object]] = []
     user_parts: list[dict[str, object]] = []
 
-    for item in sliced:
-        part = item["part"]
-        assert isinstance(part, dict)
+    for tagged in tagged_sys:
+        item = sliced[int(tagged["_slice_idx"])]
+        part = dict(item["part"])
+        system_parts.append(part)
         prefix_lines = list(item["prefix_lines"])
         body_lines = list(item["body_lines"])
         had_blank = bool(item["had_blank_before"])
         kind = normalize_fragment_kind(part.get("kind"), default="part")
-
         if kind in ("rule", "rules"):
-            system_parts.append(part)
             if not swapped_rule and _is_embedded_run_rule_part(part):
                 if body_lines and SECTION_HEADER_RE.match(body_lines[0].strip()):
                     prefix_lines.append(body_lines[0])
@@ -393,14 +395,16 @@ def split_bundle_for_api(
                         swapped_rule = True
             if full_rule_lines:
                 rule_items.append((full_rule_lines, had_blank))
-        elif agents_md_lines is None and is_root_agents_md_part(part):
-            system_parts.append(part)
-            agents_md_lines = [*prefix_lines, *body_lines]
         else:
-            user_parts.append(part)
-            chunk_lines = [*prefix_lines, *body_lines]
-            if chunk_lines:
-                user_chunks.append("\n".join(chunk_lines))
+            agents_md_lines = [*prefix_lines, *body_lines]
+
+    for tagged in tagged_usr:
+        item = sliced[int(tagged["_slice_idx"])]
+        part = dict(item["part"])
+        user_parts.append(part)
+        chunk_lines = [*item["prefix_lines"], *item["body_lines"]]
+        if chunk_lines:
+            user_chunks.append("\n".join(chunk_lines))
 
     rules_pieces: list[str] = []
     for idx, (r_lines, had_blank) in enumerate(rule_items):

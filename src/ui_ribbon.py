@@ -601,7 +601,6 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
     head_state = ribbon_state_for(rib, view.label, ribbon_head_role(view))
     focus_card = view.focus_card
     view.focus_card = None
-    lay = SectionLayout()
     search = PagerSearch()
     first = True
     follow_log = False
@@ -787,7 +786,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             if state.fullscreen == PARTS_PANEL:
                 log_name = RIBBON_LOGS[act_role]
                 _, _, vp_probe = _compose_pager_frame(header, [], cols, rows, 0, tail, **frame_kw)
-                log_h = max(SECTION_MIN_ROWS, min(lay.cap_for(log_name, rows), vp_probe // 2))
+                log_h = max(SECTION_MIN_ROWS, min(max(3, rows // SECTION_OVERVIEW_ROW_DIVISOR), vp_probe // 2))
                 split_h = max(1, vp_probe - log_h - 1)
                 rule, top_rows, _ = render_panel(cur, cols, state, height=split_h, active=True, wrap=True)
                 header = [*top, rule]

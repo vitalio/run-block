@@ -1,4 +1,4 @@
-# 🔵 [WIP] B32: Remove dead legacy symbols, redundant globals() lookups, duplicate redraw code, and non-English literals across src/ and tests/
+# 🔎 [REVIEW] B32: Remove dead legacy symbols, redundant globals() lookups, duplicate redraw code, and non-English literals across src/ and tests/ — *Removed dead symbols, globals() indirection, duplicate redraw code, and non-English literals*
 
 - Depends on: B27 -> B31
 - Bump: `PATCH`

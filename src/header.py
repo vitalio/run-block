@@ -87,7 +87,6 @@ HELP_COMMAND_SECTIONS = (
     ("Configuration & Maintenance Commands:", HELP_CONFIG_COMMANDS),
 )
 
-HELP_COMMANDS = (*HELP_SESSION_COMMANDS, *HELP_INSPECT_COMMANDS, *HELP_CONFIG_COMMANDS)
 
 HELP_OPTIONS = (
     ("-r, --run [session]", "Full-reply mode: extract block & reasoning from clipboard (-c), editor (TTY), or piped stdin"),
