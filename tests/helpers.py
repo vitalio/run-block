@@ -13,9 +13,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.case
 import unittest.mock
+import unittest.util
 from pathlib import Path
 from types import ModuleType
+
+unittest.case.safe_repr = lambda obj, short=True: unittest.util.safe_repr(obj, short=short)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "run"

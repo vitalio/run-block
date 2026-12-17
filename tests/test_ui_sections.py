@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Offline unit tests for src/ui_sections.py: step sections, horizontal panels, focus, and part cursor."""
 
-from __future__ import annotations
-
 import io
 import json
 import os

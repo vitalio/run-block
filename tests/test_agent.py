@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Offline unit tests for src/agent.py: Bundle-Protocol v1 cache-prefix splitter, SSE clients, and chat.json."""
 
-from __future__ import annotations
-
 import io
 import json
 import os

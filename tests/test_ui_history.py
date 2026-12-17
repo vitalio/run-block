@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Offline unit tests for src/ui_history.py: session history order, navigation targets, and history views."""
 
-from __future__ import annotations
-
 import io
 import os
 import re
