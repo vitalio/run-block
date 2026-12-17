@@ -1,27 +1,3 @@
-# 🔎 [REVIEW] B31: Fix SESSION COMPLETED prompt arrow, SYNTAX ERROR/NOT RUN info dialogue, stale out.ansi on --retry, Python 3.9 --fix EOL hint, and embedded run rule/doc sync — *Fixed SESSION COMPLETED prompt arrow, SYNTAX ERROR/NOT RUN info dialogue, retry out.ansi cleanup, Python 3.9 --fix EOL hint, and embedded rule/doc sync*
-
-- Depends on: B27
-- Bump: `PATCH`
-- Consolidates `B24` and `B26`.
-- Fix cross-component runtime defects, embedded rule clarifications, and documentation drift:
-  - **Double `-> ->` prompt prefix in `_guard_completed_session()` (`src/runner.py:1525`)**: pass `"Reopen session {session}?"` (without a leading `"-> "`) to `prompt_yes_no_box()`, which already prepends `"-> "` (`src/ui_prompt.py:216`), so the terminal prompt renders `"-> Reopen session <session>? [y/N/i(nfo)]:"` instead of `"-> -> Reopen session <session>?"`.
-  - **Missing `Actions` dialogue when opening `i(nfo)` from inline `SYNTAX ERROR` / `NOT RUN` cards (`src/ui_prompt.py:1146`)**: pass `dialogue="end"` whenever `not is_start_bundle` in `offer_clipboard_copy()` (matching `cmd_info_view()` in `src/inspect_cmd.py:336` and `_enter_end_step()` in `src/ui_dialogue.py:251`) so pressing `i` on `SYNTAX ERROR` or `NOT RUN` inline cards exposes `Copy to clipboard`, `Copy prompt only`, and `Paste from clipboard` on the `Step #: Output` card instead of `(no actions for this card)`.
-  - **Stale `out.ansi` on `run --retry` (`src/runner.py:1762`)**: unlink `step_dir / STEP_OUT_ANSI_FILE` alongside `out`, `out.orig`, `meta.json`, `error`, and `aborted` in `cmd_retry()`.
-  - **Python 3.9 `EOL` syntax error detection in `--fix` hint helper (`src/fix.py`, from `B24`)**: update `_fix_syntax_context()` to recognize Python 3.9's `"EOL while scanning string literal"` (`"EOL"`) alongside `"unterminated"`, `"continuation"`, `"unicode"`, `"unexpected character"`, and `"EOF"` in `SyntaxError.msg`, and add a unit test assertion in `tests/test_fix.py` (`test_fix_payload_shell_script_and_syntax_context`).
-  - **Bounded single-step batching vs. multi-step splitting in `CRITICAL #1` (`agents/run.md`, `agents/run-api.md`)**: update item `1.` in both `agents/run.md` (`ONE BLOCK PER MESSAGE, ALWAYS AT THE VERY END`) and `agents/run-api.md` (`ONE {{cmd:run}} CALL PER TURN`) (`<= 80` cols) so batching related reads, edits, and checks into one block/call per turn is explicitly bounded by single-turn output budget — when an edit or generated payload is large or spans many files/hunks (roughly `> 150-200` script lines), split mutations across sequential `<session>/<step>` turns rather than emitting an oversized script that risks mid-block or mid-argument output token truncation — and cover the updated embedded rules in `tests/test_bundle.py` and `tests/test_agent.py`.
-  - **Clarify persistent terminal availability after `[<session>] DONE` (`agents/run.md`, `agents/run-api.md`, from `B26`)**: update the `Session completion ([<session>] DONE)` bullet in both `agents/run.md` and `agents/run-api.md` (`<= 80` cols) to state that `[<session>] DONE` only concludes the current autonomous step chain, while the `{{cmd:run}}` block/tool protocol stays active across follow-up user turns (continuing sequentially from `<session>/<last_step + 1>` with `fix_target` unset), and update contract assertions in `tests/test_bundle.py` and `tests/test_agent.py`.
-  - **Documentation & ADR sync (`README.md`, `docs/adr/0003-in-place-fullscreen-execution.md`)**:
-    - Update `README.md` (`Boundary markers & hierarchical Parts table`) to remove the dropped `LINES` column from the `Parts` table description (`%`, `CHARS`, `~TOKENS`, `KIND`, `SOURCE`) and clarify that top/bottom `100.0%` `[total]` rows bracket `--bundle-plan` and inline `START SESSION` tables (`totals=False` in fullscreen `Step 0`).
-    - Update `docs/adr/0003-in-place-fullscreen-execution.md` (`Decision` and `Rejected alternatives`) to match `AGENTS.md`, `README.md`, and `_execute_in_place()` (`src/runner.py:1395`), where scripts edited inside the fullscreen view are re-validated with `bash -n` and executed in place.
-- Acceptance criteria:
-  - `_guard_completed_session()` renders a single `-> Reopen session <session>? [y/N/i(nfo)]:` prompt.
-  - Opening `i(nfo)` from inline `SYNTAX ERROR` and `NOT RUN` cards binds `dialogue="end"` on the head `Output` card.
-  - `cmd_retry()` removes stale `out.ansi` files before re-running.
-  - `_fix_syntax_context()` emits the `RUN_FIX` heredoc escaping hint on Python 3.9 `"EOL"` syntax errors.
-  - `agents/run.md` and `agents/run-api.md` (`<= 80` cols per line after `# Description:`) specify both bounded per-turn batching vs. sequential-step splitting on large scripts (`CRITICAL #1`) and persistent post-`DONE` terminal availability, covered by `tests/test_bundle.py` and `tests/test_agent.py`.
-  - `README.md` and `docs/adr/0003-in-place-fullscreen-execution.md` match current protocol and execution behavior.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
 # 🎯 [NEXT] B32: Remove dead legacy symbols, redundant globals() lookups, duplicate redraw code, and non-English literals across src/ and tests/
 
 - Depends on: B27 -> B31
