@@ -1,0 +1,1314 @@
+TRAILING_FENCE_RE = re.compile(r"(?:\r?\n)+(?:RUN_(?:BLOCK|FIX)\s*)?`{3,}\s*$")
+_STD_RUN_CMD_PREFIX = (
+    r"(?:(?:[A-Za-z0-9_.~/-]+/)?"
+    r"(?:python(?:3(?:\.\d+)?)?|pypy3?|bash|sh|zsh|dash|ksh|env|command)\s+)*"
+    r"(?:[A-Za-z0-9_.~/-]+/)?run\b"
+)
+SPLIT_HEADER_RE = re.compile(
+    rf"^\s*(?:`{{3,}}[A-Za-z0-9_-]*\s*)?{_STD_RUN_CMD_PREFIX}[^\n]*<<-?\s*(?P<q>['\"]?)(?P<delim>RUN_(?:BLOCK|FIX))(?P=q)\s*$"
+)
+FENCE_LINE_RE = re.compile(r"^`{3,}[A-Za-z0-9_-]*\s*$")
+ANY_HEREDOC_OPEN_RE = re.compile(
+    r"(?<!<)<<(?!<)-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?(?:$|\s|[>|&;)])"
+)
+REPLY_CMD_HEADER_RE = re.compile(
+    rf"^\s*(?:`{{3,}}[A-Za-z0-9_-]*\s*)?{_STD_RUN_CMD_PREFIX}(?P<args>[^\n]*?)<<-?\s*(?P<q>['\"]?)(?P<delim>RUN_(?:BLOCK|FIX))(?P=q)\s*$"
+)
+HEREDOC_RUN_TAIL_RE = re.compile(
+    r"<<-?\s*(?P<q>['\"]?)(?P<delim>RUN_(?:BLOCK|FIX))(?P=q)\s*$"
+)
+FENCE_OPEN_RE = re.compile(r"^\s*`{3,}([A-Za-z0-9_-]*)\s*$")
+FENCE_CLOSE_RE = re.compile(r"^\s*`{3,}\s*$")
+_KNOWN_FENCE_LANGS = frozenset({
+    "bash", "sh", "shell", "zsh", "python", "py", "json", "yaml", "yml",
+    "toml", "md", "markdown", "text", "txt", "diff", "patch", "html",
+    "css", "js", "javascript", "ts", "typescript", "sql", "xml", "ini",
+    "conf", "dockerfile", "makefile", "c", "cpp", "rust", "go", "java",
+    "ruby", "perl", "awk", "sed", "mermaid", "console",
+})
+HRULE_LINE_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
+PROSE_BULLET_HDR_RE = re.compile(
+    r"^\s*(?:[-*+]|\d+\.)\s+`?(?:run\b|`{3})"
+)
+DONE_MARKER_RE = re.compile(r"^\[([A-Za-z0-9._-]+)\]\s+DONE(?:\s*:\s*(.*?))?\s*$")
+
+
+def _match_heredoc_terminator(
+    line: str,
+    delim: str,
+    *,
+    allow_inline_backtick: bool = True,
+) -> tuple[bool, bool, str]:
+    """Return (is_terminator, is_glued_fence_or_prose, trailing_prose) for a line against delim."""
+    stripped = line.strip()
+    if not stripped:
+        return False, False, ""
+    if stripped == delim:
+        return True, False, ""
+    # Leading backticks glued to delim: opening fence glued to RUN_BLOCK/RUN_FIX
+    m_lead = re.match(
+        rf"^`{{3,}}\s*{re.escape(delim)}(?:\s*`{{3,}}[A-Za-z0-9_-]*\s*(.*)|\s+(.*))?$",
+        stripped,
+    )
+    if m_lead:
+        tail = (m_lead.group(1) or m_lead.group(2) or "").strip()
+        return True, True, tail
+    # Delim followed by glued closing fence and optional trailing prose
+    m_fence = re.match(
+        rf"^{re.escape(delim)}\s*`{{3,}}(.*)$",
+        stripped,
+    )
+    if m_fence:
+        raw_tail = m_fence.group(1).strip()
+        # If raw_tail starts with a known fence lang followed by whitespace, keep the rest
+        m_lang = re.match(r"^([A-Za-z0-9_-]+)(?:\s+(.*))?$", raw_tail)
+        if m_lang and m_lang.group(1).lower() in _KNOWN_FENCE_LANGS:
+            raw_tail = (m_lang.group(2) or "").strip()
+        return True, True, raw_tail
+    if allow_inline_backtick:
+        # Delim followed by a trailing inline backtick (1-2 backticks) and optional trailing prose
+        m_bt = re.match(
+            rf"^{re.escape(delim)}\s*`{{1,2}}(?:\s*(.*))?$",
+            stripped,
+        )
+        if m_bt:
+            return True, True, (m_bt.group(1) or "").strip()
+    # Delim at column 0 (or indented) followed by glued prose on the same line (excluding shell operators/quotes)
+    m_prose = re.match(
+        rf"^{re.escape(delim)}\s+([^=\s|&;><)'\"].*)$",
+        stripped,
+    )
+    if m_prose and not HEREDOC_RUN_TAIL_RE.search(stripped):
+        return True, True, m_prose.group(1).strip()
+    return False, False, ""
+
+
+def _is_heredoc_terminator(
+    line: str,
+    delim: str,
+    *,
+    allow_inline_backtick: bool = True,
+) -> bool:
+    is_term, _, _ = _match_heredoc_terminator(
+        line, delim, allow_inline_backtick=allow_inline_backtick
+    )
+    return is_term
+
+
+def _match_closing_fence_line(line: str) -> tuple[bool, bool, str]:
+    """Return (is_closing_fence, is_glued, trailing_prose) for a closing Markdown fence line."""
+    if FENCE_CLOSE_RE.match(line):
+        return True, False, ""
+    m = re.match(r"^\s*`{3,}\s*(.+?)\s*$", line)
+    if not m:
+        return False, False, ""
+    tail = m.group(1).strip()
+    if not tail:
+        return True, False, ""
+    # Single ASCII language tag on an opening fence, not a glued closing fence
+    if re.fullmatch(r"[A-Za-z0-9_-]+", tail) and tail.lower() in _KNOWN_FENCE_LANGS:
+        return False, False, ""
+    if tail.startswith("`"):
+        tail = tail.lstrip("`").strip()
+        if not tail:
+            return True, False, ""
+    return True, True, tail
+
+
+def _find_inner_heredoc_close(lines: list[str], open_idx: int, limit: int) -> int:
+    """Return closing line index for a non-RUN_* shell heredoc opened on open_idx, or -1."""
+    st = lines[open_idx].strip()
+    if st.startswith("#"):
+        return -1
+    m_hd = ANY_HEREDOC_OPEN_RE.search(lines[open_idx])
+    if not m_hd:
+        return -1
+    tok = m_hd.group(1)
+    if tok in ("RUN_BLOCK", "RUN_FIX"):
+        return -1
+    return next((k for k in range(open_idx + 1, limit) if lines[k].strip() == tok), -1)
+
+
+def _strip_orphan_fences_preserving_heredocs(lines: list[str]) -> tuple[list[str], bool]:
+    rebuilt: list[str] = []
+    inner_hd_end = -1
+    repaired = False
+    n_lines = len(lines)
+    for idx, ln in enumerate(lines):
+        if idx <= inner_hd_end:
+            rebuilt.append(ln)
+            continue
+        st = ln.strip()
+        if not st.startswith("#"):
+            close_k = _find_inner_heredoc_close(lines, idx, n_lines)
+            if close_k != -1:
+                inner_hd_end = close_k
+                rebuilt.append(ln)
+                continue
+        if FENCE_LINE_RE.match(st):
+            repaired = True
+            continue
+        rebuilt.append(ln)
+    return rebuilt, repaired
+
+
+def _scan_inline_header_prefix(raw_prefix: str) -> tuple[str | None, list[tuple[int, int]]]:
+    """Scan an inline header prefix for unclosed quotes and closed backtick spans."""
+    open_quote: str | None = None
+    closed_spans: list[tuple[int, int]] = []
+    n = len(raw_prefix)
+    i = 0
+    while i < n:
+        ch = raw_prefix[i]
+        if open_quote is not None:
+            if ch == "\\" and open_quote == '"':
+                i += 2
+                continue
+            if (
+                ch == "'"
+                and open_quote == "'"
+                and 0 < i < n - 1
+                and raw_prefix[i - 1].isascii()
+                and raw_prefix[i - 1].isalpha()
+                and raw_prefix[i + 1].isascii()
+                and raw_prefix[i + 1].isalpha()
+            ):
+                i += 1
+                continue
+            if ch == open_quote:
+                open_quote = None
+            i += 1
+            continue
+        if ch == "`":
+            j = i
+            while j < n and raw_prefix[j] == "`":
+                j += 1
+            tick_len = j - i
+            k = j
+            close_end = -1
+            while k < n:
+                if raw_prefix[k] != "`":
+                    k += 1
+                    continue
+                m = k
+                while m < n and raw_prefix[m] == "`":
+                    m += 1
+                if m - k == tick_len:
+                    close_end = m
+                    break
+                k = m
+            if close_end != -1:
+                closed_spans.append((i, close_end))
+                i = close_end
+            else:
+                i = j
+            continue
+        if ch == "'":
+            if (
+                0 < i < n - 1
+                and raw_prefix[i - 1].isascii()
+                and raw_prefix[i - 1].isalpha()
+                and raw_prefix[i + 1].isascii()
+                and raw_prefix[i + 1].isalpha()
+            ):
+                i += 1
+                continue
+            open_quote = "'"
+            i += 1
+            continue
+        if ch == '"':
+            open_quote = '"'
+            i += 1
+            continue
+        i += 1
+    return open_quote, closed_spans
+
+
+def _strip_unclosed_trailing_backticks(prefix: str) -> str:
+    """Strip 1-2 trailing opener backticks unless they close an inline code span."""
+    trimmed = prefix.rstrip()
+    m_bt = re.search(r"(?<!`)`{1,2}$", trimmed)
+    if not m_bt:
+        return prefix
+    _, closed_spans = _scan_inline_header_prefix(trimmed)
+    if any(close_end == len(trimmed) for _, close_end in closed_spans):
+        return trimmed
+    return trimmed[: m_bt.start()].rstrip()
+
+
+def _strip_inline_prefix_fences(raw_prefix: str) -> str:
+    """Strip unclosed inline backticks and leading/trailing opening Markdown fence tokens from an inline prefix."""
+    prefix = _strip_unclosed_trailing_backticks(raw_prefix)
+    trimmed = prefix.rstrip()
+    m_fence = re.search(r"\s*`{3,}([A-Za-z0-9_-]*)$", trimmed)
+    if m_fence:
+        has_lang = bool(m_fence.group(1))
+        _, closed_spans = _scan_inline_header_prefix(trimmed)
+        if has_lang or not any(close_end == len(trimmed) for _, close_end in closed_spans):
+            prefix = trimmed[: m_fence.start()]
+            prefix = _strip_unclosed_trailing_backticks(prefix)
+    m_lead = re.match(r"^\s*`{3,}(?:[A-Za-z0-9_-]+(?=\s|$))?\s*(.*)$", prefix)
+    if m_lead and ("`" * 3) not in m_lead.group(1):
+        prefix = m_lead.group(1)
+    return prefix.rstrip()
+
+
+def _parse_reply_cmd_tokens(arg_str: str, delim: str) -> dict[str, object] | None:
+    try:
+        tokens = shlex.split(arg_str)
+    except ValueError:
+        tokens = arg_str.strip().split()
+    is_fix = delim == "RUN_FIX"
+    ref: str | None = None
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "--fix":
+            is_fix = True
+            i += 1
+        elif tok in ("-y", "--yes", "--headless"):
+            i += 1
+        elif tok == "--sandbox":
+            if i + 1 < len(tokens) and tokens[i + 1].lower() in SANDBOX_MODE_TOKENS:
+                i += 2
+            else:
+                i += 1
+        elif tok.startswith("--sandbox="):
+            i += 1
+        elif tok.startswith("-"):
+            return None
+        elif ref is None:
+            ref = tok
+            i += 1
+        else:
+            return None
+    session: str | None = None
+    step: str | None = None
+    if ref is not None:
+        if "<" in ref or ">" in ref or "..." in ref:
+            return None
+        if "/" in ref:
+            s_part, st_part = ref.split("/", 1)
+            if not re.fullmatch(r"[A-Za-z0-9._-]+", s_part):
+                return None
+            step_pat = r"\d+(?:_\d+)?" if is_fix else r"\d+"
+            if re.fullmatch(step_pat, st_part):
+                session, step = s_part, st_part
+            elif not is_fix and re.fullmatch(r"\d+_\d+", st_part):
+                session, step = s_part, None
+            else:
+                return None
+        else:
+            if not re.fullmatch(r"[A-Za-z0-9._-]+", ref):
+                return None
+            session = ref
+    return {
+        "kind": "fix" if is_fix else "normal",
+        "delim": delim,
+        "ref": ref,
+        "session": session,
+        "step": step,
+    }
+
+
+def _match_standard_reply_cmd_header(line: str) -> dict[str, object] | None:
+    """Match a standalone (optionally fence/command-prefixed) `run <ref> <<'RUN_BLOCK'` header."""
+    if PROSE_BULLET_HDR_RE.match(line):
+        return None
+    m = REPLY_CMD_HEADER_RE.match(line)
+    if m is None:
+        return None
+    return _parse_reply_cmd_tokens(m.group("args"), m.group("delim"))
+
+
+def _match_inline_reply_cmd_header(line: str) -> tuple[dict[str, object], str] | None:
+    """Match an inline-prefixed `run <ref> <<'RUN_BLOCK'` / `--fix` header without closed inline spans."""
+    if "<<" not in line or "RUN_" not in line:
+        return None
+    if line.lstrip().startswith("#"):
+        return None
+    if _match_standard_reply_cmd_header(line) is not None:
+        return None
+    m_tail = HEREDOC_RUN_TAIL_RE.search(line)
+    if m_tail is None:
+        return None
+    before_hd = line[: m_tail.start()]
+    delim = m_tail.group("delim")
+    for m_run in reversed(list(re.finditer(r"\brun\b", before_hd))):
+        raw_prefix = before_hd[: m_run.start()]
+        if raw_prefix and raw_prefix[-1] in "-_.":
+            continue
+        open_quote, _ = _scan_inline_header_prefix(raw_prefix)
+        if open_quote is not None:
+            continue
+        arg_str = before_hd[m_run.end() :]
+        if "`" in arg_str or arg_str.count("'") % 2 == 1 or arg_str.count('"') % 2 == 1:
+            continue
+        parsed = _parse_reply_cmd_tokens(arg_str, delim)
+        if parsed is None:
+            continue
+        if parsed.get("ref") is None and parsed.get("kind") != "fix":
+            continue
+        inline_prefix = _strip_inline_prefix_fences(raw_prefix)
+        if re.fullmatch(r"\s*(?:[-*+]|\d+\.)", inline_prefix):
+            inline_prefix = ""
+        return parsed, inline_prefix
+    return None
+
+
+def _is_inner_open_fence(lines: list[str], idx: int, limit: int, fence_depth: int) -> bool:
+    m_open = FENCE_OPEN_RE.match(lines[idx])
+    if not m_open:
+        return False
+    lang = (m_open.group(1) or "").lower()
+    if lang in _KNOWN_FENCE_LANGS:
+        return True
+    if lang or fence_depth != 0:
+        return False
+    nxt = next((k for k in range(idx + 1, limit) if lines[k].strip()), -1)
+    return nxt != -1 and _match_standard_reply_cmd_header(lines[nxt]) is not None
+
+
+def _count_available_delim_terminators(
+    lines: list[str],
+    start: int,
+    limit: int,
+    delim: str,
+    *,
+    inner_fence_depth: int = 0,
+    stop_at_outer_close_fence: bool = False,
+    allow_inline_backtick: bool = False,
+) -> int:
+    """Count RUN_BLOCK/RUN_FIX terminators in lines[start:limit] outside comments, inner heredocs, and nested blocks."""
+    terms = 0
+    pending_nested = 0
+    fence_depth = inner_fence_depth
+    triple_bt = "`" * 3
+    k = start
+    while k < limit:
+        ln = lines[k]
+        if ln.lstrip().startswith("#"):
+            k += 1
+            continue
+        is_term, _, _ = _match_heredoc_terminator(
+            ln, delim, allow_inline_backtick=allow_inline_backtick
+        )
+        if is_term:
+            if pending_nested > 0:
+                pending_nested -= 1
+            else:
+                terms += 1
+            if triple_bt in ln:
+                if fence_depth > 0:
+                    fence_depth -= 1
+                elif stop_at_outer_close_fence and pending_nested == 0:
+                    break
+            elif stop_at_outer_close_fence and fence_depth == 0 and pending_nested == 0:
+                nxt_nb = next((m for m in range(k + 1, limit) if lines[m].strip()), -1)
+                if nxt_nb != -1 and _match_closing_fence_line(lines[nxt_nb])[0]:
+                    break
+            k += 1
+            continue
+        std_k = _match_standard_reply_cmd_header(ln)
+        if std_k is not None and str(std_k["delim"]) == delim:
+            pending_nested += 1
+            k += 1
+            continue
+        if _is_inner_open_fence(lines, k, limit, fence_depth):
+            fence_depth += 1
+            k += 1
+            continue
+        if fence_depth > 0 and _match_closing_fence_line(ln)[0]:
+            fence_depth -= 1
+            k += 1
+            continue
+        close_k = _find_inner_heredoc_close(lines, k, limit)
+        if close_k != -1:
+            k = close_k + 1
+            continue
+        k += 1
+    return terms
+
+
+def _find_outer_heredoc_end_detailed(
+    lines: list[str],
+    body_start: int,
+    delim: str,
+    *,
+    allow_inline_backtick: bool = False,
+) -> tuple[int, bool, bool, str]:
+    """Locate the closing terminator for an outer RUN_BLOCK/RUN_FIX while skipping comments, inner heredocs, and nested column-0 examples."""
+    n_lines = len(lines)
+    first_nb = next((i for i in range(body_start, n_lines) if lines[i].strip()), None)
+    inner_heredoc_end = -1
+    nested_delim_depth = 0
+    inner_fence_depth = 0
+    triple_bt = "`" * 3
+    for j in range(body_start, n_lines):
+        if j <= inner_heredoc_end:
+            continue
+        ln = lines[j]
+        if ln.lstrip().startswith("#"):
+            continue
+        is_term, is_glued, glued_tail = _match_heredoc_terminator(
+            ln, delim, allow_inline_backtick=allow_inline_backtick
+        )
+        if is_term:
+            if nested_delim_depth > 0:
+                nested_delim_depth -= 1
+                if triple_bt in ln and inner_fence_depth > 0:
+                    inner_fence_depth -= 1
+                continue
+            return j, (ln != delim or is_glued), is_glued, glued_tail
+        if _is_inner_open_fence(lines, j, n_lines, inner_fence_depth):
+            inner_fence_depth += 1
+            continue
+        if inner_fence_depth > 0 and _match_closing_fence_line(ln)[0]:
+            inner_fence_depth -= 1
+            continue
+        if j != first_nb:
+            std_inner = _match_standard_reply_cmd_header(ln)
+            if std_inner is not None and str(std_inner["delim"]) == delim:
+                later_terms = _count_available_delim_terminators(
+                    lines,
+                    j + 1,
+                    n_lines,
+                    delim,
+                    inner_fence_depth=inner_fence_depth,
+                    stop_at_outer_close_fence=True,
+                    allow_inline_backtick=allow_inline_backtick,
+                )
+                if later_terms >= nested_delim_depth + 2:
+                    nested_delim_depth += 1
+                    continue
+        close_k = _find_inner_heredoc_close(lines, j, n_lines)
+        if close_k != -1:
+            inner_heredoc_end = close_k
+    return -1, False, False, ""
+
+
+def _clean_trailing_prose(lines: list[str]) -> str:
+    cleaned = list(lines)
+    while cleaned and (
+        not cleaned[0].strip()
+        or FENCE_CLOSE_RE.match(cleaned[0])
+        or HRULE_LINE_RE.match(cleaned[0])
+    ):
+        cleaned.pop(0)
+    while cleaned and (
+        not cleaned[-1].strip()
+        or FENCE_CLOSE_RE.match(cleaned[-1])
+        or HRULE_LINE_RE.match(cleaned[-1])
+    ):
+        cleaned.pop()
+    return "\n".join(cleaned).strip()
+
+
+def _collect_after_terminator_meta(
+    after_lines: list[str],
+    meta: dict[str, object],
+) -> None:
+    if not any(ln.strip() for ln in after_lines):
+        return
+    trailing_blocks: list[str] = []
+    prose_lines: list[str] = []
+    t_idx = 0
+    while t_idx < len(after_lines):
+        t_ln = after_lines[t_idx]
+        parsed_t = _match_standard_reply_cmd_header(t_ln)
+        is_inline_t = False
+        if parsed_t is None:
+            inl_t = _match_inline_reply_cmd_header(t_ln)
+            if inl_t is not None:
+                parsed_t = inl_t[0]
+                is_inline_t = True
+        if parsed_t is not None:
+            t_delim = str(parsed_t["delim"])
+            t_end, _, _, _ = _find_outer_heredoc_end_detailed(
+                after_lines,
+                t_idx + 1,
+                t_delim,
+                allow_inline_backtick=is_inline_t,
+            )
+            if not is_inline_t or t_end != -1:
+                t_ref = str(parsed_t.get("ref") or parsed_t.get("session") or t_delim)
+                trailing_blocks.append(t_ref)
+                if t_end != -1:
+                    t_idx = t_end + 1
+                    if t_idx < len(after_lines) and _match_closing_fence_line(after_lines[t_idx])[0]:
+                        t_idx += 1
+                    continue
+        prose_lines.append(t_ln)
+        t_idx += 1
+    if trailing_blocks:
+        meta["ignored_trailing_blocks"] = len(trailing_blocks)
+        meta["ignored_trailing_refs"] = trailing_blocks
+    cleaned_prose = _clean_trailing_prose(prose_lines)
+    if cleaned_prose:
+        meta["trailing_prose"] = cleaned_prose
+
+
+def _reassemble_split_payload_with_meta(
+    payload: str,
+    *,
+    delim: str | None = None,
+) -> tuple[str, str | None, dict[str, object]]:
+    """Reconstruct payloads split by chat Markdown fences and return protocol violation metadata."""
+    meta: dict[str, object] = {
+        "repaired": False,
+        "glued_fence": False,
+        "trailing_prose": "",
+        "ignored_trailing_blocks": 0,
+        "ignored_trailing_refs": [],
+        "duplicate_count": 0,
+        "had_wrapper": False,
+    }
+    norm = payload.replace("\r\n", "\n")
+    lines = norm.split("\n")
+
+    first_nonempty = next((i for i, ln in enumerate(lines) if ln.strip()), -1)
+    if first_nonempty == -1:
+        return payload, None, meta
+
+    had_open_fence = False
+    if FENCE_OPEN_RE.match(lines[first_nonempty]):
+        had_open_fence = True
+        next_ne = next((i for i in range(first_nonempty + 1, len(lines)) if lines[i].strip()), -1)
+        if next_ne != -1 and SPLIT_HEADER_RE.match(lines[next_ne]):
+            first_nonempty = next_ne
+
+    header_line = lines[first_nonempty]
+    m = SPLIT_HEADER_RE.match(header_line)
+    if not m:
+        # Check if payload is a fenced or headerless block
+        if had_open_fence:
+            meta["had_wrapper"] = True
+            meta["repaired"] = True
+        had_trailing_fence = bool(TRAILING_FENCE_RE.search(norm))
+        if had_trailing_fence:
+            meta["had_wrapper"] = True
+            meta["repaired"] = True
+        cleaned = TRAILING_FENCE_RE.sub("", norm)
+        c_lines = cleaned.split("\n")
+        if had_open_fence and c_lines and FENCE_OPEN_RE.match(c_lines[first_nonempty]):
+            c_lines = c_lines[:first_nonempty] + c_lines[first_nonempty + 1 :]
+        cand_delims: tuple[str, ...] = (
+            (delim,) if delim in ("RUN_BLOCK", "RUN_FIX") else ("RUN_BLOCK", "RUN_FIX")
+        )
+        has_outer_term = {
+            d_tok: _count_available_delim_terminators(c_lines, 0, len(c_lines), d_tok) >= 1
+            for d_tok in cand_delims
+        }
+        inner_hd_end = -1
+        nested_depth: dict[str, int] = {d_tok: 0 for d_tok in cand_delims}
+        unmatched_end: int | None = None
+        inferred_delim: str | None = None
+        term_glued = False
+        term_glued_tail = ""
+        for idx, ln in enumerate(c_lines):
+            if idx <= inner_hd_end:
+                continue
+            if ln.lstrip().startswith("#"):
+                continue
+            matched_term: str | None = None
+            is_glued_t = False
+            glued_tail_t = ""
+            for d_tok in cand_delims:
+                ok_t, g_t, tail_t = _match_heredoc_terminator(
+                    ln, d_tok, allow_inline_backtick=False
+                )
+                if ok_t:
+                    matched_term = d_tok
+                    is_glued_t = g_t
+                    glued_tail_t = tail_t
+                    break
+            if matched_term is not None:
+                if nested_depth[matched_term] > 0:
+                    nested_depth[matched_term] -= 1
+                    continue
+                unmatched_end = idx
+                inferred_delim = matched_term
+                term_glued = is_glued_t
+                term_glued_tail = glued_tail_t
+                break
+            is_cf, cf_glued, cf_tail = _match_closing_fence_line(ln)
+            if is_cf and (cf_glued or had_open_fence):
+                unmatched_end = idx
+                inferred_delim = delim if delim in ("RUN_BLOCK", "RUN_FIX") else "RUN_BLOCK"
+                term_glued = cf_glued
+                term_glued_tail = cf_tail
+                break
+            std_hdr = _match_standard_reply_cmd_header(ln)
+            if std_hdr is not None:
+                d_tok = str(std_hdr["delim"])
+                if d_tok in nested_depth:
+                    later_terms = _count_available_delim_terminators(
+                        c_lines, idx + 1, len(c_lines), d_tok
+                    )
+                    need_terms = nested_depth[d_tok] + (2 if has_outer_term[d_tok] else 1)
+                    if later_terms >= need_terms:
+                        nested_depth[d_tok] += 1
+                        continue
+            close_k = _find_inner_heredoc_close(c_lines, idx, len(c_lines))
+            if close_k != -1:
+                inner_hd_end = close_k
+        if unmatched_end is not None and inferred_delim is not None:
+            meta["repaired"] = True
+            meta["had_wrapper"] = True
+            if term_glued:
+                meta["glued_fence"] = True
+            after_lines = list(c_lines[unmatched_end + 1 :])
+            if after_lines:
+                is_cf_next, cf_next_glued, cf_next_tail = _match_closing_fence_line(after_lines[0])
+                if is_cf_next:
+                    after_lines = after_lines[1:]
+                    if cf_next_glued:
+                        meta["glued_fence"] = True
+                        if cf_next_tail:
+                            after_lines.insert(0, cf_next_tail)
+            if term_glued_tail:
+                after_lines.insert(0, term_glued_tail)
+            _collect_after_terminator_meta(after_lines, meta)
+            c_lines = c_lines[:unmatched_end]
+            while True:
+                first = next((i for i, ln in enumerate(c_lines) if ln.strip()), None)
+                if first is None or not SPLIT_HEADER_RE.match(c_lines[first]):
+                    break
+                if any(
+                    _is_heredoc_terminator(ln, inferred_delim, allow_inline_backtick=False)
+                    for ln in c_lines[first + 1 :]
+                ):
+                    break
+                c_lines = c_lines[first + 1 :]
+        else:
+            while True:
+                first = next((i for i, ln in enumerate(c_lines) if ln.strip()), None)
+                if first is None or not SPLIT_HEADER_RE.match(c_lines[first]):
+                    break
+                m_lead_hdr = SPLIT_HEADER_RE.match(c_lines[first])
+                d_lead = m_lead_hdr.group("delim") if m_lead_hdr else "RUN_BLOCK"
+                if any(
+                    _is_heredoc_terminator(ln, d_lead, allow_inline_backtick=False)
+                    for ln in c_lines[first + 1 :]
+                ):
+                    break
+                c_lines = c_lines[first + 1 :]
+                meta["repaired"] = True
+                meta["had_wrapper"] = True
+        stripped_orphan, orphan_repaired = _strip_orphan_fences_preserving_heredocs(c_lines)
+        if orphan_repaired:
+            meta["repaired"] = True
+            meta["had_wrapper"] = True
+        joined_orphan = "\n".join(stripped_orphan)
+        out = (joined_orphan + "\n") if joined_orphan and not joined_orphan.endswith("\n") else joined_orphan
+        return out, None, meta
+
+    meta["had_wrapper"] = True
+    delim = m.group("delim")
+    body_lines = lines[first_nonempty + 1 :]
+    end_rel, term_repaired, term_glued, term_glued_tail = _find_outer_heredoc_end_detailed(
+        body_lines, 0, delim, allow_inline_backtick=False
+    )
+    if term_repaired:
+        meta["repaired"] = True
+    if term_glued:
+        meta["glued_fence"] = True
+    if end_rel == -1:
+        close_candidates: list[int] = []
+        inner_cf_hd_end = -1
+        for i, ln in enumerate(body_lines):
+            if i <= inner_cf_hd_end:
+                continue
+            if ln.lstrip().startswith("#"):
+                continue
+            close_k = _find_inner_heredoc_close(body_lines, i, len(body_lines))
+            if close_k != -1:
+                inner_cf_hd_end = close_k
+                continue
+            if _match_closing_fence_line(ln)[0] or FENCE_LINE_RE.match(ln.strip()):
+                close_candidates.append(i)
+        if close_candidates:
+            end_rel = close_candidates[-1]
+            meta["repaired"] = True
+            _, cf_g, cf_t = _match_closing_fence_line(body_lines[end_rel])
+            if cf_g:
+                meta["glued_fence"] = True
+                term_glued_tail = cf_t
+        else:
+            return (
+                payload,
+                f"unclosed {delim} heredoc on stdin (missing closing '{delim}' terminator — check for split Markdown fences)",
+                meta,
+            )
+
+    after_lines = list(body_lines[end_rel + 1 :])
+    if after_lines:
+        is_cf_next, cf_next_glued, cf_next_tail = _match_closing_fence_line(after_lines[0])
+        if is_cf_next:
+            after_lines = after_lines[1:]
+            if cf_next_glued:
+                meta["glued_fence"] = True
+                meta["repaired"] = True
+                if cf_next_tail:
+                    after_lines.insert(0, cf_next_tail)
+    if term_glued_tail:
+        after_lines.insert(0, term_glued_tail)
+    _collect_after_terminator_meta(after_lines, meta)
+
+    inner = body_lines[:end_rel]
+    while True:
+        first = next((i for i, ln in enumerate(inner) if ln.strip()), None)
+        if first is None or not SPLIT_HEADER_RE.match(inner[first]):
+            break
+        if any(
+            _is_heredoc_terminator(ln, delim, allow_inline_backtick=False)
+            for ln in inner[first + 1 :]
+        ):
+            break
+        inner = inner[first + 1 :]
+        meta["repaired"] = True
+
+    rebuilt, orphan_rep = _strip_orphan_fences_preserving_heredocs(inner)
+    if orphan_rep:
+        meta["repaired"] = True
+    joined = "\n".join(rebuilt)
+    out = (joined + "\n") if joined and not joined.endswith("\n") else joined
+    return out, None, meta
+
+
+def _find_unmatched_open_fence(lines: list[str], start: int, end: int) -> int | None:
+    """Return index of an unclosed Markdown opening fence in lines[start:end], or None."""
+    open_idx: int | None = None
+    open_ticks = 0
+    for k in range(start, end):
+        ln = lines[k]
+        if open_idx is None:
+            m_open = re.match(r"^\s*(`{3,})([^`]*)$", ln)
+            if m_open is not None:
+                open_idx = k
+                open_ticks = len(m_open.group(1))
+        else:
+            m_close = re.match(r"^\s*(`{3,})\s*$", ln)
+            if m_close is not None and len(m_close.group(1)) >= open_ticks:
+                open_idx = None
+                open_ticks = 0
+    return open_idx
+
+
+def _clean_reply_reasoning(lines: list[str]) -> str:
+    cleaned = list(lines)
+    while True:
+        unmatched_idx = _find_unmatched_open_fence(cleaned, 0, len(cleaned))
+        if unmatched_idx is None:
+            break
+        cleaned.pop(unmatched_idx)
+        if (
+            0 < unmatched_idx < len(cleaned)
+            and not cleaned[unmatched_idx - 1].strip()
+            and not cleaned[unmatched_idx].strip()
+        ):
+            cleaned.pop(unmatched_idx)
+    while cleaned and (
+        not cleaned[-1].strip()
+        or HRULE_LINE_RE.match(cleaned[-1])
+    ):
+        cleaned.pop()
+    while cleaned and (
+        not cleaned[0].strip()
+        or HRULE_LINE_RE.match(cleaned[0])
+    ):
+        cleaned.pop(0)
+    return "\n".join(cleaned).strip()
+
+
+def extract_done_marker(reply_text: str, default_session: str | None = None) -> dict[str, object] | None:
+    """Recognize a standalone '[<session>] DONE' (or '[<session>] DONE: <note>') marker at the end of a reply."""
+    lines = reply_text.replace("\r\n", "\n").split("\n")
+    last_idx = None
+    for idx in range(len(lines) - 1, -1, -1):
+        if lines[idx].strip():
+            last_idx = idx
+            break
+    if last_idx is None:
+        return None
+    m = DONE_MARKER_RE.match(lines[last_idx])
+    if not m:
+        return None
+    sess = m.group(1) or default_session
+    note = (m.group(2) or "").strip()
+    reasoning = _clean_reply_reasoning(lines[:last_idx])
+    return {"session": sess, "note": note, "reasoning": reasoning}
+
+
+def _match_end_of_reply_inline_terminator(line: str) -> tuple[str, bool] | None:
+    """Match a strict end-of-reply RUN_BLOCK/RUN_FIX terminator (optionally with trailing backtick or glued fence)."""
+    stripped = line.strip()
+    if not stripped:
+        return None
+    for d_tok in ("RUN_BLOCK", "RUN_FIX"):
+        if stripped == d_tok:
+            return d_tok, False
+        if re.fullmatch(rf"{re.escape(d_tok)}\s*`{{1,2}}", stripped):
+            return d_tok, False
+        if re.fullmatch(rf"`{{3,}}\s*{re.escape(d_tok)}(?:\s*`{{3,}})?", stripped):
+            return d_tok, True
+        if re.fullmatch(rf"{re.escape(d_tok)}\s*`{{3,}}", stripped):
+            return d_tok, True
+    return None
+
+
+def _extract_end_of_reply_inline_candidate(lines: list[str]) -> dict[str, object] | None:
+    """Pass 2: pair an explicit end-of-reply terminator with the last matching inline-prefixed header above it."""
+    n_lines = len(lines)
+    last_nb = next((k for k in range(n_lines - 1, -1, -1) if lines[k].strip()), None)
+    if last_nb is None:
+        return None
+    if FENCE_CLOSE_RE.match(lines[last_nb]):
+        term_idx = next((k for k in range(last_nb - 1, -1, -1) if lines[k].strip()), None)
+        if term_idx is None:
+            return None
+        block_end = last_nb + 1
+    else:
+        term_idx = last_nb
+        block_end = last_nb + 1
+
+    term_match = _match_end_of_reply_inline_terminator(lines[term_idx])
+    if term_match is None:
+        return None
+    delim, glued_fence = term_match
+
+    last_hdr: tuple[int, dict[str, object], str] | None = None
+    inner_hd_end = -1
+    for j in range(0, term_idx):
+        if j <= inner_hd_end:
+            continue
+        ln = lines[j]
+        if ln.lstrip().startswith("#"):
+            continue
+        inl = _match_inline_reply_cmd_header(ln)
+        if inl is not None and str(inl[0]["delim"]) == delim:
+            last_hdr = (j, inl[0], inl[1])
+            continue
+        close_k = _find_inner_heredoc_close(lines, j, term_idx)
+        if close_k != -1:
+            inner_hd_end = close_k
+
+    if last_hdr is None:
+        return None
+
+    hdr_idx, parsed, inline_prefix = last_hdr
+    inner = list(lines[hdr_idx + 1 : term_idx])
+    rebuilt, _ = _strip_orphan_fences_preserving_heredocs(inner)
+    payload_body = "\n".join(rebuilt).strip("\n")
+    payload = (payload_body + "\n") if payload_body else ""
+    return {
+        **parsed,
+        "payload": payload,
+        "start_line": hdr_idx,
+        "end_line": block_end,
+        "repaired": True,
+        "glued_fence": glued_fence,
+        "glued_tail": "",
+        "inline_prefix": inline_prefix,
+        "fenced_fallback": False,
+    }
+
+
+def _split_trailing_segment_inline_blocks(
+    seg_lines: list[str],
+    base_line: int,
+) -> tuple[list[str], list[tuple[int, str]]]:
+    """Separate hallucinated inline-prefixed blocks from trailing prose lines after a chosen column-0 block."""
+    prose_lines: list[str] = []
+    extra_blocks: list[tuple[int, str]] = []
+    t_idx = 0
+    while t_idx < len(seg_lines):
+        inl_t = _match_inline_reply_cmd_header(seg_lines[t_idx])
+        if inl_t is not None:
+            parsed_t = inl_t[0]
+            t_delim = str(parsed_t["delim"])
+            t_end, _, _, _ = _find_outer_heredoc_end_detailed(
+                seg_lines,
+                t_idx + 1,
+                t_delim,
+                allow_inline_backtick=True,
+            )
+            if t_end != -1:
+                if any(ln.strip() for ln in seg_lines[t_idx + 1 : t_end]):
+                    t_ref = str(parsed_t.get("ref") or parsed_t.get("session") or "")
+                    extra_blocks.append((base_line + t_idx, t_ref))
+                t_idx = t_end + 1
+                if t_idx < len(seg_lines) and _match_closing_fence_line(seg_lines[t_idx])[0]:
+                    t_idx += 1
+                continue
+        prose_lines.append(seg_lines[t_idx])
+        t_idx += 1
+    return prose_lines, extra_blocks
+
+
+def _build_done_extract_result(
+    done_info: dict[str, object],
+    reply_transport: str,
+) -> dict[str, object]:
+    return {
+        "ok": True,
+        "kind": "done",
+        "session": done_info["session"],
+        "step": None,
+        "ref": None,
+        "payload": "",
+        "reasoning": done_info["reasoning"],
+        "note": done_info["note"],
+        "repaired": False,
+        "glued_fence": False,
+        "trailing_prose": "",
+        "fenced_fallback": False,
+        "duplicate_count": 0,
+        "ignored_trailing_blocks": 0,
+        "ignored_trailing_refs": [],
+        "candidate_count": 0,
+        "reply_transport": "api_tool" if reply_transport == "api_tool" else "text",
+        "had_wrapper": False,
+    }
+
+
+def extract_reply_block(
+    reply_text: str,
+    default_session: str | None = None,
+    *,
+    allow_fenced_fallback: bool = False,
+    reply_transport: str = "text",
+) -> dict[str, object]:
+    """Extract the first actionable run / --fix block (matching default_session when present) and preceding reasoning, discarding trailing hallucinations."""
+    norm = reply_text.replace("\r\n", "\n")
+    artifact_err = _is_non_reply_clipboard_artifact(norm)
+    if artifact_err is not None:
+        return {"ok": False, "error": artifact_err}
+    lines = norm.split("\n")
+
+    # Pass 1: Standard column-0 blocks only
+    candidates: list[dict[str, object]] = []
+    idx = 0
+    n_lines = len(lines)
+    while idx < n_lines:
+        line = lines[idx]
+        parsed = _match_standard_reply_cmd_header(line)
+        if parsed is not None:
+            delim = str(parsed["delim"])
+            start_line = idx
+            has_glued_open_fence = line.lstrip().startswith("`" * 3)
+            if not has_glued_open_fence:
+                prev_bound = int(candidates[-1]["end_line"]) if candidates else 0
+                unmatched_open = _find_unmatched_open_fence(lines, prev_bound, idx)
+                if unmatched_open is not None and not any(
+                    lines[k].strip() for k in range(unmatched_open + 1, idx)
+                ):
+                    start_line = unmatched_open
+            body_start = idx + 1
+            end_idx, repaired, glued_fence, glued_tail = _find_outer_heredoc_end_detailed(
+                lines, body_start, delim, allow_inline_backtick=False
+            )
+            if has_glued_open_fence:
+                repaired = True
+            if end_idx == -1:
+                repaired = True
+                next_hdr_idx = n_lines
+                inner_hd_next_end = -1
+                for j in range(body_start, n_lines):
+                    if j <= inner_hd_next_end:
+                        continue
+                    if lines[j].lstrip().startswith("#"):
+                        continue
+                    if _match_standard_reply_cmd_header(lines[j]) is not None:
+                        next_hdr_idx = j
+                        break
+                    close_next_k = _find_inner_heredoc_close(lines, j, n_lines)
+                    if close_next_k != -1:
+                        inner_hd_next_end = close_next_k
+                first_close_fence: int | None = None
+                inner_hd_fence_end = -1
+                for j in range(body_start, next_hdr_idx):
+                    if j <= inner_hd_fence_end:
+                        continue
+                    if lines[j].lstrip().startswith("#"):
+                        continue
+                    close_fence_k = _find_inner_heredoc_close(lines, j, next_hdr_idx)
+                    if close_fence_k != -1:
+                        inner_hd_fence_end = close_fence_k
+                        continue
+                    is_cf_j, _, _ = _match_closing_fence_line(lines[j])
+                    if is_cf_j:
+                        first_close_fence = j
+                        break
+                if first_close_fence is not None:
+                    # Stop at the first closing fence outside inner heredocs so fenced
+                    # examples in trailing prose are never swallowed into the payload
+                    end_idx = first_close_fence
+                    _, first_cf_glued, first_cf_tail = _match_closing_fence_line(lines[end_idx])
+                    if first_cf_glued:
+                        glued_fence = True
+                        glued_tail = first_cf_tail
+                elif next_hdr_idx < n_lines:
+                    end_idx = next_hdr_idx
+                    while end_idx > body_start and FENCE_OPEN_RE.match(lines[end_idx - 1]):
+                        end_idx -= 1
+                else:
+                    nonblank = [j for j in range(body_start, n_lines) if lines[j].strip()]
+                    if nonblank:
+                        end_idx = n_lines
+            if end_idx != -1:
+                inner = list(lines[body_start:end_idx])
+                while True:
+                    first_nb = next((k for k, ln in enumerate(inner) if ln.strip()), None)
+                    if first_nb is None:
+                        break
+                    if _match_standard_reply_cmd_header(inner[first_nb]) is None:
+                        break
+                    if any(
+                        _is_heredoc_terminator(ln, delim, allow_inline_backtick=False)
+                        for ln in inner[first_nb + 1 :]
+                    ):
+                        break
+                    inner = inner[first_nb + 1 :]
+                    repaired = True
+                rebuilt, stripped_fences = _strip_orphan_fences_preserving_heredocs(inner)
+                if stripped_fences:
+                    repaired = True
+                payload_body = "\n".join(rebuilt).strip("\n")
+                payload = (payload_body + "\n") if payload_body else ""
+                block_end = end_idx + 1
+                while block_end < n_lines:
+                    if not lines[block_end].strip():
+                        block_end += 1
+                        continue
+                    is_cf_end, cf_end_glued, cf_end_tail = _match_closing_fence_line(lines[block_end])
+                    if is_cf_end:
+                        block_end += 1
+                        if cf_end_glued:
+                            repaired = True
+                            glued_fence = True
+                            if cf_end_tail:
+                                glued_tail = f"{glued_tail}\n{cf_end_tail}".strip() if glued_tail else cf_end_tail
+                        break
+                    break
+                candidates.append({
+                    **parsed,
+                    "payload": payload,
+                    "start_line": start_line,
+                    "end_line": block_end,
+                    "repaired": repaired,
+                    "glued_fence": glued_fence,
+                    "glued_tail": glued_tail,
+                    "inline_prefix": "",
+                    "fenced_fallback": False,
+                })
+                idx = max(idx + 1, end_idx + 1)
+                continue
+        idx += 1
+
+    non_empty = [c for c in candidates if str(c.get("payload") or "").strip()]
+    if not non_empty:
+        if candidates:
+            return {"ok": False, "error": "extracted block is empty"}
+        # Standalone [<session>] DONE takes strict precedence over inline-prefixed fallback
+        done_info = extract_done_marker(norm, default_session=default_session)
+        if done_info is not None:
+            return _build_done_extract_result(done_info, reply_transport)
+
+        # Pass 2: Strict end-of-reply inline-prefixed fallback
+        inline_cand = _extract_end_of_reply_inline_candidate(lines)
+        if inline_cand is not None:
+            candidates = [inline_cand]
+            non_empty = [c for c in candidates if str(c.get("payload") or "").strip()]
+            if not non_empty:
+                return {"ok": False, "error": "extracted block is empty"}
+
+    if not non_empty and (allow_fenced_fallback or default_session is not None):
+        fenced_blocks: list[dict[str, object]] = []
+        i = 0
+        while i < n_lines:
+            m_open = FENCE_OPEN_RE.match(lines[i])
+            if m_open:
+                lang = (m_open.group(1) or "").lower()
+                close_idx = -1
+                f_glued = False
+                f_glued_tail = ""
+                for j in range(i + 1, n_lines):
+                    is_cf_j, cf_g_j, cf_t_j = _match_closing_fence_line(lines[j])
+                    if is_cf_j:
+                        close_idx = j
+                        f_glued = cf_g_j
+                        f_glued_tail = cf_t_j
+                        break
+                repaired_fence = f_glued
+                if close_idx == -1:
+                    close_idx = n_lines
+                    repaired_fence = True
+                f_body = "\n".join(lines[i + 1 : close_idx]).strip("\n")
+                if f_body.strip() and lang in ("", "bash", "sh", "shell", "zsh", "python", "py"):
+                    is_py_fix = lang in ("python", "py") and ("text.replace" in f_body or "text.count" in f_body)
+                    fenced_blocks.append({
+                        "kind": "fix" if is_py_fix else "normal",
+                        "delim": "RUN_FIX" if is_py_fix else "RUN_BLOCK",
+                        "ref": None,
+                        "session": default_session,
+                        "step": None,
+                        "payload": f_body + "\n",
+                        "start_line": i,
+                        "end_line": min(n_lines, close_idx + 1),
+                        "repaired": repaired_fence,
+                        "glued_fence": f_glued,
+                        "glued_tail": f_glued_tail,
+                        "inline_prefix": "",
+                        "fenced_fallback": True,
+                    })
+                i = close_idx + 1
+                continue
+            i += 1
+        if fenced_blocks:
+            candidates = fenced_blocks
+            non_empty = [c for c in candidates if str(c.get("payload") or "").strip()]
+
+    if not non_empty:
+        if candidates:
+            return {"ok": False, "error": "extracted block is empty"}
+        return {
+            "ok": False,
+            "error": "no executable 'run <session>/<step> <<\'RUN_BLOCK\'' or '--fix' block found in reply",
+        }
+
+    # Deduplicate consecutive identical blocks, remembering which unique block each duplicate repeats
+    unique_candidates: list[dict[str, object]] = []
+    duplicates: list[tuple[int, dict[str, object]]] = []
+    for cand in non_empty:
+        c_key = (cand.get("kind"), cand.get("ref"), str(cand.get("payload") or "").strip())
+        if unique_candidates:
+            prev = unique_candidates[-1]
+            p_key = (prev.get("kind"), prev.get("ref"), str(prev.get("payload") or "").strip())
+            if c_key == p_key:
+                duplicates.append((len(unique_candidates) - 1, cand))
+                continue
+        unique_candidates.append(cand)
+
+    chosen_idx = 0
+    if len(unique_candidates) > 1:
+        has_non_template = (default_session != "s1") and any(
+            c.get("session") not in (None, "s1") for c in unique_candidates
+        )
+        matched_idx: int | None = None
+        if default_session:
+            for idx_c, cand in enumerate(unique_candidates):
+                if cand.get("session") == default_session:
+                    matched_idx = idx_c
+                    break
+        if matched_idx is None:
+            for tier in _candidate_session_tiers():
+                for idx_c, cand in enumerate(unique_candidates):
+                    c_sess = cand.get("session")
+                    if isinstance(c_sess, str) and c_sess in tier:
+                        if has_non_template and c_sess == "s1":
+                            continue
+                        matched_idx = idx_c
+                        break
+                if matched_idx is not None:
+                    break
+        if matched_idx is None and has_non_template:
+            for idx_c, cand in enumerate(unique_candidates):
+                if cand.get("session") not in (None, "s1"):
+                    matched_idx = idx_c
+                    break
+        if matched_idx is not None:
+            chosen_idx = matched_idx
+    chosen = unique_candidates[chosen_idx]
+    trailing_cands = unique_candidates[chosen_idx + 1 :]
+    # Duplicates of the chosen or later blocks are discarded trailing blocks;
+    # duplicated templates before the chosen block are not
+    post_dups = [d for u, d in duplicates if u >= chosen_idx]
+    discarded_entries: list[tuple[int, str]] = [
+        (int(tc["start_line"]), str(tc.get("ref") or tc.get("session") or ""))
+        for tc in (trailing_cands + post_dups)
+    ]
+
+    chosen_inline_prefix = str(chosen.get("inline_prefix") or "").strip()
+    if chosen_idx > 0:
+        first_start = int(unique_candidates[0]["start_line"])
+        chosen_start = int(chosen["start_line"])
+        prev_end = int(unique_candidates[chosen_idx - 1]["end_line"])
+        between_lines = list(lines[prev_end:chosen_start])
+        if chosen_inline_prefix:
+            between_lines.append(chosen_inline_prefix)
+        between_reasoning = _clean_reply_reasoning(between_lines)
+        lead_reasoning = _clean_reply_reasoning(lines[:first_start])
+        reasoning = between_reasoning or lead_reasoning
+    else:
+        lead_lines = list(lines[: int(chosen["start_line"])])
+        if chosen_inline_prefix:
+            lead_lines.append(chosen_inline_prefix)
+        reasoning = _clean_reply_reasoning(lead_lines)
+
+    # Collect non-empty trailing prose and any hallucinated inline-prefixed blocks after chosen
+    chosen_end_line = int(chosen["end_line"])
+    trailing_prose_lines: list[str] = []
+    extra_inline_blocks: list[tuple[int, str]] = []
+    glued_tail_str = str(chosen.get("glued_tail") or "").strip()
+    if glued_tail_str:
+        trailing_prose_lines.append(glued_tail_str)
+    cursor = chosen_end_line
+    for tc in non_empty:
+        tc_start = int(tc["start_line"])
+        tc_end = int(tc["end_line"])
+        if tc_start >= cursor:
+            if tc_start > cursor:
+                seg_prose, seg_inline = _split_trailing_segment_inline_blocks(
+                    lines[cursor:tc_start], cursor
+                )
+                trailing_prose_lines.extend(seg_prose)
+                extra_inline_blocks.extend(seg_inline)
+            cursor = max(cursor, tc_end)
+    if cursor < n_lines:
+        seg_prose, seg_inline = _split_trailing_segment_inline_blocks(
+            lines[cursor:n_lines], cursor
+        )
+        trailing_prose_lines.extend(seg_prose)
+        extra_inline_blocks.extend(seg_inline)
+    trailing_prose = _clean_trailing_prose(trailing_prose_lines)
+
+    ignored_trailing_blocks = len(trailing_cands) + len(extra_inline_blocks)
+    duplicate_count = len(post_dups)
+    discarded_entries.extend(extra_inline_blocks)
+    discarded_entries.sort(key=lambda item: item[0])
+    ignored_trailing_refs = [ref for _, ref in discarded_entries if ref]
+
+    session = str(chosen["session"]) if chosen.get("session") else default_session
+    step = str(chosen["step"]) if chosen.get("step") else None
+    kind = str(chosen["kind"])
+    payload = str(chosen["payload"])
+    if kind == "fix" and _looks_like_shell_script(payload) and not (
+        "text.replace" in payload or "text.count" in payload or "re.sub" in payload
+    ):
+        kind = "normal"
+        step = None
+
+    glued_fence = bool(chosen.get("glued_fence"))
+    repaired = bool(chosen.get("repaired") or glued_fence)
+    transport = "api_tool" if reply_transport == "api_tool" else "text"
+
+    return {
+        "ok": True,
+        "kind": kind,
+        "session": session,
+        "step": step,
+        "ref": chosen.get("ref"),
+        "payload": payload,
+        "reasoning": reasoning,
+        "repaired": repaired,
+        "glued_fence": glued_fence,
+        "trailing_prose": trailing_prose,
+        "fenced_fallback": bool(chosen.get("fenced_fallback")),
+        "duplicate_count": duplicate_count,
+        "ignored_trailing_blocks": ignored_trailing_blocks,
+        "ignored_trailing_refs": ignored_trailing_refs,
+        "candidate_count": len(unique_candidates),
+        "reply_transport": transport,
+        "had_wrapper": True,
+    }

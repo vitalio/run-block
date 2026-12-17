@@ -39,6 +39,7 @@ MODULE_ORDER = [
     "bundle_plan.py",
     "bundle_view.py",
     "runner.py",
+    "reply_parse.py",
     "reply.py",
     "fix.py",
     "inspect_cmd.py",
