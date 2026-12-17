@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """CLI entrypoint, build.py, install.sh, self-update, and session state tests."""
 
+import ast
 import contextlib
 import io
 import json
@@ -15,9 +16,9 @@ import unittest.mock
 from pathlib import Path
 
 try:
-    from tests.helpers import INSTALL_SH, ROOT, SCRIPT, RunBlockTestCase, load_module
+    from tests.helpers import INSTALL_SH, ROOT, SCRIPT, RunBlockTestCase
 except ImportError:
-    from helpers import INSTALL_SH, ROOT, SCRIPT, RunBlockTestCase, load_module  # type: ignore[no-redef]
+    from helpers import INSTALL_SH, ROOT, SCRIPT, RunBlockTestCase  # type: ignore[no-redef]
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -1032,6 +1033,57 @@ class TestCli(RunBlockTestCase):
         with self.assertRaises(AssertionError) as cm:
             self.assertIn("missing_needle", big)
         self.assertLess(len(str(cm.exception)), 200)
+
+    def test_postponed_annotations_cover_union_type_annotations(self):
+        def analyze_annotations(source, filename):
+            tree = ast.parse(source, filename=filename)
+            has_future = any(
+                isinstance(stmt, ast.ImportFrom)
+                and stmt.module == "__future__"
+                and any(alias.name == "annotations" for alias in stmt.names)
+                for stmt in tree.body
+            )
+            ann_nodes = []
+            for node in ast.walk(tree):
+                if isinstance(node, ast.arg) and node.annotation is not None:
+                    ann_nodes.append(node.annotation)
+                elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.returns is not None:
+                    ann_nodes.append(node.returns)
+                elif isinstance(node, ast.AnnAssign) and node.annotation is not None:
+                    ann_nodes.append(node.annotation)
+            has_bitor = any(
+                isinstance(sub, ast.BitOr)
+                for ann in ann_nodes
+                for sub in ast.walk(ann)
+            )
+            return has_future, has_bitor
+
+        self.assertEqual(
+            analyze_annotations("def f(x: int | None) -> None:\n    return None\n", "<missing>"),
+            (False, True),
+        )
+        self.assertEqual(
+            analyze_annotations("def f(x: int) -> int:\n    return x | 1\n", "<runtime_bitor>"),
+            (False, False),
+        )
+        self.assertEqual(
+            analyze_annotations(
+                "from __future__ import annotations\ndef f(x: int | None) -> None:\n    return None\n",
+                "<covered>",
+            ),
+            (True, True),
+        )
+
+        script_future, script_bitor = analyze_annotations(SCRIPT.read_text(encoding="utf-8"), str(SCRIPT))
+        self.assertTrue(script_bitor)
+        if script_bitor:
+            self.assertTrue(script_future)
+
+        for path in (ROOT / "build.py", *sorted((ROOT / "tests").glob("*.py"))):
+            with self.subTest(path=path.name):
+                has_future, has_bitor = analyze_annotations(path.read_text(encoding="utf-8"), str(path))
+                if has_bitor:
+                    self.assertTrue(has_future)
 
 
 if __name__ == "__main__":
