@@ -1,3 +1,32 @@
+### ✅ [DONE] B33: Align test suite with Python rules: safe_repr override, postponed annotations, in-process CLI checks, and mirrored test files
+
+> - **Depends on:** `B27 -> B31 -> B32 -> B37 -> B35`
+> - **Note:** 2026-12-18, Verified safe_repr short=True override, postponed annotations in src/header.py and tests, in-process CLI and build.py checks, unused import cleanup, and 27 mirrored test modules (320 tests passing)
+
+- Bump: `PATCH`
+- Bring `tests/` and `src/header.py` into full compliance with `vitalio/agents-rules:lang/python` and testing layout rules:
+  - **Bounded `safe_repr` diagnostics (`tests/helpers.py`)**: override `unittest.case.safe_repr = lambda obj, short=True: unittest.util.safe_repr(obj, short=short)` in `tests/helpers.py` so failed `assertIn` / `assertNotIn` assertions truncate large buffers instead of dumping full text with `short=False`.
+  - **Postponed annotations rule (`from __future__ import annotations`)**: remove unnecessary `from __future__ import annotations` from files that have no annotations (`src/header.py`, `tests/test_config.py`, `tests/test_inspect_cmd.py`, `tests/test_ui_markdown.py`, `tests/test_ui_ribbon.py`) or only Python 3.9-compatible annotations (`tests/test_agent.py`, `tests/test_bundle.py`, `tests/test_cli.py`, `tests/test_fix.py`, `tests/test_reply.py`, `tests/test_safety.py`, `tests/test_ui.py`, `tests/test_ui_dialogue.py`, `tests/test_ui_history.py`, `tests/test_ui_sections.py`), keeping it only in files whose annotations use `X | Y` or forward references.
+  - **In-process CLI tests (`tests/test_cli.py`)**: replace redundant `self._run_subprocess([str(SCRIPT), "-h"])` calls in `test_help_layout_width_and_alignment`, `test_help_lists_session_inspection_flags`, and `test_done_cli_flags_and_help` with in-process `self._run(...)` (keeping a single process-boundary smoke test in `test_help_and_version`), and test `build.main(["-h"])` / `build.main(["--check"])` in-process instead of spawning `subprocess.run([sys.executable, str(ROOT / "build.py"), ...])`.
+  - **Mirrored modular test files (`tests/test_*.py`)**: split oversized `tests/test_bundle.py` (2498L) and `tests/test_ui.py` (2447L) into mirrored test modules matching `src/` (`tests/test_bundle_parse.py`, `tests/test_bundle_plan.py`, `tests/test_bundle_view.py`, `tests/test_ui_info.py`, `tests/test_ui_prompt.py`).
+- Acceptance criteria:
+  - `tests/helpers.py` overrides `unittest.case.safe_repr` to default `short=True`.
+  - Only files using Python 3.10+ annotation syntax (`|`) or forward references import `from __future__ import annotations`.
+  - Every `src/<module>.py` (except `header.py`) has a corresponding `tests/test_<module>.py`, and no test file exceeds ~1200 lines.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
+
+- Review (9d0f067 — changes requested):
+  - Delivered & verified:
+    - Bounded `unittest.case.safe_repr` override (`short=True` by default) in `tests/helpers.py` and truncation regression test `TestCli.test_safe_repr_truncates_large_containers_by_default` in `tests/test_cli.py`.
+    - Removal of unnecessary `from __future__ import annotations` from the 14 `tests/test_*.py` modules that do not use `X | Y` unions or forward references (retaining it in `tests/helpers.py`, `tests/test_runner.py`, and `tests/test_ui_layout.py`).
+    - In-process CLI help and `build.main(["-h"])` / `build.main(["--check"])` invocations in `tests/test_cli.py` (keeping a single process-boundary smoke test in `test_help_and_version`).
+    - Mirrored test module split (`tests/test_bundle_parse.py`, `tests/test_bundle_plan.py`, `tests/test_bundle_view.py`, `tests/test_ui_info.py`, `tests/test_ui_prompt.py`, plus relocated suites in `tests/test_safety.py` and `tests/test_session_meta.py`), giving every non-header `src/<module>.py` a mirrored `tests/test_<module>.py` under 1200 lines with all 319 unit tests preserved.
+  - To fix:
+    1. `src/header.py` (`assemble_source()` in `build.py` and generated `./run`): restore `from __future__ import annotations` at the top of `src/header.py` (right after the module docstring) and rebuild `./run` (`python3 build.py && python3 build.py --check`). Although `src/header.py` has no annotations of its own (and the initial `B33` spec erroneously listed `src/header.py` alongside annotation-free test files), `src/header.py` is the single top-of-file import header concatenated ahead of all 27 other `src/*.py` modules into `./run` (`AGENTS.md`: `Single-header stdlib imports & module order`). Because `./run` contains 802 Python 3.10+ `X | Y` union annotations across `src/*.py` (starting at `./run:143` with `str | None`) and Python forbids `from __future__` imports mid-file, removing `from __future__ import annotations` from `src/header.py` stripped it from `./run`, violating the `Postponed annotations` rule on the built executable and crashing on import/startup under Python 3.9 with `TypeError: unsupported operand type(s) for |: 'type' and 'NoneType'`. Add a unit check in `tests/test_cli.py` asserting via `ast.parse` that `./run` includes `from __future__ import annotations` whenever its AST contains `ast.BitOr` (`X | Y`) annotation nodes.
+    2. `tests/test_cli.py`, `tests/test_fix.py`, `tests/test_inspect_cmd.py`, `tests/test_ui_dialogue.py`, and `tests/test_ui_viewers.py`: remove unused top-level imports (`load_module` in `tests/test_cli.py`; `INSTALL_SH`, `ROOT`, `SCRIPT`, and `load_module` in `tests/test_fix.py`; `INSTALL_SH`, `ROOT`, and `load_module` in `tests/test_inspect_cmd.py`; `re` in `tests/test_ui_dialogue.py`; `json` in `tests/test_ui_viewers.py`) so all test modules have zero unused imports.
+
+---
+
 ### ✅ [DONE] B34: Mark generated single-file run executable as -diff in .gitattributes
 
 > - **Depends on:** `B27 -> B31 -> B32 -> B37 -> B35 -> B33`
