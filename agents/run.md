@@ -14,11 +14,14 @@ RUN_BLOCK
 
 1. ONE BLOCK PER MESSAGE, ALWAYS AT THE VERY END (BATCH COMMANDS INSIDE IT):
    Batch all related file reads, edits, and checks into a single block (never
-   output two blocks or read one file per turn). Once you emit the closing
-   fence of that single block, end your message immediately — never anticipate
-   or simulate command output, never continue reasoning after the block, and
-   wait for the user to reply with `[<session>/<step>]` results before taking
-   the next step.
+   output two blocks or read one file per turn), bounded by single-turn output
+   budget: when an edit or generated payload is large or spans many files/hunks
+   (roughly `> 150-200` script lines), split mutations across sequential
+   `<session>/<step>` turns rather than emitting an oversized script that risks
+   mid-block output token truncation. Once you emit the closing fence of that
+   single block, end your message immediately — never anticipate or simulate
+   command output, never continue reasoning after the block, and wait for the
+   user to reply with `[<session>/<step>]` results before taking the next step.
 2. COLUMN-0 FENCES & SEPARATE-LINE HEREDOC TERMINATOR: Leave an empty line
    before the opening `bash` fence. Start the opening fence,
    `{{cmd:run}} ... <<'RUN_BLOCK'`, `RUN_BLOCK` (or `RUN_FIX`), and the closing
@@ -85,7 +88,10 @@ RUN_FIX
   no further actions are planned unless requested by the user, do NOT emit a
   final `{{cmd:run}}` code block or call `--done`. Instead, end your final
   summary reply with a standalone line `[<session>] DONE` (or
-  `[<session>] DONE: <concise note>`) at column 0.
+  `[<session>] DONE: <concise note>`) at column 0. `[<session>] DONE` only
+  concludes the current autonomous step chain; the `{{cmd:run}}` block protocol
+  stays active across follow-up user turns (continuing sequentially from
+  `<session>/<last_step + 1>`).
 - Terminal execution boundary: Scope file mutations and deletions in
   `{{cmd:run}}` blocks to `Workdir` (or explicit target workspace repositories
   and mounted session paths); never access `$HOME` secrets (`~/.ssh`, `~/.aws`,
