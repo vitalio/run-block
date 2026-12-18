@@ -62,8 +62,9 @@ rules are loaded via `.context.bundle`.
   `DONE` ribbon mark. When `auto_archive` (`RUN_BLOCK_AUTO_ARCHIVE`, default
   `true`) is enabled, completed sessions are packed (with `reply.raw` and
   `chat.json`) into `<base_dir>/archive/<session>.tar.gz` after `END SESSION`
-  or leaving fullscreen TUI; `--list [--archive]` reads archives in memory,
-  while `-i`, `--show`, `--retry`, and step execution unpack them on access.
+  or leaving fullscreen TUI; `--list [--archive]` and read-only `--sandbox`
+  read archives in memory, while `-i`, `--show`, `--retry`, `--sandbox <mode>`,
+  and step execution unpack them on access.
 - Step outcomes & artifacts: persist structured `"outcome"` (`"ok"`, `"failed"`,
   `"syntax-error"`, `"not-run"`, `"aborted"`, `"saved"`), `"exit_code"`,
   `"duration_ms"`, ISO-8601 UTC `"started_at"` / `"completed_at"`, optional

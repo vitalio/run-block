@@ -1,7 +1,7 @@
-### 🎯 [NEXT] F123: Add session archiving to run --clean (with --purge for deletion) and auto-archiving on session completion
+### 🔎 [REVIEW] F123: Add session archiving to run --clean (with --purge for deletion) and auto-archiving on session completion
 
 > - **Depends on:** `F126`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34`
-> - **Note:** changes requested: START STEP fullscreen skip-then-DONE crash and status regression, --sandbox archived session corruption/shadowing, and duplicate --clean CLI dispatch
+> - **Note:** Fixed START STEP TUI DONE completion, archived session --sandbox inspection/restoration, unified --clean dispatch rejecting --sandbox, --clean --purge state size hint, and finally cleanup in restore_archived_session
 
 - Bump: `MINOR`
 - Scope: session archiving, `--clean` / `--purge`, and auto-archive on completion (`src/inspect_cmd.py`, `src/session_meta.py`, `src/config.py`, `src/cli.py`, `src/header.py`, `README.md`).

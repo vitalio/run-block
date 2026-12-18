@@ -636,6 +636,7 @@ class TestCli(RunBlockTestCase):
                 self.assertEqual(self.mod.cmd_list(), 0)
             self.assertIn("warning: state directory", err_buf.getvalue())
             self.assertIn("exceeds 0.002 MB limit", err_buf.getvalue())
+            self.assertIn("--clean --purge", err_buf.getvalue())
         finally:
             if saved_max_mb is None:
                 os.environ.pop("RUN_BLOCK_MAX_STATE_MB", None)
@@ -1176,6 +1177,92 @@ class TestCli(RunBlockTestCase):
         r_nested = self._run(["--clean", "--all", "--yes"], env={**os.environ, "IN_RUN_BLOCK": "1"})
         self.assertEqual(r_nested.returncode, 2)
         self.assertIn("cannot clean sessions from inside a running block", r_nested.stderr)
+
+    def test_sandbox_archived_sessions_and_clean_sandbox_rejection(self):
+        # Set up s1 (strict, with step + chat.json) and custom-sess (off), archive both, and keep s3 active
+        self._assert_ok(self._run(["--start", "--session", "s1", "--sandbox", "strict"], input="Task: F200\n\nb1\n"))
+        self._assert_ok(self._run(["-y", "s1/1"], input="echo archived_s1_step\n"))
+        (self.tmp / "s1" / "chat.json").write_text('{"messages": ["hi"]}\n', encoding="utf-8")
+        self._assert_ok(self._run(["--clean", "s1", "--yes"]))
+
+        self._assert_ok(self._run(["--start", "--session", "custom-sess", "--sandbox", "off"], input="Task: F201\n\nb2\n"))
+        self._assert_ok(self._run(["-y", "custom-sess/1"], input="echo archived_custom_step\n"))
+        self._assert_ok(self._run(["--clean", "custom-sess", "--yes"]))
+
+        self._assert_ok(self._run(["--start", "--session", "s3", "--sandbox", "off"], input="Task: F202\n\nb3\n"))
+        s3_bundle_before = (self.tmp / "s3" / "0").read_text(encoding="utf-8")
+
+        # 1. Inspecting archived sessions via --sandbox reads archive headers in memory without unpacking or mutating s3
+        r_sb_s1 = self._run(["--sandbox", "s1"])
+        self._assert_ok(r_sb_s1)
+        self.assertIn("Session: s1", r_sb_s1.stdout)
+        self.assertIn("Sandbox: strict", r_sb_s1.stdout)
+        self.assertFalse((self.tmp / "s1").exists())
+        self.assertTrue((self.tmp / "archive" / "s1.tar.gz").is_file())
+        self.assertEqual((self.tmp / "s3" / "0").read_text(encoding="utf-8"), s3_bundle_before)
+
+        # Archived session with Sandbox: off stays off even when user config defaults sandbox=strict
+        self._assert_ok(self._run(["--config", "sandbox=strict"]))
+        try:
+            r_sb_custom = self._run(["--sandbox", "custom-sess"])
+            self._assert_ok(r_sb_custom)
+            self.assertIn("Session: custom-sess", r_sb_custom.stdout)
+            self.assertIn("Sandbox: off", r_sb_custom.stdout)
+            self.assertFalse((self.tmp / "custom-sess").exists())
+        finally:
+            self._assert_ok(self._run(["--config", "sandbox="]))
+
+        # 2. Unknown session or invalid sandbox mode tokens fail without writing Sandbox: <token> into active s3
+        for bad_sb in (
+            ["--sandbox", "s99"],
+            ["--sandbox", "no-such-session"],
+            ["--sandbox=bogus"],
+            ["--sandbox", "bogus", "s3"],
+            ["--sandbox", "nonet", "no-such-custom"],
+        ):
+            with self.subTest(bad_sb=bad_sb):
+                r_bad = self._run(bad_sb)
+                self.assertNotEqual(r_bad.returncode, 0)
+                self.assertEqual((self.tmp / "s3" / "0").read_text(encoding="utf-8"), s3_bundle_before)
+                self.assertFalse((self.tmp / "s99").exists())
+
+        # 3. Inside IN_RUN_BLOCK=1, mutating an archived session exits 2 without unpacking it
+        r_in_blk = self._run(["--sandbox", "nonet", "s1"], env={**os.environ, "IN_RUN_BLOCK": "1"})
+        self.assertEqual(r_in_blk.returncode, 2)
+        self.assertFalse((self.tmp / "s1").exists())
+        self.assertTrue((self.tmp / "archive" / "s1.tar.gz").is_file())
+
+        # 4. Updating sandbox on archived s1 and custom-sess unpacks full session artifacts without shadowing stubs
+        r_upd_s1 = self._run(["--sandbox", "nonet", "s1"])
+        self._assert_ok(r_upd_s1)
+        self.assertIn("Updated s1/0 -> Sandbox: nonet", r_upd_s1.stdout)
+        self.assertTrue((self.tmp / "s1").is_dir())
+        self.assertFalse((self.tmp / "archive" / "s1.tar.gz").exists())
+        self.assertIn("Task: F200", (self.tmp / "s1" / "0").read_text(encoding="utf-8"))
+        self.assertIn("Sandbox: nonet", (self.tmp / "s1" / "0").read_text(encoding="utf-8"))
+        self.assertIn("archived_s1_step", (self.tmp / "s1" / "1" / "out").read_text(encoding="utf-8"))
+        self.assertTrue((self.tmp / "s1" / "chat.json").is_file())
+
+        r_upd_custom = self._run(["--sandbox", "strict", "custom-sess"])
+        self._assert_ok(r_upd_custom)
+        self.assertIn("Updated custom-sess/0 -> Sandbox: strict", r_upd_custom.stdout)
+        self.assertTrue((self.tmp / "custom-sess" / "1" / "block.sh").is_file())
+        self.assertFalse((self.tmp / "archive" / "custom-sess.tar.gz").exists())
+
+        # 5. Passing --sandbox before or after --clean is rejected consistently without cleaning sessions
+        for bad_clean in (
+            ["--sandbox", "strict", "--clean", "--all", "--yes"],
+            ["--sandbox", "--clean", "--all", "--yes"],
+            ["--sandbox=strict", "--clean", "--all", "--yes"],
+            ["--clean", "--sandbox", "strict", "--all", "--yes"],
+            ["--clean", "--sandbox", "--all", "--yes"],
+            ["--clean", "--sandbox=strict", "--all", "--yes"],
+        ):
+            with self.subTest(bad_clean=bad_clean):
+                r_bc = self._run(bad_clean)
+                self.assertNotEqual(r_bc.returncode, 0)
+                self.assertIn("--sandbox", r_bc.stderr)
+        self.assertTrue((self.tmp / "s3").is_dir())
 
 
 if __name__ == "__main__":

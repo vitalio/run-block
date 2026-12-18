@@ -1331,6 +1331,7 @@ def run_script(
         exe_live.start()
         return exe_live
 
+    was_completed = is_session_completed(sdir)
     try:
         approved, abort_reason = confirm_execution(
             label,
@@ -1353,7 +1354,7 @@ def run_script(
         finally:
             exe_live.close()
         has_deferred = (step_dir / "deferred.json").is_file()
-        if is_session_completed(sdir) and not has_deferred:
+        if not was_completed and is_session_completed(sdir) and not has_deferred:
             render_end_session_card(sdir, headless=headless)
             maybe_auto_archive_session(sdir)
             return rc
@@ -1365,7 +1366,7 @@ def run_script(
         _render_deferred_end_sessions(sdir, step_dir, headless=headless)
         return rc
     if not approved and abort_reason in (PROMPT_ONLY_SKIP, PASTE_HANDOFF):
-        if is_session_completed(sdir) and not (step_dir / "deferred.json").is_file():
+        if not was_completed and is_session_completed(sdir) and not (step_dir / "deferred.json").is_file():
             render_end_session_card(sdir, headless=headless)
             maybe_auto_archive_session(sdir)
             return STEP_SKIP_EXIT_CODE

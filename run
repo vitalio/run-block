@@ -831,6 +831,12 @@ def session_archive_path(base: Path, session: str) -> Path:
     return archive_dir(base) / f"{session}{ARCHIVE_SUFFIX}"
 
 
+def session_exists(base: Path, session: str) -> bool:
+    return is_valid_session_name(session) and (
+        (base / session).is_dir() or session_archive_path(base, session).is_file()
+    )
+
+
 def iter_active_session_dirs(base: Path) -> list[Path]:
     try:
         return [
@@ -1022,9 +1028,9 @@ def restore_archived_session(base: Path, session: str) -> Path | None:
                 os.utime(dpath, (mt, mt))
         os.replace(staged_sdir, sdir)
     except (OSError, tarfile.TarError, ValueError) as exc:
-        shutil.rmtree(stage_root, ignore_errors=True)
         raise SystemExit(f"{prog_name()}: failed to restore archived session {session!r} ({arch_path}): {exc}") from None
-    shutil.rmtree(stage_root, ignore_errors=True)
+    finally:
+        shutil.rmtree(stage_root, ignore_errors=True)
     arch_path.unlink(missing_ok=True)
     with contextlib.suppress(OSError):
         arch_path.parent.rmdir()
@@ -1049,6 +1055,37 @@ def _read_archived_meta(arch_path: Path, session: str) -> dict[str, object]:
     except (OSError, tarfile.TarError, ValueError):
         return {}
     return {}
+
+
+def _read_archived_bundle_head(arch_path: Path, session: str) -> tuple[bool, list[str]]:
+    try:
+        with tarfile.open(arch_path, "r:gz") as tf:
+            while (member := tf.next()) is not None:
+                try:
+                    rel = _normalize_archive_member_parts(member.name, session)
+                except ValueError:
+                    continue
+                if rel == ["0"] and member.isfile():
+                    src_f = tf.extractfile(member)
+                    if src_f is None:
+                        return True, []
+                    with src_f:
+                        return True, src_f.read(4096).decode("utf-8", errors="replace").splitlines()
+    except (OSError, tarfile.TarError, ValueError):
+        pass
+    return False, []
+
+
+def _session_has_bundle(session_dir: Path | None) -> bool:
+    if session_dir is None:
+        return False
+    if (session_dir / "0").is_file():
+        return True
+    if not session_dir.exists() and is_valid_session_name(session_dir.name):
+        arch_path = session_archive_path(session_dir.parent, session_dir.name)
+        if arch_path.is_file():
+            return _read_archived_bundle_head(arch_path, session_dir.name)[0]
+    return False
 
 
 _STEP_DIR_RE = re.compile(r"\d+(?:_\d+)?")
@@ -1484,6 +1521,13 @@ def parse_bundle_header_items(
                 )
         except OSError:
             pass
+    if not session_dir.exists() and is_valid_session_name(session_dir.name):
+        arch_path = session_archive_path(session_dir.parent, session_dir.name)
+        if arch_path.is_file():
+            arch_has_bundle, arch_lines = _read_archived_bundle_head(arch_path, session_dir.name)
+            return _merge_bundle_and_meta_headers(
+                arch_lines, meta_items, has_bundle=arch_has_bundle, include_transport=include_transport
+            )
     return _merge_bundle_and_meta_headers([], meta_items, has_bundle=has_bundle, include_transport=include_transport)
 
 
@@ -1732,7 +1776,7 @@ def get_sandbox_mode(session_dir: Path | None = None, override: str | None = Non
         if raw_sb:
             mode_token = raw_sb.split()[0]
             return normalize_sandbox_mode(mode_token)
-        if (session_dir / "0").is_file():
+        if _session_has_bundle(session_dir):
             return "off"
     val, _ = get_setting("sandbox")
     return normalize_sandbox_mode(val)
@@ -10976,15 +11020,6 @@ def _paste_from_clipboard(view: InfoViewState) -> dict[str, object] | None:
             view.conflict = None
             view.choice = None
             view.confirm = None
-            view.reopen = {
-                "title_kind": "START STEP",
-                "label": done_label,
-                "sdir": sdir,
-                "out_path": None,
-                "script_path": None,
-                "edit_target": done_dir / "plan.md",
-                "dialogue": None,
-            }
         view.status = [f"✓ Model finished work in {session} (no further actions planned)"]
         return None
     return {"action": "paste", "reply": reply_text, "session": session, "edited": view.any_edited}
@@ -11810,6 +11845,7 @@ def confirm_execution(
                 first_read = False
                 if action == "info" or action in HISTORY_NAV:
                     ce_sdir = _resolve_session_dir(label, script_path)
+                    ce_was_completed = is_session_completed(ce_sdir)
 
                     def _on_start_step_edit(_edited_path: Path) -> dict[str, object]:
                         nonlocal script_text, summary, findings, approve_decision, note, default_yes, is_edited
@@ -11878,6 +11914,16 @@ def confirm_execution(
                         if info_state["reopen"].get("title_kind") == "NOT RUN":
                             return False, (PASTE_HANDOFF if info_state.get("action") == "paste" else PROMPT_ONLY_SKIP)
                         return True, (PASTE_HANDOFF if info_state.get("action") == "paste" else note)
+                    if ce_sdir is not None and not ce_was_completed and is_session_completed(ce_sdir):
+                        alt_screen_release(tty_w)
+                        if box_shown:
+                            main_screen_write(
+                                tty_w,
+                                _format_closing_status(
+                                    f"✓ Session {ce_sdir.name} completed.", bottom, border_color=border_col
+                                ),
+                            )
+                        return False, PROMPT_ONLY_SKIP
                     if not box_shown and not fullscreen_handoff(info_state):
                         alt_screen_release(tty_w)
                         box_shown = main_screen_write(tty_w, f"{box}\r\033[1A\033[{cursor_offset}C")
@@ -12128,6 +12174,8 @@ def _in_place_status(label: str, state: dict[str, object]) -> str:
     if isinstance(reopen, dict) and reopen.get("title_kind") == "NOT RUN":
         return f"✗ Skipped {label}; copied the prompt only."
     rc = reopen.get("rc") if isinstance(reopen, dict) else None
+    if rc is None:
+        return f"✓ Executed {label} in place."
     mark = "✓" if rc == 0 else "✗"
     return f"{mark} Executed {label} in place (exit {rc})."
 
@@ -15527,6 +15575,7 @@ def run_script(
         exe_live.start()
         return exe_live
 
+    was_completed = is_session_completed(sdir)
     try:
         approved, abort_reason = confirm_execution(
             label,
@@ -15549,7 +15598,7 @@ def run_script(
         finally:
             exe_live.close()
         has_deferred = (step_dir / "deferred.json").is_file()
-        if is_session_completed(sdir) and not has_deferred:
+        if not was_completed and is_session_completed(sdir) and not has_deferred:
             render_end_session_card(sdir, headless=headless)
             maybe_auto_archive_session(sdir)
             return rc
@@ -15561,7 +15610,7 @@ def run_script(
         _render_deferred_end_sessions(sdir, step_dir, headless=headless)
         return rc
     if not approved and abort_reason in (PROMPT_ONLY_SKIP, PASTE_HANDOFF):
-        if is_session_completed(sdir) and not (step_dir / "deferred.json").is_file():
+        if not was_completed and is_session_completed(sdir) and not (step_dir / "deferred.json").is_file():
             render_end_session_card(sdir, headless=headless)
             maybe_auto_archive_session(sdir)
             return STEP_SKIP_EXIT_CODE
@@ -19245,21 +19294,28 @@ def _find_latest_session_dir(*, restore_archived: bool = False) -> Path | None:
 
 def cmd_sandbox(argv: list[str]) -> int:
     prog = prog_name()
+    usage = f"{prog}: usage: {prog} --sandbox [off|strict|nonet] [session]"
+    base = ensure_base()
     mode_arg: str | None = None
     session_arg: str | None = None
+    unknown_arg: str | None = None
     for a in argv:
-        if re.fullmatch(r"s\d+", a) and session_arg is None and mode_arg is not None:
-            session_arg = a
-        elif mode_arg is None and a.lower() in SANDBOX_MODE_TOKENS:
+        if mode_arg is None and a.lower() in SANDBOX_MODE_TOKENS:
             mode_arg = normalize_sandbox_mode(a)
-        elif session_arg is None and is_valid_session_name(a) and (ensure_base() / a).is_dir():
+        elif session_arg is None and session_exists(base, a):
             session_arg = a
-        elif mode_arg is None:
-            mode_arg = normalize_sandbox_mode(a)
+        elif session_arg is None and mode_arg is not None and re.fullmatch(r"s\d+", a):
+            session_arg = a
+        elif unknown_arg is None and len(argv) == 1:
+            unknown_arg = a
         else:
-            raise SystemExit(f"{prog}: usage: {prog} --sandbox [off|strict|nonet] [session]")
+            raise SystemExit(usage)
+    if unknown_arg is not None:
+        raise SystemExit(
+            f"{prog}: unknown sandbox mode or session {unknown_arg!r} "
+            f"(usage: {prog} --sandbox [off|strict|nonet] [session])"
+        )
 
-    base = ensure_base()
     if session_arg:
         sdir: Path | None = base / session_arg
     else:
@@ -19281,6 +19337,8 @@ def cmd_sandbox(argv: list[str]) -> int:
     if in_run_block():
         sys.stderr.write(f"{prog}: cannot modify session sandbox settings from inside a running block\n")
         return 2
+    if session_arg:
+        restore_archived_session(base, session_arg)
     if sdir is None:
         sdir = start_session(session_arg, sandbox_mode=mode_arg)
         sb_header = format_sandbox_header(mode_arg)
@@ -19326,7 +19384,8 @@ def _warn_if_state_oversized(base: Path) -> None:
         prog = prog_name()
         sys.stderr.write(
             f"{prog}: warning: state directory {base} uses {_human_size(total_bytes)} "
-            f"(exceeds {limit_mb:g} MB limit; run '{prog} --clean' to prune old sessions)\n"
+            f"(exceeds {limit_mb:g} MB limit; run '{prog} --clean' to archive or "
+            f"'{prog} --clean --purge' to prune old sessions)\n"
         )
         sys.stderr.flush()
 
@@ -21949,13 +22008,6 @@ def main(argv: list[str] | None = None) -> int:
         if prompt_args:
             _reject_prompt_for("--bundle-plan", f"{prog} --bundle-plan [<session>] [--json]")
         return cmd_bundle_plan(args[1:])
-    if args and args[0] == "--clean":
-        if prompt_args:
-            _reject_prompt_for(
-                "--clean",
-                f"{prog} --clean [--keep N | --older-than DAYS | --max-size MB | --all] [--purge] [--yes] [session...]",
-            )
-        return cmd_clean(args[1:])
 
     has_start_opt = any(
         x in _START_FLAGS or x.startswith("--session=")
@@ -22068,11 +22120,14 @@ def _dispatch_cli(
         return cmd_sandbox([sandbox_override, args[0]])
 
     if args[0] == "--clean":
+        clean_usage = (
+            f"{prog} --clean [--keep N | --older-than DAYS | --max-size MB | --all] "
+            "[--purge] [--yes] [session...]"
+        )
         if prompt_args:
-            _reject_prompt_for(
-                "--clean",
-                f"{prog} --clean [--keep N | --older-than DAYS | --max-size MB | --all] [--purge] [--yes] [session...]",
-            )
+            _reject_prompt_for("--clean", clean_usage)
+        if sandbox_override is not None:
+            raise SystemExit(f"{prog}: --sandbox cannot be combined with --clean (usage: {clean_usage})")
         return cmd_clean(args[1:], auto_yes=auto_yes)
 
     if args[0] in ("--list", "-l"):
