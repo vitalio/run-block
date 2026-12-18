@@ -10,8 +10,12 @@ def ensure_base() -> Path:
 
 def next_session_name(base: Path) -> str:
     used = set()
-    for p in base.iterdir():
+    for p in iter_active_session_dirs(base):
         m = re.fullmatch(r"s(\d+)", p.name)
+        if m:
+            used.add(int(m.group(1)))
+    for arch_name, _ in iter_session_archives(base):
+        m = re.fullmatch(r"s(\d+)", arch_name)
         if m:
             used.add(int(m.group(1)))
     n = 1
@@ -25,13 +29,17 @@ def start_session(name: str | None = None, force: bool = False, sandbox_mode: st
     _warn_if_state_oversized(base)
     if not name:
         name = next_session_name(base)
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+    if not is_valid_session_name(name):
         raise SystemExit(f"{prog_name()}: invalid session name: {name!r}")
     sdir = base / name
-    if sdir.exists():
+    arch_p = session_archive_path(base, name)
+    if sdir.exists() or arch_p.is_file():
         if not force:
-            raise SystemExit(f"{prog_name()}: session {sdir} already exists (use --force to overwrite)")
-        shutil.rmtree(sdir)
+            target = sdir if sdir.exists() else arch_p
+            raise SystemExit(f"{prog_name()}: session {target} already exists (use --force to overwrite)")
+        if sdir.exists():
+            shutil.rmtree(sdir)
+        arch_p.unlink(missing_ok=True)
     sdir.mkdir(mode=0o700, parents=True)
     ensure_session_bundle(sdir, sandbox_mode=sandbox_mode)
     return sdir
@@ -40,24 +48,15 @@ def start_session(name: str | None = None, force: bool = False, sandbox_mode: st
 def parse_ref(ref: str, allow_fix_step: bool) -> tuple[str, str]:
     pattern = r"^([A-Za-z0-9._-]+)/(\d+(?:_\d+)?)$" if allow_fix_step else r"^([A-Za-z0-9._-]+)/(\d+)$"
     m = re.fullmatch(pattern, ref.strip())
-    if not m:
+    if not m or not is_valid_session_name(m.group(1)):
         kind = "<session>/<step> (e.g. s1/2 or s1/2_1)" if allow_fix_step else "<session>/<step> (e.g. s1/1)"
         raise SystemExit(f"{prog_name()}: invalid block reference {ref!r}; expected {kind}")
     return m.group(1), m.group(2)
 
 
 def next_free_step(sdir: Path, min_step: int = 1) -> int:
-    used: set[int] = set()
-    if sdir.is_dir():
-        for p in sdir.iterdir():
-            if p.is_dir():
-                m = re.fullmatch(r"(\d+)(?:_\d+)?", p.name)
-                if m:
-                    used.add(int(m.group(1)))
-    candidate = max(min_step, (max(used) + 1) if used else 1)
-    while candidate in used:
-        candidate += 1
-    return candidate
+    names = [p.name for p in sdir.iterdir() if p.is_dir()] if sdir.is_dir() else []
+    return _next_free_step_from_names(names, min_step=min_step)
 
 
 def _rewrite_script_step_header(script_text: str, old_label: str, new_label: str) -> str:
@@ -1229,6 +1228,7 @@ def _render_deferred_end_sessions(sdir: Path, step_dir: Path, *, headless: bool)
         target_sdir = sdir.parent / str(card.get("session") or sdir.name)
         if target_sdir.is_dir():
             render_end_session_card(target_sdir, headless=headless)
+            maybe_auto_archive_session(target_sdir)
 
 
 def run_script(
@@ -1352,6 +1352,11 @@ def run_script(
             rc = exe_live.rc if exe_live.rc is not None else exe_live.finish()
         finally:
             exe_live.close()
+        has_deferred = (step_dir / "deferred.json").is_file()
+        if is_session_completed(sdir) and not has_deferred:
+            render_end_session_card(sdir, headless=headless)
+            maybe_auto_archive_session(sdir)
+            return rc
         if abort_reason != PASTE_HANDOFF and not headless:
             offer_clipboard_copy(
                 label, out_path, rc=rc, duration_s=exe_live.duration_s, op_timings=exe_live.op_timings,
@@ -1360,6 +1365,10 @@ def run_script(
         _render_deferred_end_sessions(sdir, step_dir, headless=headless)
         return rc
     if not approved and abort_reason in (PROMPT_ONLY_SKIP, PASTE_HANDOFF):
+        if is_session_completed(sdir) and not (step_dir / "deferred.json").is_file():
+            render_end_session_card(sdir, headless=headless)
+            maybe_auto_archive_session(sdir)
+            return STEP_SKIP_EXIT_CODE
         if abort_reason == PROMPT_ONLY_SKIP and not headless:
             offer_clipboard_copy(label, out_path, rc=STEP_SKIP_EXIT_CODE, title_kind="NOT RUN", sdir=sdir)
         _render_deferred_end_sessions(sdir, step_dir, headless=headless)
@@ -1655,6 +1664,7 @@ def cmd_normal(
         raise SystemExit(f"{prog_name()}: step number must be >= 1")
     base = ensure_base()
     _warn_if_state_oversized(base)
+    restore_archived_session(base, session)
     sdir = base / session
     sdir.mkdir(mode=0o700, parents=True, exist_ok=True)
     ensure_session_bundle(sdir, sandbox_mode=sandbox_override)
@@ -1745,7 +1755,9 @@ def cmd_retry(
         session, step = parse_ref(ref, allow_fix_step=True)
     else:
         session, step = _find_latest_step()
-    sdir = ensure_base() / session
+    base = ensure_base()
+    restore_archived_session(base, session)
+    sdir = base / session
     step_dir = _step_dir(sdir, step)
     script_path = _find_step_script(sdir, step)
     out_path = step_dir / "out"

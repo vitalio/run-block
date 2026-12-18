@@ -1,3 +1,20 @@
+### 🔎 [REVIEW] F123: Add session archiving to run --clean (with --purge for deletion) and auto-archiving on session completion
+
+> - **Depends on:** `F126`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34`
+> - **Note:** Added tar.gz session archiving in --clean (with --purge for permanent deletion), auto-archiving on completion (auto_archive / RUN_BLOCK_AUTO_ARCHIVE), --list [--archive] inspection, and transparent archive restoration
+
+- Bump: `MINOR`
+- Scope: session archiving, `--clean` / `--purge`, and auto-archive on completion (`src/inspect_cmd.py`, `src/session_meta.py`, `src/config.py`, `src/cli.py`, `src/header.py`, `README.md`).
+- **Archive-by-default in `run --clean` with explicit `--purge` for deletion**:
+  - Update `run --clean [--keep N | --older-than DAYS | --max-size MB | --all] [--purge] [--yes] [session...]` so that by default it packs target session directories (including `<step>/reply.raw` and `<session>/chat.json`) into `<base_dir>/archive/<session>.tar.gz` and removes the unpacked directory from active `<base_dir>/`, while `--purge` permanently deletes target sessions (and/or matching archives).
+- **Auto-archiving on session completion (`--done` and fullscreen TUI completion)**:
+  - Automatically archive completed sessions upon `run --done` (or fullscreen TUI session completion), controlled by `auto_archive` / `RUN_BLOCK_AUTO_ARCHIVE`.
+- **Archive listing & transparent restoration**:
+  - Surface archived sessions in `run --list` (or `run --list --archive`) and transparently unpack/read archived sessions when accessed via `run -i <session>`, `run --show <session>`, or `run --retry <session>`.
+- Add unit tests in `tests/test_inspect_cmd.py` and `tests/test_cli.py`.
+
+---
+
 ### 🎯 [NEXT] B36: Normalize inline progress command width, whitespace, and multiline span suffix
 
 > - **Depends on:** `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34`
@@ -12,22 +29,6 @@
   - Both `_format_step_banner()` and collapsed `_format_step_done()` collapse internal whitespace runs and never exceed `_hr_width()` display columns across narrow terminals and wide Unicode characters.
   - Truncated multiline non-`python`/non-heredoc operations append `... (<N> lines)` when width permits and omit the suffix when the command fits without truncation or when `desc` already reports line count.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
----
-
-### 🎯 [NEXT] F123: Add session archiving to run --clean (with --purge for deletion) and auto-archiving on session completion
-
-> - **Depends on:** `F126`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34`
-
-- Bump: `MINOR`
-- Scope: session archiving, `--clean` / `--purge`, and auto-archive on completion (`src/inspect_cmd.py`, `src/session_meta.py`, `src/config.py`, `src/cli.py`, `src/header.py`, `README.md`).
-- **Archive-by-default in `run --clean` with explicit `--purge` for deletion**:
-  - Update `run --clean [--keep N | --older-than DAYS | --max-size MB | --all] [--purge] [--yes] [session...]` so that by default it packs target session directories (including `<step>/reply.raw` and `<session>/chat.json`) into `<base_dir>/archive/<session>.tar.gz` and removes the unpacked directory from active `<base_dir>/`, while `--purge` permanently deletes target sessions (and/or matching archives).
-- **Auto-archiving on session completion (`--done` and fullscreen TUI completion)**:
-  - Automatically archive completed sessions upon `run --done` (or fullscreen TUI session completion), controlled by `auto_archive` / `RUN_BLOCK_AUTO_ARCHIVE`.
-- **Archive listing & transparent restoration**:
-  - Surface archived sessions in `run --list` (or `run --list --archive`) and transparently unpack/read archived sessions when accessed via `run -i <session>`, `run --show <session>`, or `run --retry <session>`.
-- Add unit tests in `tests/test_inspect_cmd.py` and `tests/test_cli.py`.
 
 ---
 

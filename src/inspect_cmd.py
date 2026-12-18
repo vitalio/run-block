@@ -1,3 +1,10 @@
+def _archive_mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def _done_badge(sdir: Path) -> str:
     return " [DONE]" if is_session_completed(sdir) else ""
 
@@ -76,9 +83,19 @@ def cmd_done(session: str | None = None, note: str | None = None, auto_yes: bool
     headless = auto_yes or os.environ.get("RUN_BLOCK_HEADLESS") == "1"
     base = ensure_base()
     if session:
+        if not is_valid_session_name(session):
+            raise SystemExit(f"{prog_name()}: session {session!r} not found in {base}")
         sdir = base / session
         if not sdir.is_dir():
-            raise SystemExit(f"{prog_name()}: session {session!r} not found in {base}")
+            arch_path = session_archive_path(base, session)
+            if not arch_path.is_file():
+                raise SystemExit(f"{prog_name()}: session {session!r} not found in {base}")
+            arch_meta = _read_archived_meta(arch_path, session)
+            if arch_meta.get("completed"):
+                when = arch_meta.get("completed_at") or "unknown time"
+                sys.stdout.write(f"{prog_name()}: session {session} is already marked as completed ({when})\n")
+                return 0
+            restore_archived_session(base, session)
     else:
         parent_ref = parent_run_block_ref()
         if parent_ref is not None and (base / parent_ref[0]).is_dir():
@@ -86,7 +103,21 @@ def cmd_done(session: str | None = None, note: str | None = None, auto_yes: bool
         else:
             found = _find_latest_session_dir()
             if found is None:
-                raise SystemExit(f"{prog_name()}: no sessions found in {base}")
+                archives = sorted(
+                    iter_session_archives(base),
+                    key=lambda item: (_archive_mtime(item[1]), item[0]),
+                )
+                if not archives:
+                    raise SystemExit(f"{prog_name()}: no sessions found in {base}")
+                arch_name, arch_path = archives[-1]
+                arch_meta = _read_archived_meta(arch_path, arch_name)
+                if arch_meta.get("completed"):
+                    when = arch_meta.get("completed_at") or "unknown time"
+                    sys.stdout.write(f"{prog_name()}: session {arch_name} is already marked as completed ({when})\n")
+                    return 0
+                found = restore_archived_session(base, arch_name)
+                if found is None:
+                    raise SystemExit(f"{prog_name()}: no sessions found in {base}")
             sdir = found
     name = sdir.name
     if is_session_completed(sdir):
@@ -99,6 +130,7 @@ def cmd_done(session: str | None = None, note: str | None = None, auto_yes: bool
         sys.stdout.flush()
         return 0
     render_end_session_card(sdir, headless=headless)
+    maybe_auto_archive_session(sdir)
     return 0
 
 
@@ -113,8 +145,7 @@ def _meta_int(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _step_outcome(sdir: Path, stem: str) -> dict[str, object]:
-    meta = read_step_meta(_step_dir(sdir, stem))
+def _step_outcome_from_meta(meta: dict[str, object]) -> dict[str, object]:
     recorded = meta.get("outcome")
     duration_ms = _meta_int(meta.get("duration_ms"))
     return {
@@ -127,26 +158,51 @@ def _step_outcome(sdir: Path, stem: str) -> dict[str, object]:
     }
 
 
-def _step_status(sdir: Path, stem: str) -> str:
-    info = _step_outcome(sdir, stem)
+def _step_status_from_meta(meta: dict[str, object]) -> str:
+    info = _step_outcome_from_meta(meta)
     ms = info["duration_ms"]
     return format_step_status(str(info["outcome"]), info["exit_code"], ms / 1000.0 if isinstance(ms, int) else None)
+
+
+def _step_outcome(sdir: Path, stem: str) -> dict[str, object]:
+    return _step_outcome_from_meta(read_step_meta(_step_dir(sdir, stem)))
+
+
+def _step_status(sdir: Path, stem: str) -> str:
+    return _step_status_from_meta(read_step_meta(_step_dir(sdir, stem)))
 
 
 def _find_latest_step(session: str | None = None) -> tuple[str, str]:
     base = ensure_base()
     if session:
-        sdirs = [base / session] if (base / session).is_dir() else []
-    else:
-        sdirs = sorted(
-            [p for p in base.iterdir() if p.is_dir()],
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
-    for sdir in sdirs:
-        scripts = [p.parent.name for p in _iter_session_scripts(sdir)]
-        if scripts:
-            return sdir.name, scripts[-1]
+        if is_valid_session_name(session):
+            restore_archived_session(base, session)
+        sdirs = [base / session] if is_valid_session_name(session) and (base / session).is_dir() else []
+        for sdir in sdirs:
+            scripts = [p.parent.name for p in _iter_session_scripts(sdir)]
+            if scripts:
+                return sdir.name, scripts[-1]
+        raise SystemExit(f"{prog_name()}: no saved blocks found in {base}")
+    active_dirs = iter_active_session_dirs(base)
+    active_names = {d.name for d in active_dirs}
+    candidates: list[tuple[float, str, str, Path]] = [
+        (_session_mtime(d), d.name, "active", d) for d in active_dirs
+    ]
+    for name, ap in iter_session_archives(base):
+        if name not in active_names:
+            candidates.append((_archive_mtime(ap), name, "archive", ap))
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    for _mt, name, kind, path in candidates:
+        if kind == "active":
+            scripts = [p.parent.name for p in _iter_session_scripts(path)]
+            if scripts:
+                return name, scripts[-1]
+        else:
+            info = inspect_archived_session(path, name)
+            arch_scripts = info["script_steps"]
+            if isinstance(arch_scripts, list) and arch_scripts:
+                restore_archived_session(base, name)
+                return name, str(arch_scripts[-1])
     raise SystemExit(f"{prog_name()}: no saved blocks found in {base}")
 
 
@@ -165,22 +221,29 @@ def _clip_list_desc(desc: str, limit: int = 56) -> str:
     return desc if len(desc) <= limit else desc[: limit - 3] + "..."
 
 
-def _bundle_row_desc(sdir: Path) -> str:
-    headers = {k.lower(): v for k, v in _parse_meta_header_items(sdir)}
+def _bundle_row_desc_from_headers(meta_headers: list[tuple[str, str]]) -> str:
+    headers = {k.lower(): v for k, v in meta_headers}
     ctx = [f"{label}: {headers[key]}" for key, label in (("task", "Task"), ("role", "Role")) if headers.get(key)]
     joined = "; ".join(ctx)
     return "Session context bundle (0)" + (f"; {joined}" if joined else "")
 
 
-def _step_row_desc(sdir: Path, stem: str) -> str:
-    step_d = _step_dir(sdir, stem)
-    script = step_d / "block.sh"
-    if script.is_file():
-        sh_text = script.read_text(encoding="utf-8", errors="replace")
-        summary = summarize_script_actions(sh_text, work_dir=get_work_dir(sdir), mounts=get_session_mounts(sdir))
+def _bundle_row_desc(sdir: Path) -> str:
+    return _bundle_row_desc_from_headers(_parse_meta_header_items(sdir))
+
+
+def _format_step_row_desc(
+    sh_text: str | None,
+    step_meta: dict[str, object],
+    *,
+    work_dir: Path | None = None,
+    mounts: list[Path] | None = None,
+) -> str:
+    if sh_text is not None:
+        summary = summarize_script_actions(sh_text, work_dir=work_dir, mounts=mounts)
         rows = summary.get("rows") or []
         return _clip_list_desc("; ".join(f"{k}: {v}" for k, v in rows[:2]) if rows else "")
-    info = _step_outcome(sdir, stem)
+    info = _step_outcome_from_meta(step_meta)
     parts = []
     if info["reason"]:
         parts.append(f"Reason: {info['reason']}")
@@ -189,20 +252,40 @@ def _step_row_desc(sdir: Path, stem: str) -> str:
     return _clip_list_desc("; ".join(parts))
 
 
+def _step_row_desc(sdir: Path, stem: str) -> str:
+    step_d = _step_dir(sdir, stem)
+    script = step_d / "block.sh"
+    sh_text = script.read_text(encoding="utf-8", errors="replace") if script.is_file() else None
+    return _format_step_row_desc(
+        sh_text,
+        read_step_meta(step_d),
+        work_dir=get_work_dir(sdir),
+        mounts=get_session_mounts(sdir),
+    )
+
+
 def _fmt_utc(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
-def _session_context_text(sdir: Path) -> str:
-    headers = parse_bundle_headers(sdir)
+def _context_text_from_headers(header_items: list[tuple[str, str]]) -> str:
+    headers = {k.lower(): v for k, v in header_items}
     pairs = (("workdir", "Workdir"), ("role", "Role"), ("task", "Task"))
     return "  ".join(f"{label}: {headers[key]}" for key, label in pairs if headers.get(key))
 
 
-def _session_matches(sdir: Path, query: str) -> bool:
+def _session_context_text(sdir: Path) -> str:
+    return _context_text_from_headers(parse_bundle_header_items(sdir))
+
+
+def _headers_match_query(name: str, header_items: list[tuple[str, str]], query: str) -> bool:
     needle = query.lower()
-    values = [sdir.name] + [v for _k, v in parse_bundle_header_items(sdir, include_transport=False)]
+    values = [name] + [v for _k, v in header_items]
     return any(needle in v.lower() for v in values)
+
+
+def _session_matches(sdir: Path, query: str) -> bool:
+    return _headers_match_query(sdir.name, parse_bundle_header_items(sdir, include_transport=False), query)
 
 
 def _write_block_rows(sdir: Path, limit: int | None = None) -> None:
@@ -217,61 +300,175 @@ def _write_block_rows(sdir: Path, limit: int | None = None) -> None:
         sys.stdout.write(f"  {ref:<10}  {_step_status(sdir, stem):<24}  {_step_row_desc(sdir, stem)}\n")
 
 
-def cmd_list(session: str | None = None, query: str | None = None) -> int:
+def _write_archived_block_rows(arch_path: Path, session: str, limit: int | None = None) -> None:
+    info = inspect_archived_session(arch_path, session, include_scripts=True)
+    meta_headers = info["meta_headers"] if isinstance(info.get("meta_headers"), list) else []
+    headers = info["headers"] if isinstance(info.get("headers"), list) else []
+    wdir = _workdir_from_header_map({k.lower(): v for k, v in headers})
+    if info.get("has_bundle"):
+        ref0 = f"{session}/0"
+        sys.stdout.write(f"  {ref0:<10}  {'bundle':<24}  {_bundle_row_desc_from_headers(meta_headers)}\n")
+    steps = info["steps"] if isinstance(info.get("steps"), list) else []
+    step_metas = info["step_metas"] if isinstance(info.get("step_metas"), dict) else {}
+    step_scripts = info["step_scripts"] if isinstance(info.get("step_scripts"), dict) else {}
+    for stem in (steps if limit is None else steps[-limit:]):
+        ref = f"{session}/{stem}"
+        sm = step_metas.get(stem, {})
+        sh_text = step_scripts.get(stem)
+        desc = _format_step_row_desc(sh_text, sm, work_dir=wdir)
+        sys.stdout.write(f"  {ref:<10}  {_step_status_from_meta(sm):<24}  {desc}\n")
+
+
+def cmd_list(session: str | None = None, query: str | None = None, *, archive_only: bool = False) -> int:
     base = ensure_base()
     _warn_if_state_oversized(base)
     if not session:
-        sdirs = sorted([p for p in base.iterdir() if p.is_dir()], key=lambda p: (_session_mtime(p), p.name))
-        if not sdirs:
-            sys.stdout.write(f"No sessions in {base} (0 B)\n")
-            return 0
-        if query is not None:
-            sdirs = [s for s in sdirs if _session_matches(s, query)]
-            if not sdirs:
-                sys.stdout.write(f"No sessions matching {query!r} in {base}\n")
-                return 0
-            sys.stdout.write(f"Sessions in {base} matching {query!r}:\n")
-        else:
-            sys.stdout.write(f"Sessions in {base}:\n")
-        total_bytes = 0
-        for sdir in sdirs:
+        entries: list[dict[str, object]] = []
+        active_dirs = [] if archive_only else iter_active_session_dirs(base)
+        active_names = {d.name for d in active_dirs}
+        for sdir in active_dirs:
             steps = [d.name for d in _iter_session_steps(sdir)]
             sz = _dir_size_bytes(sdir)
-            total_bytes += sz
+            mt = _session_mtime(sdir)
             if steps:
                 last = f"{sdir.name}/{steps[-1]} ({_step_status(sdir, steps[-1])})"
             elif (sdir / "0").is_file():
                 last = f"{sdir.name}/0 (bundle)"
             else:
                 last = "empty"
+            entries.append({
+                "name": sdir.name,
+                "archived": False,
+                "path": sdir,
+                "steps": steps,
+                "size": sz,
+                "mtime": mt,
+                "last": last,
+                "tail": _session_tail(sdir),
+                "headers": parse_bundle_header_items(sdir, include_transport=False),
+            })
+        for name, arch_path in iter_session_archives(base):
+            if not archive_only and name in active_names:
+                continue
+            info = inspect_archived_session(arch_path, name)
+            steps = [str(s) for s in (info["steps"] if isinstance(info.get("steps"), list) else [])]
+            step_metas = info["step_metas"] if isinstance(info.get("step_metas"), dict) else {}
+            sz = int(info.get("size") or 0)
+            mt = float(info.get("mtime") or 0.0)
+            completed = bool(info.get("completed"))
+            has_bundle = bool(info.get("has_bundle"))
+            if steps:
+                last = f"{name}/{steps[-1]} ({_step_status_from_meta(step_metas.get(steps[-1], {}))})"
+            elif has_bundle:
+                last = f"{name}/0 (bundle)"
+            else:
+                last = "empty"
+            if completed:
+                tail = " [DONE] [ARCHIVED]"
+            elif steps or has_bundle:
+                tail = f"  next: {name}/{_next_free_step_from_names(steps, min_step=1)} [ARCHIVED]"
+            else:
+                tail = " [ARCHIVED]"
+            entries.append({
+                "name": name,
+                "archived": True,
+                "path": arch_path,
+                "steps": steps,
+                "size": sz,
+                "mtime": mt,
+                "last": last,
+                "tail": tail,
+                "headers": info["headers"] if isinstance(info.get("headers"), list) else [],
+            })
+        entries.sort(key=lambda e: (float(e["mtime"]), str(e["name"])))
+        label_plural = "archived sessions" if archive_only else "sessions"
+        title_plural = "Archived sessions" if archive_only else "Sessions"
+        if not entries:
+            sys.stdout.write(f"No {label_plural} in {base} (0 B)\n")
+            return 0
+        if query is not None:
+            entries = [
+                e for e in entries
+                if _headers_match_query(str(e["name"]), e["headers"], query)  # type: ignore[arg-type]
+            ]
+            if not entries:
+                sys.stdout.write(f"No {label_plural} matching {query!r} in {base}\n")
+                return 0
+            sys.stdout.write(f"{title_plural} in {base} matching {query!r}:\n")
+        else:
+            sys.stdout.write(f"{title_plural} in {base}:\n")
+        total_bytes = 0
+        archived_count = 0
+        for e in entries:
+            name = str(e["name"])
+            steps = e["steps"]  # type: ignore[assignment]
+            sz = int(e["size"])  # type: ignore[arg-type]
+            mt = float(e["mtime"])  # type: ignore[arg-type]
+            total_bytes += sz
+            if e["archived"]:
+                archived_count += 1
             sys.stdout.write(
-                f"  {sdir.name:<8}  {len(steps):>3} block(s)  {_human_size(sz):>9}  "
-                f"{_fmt_utc(_session_mtime(sdir))}   last: {last}{_session_tail(sdir)}\n"
+                f"  {name:<8}  {len(steps):>3} block(s)  {_human_size(sz):>9}  "
+                f"{_fmt_utc(mt)}   last: {e['last']}{e['tail']}\n"
             )
-            ctx = _session_context_text(sdir)
+            ctx = _context_text_from_headers(e["headers"])  # type: ignore[arg-type]
             if ctx:
                 sys.stdout.write(f"    {ctx}\n")
-        sys.stdout.write(f"Total storage: {_human_size(total_bytes)} ({len(sdirs)} session(s))\n")
-        session = sdirs[-1].name
-        sys.stdout.write(f"\nRecent blocks in {session}:\n")
-    else:
-        sdir = base / session
-        if not sdir.is_dir():
-            raise SystemExit(f"{prog_name()}: session {session!r} not found in {base}")
+        if archive_only:
+            sys.stdout.write(
+                f"Total archived storage: {_human_size(total_bytes)} ({len(entries)} archived session(s))\n"
+            )
+        elif archived_count:
+            sys.stdout.write(
+                f"Total storage: {_human_size(total_bytes)} ({len(entries)} session(s), {archived_count} archived)\n"
+            )
+        else:
+            sys.stdout.write(f"Total storage: {_human_size(total_bytes)} ({len(entries)} session(s))\n")
+        latest = entries[-1]
+        latest_name = str(latest["name"])
+        sys.stdout.write(f"\nRecent blocks in {latest_name}:\n")
+        if latest["archived"]:
+            _write_archived_block_rows(latest["path"], latest_name, limit=15)  # type: ignore[arg-type]
+        else:
+            _write_block_rows(latest["path"], limit=15)  # type: ignore[arg-type]
+        return 0
+
+    if not is_valid_session_name(session):
+        kind = "archived session" if archive_only else "session"
+        raise SystemExit(f"{prog_name()}: {kind} {session!r} not found in {base}")
+    sdir = base / session
+    if not archive_only and sdir.is_dir():
         size = _human_size(_dir_size_bytes(sdir))
         hint = _session_open_hint(sdir)
         detail = f"{size}, {hint}" if hint else size
         sys.stdout.write(f"Blocks in {session} ({detail}){_done_badge(sdir)}:\n")
-    _write_block_rows(base / session, limit=15)
-    return 0
+        _write_block_rows(sdir, limit=15)
+        return 0
+    arch_path = session_archive_path(base, session)
+    if arch_path.is_file():
+        info = inspect_archived_session(arch_path, session)
+        size = _human_size(int(info.get("size") or 0))
+        steps = [str(s) for s in (info["steps"] if isinstance(info.get("steps"), list) else [])]
+        completed = bool(info.get("completed"))
+        has_bundle = bool(info.get("has_bundle"))
+        hint = "" if completed or not (steps or has_bundle) else f"next: {session}/{_next_free_step_from_names(steps, min_step=1)}"
+        detail = f"{size}, archived, {hint}" if hint else f"{size}, archived"
+        done_badge = " [DONE]" if completed else ""
+        sys.stdout.write(f"Blocks in {session} ({detail}){done_badge}:\n")
+        _write_archived_block_rows(arch_path, session, limit=15)
+        return 0
+    kind = "archived session" if archive_only else "session"
+    raise SystemExit(f"{prog_name()}: {kind} {session!r} not found in {base}")
 
 
 def cmd_info(session: str | None = None) -> int:
     base = ensure_base()
     if session is None:
-        session = _find_latest_session()
+        session = _find_latest_session(restore_archived=True)
+    elif is_valid_session_name(session):
+        restore_archived_session(base, session)
     sdir = base / session
-    if not sdir.is_dir():
+    if not is_valid_session_name(session) or not sdir.is_dir():
         raise SystemExit(f"{prog_name()}: session {session!r} not found in {base}")
     meta = read_session_meta(sdir)
     lines = [
@@ -308,11 +505,15 @@ def cmd_info_view(ref: str | None = None) -> int:
     if ref is not None and m is None:
         raise SystemExit(f"{prog}: invalid reference {ref!r} (usage: {prog} --info [session[/step]])")
     if m is not None:
-        sdir = base / m.group(1)
+        sess_name = m.group(1)
+        if not is_valid_session_name(sess_name):
+            raise SystemExit(f"{prog}: session {sess_name!r} not found in {base}")
+        restore_archived_session(base, sess_name)
+        sdir = base / sess_name
         if not sdir.is_dir():
-            raise SystemExit(f"{prog}: session {m.group(1)!r} not found in {base}")
+            raise SystemExit(f"{prog}: session {sess_name!r} not found in {base}")
     else:
-        found = _find_latest_session_dir()
+        found = _find_latest_session_dir(restore_archived=True)
         if found is None:
             raise SystemExit(f"{prog}: no sessions found in {base}")
         sdir = found
@@ -385,6 +586,7 @@ def cmd_info_view(ref: str | None = None) -> int:
     except OSError as exc:
         sys.stderr.write(f"{prog}: cannot open terminal: {exc}\n")
         return 2
+    was_completed = is_session_completed(sdir)
     try:
         with tty_w, tty_r:
             state = _show_info_fullscreen(
@@ -404,6 +606,8 @@ def cmd_info_view(ref: str | None = None) -> int:
         return run_script(head_label, script_path, script_path.parent / "out", auto_yes=True)
     elif state.get("action") == "back":
         _offer_head_card(sdir)
+        if not was_completed and is_session_completed(sdir):
+            maybe_auto_archive_session(sdir)
     return 0
 
 
@@ -432,8 +636,8 @@ def _offer_head_card(sdir: Path) -> None:
         render_end_session_card(sdir)
 
 
-def _find_latest_session() -> str:
-    sdir = _find_latest_session_dir()
+def _find_latest_session(*, restore_archived: bool = False) -> str:
+    sdir = _find_latest_session_dir(restore_archived=restore_archived)
     if sdir is None:
         raise SystemExit(f"{prog_name()}: no sessions found in {ensure_base()}")
     return sdir.name
@@ -442,14 +646,16 @@ def _find_latest_session() -> str:
 def _show_bundle_part(ref: str | None, part: int) -> int:
     prog = prog_name()
     if ref is None:
-        session, step = _find_latest_session(), "0"
+        session, step = _find_latest_session(restore_archived=True), "0"
     elif "/" in ref:
         session, step = parse_ref(ref, allow_fix_step=True)
     else:
         session, step = parse_ref(f"{ref}/0", allow_fix_step=True)
     if step != "0":
         raise SystemExit(f"{prog}: --part applies only to the <session>/0 bundle (got {session}/{step})")
-    sdir = ensure_base() / session
+    base = ensure_base()
+    restore_archived_session(base, session)
+    sdir = base / session
     bundle_path = sdir / "0"
     if not bundle_path.is_file():
         raise SystemExit(f"{prog}: bundle {session}/0 not found ({bundle_path})")
@@ -483,7 +689,9 @@ def cmd_show(ref: str | None = None, part: int | None = None, only: str | None =
         session, step = parse_ref(ref, allow_fix_step=True)
     else:
         session, step = _find_latest_step()
-    sdir = ensure_base() / session
+    base = ensure_base()
+    restore_archived_session(base, session)
+    sdir = base / session
     if step == "0":
         if only is not None:
             raise SystemExit(f"{prog_name()}: --{only} applies only to blocks, not to {session}/0")
@@ -523,13 +731,26 @@ def cmd_show(ref: str | None = None, part: int | None = None, only: str | None =
     return 0
 
 
-def _find_latest_session_dir() -> Path | None:
+def _find_latest_session_dir(*, restore_archived: bool = False) -> Path | None:
     base = ensure_base()
-    sdirs = sorted(
-        [p for p in base.iterdir() if p.is_dir()],
-        key=lambda p: (_session_mtime(p), p.name),
-    )
-    return sdirs[-1] if sdirs else None
+    active_dirs = iter_active_session_dirs(base)
+    if not restore_archived:
+        sdirs = sorted(active_dirs, key=lambda p: (_session_mtime(p), p.name))
+        return sdirs[-1] if sdirs else None
+    active_names = {d.name for d in active_dirs}
+    candidates: list[tuple[float, str, Path | None]] = [
+        (_session_mtime(d), d.name, d) for d in active_dirs
+    ]
+    for name, ap in iter_session_archives(base):
+        if name not in active_names:
+            candidates.append((_archive_mtime(ap), name, None))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    _mt, latest_name, latest_dir = candidates[-1]
+    if latest_dir is not None:
+        return latest_dir
+    return restore_archived_session(base, latest_name)
 
 
 def cmd_sandbox(argv: list[str]) -> int:
@@ -541,7 +762,7 @@ def cmd_sandbox(argv: list[str]) -> int:
             session_arg = a
         elif mode_arg is None and a.lower() in SANDBOX_MODE_TOKENS:
             mode_arg = normalize_sandbox_mode(a)
-        elif session_arg is None and re.fullmatch(r"[A-Za-z0-9._-]+", a) and (ensure_base() / a).is_dir():
+        elif session_arg is None and is_valid_session_name(a) and (ensure_base() / a).is_dir():
             session_arg = a
         elif mode_arg is None:
             mode_arg = normalize_sandbox_mode(a)
@@ -595,20 +816,6 @@ def _dir_size_bytes(path: Path) -> int:
     return total
 
 
-def _session_mtime(sdir: Path) -> float:
-    latest = 0.0
-    try:
-        latest = sdir.stat().st_mtime
-        for p in sdir.iterdir():
-            try:
-                latest = max(latest, p.stat().st_mtime)
-            except OSError:
-                pass
-    except OSError:
-        pass
-    return latest
-
-
 _STATE_WARNED_DIRS: set[str] = set()
 
 
@@ -645,16 +852,54 @@ def _parse_nonneg_float(raw: str, flag_name: str) -> float:
     return val
 
 
-def cmd_clean(argv: list[str]) -> int:
+def _select_clean_targets(
+    ordered_names: list[str],
+    mtime_by_name: dict[str, float],
+    size_by_name: dict[str, int],
+    *,
+    older_than_days: float | None,
+    keep: int | None,
+    max_size_mb: float | None,
+) -> list[str]:
+    selected: set[str] = set()
+    if older_than_days is not None:
+        cutoff = time.time() - older_than_days * 86400.0
+        for name in ordered_names:
+            if mtime_by_name[name] < cutoff:
+                selected.add(name)
+    if keep is not None:
+        remaining = [name for name in ordered_names if name not in selected]
+        if keep == 0:
+            selected.update(remaining)
+        elif len(remaining) > keep:
+            selected.update(remaining[: len(remaining) - keep])
+    if max_size_mb is not None:
+        max_bytes = int(max_size_mb * 1024 * 1024)
+        remaining = [name for name in ordered_names if name not in selected]
+        rem_total = sum(size_by_name[name] for name in remaining)
+        for name in remaining:
+            if rem_total <= max_bytes:
+                break
+            selected.add(name)
+            rem_total -= size_by_name[name]
+    return [name for name in ordered_names if name in selected]
+
+
+def cmd_clean(argv: list[str], *, auto_yes: bool = False) -> int:
     prog = prog_name()
+    if in_run_block():
+        sys.stderr.write(f"{prog}: cannot clean sessions from inside a running block\n")
+        return 2
     usage_msg = (
-        f"{prog}: usage: {prog} --clean [--keep N | --older-than DAYS | --max-size MB | --all] [--yes] [session...]"
+        f"{prog}: usage: {prog} --clean [--keep N | --older-than DAYS | --max-size MB | --all] "
+        "[--purge] [--yes] [session...]"
     )
     keep: int | None = None
     older_than_days: float | None = None
     max_size_mb: float | None = None
     clean_all = False
-    yes = False
+    purge = False
+    yes = auto_yes
     target_names: list[str] = []
     i = 0
     while i < len(argv):
@@ -662,7 +907,10 @@ def cmd_clean(argv: list[str]) -> int:
         if a == "--all":
             clean_all = True
             i += 1
-        elif a in ("-y", "--yes", "--force"):
+        elif a == "--purge":
+            purge = True
+            i += 1
+        elif a in ("-y", "--yes", "--force", "--headless"):
             yes = True
             i += 1
         elif a == "--keep":
@@ -703,7 +951,7 @@ def cmd_clean(argv: list[str]) -> int:
         elif a.startswith("-"):
             raise SystemExit(usage_msg)
         else:
-            if not re.fullmatch(r"[A-Za-z0-9._-]+", a):
+            if not is_valid_session_name(a):
                 raise SystemExit(f"{prog}: invalid session name: {a!r}")
             if a not in target_names:
                 target_names.append(a)
@@ -714,79 +962,141 @@ def cmd_clean(argv: list[str]) -> int:
         raise SystemExit(f"{prog}: cannot combine explicit session names with --keep/--older-than/--max-size/--all")
 
     base = ensure_base()
-    sdirs = sorted(
-        [p for p in base.iterdir() if p.is_dir()],
-        key=lambda p: (_session_mtime(p), p.name),
-    )
-    sizes_by_dir: dict[Path, int] = {d: _dir_size_bytes(d) for d in sdirs}
-    total_before = sum(sizes_by_dir.values())
+    active_by_name = {d.name: d for d in iter_active_session_dirs(base)}
+    archive_by_name = dict(iter_session_archives(base))
 
-    if target_names:
-        by_name = {d.name: d for d in sdirs}
-        to_remove: list[Path] = []
-        for name in target_names:
-            if name not in by_name:
-                raise SystemExit(f"{prog}: session {name!r} not found in {base}")
-            to_remove.append(by_name[name])
-    elif clean_all:
-        to_remove = list(sdirs)
-    else:
-        if not has_policy_flag:
-            keep = 5
-        remove_set: set[Path] = set()
-        if older_than_days is not None:
-            cutoff = time.time() - older_than_days * 86400.0
-            for d in sdirs:
-                if _session_mtime(d) < cutoff:
-                    remove_set.add(d)
-        if keep is not None:
-            remaining = [d for d in sdirs if d not in remove_set]
-            if keep == 0:
-                remove_set.update(remaining)
-            elif len(remaining) > keep:
-                remove_set.update(remaining[: len(remaining) - keep])
-        if max_size_mb is not None:
-            max_bytes = int(max_size_mb * 1024 * 1024)
-            remaining = [d for d in sdirs if d not in remove_set]
-            rem_total = sum(sizes_by_dir[d] for d in remaining)
-            for d in remaining:
-                if rem_total <= max_bytes:
-                    break
-                remove_set.add(d)
-                rem_total -= sizes_by_dir[d]
-        to_remove = [d for d in sdirs if d in remove_set]
-
-    if not to_remove:
+    if purge:
+        all_names = sorted(set(active_by_name) | set(archive_by_name))
+        size_by_name: dict[str, int] = {}
+        mtime_by_name: dict[str, float] = {}
+        for name in all_names:
+            act_d = active_by_name.get(name)
+            arch_p = archive_by_name.get(name)
+            sz = (_dir_size_bytes(act_d) if act_d is not None else 0)
+            mt = (_session_mtime(act_d) if act_d is not None else 0.0)
+            if arch_p is not None:
+                try:
+                    st = arch_p.stat()
+                    sz += st.st_size
+                    mt = max(mt, st.st_mtime)
+                except OSError:
+                    pass
+            size_by_name[name] = sz
+            mtime_by_name[name] = mt
+        ordered = sorted(all_names, key=lambda n: (mtime_by_name[n], n))
+        total_before = sum(size_by_name.values())
+        if target_names:
+            for name in target_names:
+                if name not in size_by_name:
+                    raise SystemExit(f"{prog}: session {name!r} not found in {base}")
+            chosen = list(target_names)
+        elif clean_all:
+            chosen = list(ordered)
+        else:
+            eff_keep = 5 if not has_policy_flag else keep
+            chosen = _select_clean_targets(
+                ordered, mtime_by_name, size_by_name,
+                older_than_days=older_than_days, keep=eff_keep, max_size_mb=max_size_mb,
+            )
+        if not chosen:
+            sys.stdout.write(
+                f"Nothing to clean in {base} ({len(ordered)} session(s), {_human_size(total_before)} total).\n"
+            )
+            return 0
+        freed_bytes = sum(size_by_name[n] for n in chosen)
+        remaining_bytes = max(0, total_before - freed_bytes)
+        details = ", ".join(f"{n} ({_human_size(size_by_name[n])})" for n in chosen)
+        if not yes and sys.stdin.isatty() and sys.stdout.isatty() and not no_clipboard():
+            ok = prompt_yes_no_box(
+                "CLEAN SESSIONS",
+                [
+                    f"Directory: {base}",
+                    f"Total size: {_human_size(total_before)}",
+                    f"Purge: {len(chosen)} session(s) ({details})",
+                    f"Free: {_human_size(freed_bytes)} ({freed_bytes:,} bytes)",
+                ],
+                f"Permanently delete {len(chosen)} session(s)?",
+                default_yes=False,
+                yes_status=f"✓ Purging {len(chosen)} session(s).",
+                no_status="✗ Clean canceled.",
+            )
+            if not ok:
+                return 2
+        for name in chosen:
+            act_d = active_by_name.get(name)
+            arch_p = archive_by_name.get(name)
+            if act_d is not None:
+                shutil.rmtree(act_d, ignore_errors=True)
+            if arch_p is not None:
+                arch_p.unlink(missing_ok=True)
+        adir = archive_dir(base)
+        if adir.is_dir():
+            with contextlib.suppress(OSError):
+                adir.rmdir()
+        kept = len(ordered) - len(chosen)
         sys.stdout.write(
-            f"Nothing to clean in {base} ({len(sdirs)} session(s), {_human_size(total_before)} total).\n"
+            f"Purged {len(chosen)} session(s) ({details}; {_human_size(freed_bytes)} / {freed_bytes:,} bytes freed) "
+            f"from {base}; {kept} kept ({_human_size(remaining_bytes)} remaining).\n"
         )
         return 0
 
-    freed_bytes = sum(sizes_by_dir[d] for d in to_remove)
-    remaining_bytes = max(0, total_before - freed_bytes)
-    details = ", ".join(f"{d.name} ({_human_size(sizes_by_dir[d])})" for d in to_remove)
+    size_by_name = {name: _dir_size_bytes(d) for name, d in active_by_name.items()}
+    mtime_by_name = {name: _session_mtime(d) for name, d in active_by_name.items()}
+    ordered = sorted(active_by_name, key=lambda n: (mtime_by_name[n], n))
+    total_before = sum(size_by_name.values())
+    if target_names:
+        chosen = []
+        for name in target_names:
+            if name in active_by_name:
+                chosen.append(name)
+            elif name not in archive_by_name:
+                raise SystemExit(f"{prog}: session {name!r} not found in {base}")
+    elif clean_all:
+        chosen = list(ordered)
+    else:
+        eff_keep = 5 if not has_policy_flag else keep
+        chosen = _select_clean_targets(
+            ordered, mtime_by_name, size_by_name,
+            older_than_days=older_than_days, keep=eff_keep, max_size_mb=max_size_mb,
+        )
+
+    if not chosen:
+        sys.stdout.write(
+            f"Nothing to clean in {base} ({len(ordered)} session(s), {_human_size(total_before)} total).\n"
+        )
+        return 0
+
+    active_bytes = sum(size_by_name[n] for n in chosen)
+    remaining_bytes = max(0, total_before - active_bytes)
+    details = ", ".join(f"{n} ({_human_size(size_by_name[n])})" for n in chosen)
+    adir = archive_dir(base)
     if not yes and sys.stdin.isatty() and sys.stdout.isatty() and not no_clipboard():
         ok = prompt_yes_no_box(
             "CLEAN SESSIONS",
             [
                 f"Directory: {base}",
+                f"Archive: {adir}",
                 f"Total size: {_human_size(total_before)}",
-                f"Remove: {len(to_remove)} session(s) ({details})",
-                f"Free: {_human_size(freed_bytes)} ({freed_bytes:,} bytes)",
+                f"Pack: {len(chosen)} session(s) ({details})",
             ],
-            f"Delete {len(to_remove)} session(s)?",
+            f"Archive {len(chosen)} session(s)?",
             default_yes=False,
-            yes_status=f"✓ Removing {len(to_remove)} session(s).",
+            yes_status=f"✓ Archiving {len(chosen)} session(s).",
             no_status="✗ Clean canceled.",
         )
         if not ok:
             return 2
 
-    for d in to_remove:
-        shutil.rmtree(d, ignore_errors=True)
-    kept = len(sdirs) - len(to_remove)
+    packed_bytes = 0
+    for name in chosen:
+        ap = archive_session(active_by_name[name])
+        try:
+            packed_bytes += ap.stat().st_size
+        except OSError:
+            pass
+    kept = len(ordered) - len(chosen)
     sys.stdout.write(
-        f"Cleaned {len(to_remove)} session(s) ({details}; {_human_size(freed_bytes)} / {freed_bytes:,} bytes freed) "
+        f"Archived {len(chosen)} session(s) ({details} -> {_human_size(packed_bytes)} in {adir}) "
         f"from {base}; {kept} kept ({_human_size(remaining_bytes)} remaining).\n"
     )
     return 0

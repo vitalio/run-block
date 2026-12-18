@@ -326,13 +326,17 @@ def _reject_prompt_for(command_label: str, usage: str) -> None:
     raise SystemExit(f"{prog}: -p/--prompt cannot be used with {command_label} (usage: {usage})")
 
 
-def _parse_list_args(argv: list[str], usage: str) -> tuple[str | None, str | None]:
+def _parse_list_args(argv: list[str], usage: str) -> tuple[str | None, str | None, bool]:
     session: str | None = None
     query: str | None = None
+    archive_only = False
     i = 0
     while i < len(argv):
         a = argv[i]
-        if a == "--filter":
+        if a == "--archive":
+            archive_only = True
+            i += 1
+        elif a == "--filter":
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog_name()}: --filter requires an argument")
             query = argv[i + 1]
@@ -347,7 +351,7 @@ def _parse_list_args(argv: list[str], usage: str) -> tuple[str | None, str | Non
             i += 1
     if session is not None and query is not None:
         raise SystemExit(f"{prog_name()}: --filter cannot be combined with a session (usage: {usage})")
-    return session, query
+    return session, query, archive_only
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -397,7 +401,7 @@ def main(argv: list[str] | None = None) -> int:
         if prompt_args:
             _reject_prompt_for(
                 "--clean",
-                f"{prog} --clean [--keep N | --older-than DAYS | --max-size MB | --all] [--yes] [session...]",
+                f"{prog} --clean [--keep N | --older-than DAYS | --max-size MB | --all] [--purge] [--yes] [session...]",
             )
         return cmd_clean(args[1:])
 
@@ -511,12 +515,20 @@ def _dispatch_cli(
             _reject_prompt_for("--sandbox", f"{prog} --sandbox [off|strict|nonet] [session]")
         return cmd_sandbox([sandbox_override, args[0]])
 
+    if args[0] == "--clean":
+        if prompt_args:
+            _reject_prompt_for(
+                "--clean",
+                f"{prog} --clean [--keep N | --older-than DAYS | --max-size MB | --all] [--purge] [--yes] [session...]",
+            )
+        return cmd_clean(args[1:], auto_yes=auto_yes)
+
     if args[0] in ("--list", "-l"):
-        list_usage = f"{prog} --list [session | --filter TEXT]"
+        list_usage = f"{prog} --list [--archive] [session | --filter TEXT]"
         if prompt_args:
             _reject_prompt_for(args[0], list_usage)
-        list_session, list_query = _parse_list_args(args[1:], list_usage)
-        return cmd_list(list_session, query=list_query)
+        list_session, list_query, list_archive = _parse_list_args(args[1:], list_usage)
+        return cmd_list(list_session, query=list_query, archive_only=list_archive)
 
     if args[0] == "--done":
         done_usage = f"{prog} --done [-y] [session] [-m NOTE]"

@@ -47,7 +47,8 @@ rules are loaded via `.context.bundle`.
   mode.
 - Nested `IN_RUN_BLOCK=1` guard: inside a running step, nested step execution
   (`<session>/<step>`, `--fix`, `--retry`), session initialization (`--start` or
-  piped bundle), `--config` mutations, and `--sandbox` mutations exit `2`.
+  piped bundle), `--clean`, `--config` mutations, and `--sandbox` mutations
+  exit `2`.
   `--done` marks `<session>/meta.json` completed (`completed`, `completed_at`,
   `completed_note`, `completed_report`) and queues a deferred `end_session`
   card in `<parent_sdir>/<parent_step>/deferred.json` so `END STEP` renders
@@ -58,7 +59,11 @@ rules are loaded via `.context.bundle`.
   (`extract_done_marker()`)
   completes the session via `run -r` or `Paste from clipboard`, storing the
   preceding prose as `completed_report` for the `END SESSION` card and the
-  `DONE` ribbon mark.
+  `DONE` ribbon mark. When `auto_archive` (`RUN_BLOCK_AUTO_ARCHIVE`, default
+  `true`) is enabled, completed sessions are packed (with `reply.raw` and
+  `chat.json`) into `<base_dir>/archive/<session>.tar.gz` after `END SESSION`
+  or leaving fullscreen TUI; `--list [--archive]` reads archives in memory,
+  while `-i`, `--show`, `--retry`, and step execution unpack them on access.
 - Step outcomes & artifacts: persist structured `"outcome"` (`"ok"`, `"failed"`,
   `"syntax-error"`, `"not-run"`, `"aborted"`, `"saved"`), `"exit_code"`,
   `"duration_ms"`, ISO-8601 UTC `"started_at"` / `"completed_at"`, optional

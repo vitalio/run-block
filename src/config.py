@@ -140,6 +140,7 @@ _SETTING_SPECS: dict[str, tuple] = {
     "approve_cmd": ("RUN_BLOCK_APPROVE_CMD", "", _norm_text, False),
     "max_fix_attempts": ("RUN_BLOCK_MAX_FIX_ATTEMPTS", "2", _norm_fix_attempts, False),
     "max_state_mb": ("RUN_BLOCK_MAX_STATE_MB", "100", _norm_nonneg_float, False),
+    "auto_archive": ("RUN_BLOCK_AUTO_ARCHIVE", "true", _norm_bool, False),
     "bundle_max_tokens": ("RUN_BLOCK_BUNDLE_MAX_TOKENS", "100000", _norm_nonneg_int, False),
     "fragment_max_tokens": ("RUN_BLOCK_FRAGMENT_MAX_TOKENS", "20000", _norm_nonneg_int, False),
     "update_url": ("RUN_BLOCK_UPDATE_URL", DEFAULT_UPDATE_URL, _norm_text, False),
@@ -159,6 +160,7 @@ PROJECT_SETTING_ALLOWLIST = frozenset({
     "pager",
     "max_fix_attempts",
     "max_state_mb",
+    "auto_archive",
     "bundle_max_tokens",
     "fragment_max_tokens",
     "model",
@@ -669,3 +671,8 @@ def clipboard_mode() -> str:
 
 def no_clipboard() -> bool:
     return clipboard_mode() == "never"
+
+
+def auto_archive_enabled() -> bool:
+    """Whether completed sessions are automatically archived into <base_dir>/archive/."""
+    return get_setting("auto_archive")[0] == "true"

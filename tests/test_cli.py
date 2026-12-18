@@ -526,16 +526,31 @@ class TestCli(RunBlockTestCase):
         with contextlib.redirect_stdout(buf):
             rc = self.mod.cmd_clean(["--keep", "2", "--yes"])
         self.assertEqual(rc, 0)
-        self.assertIn("Cleaned 2 session(s)", buf.getvalue())
+        self.assertIn("Archived 2 session(s)", buf.getvalue())
         self.assertIn("s1 (", buf.getvalue())
         self.assertIn("remaining).", buf.getvalue())
-        remaining = sorted(p.name for p in self.tmp.iterdir() if p.is_dir())
+        remaining = sorted(p.name for p in self.mod.iter_active_session_dirs(self.tmp))
         self.assertEqual(remaining, ["s3", "s4"])
+        self.assertEqual(
+            [name for name, _ in self.mod.iter_session_archives(self.tmp)],
+            ["s1", "s2"],
+        )
 
         buf_all = io.StringIO()
         with contextlib.redirect_stdout(buf_all):
             rc_all = self.mod.cmd_clean(["--all", "--yes"])
         self.assertEqual(rc_all, 0)
+        self.assertEqual(self.mod.iter_active_session_dirs(self.tmp), [])
+        self.assertEqual(
+            [name for name, _ in self.mod.iter_session_archives(self.tmp)],
+            ["s1", "s2", "s3", "s4"],
+        )
+
+        buf_purge = io.StringIO()
+        with contextlib.redirect_stdout(buf_purge):
+            rc_purge = self.mod.cmd_clean(["--all", "--purge", "--yes"])
+        self.assertEqual(rc_purge, 0)
+        self.assertIn("Purged 4 session(s)", buf_purge.getvalue())
         self.assertEqual([p.name for p in self.tmp.iterdir() if p.is_dir()], [])
 
     def test_persistent_state_dir_and_prune_controls(self):
@@ -627,26 +642,35 @@ class TestCli(RunBlockTestCase):
             else:
                 os.environ["RUN_BLOCK_MAX_STATE_MB"] = saved_max_mb
 
-        # --clean --older-than 7 removes s1 (10 days old)
+        # --clean --older-than 7 archives s1 (10 days old)
         c1_buf = io.StringIO()
         with contextlib.redirect_stdout(c1_buf):
             self.assertEqual(self.mod.cmd_clean(["--older-than", "7", "--yes"]), 0)
-        self.assertIn("Cleaned 1 session(s) (s1 (600 B)", c1_buf.getvalue())
-        self.assertEqual(sorted(p.name for p in self.tmp.iterdir() if p.is_dir()), ["s2", "s3", "s4"])
+        self.assertIn("Archived 1 session(s) (s1 (600 B)", c1_buf.getvalue())
+        self.assertEqual(sorted(p.name for p in self.mod.iter_active_session_dirs(self.tmp)), ["s2", "s3", "s4"])
+        self.assertTrue((self.tmp / "archive" / "s1.tar.gz").is_file())
 
-        # --clean --max-size 0.003 removes oldest remaining (s2: 1400 B) so remaining (s3+s4 = 3000 B) <= 3145 B
+        # --clean --max-size 0.003 archives oldest remaining active (s2: 1400 B) so active remaining (s3+s4 = 3000 B) <= 3145 B
         c2_buf = io.StringIO()
         with contextlib.redirect_stdout(c2_buf):
             self.assertEqual(self.mod.cmd_clean(["--max-size", "0.003", "--yes"]), 0)
-        self.assertIn("Cleaned 1 session(s) (s2 (1.4 KB)", c2_buf.getvalue())
-        self.assertEqual(sorted(p.name for p in self.tmp.iterdir() if p.is_dir()), ["s3", "s4"])
+        self.assertIn("Archived 1 session(s) (s2 (1.4 KB)", c2_buf.getvalue())
+        self.assertEqual(sorted(p.name for p in self.mod.iter_active_session_dirs(self.tmp)), ["s3", "s4"])
+        self.assertTrue((self.tmp / "archive" / "s2.tar.gz").is_file())
 
-        # --clean <session> removes specific session by name
+        # --clean <session> archives specific session by name; --clean --purge <session> deletes archive and active dir
         c3_buf = io.StringIO()
         with contextlib.redirect_stdout(c3_buf):
             self.assertEqual(self.mod.cmd_clean(["s3", "--yes"]), 0)
-        self.assertIn("Cleaned 1 session(s) (s3 (2.1 KB)", c3_buf.getvalue())
-        self.assertEqual(sorted(p.name for p in self.tmp.iterdir() if p.is_dir()), ["s4"])
+        self.assertIn("Archived 1 session(s) (s3 (2.1 KB)", c3_buf.getvalue())
+        self.assertEqual(sorted(p.name for p in self.mod.iter_active_session_dirs(self.tmp)), ["s4"])
+        self.assertEqual([n for n, _ in self.mod.iter_session_archives(self.tmp)], ["s1", "s2", "s3"])
+
+        p1_buf = io.StringIO()
+        with contextlib.redirect_stdout(p1_buf):
+            self.assertEqual(self.mod.cmd_clean(["--purge", "--older-than", "4", "--yes"]), 0)
+        self.assertIn("Purged 2 session(s)", p1_buf.getvalue())
+        self.assertEqual([n for n, _ in self.mod.iter_session_archives(self.tmp)], ["s3"])
 
     def test_subproject_workdir_resolution_and_overrides(self):
         repo = self.tmp / "monorepo"
@@ -1084,6 +1108,74 @@ class TestCli(RunBlockTestCase):
                 has_future, has_bitor = analyze_annotations(path.read_text(encoding="utf-8"), str(path))
                 if has_bitor:
                     self.assertTrue(has_future)
+
+
+    def test_clean_purge_list_archive_and_reserved_archive_name_guards(self):
+        # Empty --list --archive
+        r_empty = self._run(["--list", "--archive"])
+        self._assert_ok(r_empty)
+        self.assertIn("No archived sessions in", r_empty.stdout)
+
+        # Create s1, archive it, then verify next auto-allocated session skips s1 -> s2
+        self._assert_ok(self._run(["--start", "--session", "s1"], input="Task: F10\n\nb1\n"))
+        self._assert_ok(self._run(["-y", "s1/1"], input="echo s1_ok\n"))
+        self._assert_ok(self._run(["--clean", "s1", "--yes"]))
+        self.assertTrue((self.tmp / "archive" / "s1.tar.gz").is_file())
+        self.assertFalse((self.tmp / "s1").exists())
+
+        # Re-cleaning an already archived session is a no-op
+        r_noop = self._run(["--clean", "s1", "--yes"])
+        self._assert_ok(r_noop)
+        self.assertIn("Nothing to clean", r_noop.stdout)
+        self.assertTrue((self.tmp / "archive" / "s1.tar.gz").is_file())
+
+        # Starting a new unnamed session allocates s2 rather than colliding with archived s1
+        s_auto = self.mod.start_session()
+        self.assertEqual(s_auto.name, "s2")
+
+        # Starting s1 explicitly without --force fails because archived s1 exists; --force replaces it
+        r_dup = self._run(["--start", "--session", "s1"], input="Task: F11\n\nb\n")
+        self.assertNotEqual(r_dup.returncode, 0)
+        self.assertIn("already exists", r_dup.stderr)
+
+        # --list --archive lists only s1, not active s2; --list --archive s2 errors while --list --archive s1 succeeds
+        r_la = self._run(["--list", "--archive"])
+        self._assert_ok(r_la)
+        self.assertIn("s1", r_la.stdout)
+        self.assertNotIn("  s2 ", r_la.stdout)
+        self._assert_ok(self._run(["--list", "--archive", "s1"]))
+        self.assertNotEqual(self._run(["--list", "--archive", "s2"]).returncode, 0)
+
+        # --clean --purge removes both archived s1 and active s2 when targeted
+        r_purge_s1 = self._run(["--clean", "--purge", "s1", "--yes"])
+        self._assert_ok(r_purge_s1)
+        self.assertIn("Purged 1 session(s)", r_purge_s1.stdout)
+        self.assertFalse((self.tmp / "archive" / "s1.tar.gz").exists())
+        self.assertFalse((self.tmp / "archive").exists())
+
+        r_purge_s2 = self._run(["-y", "--clean", "--purge", "s2"])
+        self._assert_ok(r_purge_s2)
+        self.assertFalse((self.tmp / "s2").exists())
+
+        # Reserved 'archive' name, leading-dot names, and invalid combinations are rejected
+        for bad_argv in (
+            ["--start", "--session", "archive"],
+            ["--start", "--session", ".hidden"],
+            ["archive/1"],
+            [".hidden/1"],
+            ["--clean", "archive", "--yes"],
+            ["--clean", ".hidden", "--yes"],
+            ["--clean", "--purge", "no_such_sess", "--yes"],
+            ["--clean", "--purge", "--all", "s1", "--yes"],
+            ["--list", "--archive", "s1", "--filter", "F10"],
+        ):
+            with self.subTest(bad_argv=bad_argv):
+                self.assertNotEqual(self._run(bad_argv, input="echo x\n").returncode, 0)
+
+        # Nested IN_RUN_BLOCK=1 rejects --clean with exit 2
+        r_nested = self._run(["--clean", "--all", "--yes"], env={**os.environ, "IN_RUN_BLOCK": "1"})
+        self.assertEqual(r_nested.returncode, 2)
+        self.assertIn("cannot clean sessions from inside a running block", r_nested.stderr)
 
 
 if __name__ == "__main__":
