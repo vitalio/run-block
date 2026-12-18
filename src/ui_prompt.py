@@ -542,6 +542,7 @@ def confirm_execution(
                 first_read = False
                 if action == "info" or action in HISTORY_NAV:
                     ce_sdir = _resolve_session_dir(label, script_path)
+                    ce_was_completed = is_session_completed(ce_sdir)
 
                     def _on_start_step_edit(_edited_path: Path) -> dict[str, object]:
                         nonlocal script_text, summary, findings, approve_decision, note, default_yes, is_edited
@@ -610,6 +611,16 @@ def confirm_execution(
                         if info_state["reopen"].get("title_kind") == "NOT RUN":
                             return False, (PASTE_HANDOFF if info_state.get("action") == "paste" else PROMPT_ONLY_SKIP)
                         return True, (PASTE_HANDOFF if info_state.get("action") == "paste" else note)
+                    if ce_sdir is not None and not ce_was_completed and is_session_completed(ce_sdir):
+                        alt_screen_release(tty_w)
+                        if box_shown:
+                            main_screen_write(
+                                tty_w,
+                                _format_closing_status(
+                                    f"✓ Session {ce_sdir.name} completed.", bottom, border_color=border_col
+                                ),
+                            )
+                        return False, PROMPT_ONLY_SKIP
                     if not box_shown and not fullscreen_handoff(info_state):
                         alt_screen_release(tty_w)
                         box_shown = main_screen_write(tty_w, f"{box}\r\033[1A\033[{cursor_offset}C")
@@ -860,6 +871,8 @@ def _in_place_status(label: str, state: dict[str, object]) -> str:
     if isinstance(reopen, dict) and reopen.get("title_kind") == "NOT RUN":
         return f"✗ Skipped {label}; copied the prompt only."
     rc = reopen.get("rc") if isinstance(reopen, dict) else None
+    if rc is None:
+        return f"✓ Executed {label} in place."
     mark = "✓" if rc == 0 else "✗"
     return f"{mark} Executed {label} in place (exit {rc})."
 

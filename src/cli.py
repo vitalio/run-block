@@ -397,13 +397,6 @@ def main(argv: list[str] | None = None) -> int:
         if prompt_args:
             _reject_prompt_for("--bundle-plan", f"{prog} --bundle-plan [<session>] [--json]")
         return cmd_bundle_plan(args[1:])
-    if args and args[0] == "--clean":
-        if prompt_args:
-            _reject_prompt_for(
-                "--clean",
-                f"{prog} --clean [--keep N | --older-than DAYS | --max-size MB | --all] [--purge] [--yes] [session...]",
-            )
-        return cmd_clean(args[1:])
 
     has_start_opt = any(
         x in _START_FLAGS or x.startswith("--session=")
@@ -516,11 +509,14 @@ def _dispatch_cli(
         return cmd_sandbox([sandbox_override, args[0]])
 
     if args[0] == "--clean":
+        clean_usage = (
+            f"{prog} --clean [--keep N | --older-than DAYS | --max-size MB | --all] "
+            "[--purge] [--yes] [session...]"
+        )
         if prompt_args:
-            _reject_prompt_for(
-                "--clean",
-                f"{prog} --clean [--keep N | --older-than DAYS | --max-size MB | --all] [--purge] [--yes] [session...]",
-            )
+            _reject_prompt_for("--clean", clean_usage)
+        if sandbox_override is not None:
+            raise SystemExit(f"{prog}: --sandbox cannot be combined with --clean (usage: {clean_usage})")
         return cmd_clean(args[1:], auto_yes=auto_yes)
 
     if args[0] in ("--list", "-l"):
