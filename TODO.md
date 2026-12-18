@@ -1,6 +1,7 @@
-### 🎯 [NEXT] B36: Normalize inline progress command width, whitespace, and multiline span suffix
+### 🔎 [REVIEW] B36: Normalize inline progress command width, whitespace, and multiline span suffix
 
 > - **Depends on:** `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34`
+> - **Note:** Normalize inline progress whitespace, _hr_width bounds, and multiline (... lines) suffix
 
 - Bump: `PATCH`
 - Unify single-line operation description formatting across `_ProgressLineFilter._format_step_banner()` and `_ProgressLineFilter._format_step_done()` in `src/runner.py`:

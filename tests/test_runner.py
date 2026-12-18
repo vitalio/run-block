@@ -813,6 +813,172 @@ class TestRunner(RunBlockTestCase):
             self.assertEqual(self.mod.cmd_normal("spager/4", dump_script, auto_yes=True), 0)
         self.assertEqual(_extract_pagers(4), expected_passthrough)
 
+    def test_progress_command_whitespace_width_and_multiline_span_suffix(self):
+        script = (
+            "node -e '\n"
+            "    const xs = [1, 2];\n"
+            "\t\tconst total = xs.reduce((a, b) => a + b, 0);\n"
+            "    console.log(total);\n"
+            "'\n"
+            "jq '\n"
+            "    .items[]\n"
+            "' data.json\n"
+            "python3 - <<'PY'\n"
+            "from pathlib import Path\n"
+            "Path('alpha_very_long_python_output_target_filename_for_progress_truncation.txt').write_text('a')\n"
+            "PY\n"
+            "cat <<'EOF' > /tmp/very_long_heredoc_destination_directory/target_config_output.txt\n"
+            "line_one\n"
+            "line_two\n"
+            "EOF\n"
+        )
+        analysis = self.mod.analyze_script(script, self.tmp)
+        step_map = {int(s["step"]): s for s in analysis["operation_steps"]}
+        self.assertEqual(len(step_map), 4)
+
+        def clean_row(raw: str) -> str:
+            ctrl = "\033[1A\r\033[2K"
+            s = raw[len(ctrl) :] if raw.startswith(ctrl) else raw
+            self.assertTrue(s.endswith("\n"))
+            body = self.mod.ANSI_RE.sub("", s[:-1])
+            self.assertNotIn("\n", body)
+            return body
+
+        tty_utf8 = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        tty_utf8.isatty = lambda: True  # type: ignore[method-assign]
+        saved_nc = os.environ.pop("NO_COLOR", None)
+        try:
+            # 1. Multiline indentation collapses; suffix appears only when truncated and not python/heredoc
+            with unittest.mock.patch.object(self.mod.sys, "stdout", tty_utf8), \
+                 unittest.mock.patch.object(
+                     self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((72, 24))
+                 ):
+                pf = self.mod._ProgressLineFilter(step_map, total_steps=4)
+                b1 = clean_row(pf._format_step_banner(1))
+                d1 = clean_row(pf._format_step_done(1, 0.05, collapsed=True))
+                self.assertIn("node -e ' const xs = [1, 2]; const total =", b1)
+                self.assertIn("node -e ' const xs = [1, 2]; const to", d1)
+                self.assertTrue(b1.endswith("... (5 lines)"))
+                self.assertTrue(d1.endswith("... (5 lines) (50ms)"))
+                self.assertLessEqual(self.mod.display_width(b1), 72)
+                self.assertLessEqual(self.mod.display_width(d1), 72)
+
+                # Step 2 (3-line jq) fits within 72 cols after collapsing indentation -> omits (... lines)
+                b2 = clean_row(pf._format_step_banner(2))
+                d2 = clean_row(pf._format_step_done(2, 0.02, collapsed=True))
+                self.assertEqual(b2, "▸ [2/4] [exec] jq ' .items[] ' data.json")
+                self.assertEqual(d2, "✓ [2/4] [exec] jq ' .items[] ' data.json (20ms)")
+                self.assertNotIn("lines)", b2)
+                self.assertNotIn("lines)", d2)
+
+                # Steps 3 (python) and 4 (heredoc) already carry line-count summaries -> plain ... truncation
+                for step_idx in (3, 4):
+                    with self.subTest(step_idx=step_idx):
+                        bs = clean_row(pf._format_step_banner(step_idx))
+                        ds = clean_row(pf._format_step_done(step_idx, 0.1, collapsed=True))
+                        self.assertTrue(bs.endswith("..."))
+                        self.assertNotRegex(bs, r"\.\.\. \(\d+ lines\)$")
+                        self.assertTrue(ds.endswith("... (100ms)"))
+                        self.assertNotRegex(ds, r"\.\.\. \(\d+ lines\) \(100ms\)$")
+                        self.assertLessEqual(self.mod.display_width(bs), 72)
+                        self.assertLessEqual(self.mod.display_width(ds), 72)
+
+            # 2. Exact suffix budget boundary and narrow-width fallback (ASCII and wide CJK start)
+            boundary_steps = {
+                1: {
+                    "step": 1, "tag": "exec",
+                    "desc": "curl -fsSL https://example.test/api/v1/items\n    --header 'Accept: application/json'",
+                    "line": 10, "end_line": 13,
+                },
+                2: {
+                    "step": 2, "tag": "exec",
+                    "desc": "日本語コマンド --option alpha\n\t--option beta --option gamma",
+                    "line": 20, "end_line": 23,
+                },
+                3: {
+                    "step": 3, "tag": "exec",
+                    "desc": "echo café cafe\u0301 日本語 " + ("value_" * 12),
+                    "line": 30, "end_line": 30,
+                },
+            }
+            # Prefix "▸ [1/3] [exec]" is 14 cols (+1 space = 15); suffix "... (4 lines)" is 13 cols:
+            # _hr_width()=29 -> avail=14 (fits 1 ASCII col + suffix, but 2-col '日' falls back to '...')
+            # _hr_width()=28 -> avail=13 (no room for command prefix -> falls back to '...')
+            # _hr_width()=30 -> avail=15 (fits 2-col '日' + suffix)
+            with unittest.mock.patch.object(self.mod.sys, "stdout", tty_utf8):
+                with unittest.mock.patch.object(self.mod, "_hr_width", return_value=29):
+                    pf29 = self.mod._ProgressLineFilter(boundary_steps, total_steps=3)
+                    self.assertEqual(clean_row(pf29._format_step_banner(1)), "▸ [1/3] [exec] c... (4 lines)")
+                    b29_wide = clean_row(pf29._format_step_banner(2))
+                    self.assertTrue(b29_wide.endswith("..."))
+                    self.assertNotIn("(4 lines)", b29_wide)
+                    self.assertLessEqual(self.mod.display_width(b29_wide), 29)
+                with unittest.mock.patch.object(self.mod, "_hr_width", return_value=28):
+                    pf28 = self.mod._ProgressLineFilter(boundary_steps, total_steps=3)
+                    b28 = clean_row(pf28._format_step_banner(1))
+                    self.assertTrue(b28.endswith("..."))
+                    self.assertNotIn("(4 lines)", b28)
+                    self.assertLessEqual(self.mod.display_width(b28), 28)
+                with unittest.mock.patch.object(self.mod, "_hr_width", return_value=30):
+                    pf30 = self.mod._ProgressLineFilter(boundary_steps, total_steps=3)
+                    self.assertEqual(clean_row(pf30._format_step_banner(2)), "▸ [2/3] [exec] 日... (4 lines)")
+                # Collapsed done at 40-col terminal via get_terminal_size: [100/120] [exec] + (120ms) leaves avail=13
+                with unittest.mock.patch.object(
+                    self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((40, 24))
+                ):
+                    pf40_done = self.mod._ProgressLineFilter(
+                        {100: dict(boundary_steps[1], step=100)}, total_steps=120
+                    )
+                    d40 = clean_row(pf40_done._format_step_done(100, 0.12, collapsed=True))
+                    self.assertTrue(d40.endswith("... (120ms)"))
+                    self.assertNotIn("(4 lines)", d40)
+                    self.assertLessEqual(self.mod.display_width(d40), 40)
+
+            # 3. Strict <= _hr_width() single-row invariant across narrow terminals (<44 cols) and direct budgets
+            tty_ascii = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+            tty_ascii.isatty = lambda: True  # type: ignore[method-assign]
+            for mode_name, stream, no_color in (("utf8", tty_utf8, False), ("ascii", tty_ascii, True)):
+                if no_color:
+                    os.environ["NO_COLOR"] = "1"
+                else:
+                    os.environ.pop("NO_COLOR", None)
+                with unittest.mock.patch.object(self.mod.sys, "stdout", stream):
+                    for term_cols in (32, 40, 41, 42, 43, 60, 80):
+                        with unittest.mock.patch.object(
+                            self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((term_cols, 24))
+                        ):
+                            hr = self.mod._hr_width()
+                            pf_t = self.mod._ProgressLineFilter(boundary_steps, total_steps=3)
+                            for step_idx in (1, 2, 3):
+                                with self.subTest(mode=mode_name, term_cols=term_cols, step_idx=step_idx):
+                                    self.assertLessEqual(
+                                        self.mod.display_width(clean_row(pf_t._format_step_banner(step_idx))), hr
+                                    )
+                                    raw_d = pf_t._format_step_done(
+                                        step_idx, 0.35, failed=(step_idx == 3), collapsed=True
+                                    )
+                                    self.assertTrue(raw_d.startswith("\033[1A\r\033[2K"))
+                                    self.assertLessEqual(self.mod.display_width(clean_row(raw_d)), hr)
+                    for hr_cols in (8, 12, 16, 18, 20, 24, 28, 36):
+                        with unittest.mock.patch.object(self.mod, "_hr_width", return_value=hr_cols):
+                            pf_w = self.mod._ProgressLineFilter(boundary_steps, total_steps=3)
+                            for step_idx in (1, 2, 3):
+                                with self.subTest(mode=mode_name, hr_cols=hr_cols, step_idx=step_idx):
+                                    self.assertLessEqual(
+                                        self.mod.display_width(clean_row(pf_w._format_step_banner(step_idx))),
+                                        hr_cols,
+                                    )
+                                    raw_d = pf_w._format_step_done(
+                                        step_idx, 0.35, failed=(step_idx == 3), collapsed=True
+                                    )
+                                    self.assertTrue(raw_d.startswith("\033[1A\r\033[2K"))
+                                    self.assertLessEqual(self.mod.display_width(clean_row(raw_d)), hr_cols)
+        finally:
+            if saved_nc is None:
+                os.environ.pop("NO_COLOR", None)
+            else:
+                os.environ["NO_COLOR"] = saved_nc
+
     def test_clean_out_text_linear_time_on_long_single_line_output(self):
         import time
 

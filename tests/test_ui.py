@@ -749,6 +749,8 @@ class TestUi(RunBlockTestCase):
                 self.assertEqual(rem_out, "")
                 self.assertTrue(rem_prog.startswith("\033[1A\r\033[2K\x1b[31m✗ [3/3] [exec] "))
                 self.assertTrue(rem_prog.endswith("... (500ms)\x1b[0m\n"))
+                plain_banner3 = self.mod.ANSI_RE.sub("", ev2[1][1].splitlines()[1])
+                self.assertLessEqual(self.mod.display_width(plain_banner3), 80)
                 plain_collapsed = self.mod.ANSI_RE.sub("", rem_prog[len("\033[1A\r\033[2K") :]).rstrip("\n")
                 self.assertLessEqual(self.mod.display_width(plain_collapsed), 80)
 
