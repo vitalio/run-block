@@ -681,6 +681,11 @@ class TestRunner(RunBlockTestCase):
         self.assertEqual(rc, 0, msg=err_buf.getvalue())
 
         full_stdout = out_buf.getvalue()
+        self.assertFalse((self.tmp / "s1").exists())
+        self.assertTrue((self.tmp / "archive" / "s1.tar.gz").is_file())
+        s1_arch_meta = self.mod.read_session_meta(self.tmp / "s1")
+        self.assertTrue(s1_arch_meta.get("completed"))
+        self.mod.restore_archived_session(self.tmp, "s1")
         step_out = (self.tmp / "s1" / "1" / "out").read_text(encoding="utf-8")
 
         # Step out log contains only the single-line diagnostic, NOT the TUI box

@@ -95,14 +95,14 @@ todo F1 -B | context | run -P opus
 | `run --plan` | Analyze script from `stdin` and print JSON execution and safety plan |
 | `run --bundle-plan [<session>] [--json]` | Print the `Parts (<N>):` table and diagnostics from `stdin` or an existing session |
 | `run --fix [-y] <session>/<target>` | Patch `<target>` script via Python on `stdin` and run as `<target>_N` |
-| `run --retry [-y] [session[/step]]` | Re-run a block, or the latest block of a session when only `<session>` is given (default: latest block overall) |
-| `run --list`, `-l [session \| --filter TEXT]` | List sessions with block count, size, UTC timestamp, `Workdir`/`Role`/`Task` headers, the last step outcome (`ok (<duration>)`, `exit <rc> (<duration>)`, `syntax-error (exit <rc>)`, `not-run`, `aborted`, `saved`) and `next: <session>/<step>` for open sessions (`[DONE]` marks completed sessions without `next:`); `--filter TEXT` keeps only sessions whose name or any header value contains `TEXT` (case-insensitive) |
-| `run --done [-y] [session] [-m NOTE]` | Mark a session (default: latest) as completed and print the `END SESSION` summary with accumulated statistics; models do not call it and instead end their final reply with `[<session>] DONE` (or `[<session>] DONE: <note>`), which `run -r` and `Paste from clipboard` turn into the same completion with the reply prose shown as `Report:` |
-| `run -i \| --info [session[/step]]` | Open the fullscreen card ribbon (`i(nfo)`) focused on `<session>/<step>`, the `<session>/0` bundle, or the latest step of `<session>` (latest step of the latest session when omitted) with the `Actions` dialogue bound to the session head (`Step 0`, unexecuted `Step #: Input`, or finished `Step #: Output`); requires a TTY, and leaving with `q` → `y` continues in the live inline card of the session head |
-| `run --show [session[/step]] [--script \| --out]` | Show session path, state, size, update time, statistics, headers (including `Bundle-*` transport headers), and all blocks for a bare `<session>`, the `<session>/0` bundle, or saved script and output of `<session>/<step>`; `--script` / `--out` print only the script or only the captured output (a bare `<session>` selects its latest block) |
+| `run --retry [-y] [session[/step]]` | Re-run a block, or the latest block of a session when only `<session>` is given (default: latest block overall; transparently restores archived sessions) |
+| `run --list`, `-l [--archive] [session \| --filter TEXT]` | List active and archived (`[ARCHIVED]`) sessions with block count, size, UTC timestamp, `Workdir`/`Role`/`Task` headers, the last step outcome (`ok (<duration>)`, `exit <rc> (<duration>)`, `syntax-error (exit <rc>)`, `not-run`, `aborted`, `saved`) and `next: <session>/<step>` for open sessions (`[DONE]` marks completed sessions without `next:`); `--archive` lists only archived sessions in `<base_dir>/archive/`, and `--filter TEXT` keeps only sessions whose name or any header value contains `TEXT` (case-insensitive) |
+| `run --done [-y] [session] [-m NOTE]` | Mark a session (default: latest) as completed, print the `END SESSION` summary with accumulated statistics, and archive the session into `<base_dir>/archive/<session>.tar.gz` when `auto_archive` / `RUN_BLOCK_AUTO_ARCHIVE` is enabled; models do not call it and instead end their final reply with `[<session>] DONE` (or `[<session>] DONE: <note>`), which `run -r` and `Paste from clipboard` turn into the same completion with the reply prose shown as `Report:` |
+| `run -i \| --info [session[/step]]` | Open the fullscreen card ribbon (`i(nfo)`) focused on `<session>/<step>`, the `<session>/0` bundle, or the latest step of `<session>` (latest step of the latest session when omitted; transparently unpacks archived sessions) with the `Actions` dialogue bound to the session head (`Step 0`, unexecuted `Step #: Input`, or finished `Step #: Output`); requires a TTY, and leaving with `q` → `y` continues in the live inline card of the session head (auto-archiving when newly completed in the TUI) |
+| `run --show [session[/step]] [--script \| --out]` | Show session path, state, size, update time, statistics, headers (including `Bundle-*` transport headers), and all blocks for a bare `<session>`, the `<session>/0` bundle, or saved script and output of `<session>/<step>` (transparently unpacking archived sessions); `--script` / `--out` print only the script or only the captured output (a bare `<session>` selects its latest block) |
 | `run --show [<session>[/0]] --part N` | Print only part `N` (1-based part `index` from `--bundle-plan --json`) of `<session>/0` (latest session when omitted); exits non-zero for non-zero steps or out-of-range parts |
 | `run --sandbox [MODE] [session]` | Show or update session sandbox mode (`off`, `strict`, `nonet`) in `<session>/0` |
-| `run --clean [opts] [session...]` | Prune sessions (`--keep N`, `--older-than DAYS`, `--max-size MB`, `--all`, or named sessions) |
+| `run --clean [opts] [session...]` | Pack sessions (including `<step>/reply.raw` and `<session>/chat.json`) into `<base_dir>/archive/<session>.tar.gz` and remove unpacked directories (`--keep N`, `--older-than DAYS`, `--max-size MB`, `--all`, `--yes`, or named sessions), or permanently delete sessions and/or matching archives with `--purge` |
 | `run --start [-p TEXT] [--session NAME]` | Start session from `stdin` context bundle or rule-only on TTY into `<session>/0` |
 | `run --config [KEY[=VALUE] \| --edit \| --path]` | Show effective settings with their sources, profiles, roles, and the active profile (secrets redacted); print one key, set it in `config.json` (`0600`; `KEY=` unsets; rejected inside a running block), open `config.json` in the configured editor (`--edit`), or print its path (`--path`) |
 | `run --update [--check \| --force]` | Self-update `run` from GitHub (`vitalio/run-block`) or check for a newer version (`--check`) |
@@ -145,6 +145,7 @@ variables override `.run-block.json` and `config.json` values:
 | `RUN_BLOCK_PROGRESS` | `1` | Show live `[N/M]` step progress markers and elapsed timings during interactive execution (`0`/`false` to disable) |
 | `RUN_BLOCK_MAX_FIX_ATTEMPTS` | `2` | Max consecutive failed `--fix` attempts per base step before requiring `<session>/<step+1>` |
 | `RUN_BLOCK_MAX_STATE_MB` | `100` | Warn on `stderr` when total session state size exceeds this threshold in MB (`0` disables) |
+| `RUN_BLOCK_AUTO_ARCHIVE` | `true` | Automatically pack completed sessions into `<base_dir>/archive/<session>.tar.gz` upon `run --done`, `[<session>] DONE` replies, or exiting the fullscreen TUI after completion (`0`/`false` disables; also `auto_archive` in `config.json` / `.run-block.json`) |
 | `RUN_BLOCK_SHELL` | `bash` | Shell binary (`bash` or POSIX `sh`) |
 | `RUN_BLOCK_EDITOR` | `auto` | Override the external editor command for `E` / `Ctrl-E`, `START SESSION` `p(rompt)`, `m(eta)`, and `e(dit)` outside `Prompt` inside `i(nfo)` (`auto` uses `VISUAL` / `EDITOR`); `+<line>` is passed to `vi`, `vim`, `nvim`, `view`, `nano`, and `emacs` |
 | `VISUAL` / `EDITOR` | `vim`/`less`/`nano` | Terminal editor/viewer for `E` / `Ctrl-E`, `START SESSION` `p(rompt)`, `m(eta)`, and `e(dit)` outside `Prompt` inside `i(nfo)` |
@@ -193,7 +194,7 @@ lowercase `[y/n]` and require an explicit `y` or `n`.
 | `SYNTAX ERROR` / `NOT RUN` | `[Y/n/p(rompt)/i(nfo)]:` | Copy formatted `[<session>/<step>]` result to clipboard, append a trailing `p(rompt)` note to `out`, or open `i(nfo)` |
 | `END SESSION` | *(summary card)* | Displays session completion note, step counts (ok/failed/`--fix`/renumbered), and total duration |
 | `SESSION COMPLETED` | `[y/N/i(nfo)]:` | Shown before running a block on a completed session (default `No`); `y` (or `-y`/`--yes`) clears completion and reopens |
-| `CLEAN SESSIONS` | `[y/N]:` | Confirm pruning target sessions during interactive `run --clean` |
+| `CLEAN SESSIONS` | `[y/N]:` | Confirm archiving (or permanently deleting with `--purge`) target sessions during interactive `run --clean` |
 
 ### Prompt Action Keys
 
@@ -395,7 +396,7 @@ Every setting resolves from the environment first, then the project
   permissions; an empty value unsets the key.
 - **Project config**: `.run-block.json` in the working directory may set only
   non-privileged keys: `clipboard`, `token_stats`, `progress`, `pager`,
-  `max_fix_attempts`, `max_state_mb`, `bundle_max_tokens`,
+  `max_fix_attempts`, `max_state_mb`, `auto_archive`, `bundle_max_tokens`,
   `fragment_max_tokens`, `model`, `cache`, `compact_tokens`, `max_steps`,
   `card_min_cols`, `default_profile`, and `roles`. Hooks, commands, safety
   switches, sandbox, paths, the update URL, and `profiles` (including

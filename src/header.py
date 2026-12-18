@@ -21,6 +21,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import textwrap
 import time
@@ -65,8 +66,8 @@ HELP_SESSION_COMMANDS = (
 
 HELP_INSPECT_COMMANDS = (
     ("-i | --info [session[/step]]", "Open the fullscreen step view (default: latest step of the latest session)"),
-    ("--list | -l [session]", "List sessions/blocks: last step, next free step ([DONE] = completed)"),
-    ("--list --filter TEXT", "List only sessions whose name or headers contain TEXT"),
+    ("--list | -l [opts] [session]", "List sessions/blocks: last step, next free step ([DONE], [ARCHIVED]; --archive)"),
+    ("--list --filter TEXT", "List only sessions whose name or headers contain TEXT (combinable with --archive)"),
     ("--show [session[/step]]", "Show session info (<session>), <session>/0 bundle, or block script, output, and backups"),
     ("--show <session> --part N", "Print only part N of <session>/0 (1-based part index, see --bundle-plan --json)"),
     ("--show <ref> --script|--out", "Print only a block's script or only its output"),
@@ -77,7 +78,7 @@ HELP_INSPECT_COMMANDS = (
 HELP_CONFIG_COMMANDS = (
     ("--config [KEY[=VAL] | opts]", "Show settings with sources, profiles, and roles; get/set KEY[=VALUE] in config.json (KEY= unsets), open in editor (--edit), or print path (--path)"),
     ("--sandbox [MODE] [session]", "Show or set session sandbox mode (off, strict, nonet)"),
-    ("--clean [opts] [session...]", "Prune sessions in {base_dir} (--keep N, --older-than DAYS, --max-size MB, --all)"),
+    ("--clean [opts] [session...]", "Archive sessions in {base_dir} or delete with --purge (--keep N, --older-than DAYS, --max-size MB, --all)"),
     ("--update [--check | --force]", "Self-update {prog} from GitHub (vitalio/run-block) or check for a newer version (--check)"),
     ("--uninstall [--purge]", "Remove installed {prog} binary (--purge also removes {base_dir})"),
 )
@@ -102,6 +103,7 @@ HELP_OPTIONS = (
 )
 
 HELP_ENV = (
+    ("RUN_BLOCK_AUTO_ARCHIVE=1|0", "Auto-archive completed sessions into {base_dir}/archive/ (default 1)"),
     ("RUN_BLOCK_CONFIG=PATH", "User config file (default: XDG_CONFIG_HOME/run-block/config.json)"),
     ("RUN_BLOCK_MODEL[_<ROLE>]=NAME", "Model profile (or <provider>:<model>) for all sessions or one role"),
     ("RUN_BLOCK_CACHE=auto|system|off", "Prompt cache breakpoint mode for API sessions"),

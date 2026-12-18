@@ -133,10 +133,7 @@ def format_protocol_reminder_lines(
 
 def _candidate_session_tiers() -> list[set[str]]:
     base = ensure_base()
-    try:
-        sdirs = [p for p in base.iterdir() if p.is_dir()]
-    except OSError:
-        return []
+    sdirs = iter_active_session_dirs(base)
     if not sdirs:
         return []
     cwd = get_work_dir().resolve()
@@ -265,16 +262,16 @@ def normalize_api_tool_script(
 def _resolve_reply_session(explicit_session: str | None, extracted_session: str | None) -> str:
     base = ensure_base()
     if explicit_session:
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", explicit_session):
+        if not is_valid_session_name(explicit_session):
             raise SystemExit(f"{prog_name()}: invalid session name: {explicit_session!r}")
         return explicit_session
-    if extracted_session:
-        if (base / extracted_session).is_dir():
+    if extracted_session and is_valid_session_name(extracted_session):
+        if (base / extracted_session).is_dir() or session_archive_path(base, extracted_session).is_file():
             return extracted_session
-        if extracted_session != "s1" and re.fullmatch(r"[A-Za-z0-9._-]+", extracted_session):
+        if extracted_session != "s1":
             return extracted_session
     sdirs = sorted(
-        [p for p in base.iterdir() if p.is_dir()],
+        iter_active_session_dirs(base),
         key=lambda p: (_session_mtime(p), p.name),
         reverse=True,
     )
@@ -289,13 +286,13 @@ def _resolve_reply_session(explicit_session: str | None, extracted_session: str 
         any_matching = [d for d in sdirs if _session_bundle_workdir(d) == cwd]
         if any_matching:
             return any_matching[0].name
-        if extracted_session and re.fullmatch(r"[A-Za-z0-9._-]+", extracted_session):
+        if extracted_session and is_valid_session_name(extracted_session):
             return extracted_session
         open_any = [d for d in sdirs if not is_session_completed(d)]
         if open_any:
             return open_any[0].name
         return sdirs[0].name
-    if extracted_session and re.fullmatch(r"[A-Za-z0-9._-]+", extracted_session):
+    if extracted_session and is_valid_session_name(extracted_session):
         return extracted_session
     raise SystemExit(f"{prog_name()}: no sessions found in {base}")
 
@@ -327,7 +324,7 @@ def cmd_run_reply(
         if "/" in session_arg:
             s_part, _ = parse_ref(session_arg, allow_fix_step=True)
             session_arg = s_part
-        elif not re.fullmatch(r"[A-Za-z0-9._-]+", session_arg):
+        elif not is_valid_session_name(session_arg):
             raise SystemExit(f"{prog}: invalid session name: {session_arg!r}")
 
     if reply_text is None:
@@ -355,6 +352,7 @@ def cmd_run_reply(
             return 2
         session = _resolve_reply_session(session_arg, session_arg)
         base = ensure_base()
+        restore_archived_session(base, session)
         sdir = base / session
         sdir.mkdir(mode=0o700, parents=True, exist_ok=True)
         ensure_session_bundle(sdir, sandbox_mode=sandbox_override)
@@ -400,6 +398,7 @@ def cmd_run_reply(
         extracted_sess = str(extracted["session"]) if extracted.get("session") else None
         session = _resolve_reply_session(session_arg, extracted_sess)
         base = ensure_base()
+        restore_archived_session(base, session)
         sdir = base / session
         sdir.mkdir(mode=0o700, parents=True, exist_ok=True)
         ensure_session_bundle(sdir, sandbox_mode=sandbox_override)
@@ -410,6 +409,7 @@ def cmd_run_reply(
         sys.stdout.write(f"✓ Model finished work in {session} (no further actions planned)\n")
         sys.stdout.flush()
         render_end_session_card(sdir, headless=headless)
+        maybe_auto_archive_session(sdir)
         return 0
     raw_payload = str(extracted.get("payload") or "")
     reply_delim = "RUN_FIX" if kind == "fix" else "RUN_BLOCK"
@@ -427,6 +427,7 @@ def cmd_run_reply(
     extracted_sess = str(extracted["session"]) if extracted.get("session") else None
     session = _resolve_reply_session(session_arg, extracted_sess)
     base = ensure_base()
+    restore_archived_session(base, session)
     sdir = base / session
     sdir.mkdir(mode=0o700, parents=True, exist_ok=True)
     ensure_session_bundle(sdir, sandbox_mode=sandbox_override)

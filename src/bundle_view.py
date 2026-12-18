@@ -435,9 +435,10 @@ def cmd_bundle_plan(argv: list[str], stdin_text: str | None = None) -> int:
     plan: dict[str, object] | None = None
     if session_arg is not None:
         sess = session_arg.split("/", 1)[0] if session_arg.endswith("/0") else session_arg
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", sess):
+        if not is_valid_session_name(sess):
             raise SystemExit(f"{prog}: invalid session name: {session_arg!r}")
         base = default_base_dir()
+        restore_archived_session(base, sess)
         sdir = base / sess
         if not sdir.is_dir():
             raise SystemExit(f"{prog}: session {sess!r} not found in {base}")

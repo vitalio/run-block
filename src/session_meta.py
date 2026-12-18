@@ -15,6 +15,246 @@ def _orig_file_backup_path(target_path: Path) -> Path:
     return target_path.with_name(f"{target_path.name}.orig")
 
 
+ARCHIVE_DIR_NAME = "archive"
+ARCHIVE_SUFFIX = ".tar.gz"
+
+
+def is_valid_session_name(name: str) -> bool:
+    return (
+        bool(re.fullmatch(r"[A-Za-z0-9._-]+", name))
+        and not name.startswith(".")
+        and name != ARCHIVE_DIR_NAME
+    )
+
+
+def archive_dir(base: Path) -> Path:
+    return base / ARCHIVE_DIR_NAME
+
+
+def session_archive_path(base: Path, session: str) -> Path:
+    return archive_dir(base) / f"{session}{ARCHIVE_SUFFIX}"
+
+
+def iter_active_session_dirs(base: Path) -> list[Path]:
+    try:
+        return [
+            p
+            for p in base.iterdir()
+            if p.is_dir() and not p.name.startswith(".") and p.name != ARCHIVE_DIR_NAME
+        ]
+    except OSError:
+        return []
+
+
+def iter_session_archives(base: Path) -> list[tuple[str, Path]]:
+    adir = archive_dir(base)
+    if not adir.is_dir():
+        return []
+    items: list[tuple[str, Path]] = []
+    try:
+        for p in adir.iterdir():
+            if p.is_file() and not p.name.startswith(".") and p.name.endswith(ARCHIVE_SUFFIX):
+                name = p.name[: -len(ARCHIVE_SUFFIX)]
+                if is_valid_session_name(name):
+                    items.append((name, p))
+    except OSError:
+        return []
+    return sorted(items, key=lambda item: item[0])
+
+
+def _session_mtime(sdir: Path) -> float:
+    latest = 0.0
+    try:
+        latest = sdir.stat().st_mtime
+        for p in sdir.iterdir():
+            try:
+                latest = max(latest, p.stat().st_mtime)
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return latest
+
+
+def _next_free_step_from_names(step_names: list[str], min_step: int = 1) -> int:
+    used: set[int] = set()
+    for name in step_names:
+        m = re.fullmatch(r"(\d+)(?:_\d+)?", name)
+        if m:
+            used.add(int(m.group(1)))
+    candidate = max(min_step, (max(used) + 1) if used else 1)
+    while candidate in used:
+        candidate += 1
+    return candidate
+
+
+def _add_path_to_tar(tf: tarfile.TarFile, path: Path, arcname: str) -> None:
+    if path.is_symlink():
+        return
+    if path.is_dir():
+        ti = tf.gettarinfo(str(path), arcname=arcname)
+        ti.mode = 0o700
+        tf.addfile(ti)
+    elif path.is_file():
+        ti = tf.gettarinfo(str(path), arcname=arcname)
+        ti.mode = 0o600
+        with path.open("rb") as f_in:
+            tf.addfile(ti, f_in)
+
+
+def archive_session(sdir: Path) -> Path:
+    """Pack <base_dir>/<session> into <base_dir>/archive/<session>.tar.gz and remove the unpacked directory."""
+    name = sdir.name
+    if not sdir.is_dir() or not is_valid_session_name(name):
+        raise ValueError(f"cannot archive invalid session directory: {sdir}")
+    mtime = _session_mtime(sdir)
+    adir = archive_dir(sdir.parent)
+    adir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp_str = tempfile.mkstemp(prefix=f".{name}.", suffix=".tar.gz.tmp", dir=str(adir))
+    tmp_path = Path(tmp_str)
+    added: set[Path] = set()
+
+    def _emit(tf: tarfile.TarFile, p: Path) -> None:
+        if p in added or p.is_symlink():
+            return
+        if p != sdir:
+            rel = p.relative_to(sdir)
+            if rel.parts and rel.parts[0].startswith(".pending-"):
+                return
+            if p.parent not in added:
+                _emit(tf, p.parent)
+            arc = f"{name}/{rel.as_posix()}"
+        else:
+            arc = name
+        added.add(p)
+        _add_path_to_tar(tf, p, arc)
+
+    try:
+        with os.fdopen(fd, "wb") as raw_f, tarfile.open(fileobj=raw_f, mode="w:gz") as tf:
+            _emit(tf, sdir)
+            if (sdir / "meta.json").is_file():
+                _emit(tf, sdir / "meta.json")
+            for step_d in _iter_session_steps(sdir):
+                _emit(tf, step_d)
+                if (step_d / "meta.json").is_file():
+                    _emit(tf, step_d / "meta.json")
+                if (step_d / "block.sh").is_file():
+                    _emit(tf, step_d / "block.sh")
+            if (sdir / "0").is_file():
+                _emit(tf, sdir / "0")
+            for p in sorted(sdir.rglob("*")):
+                _emit(tf, p)
+        os.chmod(tmp_path, 0o600)
+        if mtime > 0:
+            os.utime(tmp_path, (mtime, mtime))
+        dest = session_archive_path(sdir.parent, name)
+        os.replace(tmp_path, dest)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    shutil.rmtree(sdir)
+    return dest
+
+
+def maybe_auto_archive_session(sdir: Path | None) -> Path | None:
+    if (
+        sdir is None
+        or not sdir.is_dir()
+        or not is_valid_session_name(sdir.name)
+        or in_run_block()
+        or not auto_archive_enabled()
+        or not is_session_completed(sdir)
+    ):
+        return None
+    return archive_session(sdir)
+
+
+def _normalize_archive_member_parts(raw_name: str, session: str) -> list[str]:
+    norm = raw_name.strip("/")
+    while norm.startswith("./"):
+        norm = norm[2:].strip("/")
+    if not norm or raw_name.lstrip().startswith("/"):
+        raise ValueError(f"invalid archive member path {raw_name!r}")
+    parts = norm.split("/")
+    if any(not part or part in (".", "..") for part in parts) or parts[0] != session:
+        raise ValueError(f"unexpected archive member path {raw_name!r}")
+    return parts[1:]
+
+
+def restore_archived_session(base: Path, session: str) -> Path | None:
+    """Unpack <base_dir>/archive/<session>.tar.gz into <base_dir>/<session> when not already active."""
+    if not is_valid_session_name(session):
+        return None
+    sdir = base / session
+    if sdir.is_dir():
+        return sdir
+    arch_path = session_archive_path(base, session)
+    if not arch_path.is_file():
+        return None
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    stage_root = Path(tempfile.mkdtemp(prefix=f".restore-{session}-", dir=str(base)))
+    staged_sdir = stage_root / session
+    staged_sdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    dir_mtimes: list[tuple[Path, float]] = []
+    try:
+        with tarfile.open(arch_path, "r:gz") as tf:
+            while (member := tf.next()) is not None:
+                rel_parts = _normalize_archive_member_parts(member.name, session)
+                if not (member.isdir() or member.isfile()):
+                    raise ValueError(f"unsupported archive member type in {member.name!r}")
+                dest = staged_sdir.joinpath(*rel_parts) if rel_parts else staged_sdir
+                if dest != staged_sdir and staged_sdir not in dest.parents:
+                    raise ValueError(f"archive member escapes session root: {member.name!r}")
+                if member.isdir():
+                    dest.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    if member.mtime:
+                        dir_mtimes.append((dest, float(member.mtime)))
+                else:
+                    dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    src_f = tf.extractfile(member)
+                    if src_f is None:
+                        continue
+                    with src_f:
+                        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                        with os.fdopen(fd, "wb") as f_out:
+                            shutil.copyfileobj(src_f, f_out)
+                    if member.mtime:
+                        mt = float(member.mtime)
+                        os.utime(dest, (mt, mt))
+        for dpath, mt in sorted(dir_mtimes, key=lambda item: len(item[0].parts), reverse=True):
+            with contextlib.suppress(OSError):
+                os.utime(dpath, (mt, mt))
+        os.replace(staged_sdir, sdir)
+    except (OSError, tarfile.TarError, ValueError) as exc:
+        shutil.rmtree(stage_root, ignore_errors=True)
+        raise SystemExit(f"{prog_name()}: failed to restore archived session {session!r} ({arch_path}): {exc}") from None
+    shutil.rmtree(stage_root, ignore_errors=True)
+    arch_path.unlink(missing_ok=True)
+    with contextlib.suppress(OSError):
+        arch_path.parent.rmdir()
+    return sdir
+
+
+def _read_archived_meta(arch_path: Path, session: str) -> dict[str, object]:
+    try:
+        with tarfile.open(arch_path, "r:gz") as tf:
+            while (member := tf.next()) is not None:
+                try:
+                    rel = _normalize_archive_member_parts(member.name, session)
+                except ValueError:
+                    continue
+                if rel == ["meta.json"] and member.isfile():
+                    src_f = tf.extractfile(member)
+                    if src_f is None:
+                        return {}
+                    with src_f:
+                        data = json.loads(src_f.read().decode("utf-8", errors="replace"))
+                    return data if isinstance(data, dict) else {}
+    except (OSError, tarfile.TarError, ValueError):
+        return {}
+    return {}
+
+
 _STEP_DIR_RE = re.compile(r"\d+(?:_\d+)?")
 _STEP_ARTIFACTS = ("block.sh", "fix.py", "out", "error", "aborted", "meta.json")
 STEP_OUTCOMES = ("ok", "failed", "syntax-error", "not-run", "aborted", "saved")
@@ -117,13 +357,17 @@ def read_session_meta(session_dir: Path | None) -> dict[str, object]:
     if session_dir is None:
         return {}
     meta_file = session_dir / "meta.json"
-    if not meta_file.is_file():
-        return {}
-    try:
-        data = json.loads(meta_file.read_text(encoding="utf-8", errors="replace"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    if meta_file.is_file():
+        try:
+            data = json.loads(meta_file.read_text(encoding="utf-8", errors="replace"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+    if not session_dir.exists() and is_valid_session_name(session_dir.name):
+        arch_path = session_archive_path(session_dir.parent, session_dir.name)
+        if arch_path.is_file():
+            return _read_archived_meta(arch_path, session_dir.name)
+    return {}
 
 
 def write_session_meta(
@@ -362,8 +606,7 @@ def write_step_meta(
     return meta_file
 
 
-def _parse_meta_header_items(session_dir: Path | None) -> list[tuple[str, str]]:
-    meta = read_session_meta(session_dir)
+def _meta_header_items_from_dict(meta: dict[str, object]) -> list[tuple[str, str]]:
     raw_headers = meta.get("headers")
     items: list[tuple[str, str]] = []
     if isinstance(raw_headers, list):
@@ -382,39 +625,38 @@ def _parse_meta_header_items(session_dir: Path | None) -> list[tuple[str, str]]:
     return items
 
 
-def parse_bundle_header_items(
-    session_dir: Path | None,
+def _parse_meta_header_items(session_dir: Path | None) -> list[tuple[str, str]]:
+    return _meta_header_items_from_dict(read_session_meta(session_dir))
+
+
+def _merge_bundle_and_meta_headers(
+    bundle_lines: Iterator[str] | list[str],
+    meta_items: list[tuple[str, str]],
+    *,
+    has_bundle: bool,
     include_transport: bool = True,
 ) -> list[tuple[str, str]]:
     items: list[tuple[str, str]] = []
     index_by_norm: dict[str, int] = {}
-    if session_dir is None:
-        return items
-    bundle_file = session_dir / "0"
-    if bundle_file.is_file():
-        try:
-            with bundle_file.open(encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    stripped = line.strip()
-                    if not stripped:
-                        continue
-                    if stripped.startswith("====="):
-                        break
-                    m = BUNDLE_HEADER_RE.match(stripped)
-                    if not m:
-                        break
-                    raw_key = re.sub(r"\s+", "-", m.group(1).strip())
-                    norm_key = raw_key.lower()
-                    val = m.group(2).strip()
-                    if norm_key in index_by_norm:
-                        items[index_by_norm[norm_key]] = (raw_key, val)
-                    else:
-                        index_by_norm[norm_key] = len(items)
-                        items.append((raw_key, val))
-        except OSError:
-            pass
-    has_bundle = bundle_file.is_file()
-    for raw_key, val in _parse_meta_header_items(session_dir):
+    if has_bundle:
+        for line in bundle_lines:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("====="):
+                break
+            m = BUNDLE_HEADER_RE.match(stripped)
+            if not m:
+                break
+            raw_key = re.sub(r"\s+", "-", m.group(1).strip())
+            norm_key = raw_key.lower()
+            val = m.group(2).strip()
+            if norm_key in index_by_norm:
+                items[index_by_norm[norm_key]] = (raw_key, val)
+            else:
+                index_by_norm[norm_key] = len(items)
+                items.append((raw_key, val))
+    for raw_key, val in meta_items:
         norm_key = raw_key.lower()
         if has_bundle and norm_key in HIDDEN_SESSION_HEADER_KEYS:
             continue
@@ -427,6 +669,109 @@ def parse_bundle_header_items(
     if not include_transport:
         return [(k, v) for k, v in items if not is_bundle_transport_header(k)]
     return items
+
+
+def parse_bundle_header_items(
+    session_dir: Path | None,
+    include_transport: bool = True,
+) -> list[tuple[str, str]]:
+    if session_dir is None:
+        return []
+    bundle_file = session_dir / "0"
+    has_bundle = bundle_file.is_file()
+    meta_items = _parse_meta_header_items(session_dir)
+    if has_bundle:
+        try:
+            with bundle_file.open(encoding="utf-8", errors="replace") as f:
+                return _merge_bundle_and_meta_headers(
+                    f, meta_items, has_bundle=True, include_transport=include_transport
+                )
+        except OSError:
+            pass
+    return _merge_bundle_and_meta_headers([], meta_items, has_bundle=has_bundle, include_transport=include_transport)
+
+
+def inspect_archived_session(
+    arch_path: Path, session: str, *, include_scripts: bool = False
+) -> dict[str, object]:
+    """Inspect an archived <session>.tar.gz in memory without unpacking it to disk."""
+    meta: dict[str, object] = {}
+    has_bundle = False
+    bundle_head_lines: list[str] = []
+    step_stems: set[str] = set()
+    script_stems: set[str] = set()
+    step_metas: dict[str, dict[str, object]] = {}
+    step_scripts: dict[str, str] = {}
+    try:
+        st = arch_path.stat()
+        size = st.st_size
+        mtime = st.st_mtime
+    except OSError:
+        size, mtime = 0, 0.0
+    try:
+        with tarfile.open(arch_path, "r:gz") as tf:
+            while (member := tf.next()) is not None:
+                try:
+                    rel = _normalize_archive_member_parts(member.name, session)
+                except ValueError:
+                    continue
+                if len(rel) == 1 and rel[0] == "meta.json" and member.isfile():
+                    f_meta = tf.extractfile(member)
+                    if f_meta is not None:
+                        with f_meta:
+                            parsed = json.loads(f_meta.read().decode("utf-8", errors="replace"))
+                        if isinstance(parsed, dict):
+                            meta = parsed
+                elif len(rel) == 1 and rel[0] == "0" and member.isfile():
+                    has_bundle = True
+                    f_bun = tf.extractfile(member)
+                    if f_bun is not None:
+                        with f_bun:
+                            bundle_head_lines = f_bun.read(4096).decode("utf-8", errors="replace").splitlines()
+                elif len(rel) == 2 and _STEP_DIR_RE.fullmatch(rel[0]) and member.isfile():
+                    stem, fname = rel[0], rel[1]
+                    if fname in _STEP_ARTIFACTS:
+                        step_stems.add(stem)
+                    if fname == "meta.json":
+                        f_sm = tf.extractfile(member)
+                        if f_sm is not None:
+                            with f_sm:
+                                try:
+                                    sm_obj = json.loads(f_sm.read().decode("utf-8", errors="replace"))
+                                    if isinstance(sm_obj, dict):
+                                        step_metas[stem] = sm_obj
+                                except ValueError:
+                                    pass
+                    elif fname == "block.sh":
+                        script_stems.add(stem)
+                        if include_scripts:
+                            f_sh = tf.extractfile(member)
+                            if f_sh is not None:
+                                with f_sh:
+                                    step_scripts[stem] = f_sh.read().decode("utf-8", errors="replace")
+    except (OSError, tarfile.TarError, ValueError):
+        pass
+    meta_items = _meta_header_items_from_dict(meta)
+    headers = _merge_bundle_and_meta_headers(
+        bundle_head_lines, meta_items, has_bundle=has_bundle, include_transport=False
+    )
+    steps = sorted(step_stems, key=_step_sort_key)
+    scripts = sorted(script_stems, key=_step_sort_key)
+    return {
+        "name": session,
+        "archive_path": arch_path,
+        "size": size,
+        "mtime": mtime,
+        "meta": meta,
+        "completed": bool(meta.get("completed")),
+        "has_bundle": has_bundle,
+        "meta_headers": meta_items,
+        "headers": headers,
+        "steps": steps,
+        "script_steps": scripts,
+        "step_metas": step_metas,
+        "step_scripts": step_scripts,
+    }
 
 
 def parse_bundle_headers(session_dir: Path | None) -> dict[str, str]:

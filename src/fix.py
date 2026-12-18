@@ -432,7 +432,9 @@ def cmd_fix(
     session, target = parse_ref(ref, allow_fix_step=True)
     target_ref = f"{session}/{target}"
     base_step = target.split("_", 1)[0]
-    sdir = ensure_base() / session
+    base = ensure_base()
+    restore_archived_session(base, session)
+    sdir = base / session
     next_seq_ref = f"{session}/{next_free_step(sdir, min_step=int(base_step) + 1)}"
     new_step = _allocated_step or next_fix_step(target)
     label = f"{session}/{new_step}"
