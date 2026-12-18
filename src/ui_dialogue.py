@@ -200,15 +200,6 @@ def _paste_from_clipboard(view: InfoViewState) -> dict[str, object] | None:
             view.conflict = None
             view.choice = None
             view.confirm = None
-            view.reopen = {
-                "title_kind": "START STEP",
-                "label": done_label,
-                "sdir": sdir,
-                "out_path": None,
-                "script_path": None,
-                "edit_target": done_dir / "plan.md",
-                "dialogue": None,
-            }
         view.status = [f"✓ Model finished work in {session} (no further actions planned)"]
         return None
     return {"action": "paste", "reply": reply_text, "session": session, "edited": view.any_edited}

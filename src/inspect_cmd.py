@@ -755,21 +755,28 @@ def _find_latest_session_dir(*, restore_archived: bool = False) -> Path | None:
 
 def cmd_sandbox(argv: list[str]) -> int:
     prog = prog_name()
+    usage = f"{prog}: usage: {prog} --sandbox [off|strict|nonet] [session]"
+    base = ensure_base()
     mode_arg: str | None = None
     session_arg: str | None = None
+    unknown_arg: str | None = None
     for a in argv:
-        if re.fullmatch(r"s\d+", a) and session_arg is None and mode_arg is not None:
-            session_arg = a
-        elif mode_arg is None and a.lower() in SANDBOX_MODE_TOKENS:
+        if mode_arg is None and a.lower() in SANDBOX_MODE_TOKENS:
             mode_arg = normalize_sandbox_mode(a)
-        elif session_arg is None and is_valid_session_name(a) and (ensure_base() / a).is_dir():
+        elif session_arg is None and session_exists(base, a):
             session_arg = a
-        elif mode_arg is None:
-            mode_arg = normalize_sandbox_mode(a)
+        elif session_arg is None and mode_arg is not None and re.fullmatch(r"s\d+", a):
+            session_arg = a
+        elif unknown_arg is None and len(argv) == 1:
+            unknown_arg = a
         else:
-            raise SystemExit(f"{prog}: usage: {prog} --sandbox [off|strict|nonet] [session]")
+            raise SystemExit(usage)
+    if unknown_arg is not None:
+        raise SystemExit(
+            f"{prog}: unknown sandbox mode or session {unknown_arg!r} "
+            f"(usage: {prog} --sandbox [off|strict|nonet] [session])"
+        )
 
-    base = ensure_base()
     if session_arg:
         sdir: Path | None = base / session_arg
     else:
@@ -791,6 +798,8 @@ def cmd_sandbox(argv: list[str]) -> int:
     if in_run_block():
         sys.stderr.write(f"{prog}: cannot modify session sandbox settings from inside a running block\n")
         return 2
+    if session_arg:
+        restore_archived_session(base, session_arg)
     if sdir is None:
         sdir = start_session(session_arg, sandbox_mode=mode_arg)
         sb_header = format_sandbox_header(mode_arg)
@@ -836,7 +845,8 @@ def _warn_if_state_oversized(base: Path) -> None:
         prog = prog_name()
         sys.stderr.write(
             f"{prog}: warning: state directory {base} uses {_human_size(total_bytes)} "
-            f"(exceeds {limit_mb:g} MB limit; run '{prog} --clean' to prune old sessions)\n"
+            f"(exceeds {limit_mb:g} MB limit; run '{prog} --clean' to archive or "
+            f"'{prog} --clean --purge' to prune old sessions)\n"
         )
         sys.stderr.flush()
 

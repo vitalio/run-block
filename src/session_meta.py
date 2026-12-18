@@ -35,6 +35,12 @@ def session_archive_path(base: Path, session: str) -> Path:
     return archive_dir(base) / f"{session}{ARCHIVE_SUFFIX}"
 
 
+def session_exists(base: Path, session: str) -> bool:
+    return is_valid_session_name(session) and (
+        (base / session).is_dir() or session_archive_path(base, session).is_file()
+    )
+
+
 def iter_active_session_dirs(base: Path) -> list[Path]:
     try:
         return [
@@ -226,9 +232,9 @@ def restore_archived_session(base: Path, session: str) -> Path | None:
                 os.utime(dpath, (mt, mt))
         os.replace(staged_sdir, sdir)
     except (OSError, tarfile.TarError, ValueError) as exc:
-        shutil.rmtree(stage_root, ignore_errors=True)
         raise SystemExit(f"{prog_name()}: failed to restore archived session {session!r} ({arch_path}): {exc}") from None
-    shutil.rmtree(stage_root, ignore_errors=True)
+    finally:
+        shutil.rmtree(stage_root, ignore_errors=True)
     arch_path.unlink(missing_ok=True)
     with contextlib.suppress(OSError):
         arch_path.parent.rmdir()
@@ -253,6 +259,37 @@ def _read_archived_meta(arch_path: Path, session: str) -> dict[str, object]:
     except (OSError, tarfile.TarError, ValueError):
         return {}
     return {}
+
+
+def _read_archived_bundle_head(arch_path: Path, session: str) -> tuple[bool, list[str]]:
+    try:
+        with tarfile.open(arch_path, "r:gz") as tf:
+            while (member := tf.next()) is not None:
+                try:
+                    rel = _normalize_archive_member_parts(member.name, session)
+                except ValueError:
+                    continue
+                if rel == ["0"] and member.isfile():
+                    src_f = tf.extractfile(member)
+                    if src_f is None:
+                        return True, []
+                    with src_f:
+                        return True, src_f.read(4096).decode("utf-8", errors="replace").splitlines()
+    except (OSError, tarfile.TarError, ValueError):
+        pass
+    return False, []
+
+
+def _session_has_bundle(session_dir: Path | None) -> bool:
+    if session_dir is None:
+        return False
+    if (session_dir / "0").is_file():
+        return True
+    if not session_dir.exists() and is_valid_session_name(session_dir.name):
+        arch_path = session_archive_path(session_dir.parent, session_dir.name)
+        if arch_path.is_file():
+            return _read_archived_bundle_head(arch_path, session_dir.name)[0]
+    return False
 
 
 _STEP_DIR_RE = re.compile(r"\d+(?:_\d+)?")
@@ -688,6 +725,13 @@ def parse_bundle_header_items(
                 )
         except OSError:
             pass
+    if not session_dir.exists() and is_valid_session_name(session_dir.name):
+        arch_path = session_archive_path(session_dir.parent, session_dir.name)
+        if arch_path.is_file():
+            arch_has_bundle, arch_lines = _read_archived_bundle_head(arch_path, session_dir.name)
+            return _merge_bundle_and_meta_headers(
+                arch_lines, meta_items, has_bundle=arch_has_bundle, include_transport=include_transport
+            )
     return _merge_bundle_and_meta_headers([], meta_items, has_bundle=has_bundle, include_transport=include_transport)
 
 
@@ -936,7 +980,7 @@ def get_sandbox_mode(session_dir: Path | None = None, override: str | None = Non
         if raw_sb:
             mode_token = raw_sb.split()[0]
             return normalize_sandbox_mode(mode_token)
-        if (session_dir / "0").is_file():
+        if _session_has_bundle(session_dir):
             return "off"
     val, _ = get_setting("sandbox")
     return normalize_sandbox_mode(val)
