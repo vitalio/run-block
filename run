@@ -14614,49 +14614,81 @@ class _ProgressLineFilter:
         self._pre_text: list[str] = []
         self._at_line_start: bool = True
 
+    _LINE_COUNT_SUMMARY_RE = re.compile(r"^\d+\s+lines?\b|\(\d+\s+lines?\)")
+
     @staticmethod
-    def _truncate_width(text: str, max_w: int) -> str:
-        if display_width(text) <= max_w:
-            return text
-        if max_w <= 3:
-            out_chars: list[str] = []
-            cur_w = 0
-            for ch in text:
-                cw = display_width(ch)
-                if cur_w + cw > max(0, max_w):
-                    break
-                out_chars.append(ch)
-                cur_w += cw
-            return "".join(out_chars)
-        out_chars = []
+    def _take_width(text: str, max_w: int) -> str:
+        if max_w <= 0:
+            return ""
+        out_chars: list[str] = []
         cur_w = 0
-        limit = max_w - 3
         for ch in text:
             cw = display_width(ch)
-            if cur_w + cw > limit:
+            if cur_w + cw > max_w:
                 break
             out_chars.append(ch)
             cur_w += cw
-        return "".join(out_chars).rstrip() + "..."
+        return "".join(out_chars)
+
+    @classmethod
+    def _truncate_width(cls, text: str, max_w: int) -> str:
+        if display_width(text) <= max_w:
+            return text
+        if max_w <= 3:
+            return cls._take_width(text, max_w)
+        return cls._take_width(text, max_w - 3).rstrip() + "..."
+
+    @staticmethod
+    def _normalize_desc(raw_desc: object) -> str:
+        return re.sub(r"\s+", " ", str(raw_desc or "")).strip()
+
+    @classmethod
+    def _has_line_count_summary(cls, tag: str, desc: str) -> bool:
+        return tag == "python" or bool(cls._LINE_COUNT_SUMMARY_RE.search(desc))
+
+    @classmethod
+    def _format_op_desc(cls, info: dict[str, object], avail: int) -> str:
+        if avail <= 0:
+            return ""
+        desc = cls._normalize_desc(info.get("desc"))
+        if not desc:
+            return ""
+        if display_width(desc) <= avail:
+            return desc
+        if avail < 4:
+            return ""
+        tag = str(info.get("tag") or "")
+        try:
+            start_line = int(info.get("line") or 0)
+            end_line = int(info.get("end_line") or 0)
+        except (TypeError, ValueError):
+            start_line = 0
+            end_line = 0
+        if start_line > 0 and end_line > start_line and not cls._has_line_count_summary(tag, desc):
+            span_lines = end_line - start_line + 1
+            tail = f"... ({span_lines} lines)"
+            head = cls._take_width(desc, avail - display_width(tail)).rstrip()
+            if display_width(head) > 0:
+                return f"{head}{tail}"
+        return cls._truncate_width(desc, avail)
 
     def _format_step_banner(self, step_num: int) -> str:
         info = self.step_map.get(step_num)
         if not info:
             return ""
+        arrow = "▸" if _supports_utf8() else ">"
         tag = str(info.get("tag") or "")
-        desc = str(info.get("desc") or "").replace("\n", " ").strip()
-        prefix = f"[{step_num}/{self.total_steps}]"
+        prefix = f"{arrow} [{step_num}/{self.total_steps}]"
         if tag:
             prefix = f"{prefix} [{tag}]"
-        max_cols = max(40, _hr_width() - 4)
-        avail = max(16, max_cols - len(prefix) - 1)
-        if len(desc) > avail:
-            desc = desc[: avail - 3] + "..."
-        line = f"{prefix} {desc}".rstrip()
-        arrow = "▸" if _supports_utf8() else ">"
+        max_cols = _hr_width()
+        avail = max_cols - display_width(prefix) - 1
+        desc = self._format_op_desc(info, avail)
+        line = f"{prefix} {desc}" if desc else prefix
+        line = self._truncate_width(line, max_cols)
         if _use_color():
-            return f"\x1b[90m{arrow} {line}\x1b[0m\n"
-        return f"{arrow} {line}\n"
+            return f"\x1b[90m{line}\x1b[0m\n"
+        return f"{line}\n"
 
     def _format_step_done(
         self,
@@ -14672,23 +14704,14 @@ class _ProgressLineFilter:
         mark = ("✗" if failed else "✓") if _supports_utf8() else ("x" if failed else "+")
         if collapsed:
             tag = str(info.get("tag") or "")
-            desc = str(info.get("desc") or "").replace("\n", " ").strip()
             prefix = f"{mark} [{step_num}/{self.total_steps}]"
             if tag:
                 prefix = f"{prefix} [{tag}]"
             suffix = f"({dur_str})"
             max_cols = _hr_width()
-            if desc:
-                avail = max_cols - display_width(prefix) - display_width(suffix) - 2
-                if avail >= 4:
-                    desc = self._truncate_width(desc, avail)
-                    line = f"{prefix} {desc} {suffix}"
-                elif avail > 0 and display_width(desc) <= avail:
-                    line = f"{prefix} {desc} {suffix}"
-                else:
-                    line = f"{prefix} {suffix}"
-            else:
-                line = f"{prefix} {suffix}"
+            avail = max_cols - display_width(prefix) - display_width(suffix) - 2
+            desc = self._format_op_desc(info, avail)
+            line = f"{prefix} {desc} {suffix}" if desc else f"{prefix} {suffix}"
             line = self._truncate_width(line, max_cols)
             ctrl = "\033[1A\r\033[2K"
         else:
