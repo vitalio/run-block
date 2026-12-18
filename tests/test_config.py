@@ -37,6 +37,14 @@ class TestConfigSettings(RunBlockTestCase):
         self.assertEqual(self.mod.get_setting("compact_tokens"), ("900", "config"))
         self.assertEqual(self.mod.get_setting("fragment_max_tokens"), ("20000", "default"))
         self.assertEqual(self.mod.get_setting("cache"), ("auto", "default"))
+        self.assertEqual(self.mod.get_setting("auto_archive"), ("true", "default"))
+        self.assertTrue(self.mod.auto_archive_enabled())
+        self._write_json(self.proj / ".run-block.json", {"pager": "more", "auto_archive": False})
+        self.assertEqual(self.mod.get_setting("auto_archive"), ("false", "project"))
+        self.assertFalse(self.mod.auto_archive_enabled())
+        os.environ["RUN_BLOCK_AUTO_ARCHIVE"] = "1"
+        self.assertEqual(self.mod.get_setting("auto_archive"), ("true", "env"))
+        self.assertTrue(self.mod.auto_archive_enabled())
         os.environ["RUN_BLOCK_PAGER"] = "most"
         self.assertEqual(self.mod.get_setting("pager"), ("most", "env"))
         os.environ["RUN_BLOCK_MAX_FIX_ATTEMPTS"] = "bogus"

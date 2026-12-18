@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import tarfile
 import unittest
 import unittest.mock
 
@@ -56,7 +57,9 @@ class TestInspectCmd(RunBlockTestCase):
         self.assertLess(done_out.index("Started:"), done_out.index("Completed:"))
         self.assertLess(done_out.index("Completed:"), done_out.index("Note:"))
         self.assertRegex(done_out, r"Note:\s+wrap up")
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        self.assertFalse((self.tmp / "s1").exists())
+        self.assertTrue((self.tmp / "archive" / "s1.tar.gz").is_file())
+        meta = self.mod.read_session_meta(self.tmp / "s1")
         self.assertIs(meta["completed"], True)
         self.assertEqual(meta["completed_note"], "wrap up")
 
@@ -91,13 +94,15 @@ class TestInspectCmd(RunBlockTestCase):
 
         r_list = self._run([str(SCRIPT), "--list"])
         self._assert_ok(r_list)
-        self.assertRegex(r_list.stdout, r"s1 .*last: s1/2 .*\[DONE\]")
+        self.assertRegex(r_list.stdout, r"s1 .*last: s1/2 .*\[DONE\] \[ARCHIVED\]")
         r_blocks = self._run([str(SCRIPT), "--list", "s1"])
         self._assert_ok(r_blocks)
-        self.assertIn("[DONE]:", r_blocks.stdout)
+        self.assertIn("archived) [DONE]:", r_blocks.stdout)
+        self.assertFalse((self.tmp / "s1").exists(), msg="--list must not unpack archived sessions")
         r_again = self._run([str(SCRIPT), "--done", "s1"])
         self._assert_ok(r_again)
         self.assertIn("already marked as completed", r_again.stdout)
+        self.assertFalse((self.tmp / "s1").exists())
 
         self._assert_ok(
             self._run(
@@ -336,6 +341,205 @@ class TestInspectCmd(RunBlockTestCase):
         self.assertIn("second_step", r_retry.stdout)
         self.assertNotIn("first_step", r_retry.stdout)
         self.assertNotEqual(self._run(["--retry", "no-such-session"]).returncode, 0)
+
+
+    def test_archive_preserves_artifacts_and_transparently_restores_on_access(self):
+        self._assert_ok(
+            self._run(
+                ["--start", "--session", "s1"],
+                input="Role: work\nTask: F99\nTitle: Archive roundtrip\n\nbody\n",
+            )
+        )
+        fence = chr(96) * 3
+        reply_payload = (
+            "Checking workspace.\n\n"
+            + fence + "bash\n"
+            "run s1/1 <<'RUN_BLOCK'\n"
+            "echo archive_step_one\n"
+            "RUN_BLOCK\n"
+            + fence + "\n"
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_run_reply("s1", reply_payload, auto_yes=True), 0)
+        sdir = self.tmp / "s1"
+        chat_payload = {"version": 1, "messages": [{"role": "user", "content": "hello"}]}
+        (sdir / "chat.json").write_text(json.dumps(chat_payload, indent=2) + "\n", encoding="utf-8")
+        (sdir / "1" / "prompt.md").write_text("follow-up note\n", encoding="utf-8")
+        orig_reply_raw = (sdir / "1" / "reply.raw").read_text(encoding="utf-8")
+        self.assertIn("archive_step_one", orig_reply_raw)
+
+        # Default --clean packs s1 (including reply.raw and chat.json) into archive/s1.tar.gz
+        r_clean = self._run(["--clean", "s1", "--yes"])
+        self._assert_ok(r_clean)
+        self.assertIn("Archived 1 session(s)", r_clean.stdout)
+        arch_file = self.tmp / "archive" / "s1.tar.gz"
+        self.assertFalse(sdir.exists())
+        self.assertTrue(arch_file.is_file())
+        with tarfile.open(arch_file, "r:gz") as tf:
+            names = set(tf.getnames())
+        for member_name in ("s1/0", "s1/meta.json", "s1/chat.json", "s1/1/block.sh", "s1/1/out", "s1/1/reply.raw", "s1/1/prompt.md"):
+            with self.subTest(member=member_name):
+                self.assertIn(member_name, names)
+
+        # --list and --list --archive surface s1 without unpacking it
+        r_list = self._run(["--list"])
+        self._assert_ok(r_list)
+        self.assertRegex(r_list.stdout, r"s1 .*next: s1/2 \[ARCHIVED\]")
+        self.assertIn("1 session(s), 1 archived", r_list.stdout)
+        r_arch = self._run(["--list", "--archive", "--filter", "F99"])
+        self._assert_ok(r_arch)
+        self.assertIn("Archived sessions in", r_arch.stdout)
+        self.assertIn("Task: F99", r_arch.stdout)
+        self.assertFalse(sdir.exists())
+
+        # 1. Transparent restoration via run --show <session>
+        r_show = self._run(["--show", "s1"])
+        self._assert_ok(r_show)
+        self.assertIn("Session: s1", r_show.stdout)
+        self.assertIn("Task: F99", r_show.stdout)
+        self.assertTrue(sdir.is_dir())
+        self.assertFalse(arch_file.exists())
+        self.assertEqual(json.loads((sdir / "chat.json").read_text(encoding="utf-8")), chat_payload)
+        self.assertEqual((sdir / "1" / "reply.raw").read_text(encoding="utf-8"), orig_reply_raw)
+
+        # 2. Re-archive and transparently restore via run -i <session>
+        self._assert_ok(self._run(["--clean", "--all", "--yes"]))
+        self.assertFalse(sdir.exists())
+        tty_in = io.StringIO()
+        tty_in.isatty = lambda: True  # type: ignore[method-assign]
+        tty_out = io.StringIO()
+        tty_out.isatty = lambda: True  # type: ignore[method-assign]
+        with unittest.mock.patch.object(self.mod.sys, "stdin", tty_in), \
+             unittest.mock.patch.object(self.mod.sys, "stdout", tty_out), \
+             unittest.mock.patch.object(self.mod, "open_tty", return_value=(io.StringIO(), io.StringIO())), \
+             unittest.mock.patch.object(self.mod, "_show_info_fullscreen", return_value={"action": "back"}) as mock_fs, \
+             unittest.mock.patch.object(self.mod, "offer_clipboard_copy"):
+            self.assertEqual(self.mod.cmd_info_view("s1"), 0)
+        mock_fs.assert_called_once()
+        self.assertTrue(sdir.is_dir())
+        self.assertFalse(arch_file.exists())
+        self.assertEqual((sdir / "1" / "reply.raw").read_text(encoding="utf-8"), orig_reply_raw)
+
+        # 3. Re-archive and transparently restore via run --retry <session>
+        self._assert_ok(self._run(["--clean", "s1", "--yes"]))
+        self.assertFalse(sdir.exists())
+        r_retry = self._run(["--retry", "-y", "s1"])
+        self._assert_ok(r_retry)
+        self.assertIn("archive_step_one", r_retry.stdout)
+        self.assertTrue(sdir.is_dir())
+        self.assertEqual(json.loads((sdir / "chat.json").read_text(encoding="utf-8")), chat_payload)
+        self.assertEqual((sdir / "1" / "reply.raw").read_text(encoding="utf-8"), orig_reply_raw)
+
+    def test_auto_archive_toggle_and_fullscreen_tui_completion(self):
+        # 1. RUN_BLOCK_AUTO_ARCHIVE=0 keeps completed sessions unpacked
+        os.environ["RUN_BLOCK_AUTO_ARCHIVE"] = "0"
+        self._assert_ok(self._run(["--start", "--session", "s1"], input="Task: F100\n\nprompt\n"))
+        self._assert_ok(self._run(["--done", "-y", "s1"]))
+        self.assertTrue((self.tmp / "s1").is_dir())
+        self.assertFalse((self.tmp / "archive" / "s1.tar.gz").exists())
+
+        # 2. Default auto_archive=true archives upon run -r [<session>] DONE and fullscreen TUI completion
+        os.environ.pop("RUN_BLOCK_AUTO_ARCHIVE", None)
+        self._assert_ok(self._run(["--start", "--session", "s2"], input="Task: F101\n\nprompt\n"))
+        r_rep = self._run(["-r", "-y", "s2"], input="All verified.\n\n[s2] DONE: ship it\n")
+        self._assert_ok(r_rep)
+        self.assertFalse((self.tmp / "s2").exists())
+        self.assertTrue((self.tmp / "archive" / "s2.tar.gz").is_file())
+
+        # 3. Fullscreen TUI completion via cmd_info_view archives on exit after rendering END SESSION
+        s3 = self.mod.start_session("s3")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_normal("s3/1", "echo tui_step\n"), 0)
+        tty_in = io.StringIO()
+        tty_in.isatty = lambda: True  # type: ignore[method-assign]
+        tty_out = io.StringIO()
+        tty_out.isatty = lambda: True  # type: ignore[method-assign]
+
+        def complete_inside_tui(**_kwargs):
+            self.mod.set_session_completed(s3, note="tui done", report="Completed from fullscreen TUI.")
+            done_d = s3 / "2"
+            done_d.mkdir()
+            (done_d / "plan.md").write_text("Completed from fullscreen TUI.\n", encoding="utf-8")
+            (done_d / "reply.raw").write_text("Completed from fullscreen TUI.\n\n[s3] DONE: tui done\n", encoding="utf-8")
+            return {"action": "back"}
+
+        with unittest.mock.patch.object(self.mod.sys, "stdin", tty_in), \
+             unittest.mock.patch.object(self.mod.sys, "stdout", tty_out), \
+             unittest.mock.patch.object(self.mod, "open_tty", return_value=(io.StringIO(), io.StringIO())), \
+             unittest.mock.patch.object(self.mod, "_show_info_fullscreen", side_effect=complete_inside_tui):
+            self.assertEqual(self.mod.cmd_info_view("s3"), 0)
+        self.assertIn("END SESSION", tty_out.getvalue())
+        self.assertIn("Completed from fullscreen TUI.", tty_out.getvalue())
+        self.assertFalse(s3.exists())
+        s3_arch = self.tmp / "archive" / "s3.tar.gz"
+        self.assertTrue(s3_arch.is_file())
+        with tarfile.open(s3_arch, "r:gz") as tf:
+            self.assertIn("s3/2/reply.raw", set(tf.getnames()))
+
+        # Re-opening already-completed archived s3 in run -i unpacks it for inspection without re-archiving on exit
+        tty_out2 = io.StringIO()
+        tty_out2.isatty = lambda: True  # type: ignore[method-assign]
+        with unittest.mock.patch.object(self.mod.sys, "stdin", tty_in), \
+             unittest.mock.patch.object(self.mod.sys, "stdout", tty_out2), \
+             unittest.mock.patch.object(self.mod, "open_tty", return_value=(io.StringIO(), io.StringIO())), \
+             unittest.mock.patch.object(self.mod, "_show_info_fullscreen", return_value={"action": "back"}):
+            self.assertEqual(self.mod.cmd_info_view("s3"), 0)
+        self.assertTrue(s3.is_dir())
+        self.assertFalse(s3_arch.exists())
+
+        # 4. Fullscreen TUI completion entered via i(nfo) from inline END STEP card also auto-archives on exit
+        s4 = self.mod.start_session("s4")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_normal("s4/1", "echo inline_to_tui\n"), 0)
+
+        class _KeepOpen(io.StringIO):
+            def close(self) -> None:
+                pass
+
+        def complete_s4_in_tui(**_kwargs):
+            self.mod.set_session_completed(s4, note="card done", report="Finished via END STEP i(nfo).")
+            return {"action": "back"}
+
+        tty_w = _KeepOpen()
+        tty_out3 = io.StringIO()
+        tty_out3.isatty = lambda: True  # type: ignore[method-assign]
+        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+             unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
+             unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["cat"], "cat")), \
+             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO("i\n"))), \
+             unittest.mock.patch.object(self.mod, "_show_info_fullscreen", side_effect=complete_s4_in_tui), \
+             unittest.mock.patch.object(self.mod.sys, "stdout", tty_out3):
+            self.mod.offer_clipboard_copy("s4/1", s4 / "1" / "out", rc=0, title_kind="END STEP", sdir=s4)
+        self.assertIn("END SESSION", tty_out3.getvalue())
+        self.assertFalse(s4.exists())
+        self.assertTrue((self.tmp / "archive" / "s4.tar.gz").is_file())
+
+    def test_restore_rejects_unsafe_archive_members(self):
+        adir = self.tmp / "archive"
+        adir.mkdir(parents=True, exist_ok=True)
+        escape_target = self.tmp / "escaped.txt"
+        cases = (
+            ("s_trav", "../escaped.txt", tarfile.REGTYPE, b"owned\n"),
+            ("s_other", "other_sess/0", tarfile.REGTYPE, b"wrong root\n"),
+            ("s_link", "s_link/sym", tarfile.SYMTYPE, b""),
+        )
+        for sess_name, member_name, mtype, data in cases:
+            with self.subTest(case=sess_name):
+                ap = adir / f"{sess_name}.tar.gz"
+                with tarfile.open(ap, "w:gz") as tf:
+                    ti = tarfile.TarInfo(name=member_name)
+                    ti.type = mtype
+                    if mtype == tarfile.SYMTYPE:
+                        ti.linkname = "/etc/passwd"
+                        tf.addfile(ti)
+                    else:
+                        ti.size = len(data)
+                        tf.addfile(ti, io.BytesIO(data))
+                r_bad = self._run(["--show", sess_name])
+                self.assertNotEqual(r_bad.returncode, 0)
+                self.assertIn("failed to restore archived session", r_bad.stderr)
+                self.assertFalse((self.tmp / sess_name).exists())
+                self.assertFalse(escape_target.exists())
 
 
 if __name__ == "__main__":

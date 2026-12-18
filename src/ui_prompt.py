@@ -1120,6 +1120,8 @@ def offer_clipboard_copy(
                 tty_w.write(f"\r{move_up}\033[J{box}\r\033[1A\033[{cursor_offset}C")
                 tty_w.flush()
 
+            was_completed = is_session_completed(resolved_sdir)
+            completed_in_tui = False
             first_read = True
             while True:
                 if box_shown:
@@ -1150,6 +1152,11 @@ def offer_clipboard_copy(
                     )
                     if info_state.get("action") == "paste":
                         status_line = apply_dialogue_exit(info_state)
+                        break
+                    if resolved_sdir is not None and not was_completed and is_session_completed(resolved_sdir):
+                        alt_screen_release(tty_w)
+                        status_line = f"✓ Session {resolved_sdir.name} completed."
+                        completed_in_tui = True
                         break
                     if not box_shown:
                         alt_screen_release(tty_w)
@@ -1182,6 +1189,9 @@ def offer_clipboard_copy(
             main_screen_write(
                 tty_w, _format_closing_status(status_line, bottom, border_color=border_col)
             )
+            if completed_in_tui and resolved_sdir is not None:
+                render_end_session_card(resolved_sdir)
+                maybe_auto_archive_session(resolved_sdir)
     except OSError:
         sys.stdout.write(f"[{label}] clipboard: {cmd_str}\n")
         sys.stdout.flush()
