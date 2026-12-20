@@ -1,10 +1,12 @@
-def _info_table_rows(sdir: Path | None, bundle_path: Path | None) -> tuple[dict[str, object] | None, list[dict[str, object]]]:
+def _info_table_rows(
+    sdir: Path | None, bundle_path: Path | None, *, mode: str = "tree"
+) -> tuple[dict[str, object] | None, list[dict[str, object]]]:
     if sdir is None or bundle_path is None or not bundle_path.is_file():
         return None, []
     plan = load_session_bundle_plan(sdir, bundle_path)
     if not isinstance(plan, dict):
         return None, []
-    all_rows = _collect_hierarchy_rows(plan)
+    all_rows = _collect_order_rows(plan) if mode == "order" else _collect_hierarchy_rows(plan)
     numbered = [r for r in all_rows if isinstance(r, dict) and str(r.get("num_str") or "").isdigit()]
     return plan, numbered
 
@@ -204,9 +206,11 @@ def _build_part_screen(
     return _compose_pager_frame(header_rows, all_items, cols, rows, scroll_top, tail, search=search)
 
 
-def bundle_row_part(sdir: Path | None, bundle_path: Path | None, row_no: int) -> dict[str, object]:
+def bundle_row_part(
+    sdir: Path | None, bundle_path: Path | None, row_no: int, *, mode: str = "tree"
+) -> dict[str, object]:
     """Text of numbered bundle table row row_no: one fragment, or each fragment of a folder row with delimiters."""
-    plan, numbered_rows = _info_table_rows(sdir, bundle_path)
+    plan, numbered_rows = _info_table_rows(sdir, bundle_path, mode=mode)
     res: dict[str, object] = {
         "entry": None, "folder_entries": [], "lines": [], "error": "", "row": None, "indices": [],
         "total_rows": len(numbered_rows), "total_parts": 0,
@@ -247,10 +251,32 @@ def bundle_row_part(sdir: Path | None, bundle_path: Path | None, row_no: int) ->
     return res
 
 
-def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, dict[str, object] | None]:
+def _remap_bundle_cursor(
+    sdir: Path | None, bundle_path: Path | None, cursor: int, old_mode: str, new_mode: str
+) -> int:
+    cur_info = bundle_row_part(sdir, bundle_path, cursor, mode=old_mode)
+    indices = list(cur_info.get("indices") or [])  # type: ignore[arg-type]
+    _, new_rows = _info_table_rows(sdir, bundle_path, mode=new_mode)
+    if not new_rows:
+        return 1
+    if indices:
+        target = int(indices[0])
+        for pos, row in enumerate(new_rows, 1):
+            if row.get("part_indices") == [target]:
+                return pos
+        for pos, row in enumerate(new_rows, 1):
+            r_idx = row.get("part_indices")
+            if isinstance(r_idx, list) and target in r_idx:
+                return pos
+    return max(1, min(len(new_rows), cursor))
+
+
+def _open_part_viewer(
+    view: InfoViewState, initial_row_no: int, *, mode: str = "tree"
+) -> tuple[int, dict[str, object] | None]:
     if view.resolved_sdir is None or view.out_path is None:
         return initial_row_no, None
-    total_rows = int(bundle_row_part(view.resolved_sdir, view.out_path, initial_row_no)["total_rows"])
+    total_rows = int(bundle_row_part(view.resolved_sdir, view.out_path, initial_row_no, mode=mode)["total_rows"])
     if total_rows < 1:
         return initial_row_no, None
     meta_file = _info_meta_path("START SESSION", view.resolved_sdir, None, view.out_path)
@@ -258,7 +284,7 @@ def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, di
     part_scroll = 0
     search = PagerSearch()
     while True:
-        part = bundle_row_part(view.resolved_sdir, view.out_path, row_no)
+        part = bundle_row_part(view.resolved_sdir, view.out_path, row_no, mode=mode)
         p_indices = list(part["indices"])
         is_single = len(p_indices) == 1
         disp_no = p_indices[0] if is_single else row_no
@@ -302,12 +328,14 @@ def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, di
             return row_no, None
 
 
-def bundle_log_source(sdir: Path | None, bundle_path: Path | None, part_cursor: int | None) -> tuple[list[str], bytes]:
+def bundle_log_source(
+    sdir: Path | None, bundle_path: Path | None, part_cursor: int | None, *, mode: str = "tree"
+) -> tuple[list[str], bytes]:
     """Step 0 Log text and plain bytes: the full <session>/0 payload, or the fragments of table row part_cursor."""
     if part_cursor is None:
         data = _read_bytes(bundle_path)
         return data.decode("utf-8", errors="replace").splitlines(), data
-    part = bundle_row_part(sdir, bundle_path, part_cursor)
+    part = bundle_row_part(sdir, bundle_path, part_cursor, mode=mode)
     lines = list(part["lines"]) or [str(part["error"] or "(empty part)")]
     return lines, "\n".join(ANSI_RE.sub("", ln) for ln in lines).encode("utf-8")
 

@@ -443,6 +443,7 @@ def _collect_info_report(
     extra_lines: list[str] | None = None,
     edited: bool | None = None,
     for_sections: bool = False,
+    bundle_mode: str = "tree",
 ) -> tuple[list[str], list[str]]:
     kind = title_kind.strip()
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path)
@@ -499,6 +500,7 @@ def _collect_info_report(
                 max_width=max_content_w,
                 plan=plan_obj,
                 edited=b_edited,
+                mode=bundle_mode,
             )
             if breakdown:
                 body_sections.extend(breakdown)
@@ -613,7 +615,7 @@ def _collect_info_report(
     if not body_sections and resolved_sdir is not None and (resolved_sdir / "0").is_file():
         s_plan = load_session_bundle_plan(resolved_sdir, resolved_sdir / "0")
         if isinstance(s_plan, dict):
-            part_lines = format_bundle_parts_lines(s_plan, max_width=max_content_w, totals=False)
+            part_lines = format_bundle_parts_lines(s_plan, max_width=max_content_w, totals=False, mode=bundle_mode)
             if part_lines:
                 p_cnt = int(s_plan.get("part_count") or 0)
                 shdr = f"Session Bundle Parts ({p_cnt}):"

@@ -274,7 +274,7 @@ def _read_archived_bundle_head(arch_path: Path, session: str) -> tuple[bool, lis
                     if src_f is None:
                         return True, []
                     with src_f:
-                        return True, src_f.read(4096).decode("utf-8", errors="replace").splitlines()
+                        return True, _stream_bundle_header_lines(raw.decode("utf-8", errors="replace") for raw in src_f)
     except (OSError, tarfile.TarError, ValueError):
         pass
     return False, []
@@ -330,6 +330,118 @@ def get_session_state(sdir: Path) -> str:
 
 
 BUNDLE_HEADER_RE = re.compile(r"^([A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z0-9-]+)?):\s*(.*)$")
+SESSION_SECTION_RE = re.compile(r"^={5,}\s*session\s*={5,}$", re.IGNORECASE)
+
+
+def _is_bundle_marker_comment(stripped: str) -> bool:
+    return stripped.startswith("<!--") and "bundle:" in stripped
+
+
+def _find_session_header_span(lines: list[str]) -> tuple[int, int, int, bool] | None:
+    for idx, line in enumerate(lines):
+        if line[:1].isspace() or not SESSION_SECTION_RE.match(line.strip()):
+            continue
+        j = idx + 1
+        valid = True
+        while j < len(lines):
+            s = lines[j].strip()
+            if not s or s.startswith("=====") or _is_bundle_marker_comment(s):
+                break
+            if not BUNDLE_HEADER_RE.match(s):
+                valid = False
+                break
+            j += 1
+        if valid and j > idx + 1:
+            return (idx, idx + 1, j, True)
+    j = 0
+    while j < len(lines):
+        s = lines[j].strip()
+        if not s or s.startswith("=====") or _is_bundle_marker_comment(s):
+            break
+        if not BUNDLE_HEADER_RE.match(s):
+            return None
+        j += 1
+    return (0, 0, j, False) if j > 0 else None
+
+
+def _stream_bundle_header_lines(bundle_lines: Iterator[str] | list[str]) -> list[str]:
+    it = iter(bundle_lines)
+    top_cand: list[str] = []
+    in_top = True
+    pending: str | None = None
+    while True:
+        if pending is not None:
+            raw = pending
+            pending = None
+        else:
+            try:
+                raw = next(it)
+            except StopIteration:
+                break
+        s = raw.strip()
+        if in_top:
+            if not s or s.startswith("=====") or _is_bundle_marker_comment(s):
+                in_top = False
+                if top_cand and any(
+                    re.sub(r"\s+", "-", BUNDLE_HEADER_RE.match(x).group(1).strip().lower()) in HIDDEN_SESSION_HEADER_KEYS  # type: ignore[union-attr]
+                    for x in top_cand
+                ):
+                    return top_cand
+                pending = raw
+                continue
+            if BUNDLE_HEADER_RE.match(s):
+                top_cand.append(s)
+                continue
+            top_cand = []
+            in_top = False
+        if not raw[:1].isspace() and SESSION_SECTION_RE.match(s):
+            sec_hdrs: list[str] = []
+            valid = True
+            for nxt in it:
+                ns = nxt.strip()
+                if not ns or ns.startswith("=====") or _is_bundle_marker_comment(ns):
+                    pending = nxt
+                    break
+                if not BUNDLE_HEADER_RE.match(ns):
+                    valid = False
+                    pending = nxt
+                    break
+                sec_hdrs.append(ns)
+            if valid and sec_hdrs:
+                return sec_hdrs
+    return top_cand
+
+
+def split_bundle_session_section(text: str) -> tuple[list[tuple[str, str]], str, bool]:
+    if not text:
+        return [], "", False
+    lines = text.replace("\r\n", "\n").splitlines()
+    span = _find_session_header_span(lines)
+    if span is None:
+        return [], text.strip(), False
+    block_start, kv_start, kv_end, has_sec = span
+    items: list[tuple[str, str]] = []
+    idx_by_norm: dict[str, int] = {}
+    for ln in lines[kv_start:kv_end]:
+        m = BUNDLE_HEADER_RE.match(ln.strip())
+        if not m:
+            continue
+        rk = re.sub(r"\s+", "-", m.group(1).strip())
+        nk = rk.lower()
+        val = m.group(2).strip()
+        if nk in idx_by_norm:
+            items[idx_by_norm[nk]] = (rk, val)
+        else:
+            idx_by_norm[nk] = len(items)
+            items.append((rk, val))
+    before = list(lines[:block_start])
+    while before and not before[-1].strip():
+        before.pop()
+    after = list(lines[kv_end:])
+    while after and not after[0].strip():
+        after.pop(0)
+    rem = "\n".join([*before, "", *after] if (before and after) else [*before, *after]).strip()
+    return items, rem, has_sec
 
 
 HIDDEN_SESSION_HEADER_KEYS = frozenset({
@@ -676,7 +788,7 @@ def _merge_bundle_and_meta_headers(
     items: list[tuple[str, str]] = []
     index_by_norm: dict[str, int] = {}
     if has_bundle:
-        for line in bundle_lines:
+        for line in _stream_bundle_header_lines(bundle_lines):
             stripped = line.strip()
             if not stripped:
                 continue
@@ -771,7 +883,7 @@ def inspect_archived_session(
                     f_bun = tf.extractfile(member)
                     if f_bun is not None:
                         with f_bun:
-                            bundle_head_lines = f_bun.read(4096).decode("utf-8", errors="replace").splitlines()
+                            bundle_head_lines = _stream_bundle_header_lines(raw.decode("utf-8", errors="replace") for raw in f_bun)
                 elif len(rel) == 2 and _STEP_DIR_RE.fullmatch(rel[0]) and member.isfile():
                     stem, fname = rel[0], rel[1]
                     if fname in _STEP_ARTIFACTS:

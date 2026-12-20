@@ -88,10 +88,14 @@ rules are loaded via `.context.bundle`.
   `Bundle-Mount`, `Bundle-Pre-Run`, `Bundle-Post-Run`) in
   `<session>/meta.json` only, forwarding non-transport preamble headers into
   `<session>/0` without overriding `Session`, `Next-Block`, `Workdir`,
-  `Sandbox`, or `Date`. When `Bundle-Boundary: <nonce>` is present, deduplicate
-  identical or contained non-root fragments, strip markers from `<session>/0`
-  (keeping raw markers in `0.raw`), and store 1-based `line_start`/`line_end`
-  offsets (never fragment text) in `bundle_plan`. Merge `-p`/`--prompt` and
+  `Sandbox`, or `Date`. Persist `"scope": "system" | "user"` on every `bundle_plan["parts"]` entry
+  (`classify_bundle_parts_for_api()` in `src/bundle_plan.py`), and assemble
+  `<session>/0` (and `0.raw`) in `[system] -> ===== Session ===== -> [user]`
+  delivery order while keeping header readers compatible with legacy
+  top-of-file preambles. When `Bundle-Boundary: <nonce>` is present,
+  deduplicate identical or contained non-root fragments, strip markers from
+  `<session>/0` (keeping raw markers in `0.raw`), and store 1-based
+  `line_start`/`line_end` offsets (never fragment text) in `bundle_plan`. Merge `-p`/`--prompt` and
   interactive `p(rompt)` notes only into a trailing root user `prompt` fragment
   (`chain: []`, `name: "Prompt"`), otherwise appending a new root `Prompt` part.
   Execute `Bundle-Pre-Run` (`get_session_pre_run()`) inside each step's shell
@@ -170,7 +174,8 @@ rules are loaded via `.context.bundle`.
   runs `_run_sections()`, which rebuilds head sections only when
   `_sections_key()` changes (step files, live `revision`, log views, width)
   and caches Step 0 / history card panels per label in `RibbonState.cache`
-  keyed on the files, log tabs, and part cursor they read, with per-card
+  keyed on the files, `PanelState.bundle_mode` (`o` model/tree toggle on
+  `Step 0`), log tabs, and part cursor they read, with per-card
   focus state in `RibbonState.states` keyed by `(label, role)`
   (`docs/adr/0004-two-card-tui-layout.md`).
 - Inline cards: `MAX_CARD_COLS = 70` caps wrapped body, prompt, and status

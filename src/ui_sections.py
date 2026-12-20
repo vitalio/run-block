@@ -44,6 +44,8 @@ LOG_PANELS = {
 }
 PART_LOG_MODES = frozenset(modes[1] for modes in LOG_PANELS.values())
 LOG_VIEW_HINT = "L Left/Right: log tab"
+BUNDLE_VIEW_MODES = ("tree", "order")
+BUNDLE_ORDER_HINT = "o(rder): model/tree"
 STEP_SECTION_NAMES = (*HEADER_SECTIONS, "Reasoning", "Script", "Output", INPUT_LOG, OUTPUT_LOG, "Prompt")
 SCROLL_KEYS = frozenset({"up", "down", "pgup", "pgdn", "half_up", "half_down", "top", "bottom"})
 
@@ -53,7 +55,7 @@ class PanelState:
 
     __slots__ = (
         "focus", "subs", "scroll", "heights", "cursor", "parts", "fullscreen", "full_view", "log_view",
-        "full_return", "wrap_cache",
+        "bundle_mode", "full_return", "wrap_cache",
     )
 
     def __init__(self) -> None:
@@ -66,6 +68,7 @@ class PanelState:
         self.fullscreen = None
         self.full_view = False
         self.log_view = {INPUT_LOG: "input", OUTPUT_LOG: "output", BUNDLE_LOG: "bundle"}
+        self.bundle_mode = "tree"
         self.full_return: str | None = None
         self.wrap_cache: dict[tuple[str, int], tuple[list[str], int, list[str]]] = {}
 

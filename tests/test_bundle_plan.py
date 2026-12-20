@@ -96,14 +96,15 @@ class TestBundlePlan(RunBlockTestCase):
         plan1 = self.mod.load_session_bundle_plan(sessions / "s1")
         assert plan1 is not None
         sum1_text = "\n".join(self.mod.format_bundle_parts_lines(plan1, max_width=100))
-        self.assertIn("[header]  Headers & spacing", sum1_text)
+        self.assertIn("[header]  Session", sum1_text)
         self.assertNotIn("vitalio/run-block: vitalio/run-block:", sum1_text)
         self.assertIn("vitalio/run-block:run", sum1_text)
         self.assertIn("[bundle]  bundleA (2)", sum1_text)
         self.assertIn("[bundle]  └─ rulesetB (2)", sum1_text)
         self.assertIn("[cmd]     git status -sb", sum1_text)
         self.assertIn("[prompt]  Prompt", sum1_text)
-        self.assertLess(sum1_text.index("[header]  Headers & spacing"), sum1_text.index("vitalio/run-block:run"))
+        self.assertLess(sum1_text.index("vitalio/run-block:run"), sum1_text.index("[header]  Session"))
+        self.assertLess(sum1_text.index("[header]  Session"), sum1_text.index("git status -sb"))
 
         with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))):
             det_box, _, _ = self.mod.format_clipboard_box(
@@ -427,6 +428,31 @@ class TestBundlePlan(RunBlockTestCase):
         plan = self.mod.load_session_bundle_plan(sdir, b0)
         assert plan is not None
         self.assertEqual(plan["protocol"], "boundary")
+
+
+    def test_classify_bundle_parts_respects_explicit_scope_and_mid_bundle_edit(self):
+        plan = {
+            "parts": [
+                {"index": 1, "kind": "file", "name": "AGENTS.md", "chain": [".context.bundle"], "scope": "user"},
+                {"index": 2, "kind": "file", "name": "docs/SPEC.md", "chain": ["docs"], "scope": "system"},
+                {"index": 3, "kind": "rule", "id": "pkg:r1", "chain": ["pkg"]},
+                {"index": 4, "kind": "header", "name": "Session", "scope": "system"},
+                {"index": 5, "kind": "cmd", "name": "pwd", "scope": "user"},
+            ]
+        }
+        sys_p, usr_p = self.mod.classify_bundle_parts_for_api(plan)
+        self.assertEqual([p["index"] for p in sys_p], [3, 2])
+        self.assertEqual([p["index"] for p in usr_p], [4, 1, 5])
+
+        # Mid-bundle ===== Session ===== at tail of rule-only session still reconciles newly appended Prompt edit
+        res = self.mod.format_start_bundle("s1", stdin_body="Bundle-Boundary: b1\n", work_dir=self.tmp, sandbox_mode="off")
+        base_txt = str(res["full"])
+        edited_txt = base_txt + "\n===== Prompt =====\nAdded after session section\n"
+        _, fb_plan = self.mod.parse_bundle_fragments(self.mod.split_bundle_session_section(edited_txt)[1])
+        rec = self.mod.refresh_bundle_plan_after_edit(res["bundle_plan"], fb_plan, edited_txt)
+        assert rec is not None
+        self.assertEqual([(p["kind"], p["scope"]) for p in rec["parts"]], [("rule", "system"), ("header", "user"), ("prompt", "user")])
+        self.assertEqual(self.mod.extract_bundle_part(rec, edited_txt, 3)[1], "===== Prompt =====\nAdded after session section\n")
 
 
 if __name__ == "__main__":

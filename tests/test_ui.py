@@ -1173,5 +1173,35 @@ class TestTerminalTextColors(RunBlockTestCase):
                     self.assertFalse(any(ch in box for ch in "╮╯┐┘"))
 
 
+    def test_colorize_bundle_lines_styles_system_and_user_group_rows(self):
+        plan = {
+            "protocol": "boundary", "part_count": 2, "lines": 2, "chars": 1000,
+            "bytes": 1000, "gpt": 250, "claude": 290,
+            "parts": [
+                {"index": 1, "kind": "rule", "name": "vitalio/run-block:run", "scope": "system",
+                 "lines": 1, "chars": 700, "bytes": 700, "gpt": 175, "claude": 200, "share_pct": 70.0},
+                {"index": 2, "kind": "header", "name": "Session", "scope": "user",
+                 "lines": 1, "chars": 300, "bytes": 300, "gpt": 75, "claude": 90, "share_pct": 30.0},
+            ],
+            "warnings": [],
+        }
+        tty_stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        tty_stream.isatty = lambda: True  # type: ignore[method-assign]
+        saved_nc = os.environ.pop("NO_COLOR", None)
+        try:
+            with unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream):
+                raw_lines = self.mod.format_bundle_parts_lines(plan, max_width=100, mode="order")
+                colored = self.mod._colorize_bundle_lines(raw_lines)
+        finally:
+            if saved_nc is not None:
+                os.environ["NO_COLOR"] = saved_nc
+        sys_ln = next(ln for ln in colored if "[system]" in ln)
+        usr_ln = next(ln for ln in colored if "[user]" in ln)
+        self.assertIn(f"{self.mod._BUNDLE_TAG_COLORS['system']}[system]{self.mod._ANSI_RESET}", sys_ln)
+        self.assertIn(f"{self.mod._BUNDLE_TAG_COLORS['user']}[user]{self.mod._ANSI_RESET}", usr_ln)
+        self.assertNotIn(self.mod._WARN_COLOR, sys_ln)
+        self.assertNotIn(self.mod._WARN_COLOR, usr_ln)
+
+
 if __name__ == "__main__":
     unittest.main()

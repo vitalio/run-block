@@ -156,10 +156,11 @@ def _is_non_reply_clipboard_artifact(norm: str) -> str | None:
         m_start = re.match(r"^\[([A-Za-z0-9._-]+/\d+(?:_\d+)?)\] START$", nonempty[0])
         if m_start and re.match(rf"^\[{re.escape(m_start.group(1))}\] END\b", nonempty[-1]):
             return f"reply is captured step output ({m_start.group(1)}), not a model reply"
-    head_block = stripped.split("\n\n", 1)[0]
+    span = _find_session_header_span(stripped.splitlines())
+    hdr_block = "\n".join(stripped.splitlines()[span[1] : span[2]]) if span is not None else stripped.split("\n\n", 1)[0]
     if (
-        re.search(r"^Session:\s+\S+$", head_block, flags=re.MULTILINE)
-        and re.search(r"^Next-Block:\s+\S+$", head_block, flags=re.MULTILINE)
+        re.search(r"^Session:\s+\S+$", hdr_block, flags=re.MULTILINE)
+        and re.search(r"^Next-Block:\s+\S+$", hdr_block, flags=re.MULTILINE)
         and re.search(r"^===== Rules =====$", stripped, flags=re.MULTILINE)
     ):
         return "reply is a session context bundle (<session>/0), not a model reply"

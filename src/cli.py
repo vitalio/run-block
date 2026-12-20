@@ -395,7 +395,7 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_plan(sys.stdin.read())
     if args and args[0] == "--bundle-plan":
         if prompt_args:
-            _reject_prompt_for("--bundle-plan", f"{prog} --bundle-plan [<session>] [--json]")
+            _reject_prompt_for("--bundle-plan", f"{prog} --bundle-plan [<session>] [--order | --tree] [--json]")
         return cmd_bundle_plan(args[1:])
 
     has_start_opt = any(

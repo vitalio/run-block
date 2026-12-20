@@ -99,6 +99,8 @@ _TAG_COLORS = {
 }
 _BUNDLE_TAG_COLORS = {
     "total": "\x1b[1;97m",
+    "system": "\x1b[1;36m",
+    "user": "\x1b[1;34m",
     "header": "\x1b[2m",
     "bundle": "\x1b[1;34m",
     "group": "\x1b[1;34m",
@@ -1067,6 +1069,7 @@ def _build_start_bundle_parts(
     plan: dict[str, object] | None = None,
     edited: bool = False,
     totals: bool = True,
+    mode: str = "tree",
 ) -> tuple[list[str], list[str]]:
     if plan is None:
         loaded = load_session_bundle_plan(sdir, bundle_path)
@@ -1077,7 +1080,7 @@ def _build_start_bundle_parts(
     max_row_len = max_width if max_width is not None else max(24, _hr_width() - 2)
     breakdown: list[str] = []
     if details:
-        part_lines = format_bundle_parts_lines(plan, max_width=max_row_len, edited=edited, totals=totals)
+        part_lines = format_bundle_parts_lines(plan, max_width=max_row_len, edited=edited, totals=totals, mode=mode)
         if part_lines:
             breakdown.extend(_colorize_bundle_lines(part_lines))
     warnings_sec: list[str] = []

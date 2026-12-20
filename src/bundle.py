@@ -62,7 +62,6 @@ def format_start_bundle(
                     "",
                     raw_body,
                 )
-    clean_body, bundle_plan = parse_bundle_fragments(raw_body, boundary=eff_boundary)
     exposed_headers = filter_exposed_headers(stdin_headers)
     sb_hdr = format_sandbox_header(sb_mode, len(get_session_mounts(headers=stdin_headers)))
     dt_utc = now.astimezone(timezone.utc) if now is not None else datetime.now(timezone.utc)
@@ -77,15 +76,13 @@ def format_start_bundle(
     bundle_header_lines.append(f"Date: {ts}")
     for exp_k, exp_v in exposed_headers:
         bundle_header_lines.append(f"{exp_k}: {exp_v}")
-    bundle_header_text = "\n".join(bundle_header_lines) + "\n"
-    full_text = bundle_header_text + ("\n" + clean_body + "\n" if clean_body else "")
-    norm_raw_body = raw_body.strip("\n")
-    raw_full_text = bundle_header_text + ("\n" + norm_raw_body + "\n" if norm_raw_body else "")
+    full_text, raw_full_text, bundle_plan = assemble_scoped_bundle(
+        raw_body, bundle_header_lines, boundary=eff_boundary
+    )
     full_tok = count_tokens(full_text.encode("utf-8"))
     total_lines = int(full_tok["lines"])
     total_chars = int(full_tok["chars"])
     total_tokens = int(full_tok["gpt"])
-    bundle_plan = reconcile_bundle_plan(bundle_plan, full_text)
     console_lines = [
         f"Session: {session_name}",
         f"Next-Block: {session_name}/1",
@@ -111,23 +108,21 @@ def format_start_bundle(
 
 def _update_bundle_text_header(text: str, key: str, value: str) -> str:
     lines = text.splitlines()
-    header_end = 0
-    target_idx = -1
     key_lower = re.sub(r"\s+", "-", key.strip().lower())
     remove_line = key_lower == "sandbox" and normalize_sandbox_mode(value.split()[0] if value.strip() else "") == "off"
-    for idx, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("====="):
-            header_end = idx
-            break
-        m = BUNDLE_HEADER_RE.match(stripped)
+    span = _find_session_header_span(lines)
+    kv_start, kv_end = (span[1], span[2]) if span is not None else (0, 0)
+    target_idx = -1
+    workdir_idx = -1
+    for idx in range(kv_start, kv_end):
+        m = BUNDLE_HEADER_RE.match(lines[idx].strip())
         if not m:
-            header_end = idx
             break
         k = re.sub(r"\s+", "-", m.group(1).strip().lower())
         if k == key_lower:
             target_idx = idx
-        header_end = idx + 1
+        if k == "workdir":
+            workdir_idx = idx
     if remove_line:
         if target_idx >= 0:
             lines.pop(target_idx)
@@ -135,8 +130,10 @@ def _update_bundle_text_header(text: str, key: str, value: str) -> str:
         new_line = f"{key}: {value}"
         if target_idx >= 0:
             lines[target_idx] = new_line
+        elif key_lower == "sandbox" and workdir_idx >= 0:
+            lines.insert(workdir_idx + 1, new_line)
         else:
-            insert_at = max(0, header_end - 1) if header_end > 0 else 0
+            insert_at = max(kv_start, kv_end - 1) if kv_end > kv_start else kv_start
             lines.insert(insert_at, new_line)
     return "\n".join(lines) + "\n"
 
@@ -149,6 +146,8 @@ def set_session_bundle_header(sdir: Path, key: str, value: str) -> None:
     if raw_path.is_file():
         raw_text = raw_path.read_text(encoding="utf-8", errors="replace")
         write_private(raw_path, _update_bundle_text_header(raw_text, key, value), overwrite=True)
+    if "bundle_plan" in read_session_meta(sdir):
+        refresh_bundle_plan_meta(sdir, bundle_path)
 
 
 def cmd_start(

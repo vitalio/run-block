@@ -1,3 +1,6 @@
+_ROOT_AGENTS_MD_CHAINS = frozenset({"", ".context.bundle", "local", "root"})
+
+
 def _part_chars(entry: dict[str, object]) -> int:
     raw = entry.get("chars")
     if isinstance(raw, (int, float)) and not isinstance(raw, bool):
@@ -37,6 +40,68 @@ def _child_rel_label(prefix: str, name: str) -> str:
         if name.startswith(prefix + sep):
             return name[len(prefix) + 1 :].lstrip() or name
     return name
+
+
+def is_root_agents_md_part(entry: dict[str, object]) -> bool:
+    """Return True when a bundle_plan part is the root project AGENTS.md file."""
+    if normalize_fragment_kind(entry.get("kind")) != "file":
+        return False
+    if str(entry.get("name") or "").strip() != "AGENTS.md":
+        return False
+    return all(seg in _ROOT_AGENTS_MD_CHAINS for seg in _resolve_part_chain(entry))
+
+
+def _resolve_default_part_scope(
+    entry: dict[str, object], *, allow_root_agents_fallback: bool = True
+) -> tuple[str, bool]:
+    kind = normalize_fragment_kind(entry.get("kind"), default="part")
+    if kind == "header":
+        return "user", False
+    raw_scope = str(entry.get("scope") or "").strip().lower()
+    if raw_scope in CANONICAL_FRAGMENT_SCOPES:
+        return raw_scope, False
+    if kind in ("rule", "rules"):
+        return "system", False
+    if allow_root_agents_fallback and is_root_agents_md_part(entry):
+        return "system", True
+    return "user", False
+
+
+def _ensure_parts_scope(parts: list[dict[str, object]]) -> list[dict[str, object]]:
+    allow_fb = True
+    out: list[dict[str, object]] = []
+    for p in parts:
+        qp = dict(p)
+        scope, used_fb = _resolve_default_part_scope(qp, allow_root_agents_fallback=allow_fb)
+        if used_fb:
+            allow_fb = False
+        qp["scope"] = scope
+        out.append(qp)
+    return out
+
+
+def classify_bundle_parts_for_api(
+    plan: dict[str, object],
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """Partition bundle_plan['parts'] into ([system] parts, [user] parts) in delivery order."""
+    raw_parts = [dict(p) for p in (plan.get("parts") or []) if isinstance(p, dict)]
+    sys_rules: list[dict[str, object]] = []
+    sys_other: list[dict[str, object]] = []
+    usr_hdrs: list[dict[str, object]] = []
+    usr_other: list[dict[str, object]] = []
+    allow_fb = True
+    for part in raw_parts:
+        scope, used_fb = _resolve_default_part_scope(part, allow_root_agents_fallback=allow_fb)
+        if used_fb:
+            allow_fb = False
+        kind = normalize_fragment_kind(part.get("kind"), default="part")
+        if scope == "system":
+            (sys_rules if kind in ("rule", "rules") else sys_other).append(part)
+        elif kind == "header":
+            usr_hdrs.append(part)
+        else:
+            usr_other.append(part)
+    return [*sys_rules, *sys_other], [*usr_hdrs, *usr_other]
 
 
 def _recompute_share_pct(plan: dict[str, object]) -> None:
@@ -184,17 +249,117 @@ def format_part_header(target: str, entry: dict[str, object], total: int) -> str
     )
 
 
+def _remap_plan_warnings(warnings: object, old_to_new: dict[int, int]) -> list[dict[str, object]]:
+    if not isinstance(warnings, list):
+        return []
+    changed = any(k != v for k, v in old_to_new.items())
+    out_w: list[dict[str, object]] = []
+    for w in warnings:
+        if not isinstance(w, dict):
+            continue
+        qw = dict(w)
+        if changed:
+            for ref_key in ("part_index", "overlap_with"):
+                rv = qw.get(ref_key)
+                if isinstance(rv, int) and rv in old_to_new:
+                    qw[ref_key] = old_to_new[rv]
+            if qw.get("code") in ("fragment_deduped", "fragment_overlap") and isinstance(qw.get("message"), str):
+                qw["message"] = re.sub(
+                    r"#(\d+)\b",
+                    lambda m: f"#{old_to_new.get(int(m.group(1)), int(m.group(1)))}",
+                    str(qw["message"]),
+                )
+        out_w.append(qw)
+    return out_w
+
+
 def reconcile_bundle_plan(plan: dict[str, object], full_text: str, *, track_lines: bool = True) -> dict[str, object]:
     out = dict(plan)
-    raw_parts = [dict(p) for p in (out.get("parts") or []) if isinstance(p, dict)]
-    had_header_part = bool(raw_parts and str(raw_parts[0].get("kind") or "") == "header")
-    non_hdr_parts = raw_parts[1:] if had_header_part else raw_parts
+    raw_parts = _ensure_parts_scope([dict(p) for p in (out.get("parts") or []) if isinstance(p, dict)])
+    had_header_part = any(str(p.get("kind") or "") == "header" for p in raw_parts)
+    non_hdr_parts = [p for p in raw_parts if str(p.get("kind") or "") != "header"]
     sum_lines = sum(int(p.get("lines") or 0) for p in non_hdr_parts)
     sum_chars = sum(_part_chars(p) for p in non_hdr_parts)
     sum_bytes = sum(int(p.get("bytes") or 0) for p in non_hdr_parts)
     sum_gpt = sum(int(p.get("gpt") or 0) for p in non_hdr_parts)
     sum_claude = sum(int(p.get("claude") or 0) for p in non_hdr_parts)
+    norm_full = full_text.replace("\r\n", "\n")
+    full_lines = norm_full.splitlines()
     full_tok = count_tokens(full_text.encode("utf-8"))
+    span = _find_session_header_span(full_lines)
+    out.pop("header", None)
+
+    if span is not None and span[3]:
+        block_start, _kv_start, kv_end, _ = span
+        sec_text = "\n".join(full_lines[block_start:kv_end]) + "\n"
+        sec_tok = count_tokens(sec_text.encode("utf-8"))
+        hdr_lines = max(0, int(full_tok["lines"]) - sum_lines, int(sec_tok["lines"]))
+        hdr_chars = max(0, int(full_tok["chars"]) - sum_chars, int(sec_tok["chars"]))
+        hdr_bytes = max(0, int(full_tok["bytes"]) - sum_bytes, int(sec_tok["bytes"]))
+        hdr_gpt = max(0, int(full_tok["gpt"]) - sum_gpt, int(sec_tok["gpt"]))
+        hdr_claude = max(0, int(full_tok["claude"]) - sum_claude, int(sec_tok["claude"]))
+        sys_parts, usr_parts = classify_bundle_parts_for_api({"parts": non_hdr_parts})
+        prev_offset = int(plan.get("line_offset") or 0)
+        if track_lines and prev_offset == 0 and not had_header_part:
+            before = list(full_lines[:block_start])
+            while before and not before[-1].strip():
+                before.pop()
+            after_idx = kv_end
+            while after_idx < len(full_lines) and not full_lines[after_idx].strip():
+                after_idx += 1
+            usr_delta = after_idx - (len(before) + 1 if before else 0)
+            if usr_delta:
+                for up in usr_parts:
+                    if isinstance(up.get("line_start"), int) and isinstance(up.get("line_end"), int):
+                        up["line_start"] = int(up["line_start"]) + usr_delta
+                        up["line_end"] = int(up["line_end"]) + usr_delta
+        hdr_part: dict[str, object] = {
+            "index": len(sys_parts) + 1,
+            "kind": "header",
+            "name": "Session",
+            "chain": [],
+            "scope": "user",
+            "lines": hdr_lines,
+            "chars": hdr_chars,
+            "bytes": hdr_bytes,
+            "gpt": hdr_gpt,
+            "claude": hdr_claude,
+            "line_start": block_start + 1,
+            "line_end": kv_end,
+        }
+        old_to_new: dict[int, int] = {}
+        ordered: list[dict[str, object]] = []
+        for qp in sys_parts:
+            old_idx = qp.get("index")
+            new_idx = len(ordered) + 1
+            if isinstance(old_idx, int):
+                old_to_new[old_idx] = new_idx
+            qp["index"] = new_idx
+            qp["scope"] = "system"
+            ordered.append(qp)
+        ordered.append(hdr_part)
+        for qp in usr_parts:
+            old_idx = qp.get("index")
+            new_idx = len(ordered) + 1
+            if isinstance(old_idx, int):
+                old_to_new[old_idx] = new_idx
+            qp["index"] = new_idx
+            qp["scope"] = "user"
+            ordered.append(qp)
+        out["parts"] = ordered
+        out["part_count"] = len(ordered)
+        out["lines"] = sum_lines + hdr_lines
+        out["chars"] = sum_chars + hdr_chars
+        out["bytes"] = sum_bytes + hdr_bytes
+        out["gpt"] = sum_gpt + hdr_gpt
+        out["claude"] = sum_claude + hdr_claude
+        out["gpt_exact"] = bool(full_tok["gpt_exact"])
+        out["line_offset"] = kv_end
+        if not had_header_part and "warnings" in out:
+            out["warnings"] = _remap_plan_warnings(out.get("warnings"), old_to_new)
+        _recompute_share_pct(out)
+        return out
+
     try:
         preamble_headers, _ = parse_stdin_preamble(full_text)
     except Exception:
@@ -211,7 +376,6 @@ def reconcile_bundle_plan(plan: dict[str, object], full_text: str, *, track_line
     hdr_bytes = _hdr_val("bytes", sum_bytes) if has_leading_headers else 0
     hdr_gpt = _hdr_val("gpt", sum_gpt) if has_leading_headers else 0
     hdr_claude = _hdr_val("claude", sum_claude) if has_leading_headers else 0
-    out.pop("header", None)
     if has_leading_headers and (hdr_lines > 0 or hdr_chars > 0):
         out["lines"] = sum_lines + hdr_lines
         out["chars"] = sum_chars + hdr_chars
@@ -220,11 +384,12 @@ def reconcile_bundle_plan(plan: dict[str, object], full_text: str, *, track_line
         out["claude"] = sum_claude + hdr_claude
         out["gpt_exact"] = bool(full_tok["gpt_exact"])
         hdr_end = max(1, offset) if offset > 0 else max(1, len(prefix.splitlines()))
-        hdr_part: dict[str, object] = {
+        hdr_part = {
             "index": 1,
             "kind": "header",
             "name": "Headers & spacing",
             "chain": [],
+            "scope": "user",
             "lines": hdr_lines,
             "chars": hdr_chars,
             "bytes": hdr_bytes,
@@ -233,23 +398,18 @@ def reconcile_bundle_plan(plan: dict[str, object], full_text: str, *, track_line
             "line_start": 1,
             "line_end": hdr_end,
         }
+        old_to_new = {}
         shifted_parts: list[dict[str, object]] = [hdr_part]
         for idx_p, p in enumerate(non_hdr_parts, 2):
             qp = dict(p)
+            if isinstance(qp.get("index"), int):
+                old_to_new[int(qp["index"])] = idx_p
             qp["index"] = idx_p
             shifted_parts.append(qp)
         out["parts"] = shifted_parts
         out["part_count"] = len(shifted_parts)
-        if not had_header_part and isinstance(out.get("warnings"), list):
-            new_warns: list[dict[str, object]] = []
-            for w in out["warnings"]:
-                if isinstance(w, dict):
-                    qw = dict(w)
-                    for ref_key in ("part_index", "overlap_with"):
-                        if isinstance(qw.get(ref_key), int):
-                            qw[ref_key] = int(qw[ref_key]) + 1
-                    new_warns.append(qw)
-            out["warnings"] = new_warns
+        if not had_header_part and "warnings" in out:
+            out["warnings"] = _remap_plan_warnings(out.get("warnings"), old_to_new)
     else:
         renumbered: list[dict[str, object]] = []
         for idx_p, p in enumerate(non_hdr_parts, 1):
@@ -283,6 +443,7 @@ def _build_bundle_plan(
     total_gpt = 0
     total_claude = 0
     gpt_exact = False
+    allow_agents_fb = True
 
     for idx, (meta, part_lines) in enumerate(raw_parts, 1):
         part_text = "\n".join(part_lines) + ("\n" if part_lines else "")
@@ -300,6 +461,8 @@ def _build_bundle_plan(
             "index": idx,
             "kind": normalize_fragment_kind(meta.get("kind"), default="part"),
         }
+        if meta.get("scope"):
+            entry["scope"] = str(meta["scope"]).strip().lower()
         if meta.get("id"):
             entry["id"] = str(meta["id"])
         name_val = str(meta.get("name") or meta.get("id") or "")
@@ -323,6 +486,10 @@ def _build_bundle_plan(
         entry["bytes"] = bytes_cnt
         entry["gpt"] = gpt_cnt
         entry["claude"] = claude_cnt
+        resolved_scope, used_fb = _resolve_default_part_scope(entry, allow_root_agents_fallback=allow_agents_fb)
+        if used_fb:
+            allow_agents_fb = False
+        entry["scope"] = resolved_scope
 
         total_lines += lines_cnt
         total_chars += chars_cnt
@@ -495,6 +662,245 @@ def parse_bundle_fragments(body_text: str, boundary: str | None = None) -> tuple
     return _split_section_fallback(norm_text, boundary_val)
 
 
+def _assign_scoped_ranges(
+    entries: list[dict[str, object]],
+    part_lines_list: list[list[str]],
+    hay_lines: list[str],
+    lo: int,
+    hi: int,
+    *,
+    collapse_blanks: bool,
+) -> None:
+    cursor = lo
+    for entry, part_lines in zip(entries, part_lines_list):
+        seq = _collapse_blank_runs(part_lines) if collapse_blanks else list(part_lines)
+        while seq and not seq[0].strip():
+            seq.pop(0)
+        while seq and not seq[-1].strip():
+            seq.pop()
+        if not seq:
+            continue
+        span = len(seq)
+        for pos in range(cursor, hi - span + 1):
+            if hay_lines[pos] == seq[0] and hay_lines[pos : pos + span] == seq:
+                entry["line_start"] = pos + 1
+                entry["line_end"] = pos + span
+                cursor = pos + span
+                break
+
+
+def assemble_scoped_bundle(
+    raw_body: str,
+    session_header_lines: list[str],
+    *,
+    boundary: str | None = None,
+) -> tuple[str, str, dict[str, object]]:
+    norm_text = (raw_body or "").replace("\r\n", "\n")
+    boundary_val = (boundary or "").strip() or None
+    session_block = "\n".join(["===== Session =====", *session_header_lines]) if session_header_lines else ""
+
+    items: list[dict[str, object]] = []
+    dedup_warns: list[dict[str, object]] = []
+    protocol = "empty"
+
+    if boundary_val and norm_text.strip():
+        esc = re.escape(boundary_val)
+        part_re = re.compile(rf"^\s*<!--\s*bundle:{esc}:part(?:\s+(\{{.*\}}))?\s*-->\s*$")
+        end_re = re.compile(rf"^\s*<!--\s*bundle:{esc}:end\s*-->\s*$")
+        cand_items: list[dict[str, object]] = []
+        stripped_lines: list[str] = []
+        part_spans: list[tuple[int, int] | None] = []
+        cur_start = 0
+        in_part = False
+        cur_meta: dict[str, object] = {}
+        cur_lines: list[str] = []
+        cur_open: str | None = None
+        cur_prefix: list[str] = []
+        cur_blank = False
+        unframed: list[str] = []
+        found_markers = 0
+
+        def _flush_unframed() -> tuple[list[str], bool]:
+            nonlocal unframed
+            uf = unframed
+            unframed = []
+            for m_uf, l_uf in _collect_unframed_parts(uf, is_first=(len(cand_items) == 0)):
+                cand_items.append({
+                    "meta": m_uf, "part_lines": l_uf, "prefix_lines": [],
+                    "open_marker": None, "close_marker": None, "had_blank": True,
+                })
+                part_spans.append(None)
+            sec_pfx = [ln for ln in uf if SECTION_HEADER_RE.match(ln.strip())]
+            had_b = (len(cand_items) > 0) and any(not ln.strip() for ln in uf)
+            return sec_pfx, had_b
+
+        for line in norm_text.splitlines():
+            m_part = part_re.match(line)
+            if m_part:
+                found_markers += 1
+                if in_part:
+                    cand_items.append({
+                        "meta": cur_meta, "part_lines": cur_lines, "prefix_lines": cur_prefix,
+                        "open_marker": cur_open, "close_marker": None, "had_blank": cur_blank,
+                    })
+                    part_spans.append((cur_start, len(stripped_lines)))
+                    cur_prefix, cur_blank = [], False
+                else:
+                    cur_prefix, cur_blank = _flush_unframed()
+                in_part = True
+                cur_open = line
+                cur_start = len(stripped_lines)
+                cur_lines = []
+                cur_meta = {}
+                if m_part.group(1):
+                    try:
+                        parsed = json.loads(m_part.group(1))
+                        if isinstance(parsed, dict):
+                            cur_meta = dict(parsed)
+                            if "kind" in cur_meta:
+                                cur_meta["kind"] = normalize_fragment_kind(cur_meta.get("kind"), default="part")
+                    except ValueError:
+                        cur_meta = {"kind": "part"}
+                continue
+            if end_re.match(line):
+                found_markers += 1
+                if in_part:
+                    cand_items.append({
+                        "meta": cur_meta, "part_lines": cur_lines, "prefix_lines": cur_prefix,
+                        "open_marker": cur_open, "close_marker": line, "had_blank": cur_blank,
+                    })
+                    part_spans.append((cur_start, len(stripped_lines)))
+                    in_part = False
+                    cur_meta, cur_lines, cur_open, cur_prefix, cur_blank = {}, [], None, [], False
+                continue
+            stripped_lines.append(line)
+            if in_part:
+                cur_lines.append(line)
+            else:
+                unframed.append(line)
+
+        if in_part:
+            cand_items.append({
+                "meta": cur_meta, "part_lines": cur_lines, "prefix_lines": cur_prefix,
+                "open_marker": cur_open, "close_marker": None, "had_blank": cur_blank,
+            })
+            part_spans.append((cur_start, len(stripped_lines)))
+        else:
+            _flush_unframed()
+
+        if found_markers > 0:
+            protocol = "boundary"
+            raw_pairs = [(it["meta"], it["part_lines"]) for it in cand_items]  # type: ignore[misc]
+            kept_pairs, _, dedup_warns = _dedupe_fragments(raw_pairs, part_spans, stripped_lines)
+            kept_ids = {id(pl) for _, pl in kept_pairs}
+            items = [it for it in cand_items if id(it["part_lines"]) in kept_ids]
+
+    if protocol != "boundary" and norm_text.strip():
+        clean_fb, plan_fb = _split_section_fallback(norm_text, boundary_val)
+        protocol = str(plan_fb.get("protocol") or "empty")
+        lines = clean_fb.splitlines()
+        for p in plan_fb.get("parts") or []:
+            if isinstance(p, dict):
+                ls, le = p.get("line_start"), p.get("line_end")
+                pl = lines[int(ls) - 1 : int(le)] if isinstance(ls, int) and isinstance(le, int) else []
+                items.append({
+                    "meta": dict(p), "part_lines": pl, "prefix_lines": [],
+                    "open_marker": None, "close_marker": None, "had_blank": True,
+                })
+
+    if not items:
+        full_text = (session_block + "\n") if session_block else ""
+        empty_plan = _build_bundle_plan("empty", boundary_val, [])
+        return full_text, full_text, (reconcile_bundle_plan(empty_plan, full_text) if full_text else empty_plan)
+
+    raw_parts_in = [(dict(it["meta"]), list(it["part_lines"])) for it in items]  # type: ignore[arg-type]
+    plan = _build_bundle_plan(protocol, boundary_val, raw_parts_in)
+    if dedup_warns:
+        plan["warnings"] = dedup_warns + list(plan["warnings"])  # type: ignore[arg-type]
+    plan_parts = [dict(p) for p in (plan.get("parts") or []) if isinstance(p, dict)]
+
+    sys_rules_i = [
+        i for i, p in enumerate(plan_parts)
+        if p.get("scope") == "system" and normalize_fragment_kind(p.get("kind")) in ("rule", "rules")
+    ]
+    sys_other_i = [
+        i for i, p in enumerate(plan_parts)
+        if p.get("scope") == "system" and normalize_fragment_kind(p.get("kind")) not in ("rule", "rules")
+    ]
+    usr_i = [i for i, p in enumerate(plan_parts) if p.get("scope") != "system"]
+    sys_i = [*sys_rules_i, *sys_other_i]
+
+    def _stitch(indices: list[int], *, raw: bool) -> str:
+        pieces: list[str] = []
+        for pos, idx in enumerate(indices):
+            it = items[idx]
+            pl = list(it["part_lines"])  # type: ignore[arg-type]
+            if not raw:
+                if protocol == "boundary":
+                    pl = _collapse_blank_runs(pl)
+                while pl and not pl[0].strip():
+                    pl.pop(0)
+                while pl and not pl[-1].strip():
+                    pl.pop()
+            pfx = list(it["prefix_lines"])  # type: ignore[arg-type]
+            blk: list[str] = list(pfx)
+            if raw and it["open_marker"] is not None:
+                blk.append(str(it["open_marker"]))
+                blk.extend(pl)
+                if it["close_marker"] is not None:
+                    blk.append(str(it["close_marker"]))
+            else:
+                blk.extend(pl)
+            if not blk:
+                continue
+            btxt = "\n".join(blk)
+            if not pieces:
+                pieces.append(btxt)
+            else:
+                prev_idx = indices[pos - 1]
+                single_nl = (prev_idx + 1 == idx) and not bool(it["had_blank"]) and not pfx
+                pieces.append(("\n" if single_nl else "\n\n") + btxt)
+        joined = "".join(pieces)
+        if not raw and protocol == "boundary":
+            joined = re.sub(r"\n{3,}", "\n\n", joined)
+        return joined.strip("\n")
+
+    sys_clean = _stitch(sys_i, raw=False)
+    usr_clean = _stitch(usr_i, raw=False)
+    sys_raw = _stitch(sys_i, raw=True)
+    usr_raw = _stitch(usr_i, raw=True)
+
+    clean_chunks = [c for c in (sys_clean, session_block, usr_clean) if c]
+    raw_chunks = [c for c in (sys_raw, session_block, usr_raw) if c]
+    full_text = ("\n\n".join(clean_chunks) + "\n") if clean_chunks else ""
+    raw_full_text = ("\n\n".join(raw_chunks) + "\n") if raw_chunks else ""
+
+    full_lines = full_text.splitlines()
+    span = _find_session_header_span(full_lines)
+    sys_entries = [plan_parts[i] for i in sys_i]
+    usr_entries = [plan_parts[i] for i in usr_i]
+    collapse = protocol == "boundary"
+    if span is not None and span[3]:
+        b_start, _, kv_end, _ = span
+        _assign_scoped_ranges(
+            sys_entries, [list(items[i]["part_lines"]) for i in sys_i], full_lines, 0, b_start, collapse_blanks=collapse  # type: ignore[arg-type]
+        )
+        _assign_scoped_ranges(
+            usr_entries, [list(items[i]["part_lines"]) for i in usr_i], full_lines, kv_end, len(full_lines), collapse_blanks=collapse  # type: ignore[arg-type]
+        )
+        plan["line_offset"] = kv_end
+    else:
+        _assign_scoped_ranges(
+            [*sys_entries, *usr_entries],
+            [list(items[i]["part_lines"]) for i in (*sys_i, *usr_i)],  # type: ignore[arg-type]
+            full_lines, 0, len(full_lines), collapse_blanks=collapse,
+        )
+        plan["line_offset"] = 0
+    plan["parts"] = [*sys_entries, *usr_entries]
+    plan = reconcile_bundle_plan(plan, full_text)
+    return full_text, raw_full_text, plan
+
+
 def _is_trailing_root_prompt_part(entry: dict[str, object]) -> bool:
     return normalize_fragment_kind(entry.get("kind")) == "prompt" and not _resolve_part_chain(entry)
 
@@ -510,12 +916,12 @@ def refresh_bundle_plan_after_edit(
         and parsed_plan.get("protocol") != "boundary"
     ):
         return None
-    prev_parts = [dict(p) for p in (prev_plan.get("parts") or []) if isinstance(p, dict)]
+    prev_parts = _ensure_parts_scope([dict(p) for p in (prev_plan.get("parts") or []) if isinstance(p, dict)])
     non_hdr = [p for p in prev_parts if str(p.get("kind") or "") != "header"]
     if not non_hdr:
         return None
-    has_trailing_root_prompt = _is_trailing_root_prompt_part(non_hdr[-1])
-    fixed_parts = non_hdr[:-1] if has_trailing_root_prompt else non_hdr
+    has_trailing_root_prompt = _is_trailing_root_prompt_part(prev_parts[-1])
+    fixed_parts = prev_parts[:-1] if has_trailing_root_prompt else prev_parts
     lines = text.splitlines()
     last_fixed_end = 0
     for p in fixed_parts:
@@ -540,12 +946,13 @@ def refresh_bundle_plan_after_edit(
         return None
     p_text = "\n".join(tail_lines) + "\n"
     tok = count_tokens(p_text.encode("utf-8"))
-    if has_trailing_root_prompt:
+    if has_trailing_root_prompt and _is_trailing_root_prompt_part(non_hdr[-1]):
         p_entry = dict(non_hdr[-1])
         non_hdr[-1] = p_entry
     else:
-        p_entry = {"kind": "prompt", "name": "Prompt", "chain": []}
+        p_entry = {"kind": "prompt", "name": "Prompt", "chain": [], "scope": "user"}
         non_hdr.append(p_entry)
+    p_entry["scope"] = "user"
     p_entry["lines"] = int(tok["lines"])
     p_entry["chars"] = int(tok["chars"])
     p_entry["bytes"] = int(tok["bytes"])
@@ -555,7 +962,8 @@ def refresh_bundle_plan_after_edit(
     p_entry["line_end"] = tail_end
     kept_plan = dict(prev_plan)
     kept_plan["parts"] = non_hdr
-    kept_plan["line_offset"] = _body_line_offset(text)
+    span = _find_session_header_span(lines)
+    kept_plan["line_offset"] = span[2] if (span is not None and span[3]) else _body_line_offset(text)
     return reconcile_bundle_plan(kept_plan, text, track_lines=False)
 
 
@@ -563,32 +971,54 @@ def refresh_bundle_plan_meta(sdir: Path, bundle_path: Path) -> None:
     if not bundle_path.is_file():
         return
     text = bundle_path.read_text(encoding="utf-8", errors="replace")
-    preamble_hdrs, body = parse_stdin_preamble(text)
+    sess_hdrs, body, had_sec = split_bundle_session_section(text)
+    hdr_lines = [f"{k}: {v}" for k, v in sess_hdrs]
     meta = read_session_meta(sdir)
     prev_plan = meta.get("bundle_plan") if isinstance(meta.get("bundle_plan"), dict) else None
     meta_hdrs = _parse_meta_header_items(sdir)
     boundary = get_bundle_boundary(meta_hdrs)
-    clean_body, parsed_plan = parse_bundle_fragments(body, boundary=boundary)
     raw_path = sdir / "0.raw"
+    if boundary and had_sec:
+        clean_full, raw_full, assembled = assemble_scoped_bundle(body, hdr_lines, boundary=boundary)
+        if assembled.get("protocol") == "boundary":
+            write_private(raw_path, raw_full, overwrite=True)
+            write_private(bundle_path, clean_full, overwrite=True)
+            update_session_meta(sdir, bundle_plan=assembled)
+            return
+    clean_body, parsed_plan = parse_bundle_fragments(body, boundary=boundary)
     if boundary and parsed_plan.get("protocol") == "boundary":
-        write_private(raw_path, text, overwrite=True)
-        hdr_block = "\n".join(f"{k}: {v}" for k, v in preamble_hdrs) + "\n" if preamble_hdrs else ""
-        text = hdr_block + ("\n" + clean_body + "\n" if (hdr_block and clean_body) else (clean_body + "\n" if clean_body else ""))
-        write_private(bundle_path, text, overwrite=True)
-        plan = reconcile_bundle_plan(parsed_plan, text)
+        if had_sec:
+            clean_full, raw_full, plan = assemble_scoped_bundle(body, hdr_lines, boundary=boundary)
+            write_private(raw_path, raw_full, overwrite=True)
+            write_private(bundle_path, clean_full, overwrite=True)
+        else:
+            write_private(raw_path, text, overwrite=True)
+            hdr_block = "\n".join(hdr_lines) + "\n" if hdr_lines else ""
+            text = hdr_block + ("\n" + clean_body + "\n" if (hdr_block and clean_body) else (clean_body + "\n" if clean_body else ""))
+            write_private(bundle_path, text, overwrite=True)
+            plan = reconcile_bundle_plan(parsed_plan, text)
         update_session_meta(sdir, bundle_plan=plan)
         return
     if raw_path.is_file() and boundary:
         raw_text = raw_path.read_text(encoding="utf-8", errors="replace")
-        _, raw_body = parse_stdin_preamble(raw_text)
-        raw_clean_body, raw_plan = parse_bundle_fragments(raw_body, boundary=boundary)
-        if raw_plan.get("protocol") == "boundary" and raw_clean_body == body:
-            hdr_block = "\n".join(f"{k}: {v}" for k, v in preamble_hdrs) + "\n" if preamble_hdrs else ""
-            new_raw = hdr_block + ("\n" + raw_body.strip("\n") + "\n" if (hdr_block and raw_body.strip()) else (raw_body.strip("\n") + "\n" if raw_body.strip() else ""))
-            write_private(raw_path, new_raw, overwrite=True)
-            plan = reconcile_bundle_plan(raw_plan, text)
-            update_session_meta(sdir, bundle_plan=plan)
-            return
+        _, raw_body, raw_had_sec = split_bundle_session_section(raw_text)
+        if had_sec or raw_had_sec:
+            exp_clean, new_raw, raw_plan = assemble_scoped_bundle(raw_body, hdr_lines, boundary=boundary)
+            if raw_plan.get("protocol") == "boundary" and exp_clean.strip() == text.strip():
+                write_private(raw_path, new_raw, overwrite=True)
+                if exp_clean != text:
+                    write_private(bundle_path, exp_clean, overwrite=True)
+                update_session_meta(sdir, bundle_plan=raw_plan)
+                return
+        else:
+            raw_clean_body, raw_plan = parse_bundle_fragments(raw_body, boundary=boundary)
+            if raw_plan.get("protocol") == "boundary" and raw_clean_body == body:
+                hdr_block = "\n".join(hdr_lines) + "\n" if hdr_lines else ""
+                new_raw = hdr_block + ("\n" + raw_body.strip("\n") + "\n" if (hdr_block and raw_body.strip()) else (raw_body.strip("\n") + "\n" if raw_body.strip() else ""))
+                write_private(raw_path, new_raw, overwrite=True)
+                plan = reconcile_bundle_plan(raw_plan, text)
+                update_session_meta(sdir, bundle_plan=plan)
+                return
     reconciled_edit = refresh_bundle_plan_after_edit(prev_plan, parsed_plan, text)
     if reconciled_edit is not None:
         update_session_meta(sdir, bundle_plan=reconciled_edit)
@@ -597,16 +1027,16 @@ def refresh_bundle_plan_meta(sdir: Path, bundle_path: Path) -> None:
     plan = reconcile_bundle_plan(parsed_plan, text)
     update_session_meta(sdir, bundle_plan=plan)
 
+
 def _enrich_bundle_plan(plan: dict[str, object], full_text: str | None = None) -> dict[str, object]:
     out = dict(plan)
-    parts = [dict(p) for p in (out.get("parts") or []) if isinstance(p, dict)]
+    parts = _ensure_parts_scope([dict(p) for p in (out.get("parts") or []) if isinstance(p, dict)])
     for p in parts:
-        chars = int(p.get("chars", 0) or 0)
-        p["chars"] = chars
+        p["chars"] = int(p.get("chars", 0) or 0)
     out["parts"] = parts
     if out.get("chars") is None:
         out["chars"] = sum(_part_chars(p) for p in parts)
-    has_hdr_part = bool(parts and str(parts[0].get("kind") or "") == "header")
+    has_hdr_part = any(str(p.get("kind") or "") == "header" for p in parts)
     if full_text is not None and not has_hdr_part:
         out = reconcile_bundle_plan(out, full_text)
     if "warnings" not in out:
@@ -622,7 +1052,7 @@ def load_session_bundle_plan(sdir: Path | None, bundle_path: Path | None = None)
     if isinstance(raw_plan, dict) and "parts" in raw_plan and "warnings" in raw_plan:
         return _enrich_bundle_plan(raw_plan, full_text=btext)
     if btext is not None:
-        _, body = parse_stdin_preamble(btext)
+        _, body, _ = split_bundle_session_section(btext)
         meta_hdrs = _parse_meta_header_items(sdir) if sdir is not None else []
         boundary = get_bundle_boundary(meta_hdrs)
         _, parsed_plan = parse_bundle_fragments(body, boundary=boundary)

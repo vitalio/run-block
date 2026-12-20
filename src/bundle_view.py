@@ -102,7 +102,7 @@ def bundle_row_heavy_level(line: str) -> str:
     m = _TABLE_ROW_RE.match(line)
     if not m:
         return ""
-    if m.group(3) == "total":
+    if m.group(3) in ("total", "system", "user"):
         return ""
     return _heavy_level(float(m.group(1)), _parse_tok_hi(m.group(2)))
 
@@ -158,21 +158,7 @@ def _collect_hierarchy_rows(
     plan: dict[str, object], *, edited: bool = False, totals: bool = True
 ) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
-    parts = [dict(p) for p in (plan.get("parts") or []) if isinstance(p, dict)]
-    hdr = plan.get("header")
-    if isinstance(hdr, dict) and (_part_chars(hdr) > 0 or int(hdr.get("lines") or 0) > 0):
-        if not (parts and str(parts[0].get("kind") or "") == "header"):
-            hdr_part = dict(hdr)
-            hdr_part.setdefault("index", 1)
-            hdr_part.setdefault("kind", "header")
-            hdr_part.setdefault("name", "Headers & spacing")
-            hdr_part.setdefault("chain", [])
-            shifted: list[dict[str, object]] = [hdr_part]
-            for idx_p, ep in enumerate(parts, 2):
-                qp = dict(ep)
-                qp["index"] = idx_p
-                shifted.append(qp)
-            parts = shifted
+    parts = _normalize_plan_parts_for_view(plan)
 
     if not parts:
         return []
@@ -277,12 +263,39 @@ def _collect_hierarchy_rows(
         else:
             _emit_part(it_obj, "", [], None, 0)
 
+    _, tot_row = _bundle_total_row(plan, parts, edited=edited)
+    return [dict(tot_row), *rows, dict(tot_row)] if totals else rows
+
+
+def _normalize_plan_parts_for_view(plan: dict[str, object]) -> list[dict[str, object]]:
+    parts = [dict(p) for p in (plan.get("parts") or []) if isinstance(p, dict)]
+    hdr = plan.get("header")
+    if isinstance(hdr, dict) and (_part_chars(hdr) > 0 or int(hdr.get("lines") or 0) > 0):
+        if not any(str(p.get("kind") or "") == "header" for p in parts):
+            hdr_part = dict(hdr)
+            hdr_part.setdefault("index", 1)
+            hdr_part.setdefault("kind", "header")
+            hdr_part.setdefault("name", "Headers & spacing")
+            hdr_part.setdefault("chain", [])
+            hdr_part.setdefault("scope", "user")
+            shifted: list[dict[str, object]] = [hdr_part]
+            for idx_p, ep in enumerate(parts, 2):
+                qp = dict(ep)
+                qp["index"] = idx_p
+                shifted.append(qp)
+            parts = shifted
+    return parts
+
+
+def _bundle_total_row(
+    plan: dict[str, object], parts: list[dict[str, object]], *, edited: bool
+) -> tuple[int, dict[str, object]]:
     part_cnt = len(parts)
     tot_chars = int(plan.get("chars") if plan.get("chars") is not None else (plan.get("bytes") or sum(_part_chars(p) for p in parts)))
     tot_gpt = int(plan.get("gpt") if plan.get("gpt") is not None else sum(int(p.get("gpt") or 0) for p in parts))
     tot_claude = int(plan.get("claude") if plan.get("claude") is not None else sum(int(p.get("claude") or 0) for p in parts))
     tot_desc = f"{part_cnt} part{'s' if part_cnt != 1 else ''}" + (" (edited)" if edited else "")
-    tot_row = _make_table_row(
+    return tot_chars, _make_table_row(
         kind="total",
         desc=tot_desc,
         chars_cnt=tot_chars,
@@ -292,7 +305,68 @@ def _collect_hierarchy_rows(
         part_num="",
         depth=0,
     )
+
+
+def _collect_order_rows(
+    plan: dict[str, object], *, edited: bool = False, totals: bool = True
+) -> list[dict[str, object]]:
+    parts = _normalize_plan_parts_for_view(plan)
+    if not parts:
+        return []
+    tot_chars, tot_row = _bundle_total_row(plan, parts, edited=edited)
+    sys_parts, usr_parts = classify_bundle_parts_for_api({"parts": parts})
+    rows: list[dict[str, object]] = []
+    for scope_kind, grp_parts in (("system", sys_parts), ("user", usr_parts)):
+        grp_chars = sum(_part_chars(p) for p in grp_parts)
+        grp_gpt = sum(int(p.get("gpt") or 0) for p in grp_parts)
+        grp_claude = sum(int(p.get("claude") or 0) for p in grp_parts)
+        grp_share = (
+            round(grp_chars * 100.0 / tot_chars, 1)
+            if tot_chars > 0
+            else round(sum(float(p.get("share_pct") or 0.0) for p in grp_parts), 1)
+        )
+        rc_errs = sum(1 for p in grp_parts if isinstance(p.get("rc"), int) and int(p["rc"]) != 0)
+        cnt = len(grp_parts)
+        grp_desc = f"{cnt} part{'s' if cnt != 1 else ''}" + (f" ({rc_errs} rc!=0)" if rc_errs else "")
+        grp_indices = [int(p["index"]) for p in grp_parts if isinstance(p.get("index"), int) and int(p["index"]) > 0]
+        rows.append(
+            _make_table_row(
+                kind=scope_kind,
+                desc=grp_desc,
+                chars_cnt=grp_chars,
+                gpt_cnt=grp_gpt,
+                claude_cnt=grp_claude,
+                share_pct=grp_share,
+                part_num="",
+                depth=0,
+                part_indices=grp_indices,
+            )
+        )
+        for pos, p in enumerate(grp_parts):
+            p_idx = int(p.get("index") or (pos + 1))
+            rows.append(
+                _make_table_row(
+                    kind=str(p.get("kind") or "part"),
+                    desc=_part_label(p) + _part_extras_suffix(p),
+                    chars_cnt=_part_chars(p),
+                    gpt_cnt=int(p.get("gpt") or 0),
+                    claude_cnt=int(p.get("claude") or 0),
+                    share_pct=float(p.get("share_pct") or 0.0),
+                    tree_prefix=_tree_connector([], pos == len(grp_parts) - 1),
+                    part_num=str(p_idx),
+                    depth=1,
+                    part_indices=[p_idx] if p_idx > 0 else [],
+                )
+            )
     return [dict(tot_row), *rows, dict(tot_row)] if totals else rows
+
+
+def _collect_bundle_rows(
+    plan: dict[str, object], *, mode: str = "tree", edited: bool = False, totals: bool = True
+) -> list[dict[str, object]]:
+    if mode == "order":
+        return _collect_order_rows(plan, edited=edited, totals=totals)
+    return _collect_hierarchy_rows(plan, edited=edited, totals=totals)
 
 
 def _render_bundle_table(rows: list[dict[str, object]], max_width: int, indent: str = "  ") -> list[str]:
@@ -379,9 +453,9 @@ def format_operation_table_lines(
     return _render_bundle_table(rows, max_width=max_width)
 
 def format_bundle_parts_lines(
-    plan: dict[str, object], max_width: int = 120, *, edited: bool = False, totals: bool = True
+    plan: dict[str, object], max_width: int = 120, *, edited: bool = False, totals: bool = True, mode: str = "tree"
 ) -> list[str]:
-    return _render_bundle_table(_collect_hierarchy_rows(plan, edited=edited, totals=totals), max_width=max_width)
+    return _render_bundle_table(_collect_bundle_rows(plan, mode=mode, edited=edited, totals=totals), max_width=max_width)
 
 
 def format_bundle_warning_items(plan: dict[str, object]) -> list[tuple[str, str]]:
@@ -392,7 +466,7 @@ def format_bundle_warning_items(plan: dict[str, object]) -> list[tuple[str, str]
         if w.get("message")
     ]
 
-def format_bundle_plan_text(plan: dict[str, object], *, session: str | None = None) -> str:
+def format_bundle_plan_text(plan: dict[str, object], *, session: str | None = None, mode: str = "tree") -> str:
     protocol = str(plan.get("protocol") or "empty")
     part_cnt = int(plan.get("part_count") or 0)
     lines_cnt = int(plan.get("lines") or 0)
@@ -404,7 +478,7 @@ def format_bundle_plan_text(plan: dict[str, object], *, session: str | None = No
         f"Bundle Plan ({hdr_target}, protocol: {protocol}):",
         f"Total: {lines_cnt} line{'s' if lines_cnt != 1 else ''} · {_human_chars(chars_cnt)} · {_format_tok_pair(gpt_cnt, claude_cnt)} ({part_cnt} part{'s' if part_cnt != 1 else ''})",
     ]
-    part_lines = format_bundle_parts_lines(plan, max_width=120)
+    part_lines = format_bundle_parts_lines(plan, max_width=120, mode=mode)
     if part_lines:
         out_lines.append("")
         out_lines.append(f"Parts ({part_cnt}):")
@@ -419,18 +493,27 @@ def format_bundle_plan_text(plan: dict[str, object], *, session: str | None = No
 
 def cmd_bundle_plan(argv: list[str], stdin_text: str | None = None) -> int:
     prog = prog_name()
-    usage = f"{prog} --bundle-plan [<session>] [--json]"
+    usage = f"{prog} --bundle-plan [<session>] [--order | --tree] [--json]"
     as_json = False
+    saw_order = False
+    saw_tree = False
     session_arg: str | None = None
     for a in argv:
         if a == "--json":
             as_json = True
+        elif a == "--order":
+            saw_order = True
+        elif a == "--tree":
+            saw_tree = True
         elif a.startswith("-"):
             raise SystemExit(f"{prog}: usage: {usage}")
         elif session_arg is None:
             session_arg = a
         else:
             raise SystemExit(f"{prog}: usage: {usage}")
+    if saw_order and saw_tree:
+        raise SystemExit(f"{prog}: --order and --tree cannot be combined (usage: {usage})")
+    mode = "order" if saw_order else "tree"
 
     plan: dict[str, object] | None = None
     if session_arg is not None:
@@ -465,6 +548,6 @@ def cmd_bundle_plan(argv: list[str], stdin_text: str | None = None) -> int:
             payload["session"] = session_arg
         sys.stdout.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
     else:
-        sys.stdout.write(format_bundle_plan_text(plan, session=session_arg))
+        sys.stdout.write(format_bundle_plan_text(plan, session=session_arg, mode=mode))
     sys.stdout.flush()
     return 0
