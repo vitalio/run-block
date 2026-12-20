@@ -208,7 +208,7 @@ class TestBundleView(RunBlockTestCase):
         self.assertNotIn("[total]", tty_out)
         self.assertIn("[rule]    ├─ r:bash", tty_out)
         self.assertIn("%   CHARS", tty_out)
-        self.assertIn("[header]  Headers & spacing", tty_out)
+        self.assertIn("[header]  Session", tty_out)
         self.assertIn("[cmd]     └─ failing_cmd", tty_out)
         self.assertIn("rc=2", tty_out)
         self.assertIn("Skipped clipboard copy.", tty_out)
@@ -340,7 +340,7 @@ class TestBundleView(RunBlockTestCase):
             # b focuses the parts table at #1 (header), down moves to r1, Enter opens PART, next_part moves to
             # p1, back returns to the ribbon, and back leaves the TUI
             steps_to_r1 = idx["r1"] - 1
-            keys = iter(["hist_bundle", *(["down"] * steps_to_r1), "enter", "next_part", "back", "back"])
+            keys = iter(["hist_bundle", *(["down"] * steps_to_r1), "enter", "next_part", "next_part", "back", "back"])
             with unittest.mock.patch.object(
                 self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys)
             ), unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
@@ -386,13 +386,15 @@ class TestBundleView(RunBlockTestCase):
         plan = res["bundle_plan"]
         self.assertIsInstance(plan, dict)
         parts = plan["parts"]
-        # #1 header, #2 injected block rule, #3 pkgA:r1, #4 pkgA:r2, #5 cmd, #6 prompt
+        # #1 injected block rule, #2 pkgA:r1, #3 pkgA:r2, #4 Session header, #5 cmd, #6 prompt
         self.assertEqual(plan["part_count"], 6)
         self.assertEqual([p["index"] for p in parts], [1, 2, 3, 4, 5, 6])
-        self.assertEqual([p["kind"] for p in parts], ["header", "rule", "rule", "rule", "cmd", "prompt"])
-        # Part #1 is extractable and contains the session headers
-        hdr_entry, hdr_chunk = self.mod.extract_bundle_part(plan, full_txt, 1)
+        self.assertEqual([p["kind"] for p in parts], ["rule", "rule", "rule", "header", "cmd", "prompt"])
+        self.assertEqual([p["scope"] for p in parts], ["system", "system", "system", "user", "user", "user"])
+        hdr_entry, hdr_chunk = self.mod.extract_bundle_part(plan, full_txt, 4)
         self.assertEqual(hdr_entry["kind"], "header")
+        self.assertEqual(hdr_entry["name"], "Session")
+        self.assertTrue(hdr_chunk.startswith("===== Session =====\n"))
         self.assertIn("Session: s77\n", hdr_chunk)
         self.assertIn("Task: F77\n", hdr_chunk)
 
@@ -412,10 +414,10 @@ class TestBundleView(RunBlockTestCase):
         self.assertEqual([r["num_str"] for r in h_rows], ["", "1", "2", "3", "4", "5", "6", "7", "8", ""])
         self.assertEqual(
             [r["part_indices"] for r in h_rows[1:-1]],
-            [[1], [2], [3, 4], [3, 4], [3], [4], [5], [6]],
+            [[1], [2, 3], [2, 3], [2], [3], [4], [5], [6]],
         )
 
-        # Physical appearance order: #1 [header] -> #2 run-block -> pkgA -> subB -> #3 r1 -> #4 r2 -> #5 cmd -> #6 prompt
+        # Physical appearance order: #1 run-block -> pkgA -> subB -> #2 r1 -> #3 r2 -> #4 [header] Session -> #5 cmd -> #6 prompt
         idx_hdr = next(i for i, ln in enumerate(table_lines) if "[header]" in ln)
         idx_rb = next(i for i, ln in enumerate(table_lines) if "vitalio/run-block:run" in ln)
         idx_pkga = next(i for i, ln in enumerate(table_lines) if "pkgA (2)" in ln)
@@ -424,12 +426,12 @@ class TestBundleView(RunBlockTestCase):
         idx_r2 = next(i for i, ln in enumerate(table_lines) if ln.endswith("r2"))
         idx_cmd = next(i for i, ln in enumerate(table_lines) if "git status -sb" in ln)
         idx_prm = next(i for i, ln in enumerate(table_lines) if "[prompt]" in ln)
-        self.assertLess(idx_hdr, idx_rb)
         self.assertLess(idx_rb, idx_pkga)
         self.assertLess(idx_pkga, idx_subb)
         self.assertLess(idx_subb, idx_r1)
         self.assertLess(idx_r1, idx_r2)
-        self.assertLess(idx_r2, idx_cmd)
+        self.assertLess(idx_r2, idx_hdr)
+        self.assertLess(idx_hdr, idx_cmd)
         self.assertLess(idx_cmd, idx_prm)
 
         # Hierarchical % column indentation: depth 0 vs depth 1 (subB) vs depth 2 (r1, r2)
@@ -457,6 +459,76 @@ class TestBundleView(RunBlockTestCase):
         self.assertTrue(any("make (failed)" in ln and "800ms" in ln for ln in plain))
         self.assertEqual(self.mod.bundle_row_heavy_level(plain[2]), "warn")
         self.assertEqual(self.mod.bundle_row_heavy_level(plain[1]), "accent")
+
+
+    def test_bundle_plan_order_mode_grouping_metrics_and_cli_flags(self):
+        nonce = "ord106"
+        stdin_text = (
+            "Bundle-Protocol: 1\n"
+            f"Bundle-Boundary: {nonce}\n"
+            "Role: work\nTask: F106\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"cmd","name":"git status","scope":"user","rc":0,"ms":3}} -->\n'
+            "## main\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"rule","id":"pkgA:r1","chain":["pkgA","subB"],"scope":"system"}} -->\n'
+            "Rule A1\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"file","name":"AGENTS.md","chain":[".context.bundle"],"scope":"system"}} -->\n'
+            "# Agents\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"prompt","name":"Prompt","scope":"user"}} -->\n'
+            "===== Prompt =====\nImplement F106\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+        )
+        self._assert_ok(self._run(["--start", "--session", "s_ord"], input=stdin_text))
+        sdir = self.tmp / "s_ord"
+        plan = self.mod.load_session_bundle_plan(sdir)
+        assert plan is not None
+
+        order_rows = self.mod._collect_order_rows(plan)
+        self.assertEqual([r["kind"] for r in order_rows], [
+            "total", "system", "rule", "rule", "file", "user", "header", "cmd", "prompt", "total"
+        ])
+        self.assertEqual([r["num_str"] for r in order_rows], ["", "", "1", "2", "3", "", "4", "5", "6", ""])
+        sys_row = order_rows[1]
+        usr_row = order_rows[5]
+        self.assertEqual(sys_row["desc"], "3 parts")
+        self.assertEqual(usr_row["desc"], "3 parts")
+        self.assertEqual(sys_row["part_indices"], [1, 2, 3])
+        self.assertEqual(usr_row["part_indices"], [4, 5, 6])
+
+        r_ord = self._run(["--bundle-plan", "s_ord", "--order"])
+        self._assert_ok(r_ord)
+        self.assertNotIn("LINES", r_ord.stdout)
+        self.assertIn("[system]  3 parts", r_ord.stdout)
+        self.assertIn("[user]    3 parts", r_ord.stdout)
+        self.assertNotIn("[bundle]", r_ord.stdout)
+        self.assertLess(r_ord.stdout.index("[system]  3 parts"), r_ord.stdout.index("vitalio/run-block:run"))
+        self.assertLess(r_ord.stdout.index("AGENTS.md"), r_ord.stdout.index("[user]    3 parts"))
+        self.assertLess(r_ord.stdout.index("[user]    3 parts"), r_ord.stdout.index("[header]  ├─ Session"))
+        for ln in r_ord.stdout.splitlines():
+            if "[system]" in ln or "[user]" in ln:
+                self.assertEqual(self.mod.bundle_row_heavy_level(ln), "")
+
+        r_tree = self._run(["--bundle-plan", "s_ord", "--tree"])
+        self._assert_ok(r_tree)
+        self.assertIn("[bundle]", r_tree.stdout)
+        self.assertNotIn("[system]", r_tree.stdout)
+        self.assertEqual(r_tree.stdout, self._run(["--bundle-plan", "s_ord"]).stdout)
+
+        for bad in (["--bundle-plan", "s_ord", "--order", "--tree"], ["--bundle-plan", "--tree", "--order"]):
+            with self.subTest(bad=bad):
+                r_bad = self._run(bad, input=stdin_text)
+                self.assertNotEqual(r_bad.returncode, 0)
+                self.assertIn("--order and --tree cannot be combined", r_bad.stderr)
+
+        # Stdin mode --order partitions interleaved parts while displaying their canonical part indices
+        r_stdin_ord = self._run(["--bundle-plan", "--order"], input=stdin_text)
+        self._assert_ok(r_stdin_ord)
+        self.assertIn("[system]  2 parts", r_stdin_ord.stdout)
+        self.assertIn("[user]    2 parts", r_stdin_ord.stdout)
+        self.assertRegex(r_stdin_ord.stdout, r"(?m)^\s*2\s+.*\[rule\]\s+├─ pkgA:r1$")
+        self.assertRegex(r_stdin_ord.stdout, r"(?m)^\s*1\s+.*\[cmd\]\s+├─ git status")
 
 
 if __name__ == "__main__":

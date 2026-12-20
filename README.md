@@ -93,7 +93,7 @@ todo F1 -B | context | run -P opus
 | `run [-y] [--headless] <session>/<step>` | Run a block from `stdin` (`-y`/`--yes` auto-confirms `START STEP` and reopens a completed session while keeping TUI cards; `--headless` disables TUI boxes and prompts) |
 | `run -r`, `--run [-c] [-y] [session]` | Ingest a full model reply from the system clipboard (`-c`/`--clipboard`, e.g. `run -rc`), `$VISUAL`/`$EDITOR` (on TTY `stdin`), or piped `stdin`, validate and repair the `RUN_BLOCK` / `RUN_FIX` block (or fenced code block when `[session]` is given) before allocating `<session>/<next_step>`, and display model reasoning (rendered as terminal Markdown) in `START STEP` |
 | `run --plan` | Analyze script from `stdin` and print JSON execution and safety plan |
-| `run --bundle-plan [<session>] [--json]` | Print the `Parts (<N>):` table and diagnostics from `stdin` or an existing session |
+| `run --bundle-plan [<session>] [--order \| --tree] [--json]` | Print the `Parts (<N>):` table (source-chain `--tree` by default, or `[system]`/`[user]` model-delivery `--order`) and diagnostics from `stdin` or an existing session |
 | `run --fix [-y] <session>/<target>` | Patch `<target>` script via Python on `stdin` and run as `<target>_N` |
 | `run --retry [-y] [session[/step]]` | Re-run a block, or the latest block of a session when only `<session>` is given (default: latest block overall; transparently restores archived sessions) |
 | `run --list`, `-l [--archive] [session \| --filter TEXT]` | List active and archived (`[ARCHIVED]`) sessions with block count, size, UTC timestamp, `Workdir`/`Role`/`Task` headers, the last step outcome (`ok (<duration>)`, `exit <rc> (<duration>)`, `syntax-error (exit <rc>)`, `not-run`, `aborted`, `saved`) and `next: <session>/<step>` for open sessions (`[DONE]` marks completed sessions without `next:`); `--archive` lists only archived sessions in `<base_dir>/archive/`, and `--filter TEXT` keeps only sessions whose name or any header value contains `TEXT` (case-insensitive) |
@@ -217,7 +217,7 @@ lowercase `[y/n]` and require an explicit `y` or `n`.
 | `/`, `n` / `N` | All `i(nfo)` views | Search the current view (fullscreen panel, `PART`, or operation view; in the step overview `/` first opens the focused panel, or the active log from `Actions`, fullscreen): `/` opens a footer query (smart case: case-insensitive unless the query contains uppercase; `Enter` applies, an empty query repeats the last one, `Esc` cancels), matches are highlighted with the current one styled distinctly when color is enabled, and the footer shows `/<query> i/N`; while a query is active `n` / `N` jump to the next/previous match (wrapping) instead of the next/previous part or operation, and `Esc` clears the query |
 | Mouse wheel | All `i(nfo)` views | Fullscreen views request no mouse tracking, so native terminal text selection works, and enable Alternate Scroll Mode (`?1007h`; disabled on exit and around external editors) so the wheel arrives as `Up`/`Down` in the active view (scrolling the report or a section, moving the `Parts` cursor, scrolling the active log while `Actions` is focused, or moving the built-in editor cursor) |
 | `1`..`9`, `Tab` / `Shift-Tab`, `[` / `]`, `{` / `}` | Card ribbon | `1`..`K` focus a visible card slot and `Tab` / `Shift-Tab` cycle the slots; `[` / `]` shift the ribbon window by one card keeping the active slot, and `{` / `}` jump to the first or last cards (nothing happens at an end); these keys also work while a step runs, and a pasted or executed step appends its card and focuses it |
-| `b`, `Up`/`Down`, `Enter` | `Step 0` card | `b` focuses the bundle parts table `#1..#M` (`[bundle]` folders and leaf parts) and switches `l(og)` to its `Part` tab; `Enter` opens `PART N/M` for a leaf part or `BUNDLE R/M` (with constituent part delimiters) for a folder row |
+| `b`, `o`, `Up`/`Down`, `Enter` | `Step 0` card | `b` focuses the bundle parts table and switches `l(og)` to its `Part` tab; `o` (`o(rder): model/tree`) toggles live between the source-chain hierarchy tree (`#1..#M`, `[bundle]` folders and leaf parts) and the `[system]`/`[user]` model-delivery order table (`#1..#N`, canonical part indices) while keeping `Part` log and viewer selection synchronized; `Enter` opens `PART N/M` for a leaf part or `BUNDLE R/M` (with constituent part delimiters) for a folder row |
 | `r` / `s` / `l` / `p` / `a`, `h`, `f` / `F`, `Esc`, `Enter` | Card ribbon | The Session Panel renders background-filled pills for the session, `Workdir`, and every other non-transport preamble header (`Role: <role>`, `Task: <task>`, `Title: <title>`, ...) on the left and `edited`, `sandbox:<mode>`, and `context: ~<used> / <limit> (<pct>%)` pills on the right (one row when it fits, two otherwise), while the Bottom Bar right shows the live session workflow status pill (`● RUNNING ...`, `● AWAITING EXECUTION`, `● AWAITING SEND TO MODEL`, `● AWAITING MODEL REPLY`, or `✓ DONE`). `K = max(1, (cols + 1) // (card_min_cols + 1))` cards share the width (`card_min_cols`, default 80); each card has a header row above its box (`[<slot>] Step <n>[: Input|Output] [LATEST|DONE] · <status> · <size> · ~<tokens>`) and its first panel title in the top border, and the active card's frame is accented. `Step 0`: `b(undle)`, `l(og)` (`Bundle` / `Part`), `p(rompt)` (the root user `Prompt` fragment), `a(ctions)`; `Step #: Input`: `r(easoning)` (rendered Markdown), `s(cript)` (operations `#1..#N`), `l(og)` (`Script` / `Part` / `Raw`), `a(ctions)`; `Step #: Output`: `r(esult)` (operation results with timings), `l(og)` (`Term` / `Part` / `Raw`), `p(rompt)`, `a(ctions)`. Panel letters focus panels of the active card (`a(ctions)` by default; the focused panel's own letter does nothing), and `h` opens the `Session Headers │ Step Headers` table fullscreen. Panels size to their wrapped content, `a(ctions)` stays at the bottom at its button rows, and empty panels collapse to their divider (a prose-only reply gives `r(easoning)` the card, a card without results gives `p(rompt)` the card). `f` zooms the focused panel to the card and `F` to the whole screen (tables share the zoom 50/50 with `l(og)`); `Esc` leaves the zoom, then returns a table focus (restoring its full log tab) or any panel to `a(ctions)`, then resets the selected button; `Enter` opens the focused panel fullscreen. Log tabs: `Script` (`block.sh`, or `fix.py`), `Part` (the selected operation), and `Raw` (the verbatim `<step>/reply.raw` or API turn, else thinking or `plan.md`); `Term` (operation headers `▸ [k/N] [<tag>] <desc> · ✓ <time>` with the output in the child's colors from `<step>/out.ansi`), `Part`, and `Raw` (the exact payload copied for the model). `L` cycles the active card's log tabs and `Left`/`Right` the focused log's. Colors use TrueColor, 256, or 16 colors (`NO_COLOR` renders plain), scripts and replies get line highlighting, and built panels are cached until their files, the live output, a log tab, or the width change |
 | `Up`/`Down`, `j`/`k`, `Enter` (`Parts` cursor) | `s(cript)` / `r(esult)` tables | One `Parts` cursor (part 1 on entry) moves across the numbered operation rows `1..N` of the focused column, highlights the selected row there, dims the matching row in the other column, and scrolls both columns together; focusing the table or moving the cursor switches that card's log to its `Part` tab (the `block.sh` slice in `Input Log`, the operation's `Term` block in `Output Log`), `Esc` restores the full tab and returns focus to `Actions`, and `Enter` opens `PART k/N` (`Command`, `Timing`, `Script-Range`) with the operation's `block.sh` slice from `Input`, or its captured output slice (`Range: lines a-b of <out>`) from `Output`; `n`/`N` step across operations, `e`/`E` open the shown artifact in the external editor (`block.sh` from `Input`, `out` from `Output`), `o` edits `out` from `Output`, `s` edits the script, `m` opens `meta.json` |
 | `Tab` (`Tab: full` / `Tab: parts`) | Fullscreen `Script` panel | Toggle both columns between the `Parts` breakdown tables and the full raw script and output text |
@@ -241,9 +241,12 @@ lowercase `[y/n]` and require an explicit `y` or `n`.
 
 - **Preamble headers & `Workdir` resolution**: Optional leading `Key: Value`
   lines on `stdin` (before the first blank line) are stored in
-  `<session>/meta.json`. Non-transport preamble headers emitted via `export`
-  (such as `Role`, `Task`, `Title`) appear in TUI headers and `<session>/0`
-  by default, while `Bundle-*` transport headers (`Bundle-Name`,
+  `<session>/meta.json`. `<session>/0` is assembled in `[system] -> [user]` delivery order: all
+  `scope == "system"` parts come first from token 0, followed by an explicit
+  `===== Session =====` section holding `Session`, `Next-Block`, `Workdir`,
+  optional `Sandbox`, `Date`, and non-transport preamble headers (such as
+  `Role`, `Task`, `Title`), followed by remaining `scope == "user"` parts,
+  while `Bundle-*` transport headers (`Bundle-Name`,
   `Bundle-Command`, `Bundle-Protocol`, `Bundle-Boundary`, `Bundle-Workdir`,
   `Bundle-Mount`, `Bundle-Pre-Run`, `Bundle-Post-Run`) remain in
   `<session>/meta.json` only. When
@@ -271,7 +274,9 @@ lowercase `[y/n]` and require an explicit `y` or `n`.
 - **Bundle protocol version & fragment kinds**: `Bundle-Protocol: 1` declares
   `context-bundle-protocol` v1; an unsupported version prints a warning on
   `stderr` while the bundle is still ingested. Fragments use the 4 canonical
-  kinds `rule`, `file`, `cmd`, and `prompt`. Repeatable
+  kinds `rule`, `file`, `cmd`, and `prompt` and carry `"scope": "system" | "user"`
+  (defaulting `rule` and legacy root `AGENTS.md` parts to `"system"`, and
+  `===== Session =====` plus `cmd`, other `file`, and `prompt` parts to `"user"`). Repeatable
   `-p`/`--prompt` text and interactive `p(rompt)` notes merge only into a
   trailing root user `prompt` fragment (`chain: []`, `name: "Prompt"`), or
   append a new trailing root `Prompt` part after upstream producer `prompt`
@@ -297,6 +302,7 @@ lowercase `[y/n]` and require an explicit `y` or `n`.
 
 ```bash
 run --bundle-plan s1
+run --bundle-plan s1 --order
 run --bundle-plan s1 --json
 run --show s1 --part 1
 run --show s1/0 --part 2

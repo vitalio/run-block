@@ -43,6 +43,8 @@ def _parse_pager_line(line: str) -> str:
         return "prompt"
     if ans in ("s", "script"):
         return "script"
+    if ans == "order":
+        return "order"
     if ans in ("o", "output"):
         return "output"
     if raw == "L":
