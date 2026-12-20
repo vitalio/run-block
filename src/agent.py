@@ -308,9 +308,10 @@ def split_bundle_for_api(
         if sdir is not None:
             bundle_plan = load_session_bundle_plan(sdir)
         if bundle_plan is None:
-            _, body, _ = split_bundle_session_section(bundle_text)
+            exp_sess = sdir.name if sdir is not None else None
+            _, body, _, span = _split_bundle_session_span(bundle_text, expected_session=exp_sess)
             _, parsed_plan = parse_bundle_fragments(body, boundary=None)
-            bundle_plan = reconcile_bundle_plan(parsed_plan, bundle_text)
+            bundle_plan = reconcile_bundle_plan(parsed_plan, bundle_text, session_span=span)
 
     parts = [dict(p) for p in (bundle_plan.get("parts") or []) if isinstance(p, dict)]
     sliced = _slice_bundle_parts_with_gaps(bundle_text, parts)

@@ -530,6 +530,51 @@ class TestBundleView(RunBlockTestCase):
         self.assertRegex(r_stdin_ord.stdout, r"(?m)^\s*2\s+.*\[rule\]\s+├─ pkgA:r1$")
         self.assertRegex(r_stdin_ord.stdout, r"(?m)^\s*1\s+.*\[cmd\]\s+├─ git status")
 
+        # Stdin --bundle-plan (--tree / --order / --json) never fabricates [header] Session from decoy fragments
+        decoy_clip = (
+            "===== File: clipboard.txt =====\n"
+            "Attached prior transcript:\n\n"
+            "===== Session =====\n"
+            "Session: s999\n"
+            "Next-Block: s999/1\n"
+            "Workdir: /tmp/decoy\n"
+            "Date: 2026-12-20 12:00 UTC\n\n"
+            "Trailing transcript line.\n"
+        )
+        decoy_stdin = (
+            "Bundle-Protocol: 1\n"
+            f"Bundle-Boundary: {nonce}\n"
+            "Role: work\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"file","name":"clipboard.txt","scope":"user"}} -->\n'
+            + decoy_clip
+            + f"<!-- bundle:{nonce}:end -->\n"
+            + f'<!-- bundle:{nonce}:part {{"kind":"rule","id":"pkgA:r1","chain":["pkgA"],"scope":"system"}} -->\n'
+            + "Rule A1\n"
+            + f"<!-- bundle:{nonce}:end -->\n"
+            + f'<!-- bundle:{nonce}:part {{"kind":"prompt","name":"Prompt","scope":"user"}} -->\n'
+            + "===== Prompt =====\nInspect transcript\n"
+            + f"<!-- bundle:{nonce}:end -->\n"
+        )
+        r_dec_json = self._run(["--bundle-plan", "--json"], input=decoy_stdin)
+        self._assert_ok(r_dec_json)
+        j_dec = json.loads(r_dec_json.stdout)
+        self.assertEqual(j_dec["part_count"], 3)
+        self.assertEqual([(p["index"], p["kind"], p["name"]) for p in j_dec["parts"]], [
+            (1, "file", "clipboard.txt"),
+            (2, "rule", "pkgA:r1"),
+            (3, "prompt", "Prompt"),
+        ])
+        self.assertEqual(j_dec["lines"], sum(p["lines"] for p in j_dec["parts"]))
+        self.assertEqual(j_dec["chars"], sum(p["chars"] for p in j_dec["parts"]))
+
+        r_dec_ord = self._run(["--bundle-plan", "--order"], input=decoy_stdin)
+        self._assert_ok(r_dec_ord)
+        self.assertNotIn("[header]", r_dec_ord.stdout)
+        self.assertIn("[system]  1 part", r_dec_ord.stdout)
+        self.assertIn("[user]    2 parts", r_dec_ord.stdout)
+        self.assertRegex(r_dec_ord.stdout, r"(?m)^\s*2\s+.*\[rule\]\s+└─ pkgA:r1$")
+        self.assertRegex(r_dec_ord.stdout, r"(?m)^\s*1\s+.*\[file\]\s+├─ clipboard\.txt$")
+
 
 if __name__ == "__main__":
     unittest.main()

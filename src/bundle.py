@@ -157,7 +157,7 @@ def set_session_bundle_header(sdir: Path, key: str, value: str) -> None:
     write_private(
         bundle_path,
         _update_bundle_text_header(
-            text, key, value, boundary=boundary, expected_session=sdir.name, hint_range=hint_range
+            text, key, value, expected_session=sdir.name, hint_range=hint_range
         ),
         overwrite=True,
     )

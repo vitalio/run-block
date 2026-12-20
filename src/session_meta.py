@@ -265,7 +265,6 @@ def _read_archived_bundle_head(
     arch_path: Path,
     session: str,
     *,
-    boundary: str | None = None,
     hint_range: tuple[int, int] | None = None,
 ) -> tuple[bool, list[str]]:
     try:
@@ -282,7 +281,6 @@ def _read_archived_bundle_head(
                     with src_f:
                         lines = _stream_bundle_header_lines(
                             (raw.decode("utf-8", errors="replace") for raw in src_f),
-                            boundary=boundary,
                             expected_session=session,
                             hint_range=hint_range,
                         )
@@ -343,7 +341,6 @@ def get_session_state(sdir: Path) -> str:
 
 BUNDLE_HEADER_RE = re.compile(r"^([A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z0-9-]+)?):\s*(.*)$")
 SESSION_SECTION_RE = re.compile(r"^={5,}\s*session\s*={5,}$", re.IGNORECASE)
-_ANY_BUNDLE_PART_RE = re.compile(r"^\s*<!--\s*bundle:([^\s:]+):part(?:\s+\{.*\})?\s*-->\s*$")
 _SESSION_ENVELOPE_PEER_KEYS = frozenset({"next-block", "workdir", "date"})
 
 
@@ -351,14 +348,24 @@ def _is_bundle_marker_comment(stripped: str) -> bool:
     return stripped.startswith("<!--") and "bundle:" in stripped
 
 
+def _has_raw_boundary_markers(text: str, boundary: str | None) -> bool:
+    b_val = (boundary or "").strip()
+    if not b_val or not text:
+        return False
+    esc = re.escape(b_val)
+    return bool(
+        re.search(rf"(?m)^\s*<!--\s*bundle:{esc}:part(?:\s+\{{.*\}})?\s*-->\s*$", text)
+        and re.search(rf"(?m)^\s*<!--\s*bundle:{esc}:end\s*-->\s*$", text)
+    )
+
+
 def _match_boundary_open(line: str, boundary_val: str | None) -> str | None:
-    if boundary_val:
-        esc = re.escape(boundary_val)
-        if re.match(rf"^\s*<!--\s*bundle:{esc}:part(?:\s+\{{.*\}})?\s*-->\s*$", line):
-            return boundary_val
+    if not boundary_val:
         return None
-    m = _ANY_BUNDLE_PART_RE.match(line)
-    return m.group(1) if m else None
+    esc = re.escape(boundary_val)
+    if re.match(rf"^\s*<!--\s*bundle:{esc}:part(?:\s+\{{.*\}})?\s*-->\s*$", line):
+        return boundary_val
+    return None
 
 
 def _match_boundary_close(line: str, active_nonce: str) -> bool:
@@ -415,37 +422,49 @@ def _iter_session_header_candidates(
     boundary: str | None = None,
 ) -> Iterator[tuple[int, int, int, bool, list[str], str]]:
     b_val = (boundary or "").strip() or None
-    closed_opens: set[int] | None = None
-    if isinstance(bundle_lines, list):
-        closed_opens = set()
-        open_idx: int | None = None
-        open_nonce: str | None = None
-        for i, ln in enumerate(bundle_lines):
-            lrs = ln.rstrip("\r\n")
-            if open_nonce is not None and _match_boundary_close(lrs, open_nonce):
-                assert open_idx is not None
-                closed_opens.add(open_idx)
-                open_idx, open_nonce = None, None
-                continue
-            cand_n = _match_boundary_open(lrs, b_val)
-            if cand_n is not None:
-                open_idx, open_nonce = i, cand_n
     it = enumerate(bundle_lines)
     top_lines: list[str] = []
     in_top = True
     active_nonce: str | None = None
+    span_buf: list[tuple[int, str]] = []
+    replay: list[tuple[int, str]] = []
+    replay_pos = 0
     pending: tuple[int, str] | None = None
     last_top_end = 0
+    prev_is_sep = True
+
+    def _next_line() -> tuple[int, str] | None:
+        nonlocal pending, replay_pos
+        if pending is not None:
+            item = pending
+            pending = None
+            return item
+        if replay_pos < len(replay):
+            item = replay[replay_pos]
+            replay_pos += 1
+            if replay_pos >= len(replay):
+                replay.clear()
+                replay_pos = 0
+            return item
+        try:
+            return next(it)
+        except StopIteration:
+            return None
 
     while True:
-        if pending is not None:
-            idx, raw = pending
-            pending = None
-        else:
-            try:
-                idx, raw = next(it)
-            except StopIteration:
-                break
+        item = _next_line()
+        if item is None:
+            if active_nonce is not None:
+                active_nonce = None
+                prev_is_sep = False
+                if span_buf:
+                    tail = replay[replay_pos:]
+                    replay = [*span_buf, *tail]
+                    replay_pos = 0
+                    span_buf = []
+                    continue
+            break
+        idx, raw = item
         rs = raw.rstrip("\r\n")
         s = rs.strip()
         if in_top:
@@ -461,6 +480,7 @@ def _iter_session_header_candidates(
             if not rs[:1].isspace() and BUNDLE_HEADER_RE.match(s):
                 top_lines.append(rs)
                 last_top_end = idx + 1
+                prev_is_sep = False
                 continue
             top_lines = []
             in_top = False
@@ -468,19 +488,33 @@ def _iter_session_header_candidates(
         if active_nonce is not None:
             if _match_boundary_close(rs, active_nonce):
                 active_nonce = None
+                span_buf.clear()
+                prev_is_sep = True
+                continue
+            if _match_boundary_open(rs, b_val) is not None:
+                tail = replay[replay_pos:]
+                replay = [*span_buf, (idx, raw), *tail]
+                replay_pos = 0
+                span_buf = []
+                active_nonce = None
+                prev_is_sep = False
+                continue
+            span_buf.append((idx, raw))
             continue
         opened = _match_boundary_open(rs, b_val)
         if opened is not None:
-            if closed_opens is None or idx in closed_opens:
-                active_nonce = opened
+            active_nonce = opened
+            span_buf = []
             continue
 
-        if not rs[:1].isspace() and SESSION_SECTION_RE.match(s):
+        if prev_is_sep and not rs[:1].isspace() and SESSION_SECTION_RE.match(s):
+            prev_is_sep = False
             sec_lines: list[str] = []
             valid = True
             kv_start = idx + 1
             kv_end = kv_start
-            for j, nxt in it:
+            while (nxt_item := _next_line()) is not None:
+                j, nxt = nxt_item
                 nrs = nxt.rstrip("\r\n")
                 ns = nrs.strip()
                 if not ns or ns.startswith("=====") or _is_bundle_marker_comment(ns):
@@ -497,6 +531,8 @@ def _iter_session_header_candidates(
                 sess_val = _parse_session_envelope(sec_lines)
                 if sess_val is not None:
                     yield (idx, kv_start, kv_end, True, sec_lines, sess_val)
+            continue
+        prev_is_sep = not s
 
     if in_top and top_lines:
         sess_val = _parse_session_envelope(top_lines)
@@ -573,21 +609,21 @@ def _stream_bundle_header_lines(
     return sel[4] if sel is not None else []
 
 
-def split_bundle_session_section(
+def _split_bundle_session_span(
     text: str,
     *,
     boundary: str | None = None,
     expected_session: str | None = None,
     hint_range: tuple[int, int] | None = None,
-) -> tuple[list[tuple[str, str]], str, bool]:
+) -> tuple[list[tuple[str, str]], str, bool, tuple[int, int, int, bool] | None]:
     if not text:
-        return [], "", False
+        return [], "", False, None
     lines = text.replace("\r\n", "\n").splitlines()
     span = _find_session_header_span(
         lines, boundary=boundary, expected_session=expected_session, hint_range=hint_range
     )
     if span is None:
-        return [], text.strip(), False
+        return [], text.strip(), False, None
     block_start, kv_start, kv_end, has_sec = span
     items: list[tuple[str, str]] = []
     idx_by_norm: dict[str, int] = {}
@@ -610,6 +646,19 @@ def split_bundle_session_section(
     while after and not after[0].strip():
         after.pop(0)
     rem = "\n".join([*before, "", *after] if (before and after) else [*before, *after]).strip()
+    return items, rem, has_sec, span
+
+
+def split_bundle_session_section(
+    text: str,
+    *,
+    boundary: str | None = None,
+    expected_session: str | None = None,
+    hint_range: tuple[int, int] | None = None,
+) -> tuple[list[tuple[str, str]], str, bool]:
+    items, rem, has_sec, _ = _split_bundle_session_span(
+        text, boundary=boundary, expected_session=expected_session, hint_range=hint_range
+    )
     return items, rem, has_sec
 
 
@@ -999,13 +1048,12 @@ def parse_bundle_header_items(
     has_bundle = bundle_file.is_file()
     meta = read_session_meta(session_dir)
     meta_items = _meta_header_items_from_dict(meta)
-    boundary = get_bundle_boundary(meta_items)
     hint_range = _header_part_line_range(meta)
     if has_bundle:
         try:
             with bundle_file.open(encoding="utf-8", errors="replace") as f:
                 hdr_lines = _stream_bundle_header_lines(
-                    f, boundary=boundary, expected_session=session_dir.name, hint_range=hint_range
+                    f, expected_session=session_dir.name, hint_range=hint_range
                 )
             return _merge_bundle_and_meta_headers(
                 hdr_lines, meta_items, has_bundle=True, include_transport=include_transport
@@ -1016,7 +1064,7 @@ def parse_bundle_header_items(
         arch_path = session_archive_path(session_dir.parent, session_dir.name)
         if arch_path.is_file():
             arch_has_bundle, arch_lines = _read_archived_bundle_head(
-                arch_path, session_dir.name, boundary=boundary, hint_range=hint_range
+                arch_path, session_dir.name, hint_range=hint_range
             )
             return _merge_bundle_and_meta_headers(
                 arch_lines, meta_items, has_bundle=arch_has_bundle, include_transport=include_transport
