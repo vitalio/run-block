@@ -1,7 +1,7 @@
-### 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
+### 🔎 [REVIEW] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
 
 > - **Depends on:** `F102`, `F108`, `F126`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36`
-> - **Note:** changes requested: anchor ===== Session ===== detection against decoy blocks in fragments, keep 0/0.raw in sync on multi-blank p(rompt) + header edits, align adjacent-marker spacing with split_bundle_for_api(), and deduplicate boundary scanner / remove dead BUNDLE_VIEW_MODES
+> - **Note:** Anchor Session header span resolution against fragment decoys, keep 0 and 0.raw normalized in sync on multi-blank p(rompt) notes and header edits, align adjacent boundary-marker spacing with split_bundle_for_api(), and deduplicate boundary scanning
 
 - Bump: `MINOR`
 - Consume `Bundle-Protocol: 1` `"scope": "system" | "user"` fragment metadata, place the dynamic session header block under an explicit `===== Session =====` section between `[system]` and `[user]` in `<session>/0`, and add a model-delivery order view mode alongside the source-chain hierarchy tree across `src/bundle.py`, `src/bundle_parse.py`, `src/bundle_plan.py`, `src/bundle_view.py`, `src/session_meta.py`, `src/agent.py`, `src/cli.py`, `src/ui_viewers.py`, `src/ui_pager.py`, `src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/header.py`, and `README.md`:
