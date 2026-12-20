@@ -106,11 +106,21 @@ def format_start_bundle(
     }
 
 
-def _update_bundle_text_header(text: str, key: str, value: str) -> str:
+def _update_bundle_text_header(
+    text: str,
+    key: str,
+    value: str,
+    *,
+    boundary: str | None = None,
+    expected_session: str | None = None,
+    hint_range: tuple[int, int] | None = None,
+) -> str:
     lines = text.splitlines()
     key_lower = re.sub(r"\s+", "-", key.strip().lower())
     remove_line = key_lower == "sandbox" and normalize_sandbox_mode(value.split()[0] if value.strip() else "") == "off"
-    span = _find_session_header_span(lines)
+    span = _find_session_header_span(
+        lines, boundary=boundary, expected_session=expected_session, hint_range=hint_range
+    )
     kv_start, kv_end = (span[1], span[2]) if span is not None else (0, 0)
     target_idx = -1
     workdir_idx = -1
@@ -140,13 +150,28 @@ def _update_bundle_text_header(text: str, key: str, value: str) -> str:
 
 def set_session_bundle_header(sdir: Path, key: str, value: str) -> None:
     bundle_path = ensure_session_bundle(sdir)
+    meta = read_session_meta(sdir)
+    boundary = get_bundle_boundary(_meta_header_items_from_dict(meta))
+    hint_range = _header_part_line_range(meta)
     text = bundle_path.read_text(encoding="utf-8", errors="replace")
-    write_private(bundle_path, _update_bundle_text_header(text, key, value), overwrite=True)
+    write_private(
+        bundle_path,
+        _update_bundle_text_header(
+            text, key, value, boundary=boundary, expected_session=sdir.name, hint_range=hint_range
+        ),
+        overwrite=True,
+    )
     raw_path = sdir / "0.raw"
     if raw_path.is_file():
         raw_text = raw_path.read_text(encoding="utf-8", errors="replace")
-        write_private(raw_path, _update_bundle_text_header(raw_text, key, value), overwrite=True)
-    if "bundle_plan" in read_session_meta(sdir):
+        write_private(
+            raw_path,
+            _update_bundle_text_header(
+                raw_text, key, value, boundary=boundary, expected_session=sdir.name
+            ),
+            overwrite=True,
+        )
+    if "bundle_plan" in meta:
         refresh_bundle_plan_meta(sdir, bundle_path)
 
 

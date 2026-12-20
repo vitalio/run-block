@@ -943,6 +943,55 @@ class TestAgentProtocolAndClients(RunBlockTestCase):
         self.assertNotIn("User-scoped agents.", split["system"])
         self.assertIn("User-scoped agents.", split["user"])
 
+        # Adjacent boundary markers (no blank line between end and part) keep exact parity with split_bundle_for_api()
+        adj = "adj106"
+        cmd_hdr = "===== " + chr(36) + " git status -sb ====="
+        adjacent_bundle = (
+            "Bundle-Protocol: 1\n"
+            f"Bundle-Boundary: {adj}\n"
+            "Role: work\nTask: F106\n\n"
+            "===== Rules =====\n"
+            f'<!-- bundle:{adj}:part {{"kind":"rule","id":"pkg:r1","chain":["pkg"],"scope":"system"}} -->\n'
+            "- Adjacent rule 1.\n"
+            f"<!-- bundle:{adj}:end -->\n"
+            f'<!-- bundle:{adj}:part {{"kind":"rule","id":"pkg:r2","chain":["pkg"],"scope":"system"}} -->\n'
+            "- Adjacent rule 2 with trailing blank.\n\n"
+            f"<!-- bundle:{adj}:end -->\n"
+            f'<!-- bundle:{adj}:part {{"kind":"rule","id":"pkg:r3","chain":["pkg"],"scope":"system"}} -->\n'
+            "- Adjacent rule 3.\n"
+            f"<!-- bundle:{adj}:end -->\n"
+            f'<!-- bundle:{adj}:part {{"kind":"file","name":"SYS1.md","scope":"system"}} -->\n'
+            "===== File: SYS1.md =====\nSystem file 1.\n"
+            f"<!-- bundle:{adj}:end -->\n"
+            f'<!-- bundle:{adj}:part {{"kind":"file","name":"SYS2.md","scope":"system"}} -->\n'
+            "===== File: SYS2.md =====\nSystem file 2.\n"
+            f"<!-- bundle:{adj}:end -->\n"
+            f'<!-- bundle:{adj}:part {{"kind":"cmd","name":"git status -sb","scope":"user"}} -->\n'
+            f"{cmd_hdr}\n## main\n"
+            f"<!-- bundle:{adj}:end -->\n"
+            f'<!-- bundle:{adj}:part {{"kind":"file","name":"USR.md","scope":"user"}} -->\n'
+            "===== File: USR.md =====\nUser file.\n"
+            f"<!-- bundle:{adj}:end -->\n"
+            f'<!-- bundle:{adj}:part {{"kind":"prompt","name":"Prompt","scope":"user"}} -->\n'
+            "===== Prompt =====\nVerify adjacent markers.\n"
+            f"<!-- bundle:{adj}:end -->\n"
+        )
+        s_adj = self._init_session_from_bundle("s_adj", adjacent_bundle)
+        b0_adj = (s_adj / "0").read_text(encoding="utf-8")
+        self.assertIn("- Adjacent rule 1.\n- Adjacent rule 2 with trailing blank.\n\n- Adjacent rule 3.", b0_adj)
+        self.assertIn("- Adjacent rule 3.\n\n===== File: SYS1.md =====", b0_adj)
+        self.assertIn("System file 1.\n\n===== File: SYS2.md =====", b0_adj)
+        self.assertIn(f"## main\n\n===== File: USR.md =====", b0_adj)
+        self.assertIn("User file.\n\n===== Prompt =====", b0_adj)
+
+        split_adj = self.mod.split_bundle_for_api(s_adj)
+        adj_sys, adj_usr = b0_adj.split("\n\n===== Session =====\n", 1)
+        self.assertEqual(adj_sys.replace(bash_rule, api_rule, 1), split_adj["system"])
+        self.assertEqual("===== Session =====\n" + adj_usr.rstrip("\n"), split_adj["user"])
+
+        self.mod.refresh_bundle_plan_meta(s_adj, s_adj / "0")
+        self.assertEqual((s_adj / "0").read_text(encoding="utf-8"), b0_adj)
+
 
 if __name__ == "__main__":
     import unittest
