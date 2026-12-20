@@ -400,6 +400,106 @@ class TestSessionMeta(RunBlockTestCase):
         self.assertIn("nonet", hdr_map["sandbox"])
         self.assertEqual(self.mod.get_sandbox_mode(sdir), "nonet")
 
+    def test_clean_bundle_streaming_and_iterator_guards_handle_unclosed_markers_and_unseparated_headings(self):
+        proj = self.tmp / "stream_proj"
+        proj.mkdir()
+        fake = self.tmp / "stream_fake"
+        fake.mkdir()
+
+        for sess_name, nonce, sb_mode in (("s_bnd", "qnonce", "strict"), ("s_plain", None, "nonet")):
+            with self.subTest(sess=sess_name, boundary=nonce):
+                quoted_markers = (
+                    'Quoted example: <!-- bundle:example:part {"kind":"rule"} -->\n'
+                    + (f'Same-nonce quote: <!-- bundle:{nonce}:part {{"kind":"rule"}} -->\n' if nonce else "")
+                    + "===== File: FORMAT.md =====\n"
+                    + "===== Session =====\n"
+                    + f"Session: {sess_name}\n"
+                    + f"Next-Block: {sess_name}/1\n"
+                    + f"Workdir: {fake}\n"
+                    + "Date: 2024-01-01 00:00 UTC\n"
+                )
+                if nonce:
+                    stdin_text = (
+                        "Bundle-Protocol: 1\n"
+                        f"Bundle-Boundary: {nonce}\n"
+                        "Role: work\n\n"
+                        f'<!-- bundle:{nonce}:part {{"kind":"rule","id":"pkg:quoted","scope":"system"}} -->\n'
+                        + quoted_markers
+                        + f"<!-- bundle:{nonce}:end -->\n"
+                        + f'<!-- bundle:{nonce}:part {{"kind":"prompt","name":"Prompt","scope":"user"}} -->\n'
+                        + "===== Prompt =====\nCheck quoted markers.\n"
+                        + f"<!-- bundle:{nonce}:end -->\n"
+                    )
+                else:
+                    stdin_text = (
+                        "Role: work\n\n"
+                        "===== Rules =====\n"
+                        + quoted_markers
+                        + "\n===== Prompt =====\nCheck plain quoted markers.\n"
+                    )
+                res = self.mod.format_start_bundle(
+                    sess_name, stdin_body=stdin_text, work_dir=proj, sandbox_mode=sb_mode
+                )
+                sdir = self.tmp / sess_name
+                sdir.mkdir(parents=True, exist_ok=True)
+                (sdir / "0").write_text(str(res["full"]), encoding="utf-8")
+                self.mod.write_session_meta(
+                    sdir, list(res["stdin_headers"]), bundle_plan=res["bundle_plan"]
+                )
+                # Even without hint_range in meta.json, clean <session>/0 streaming must not enter active_nonce
+                self.mod.update_session_meta(sdir, bundle_plan=None)
+                self.assertEqual(self.mod.get_sandbox_mode(sdir), sb_mode)
+                self.assertEqual(self.mod.get_work_dir(sdir).resolve(), proj.resolve())
+                act_hdrs = {k.lower(): v for k, v in self.mod.parse_bundle_header_items(sdir, include_transport=False)}
+                self.assertEqual(act_hdrs["session"], sess_name)
+                self.assertEqual(act_hdrs["role"], "work")
+
+                arch_path = self.mod.archive_session(sdir)
+                info = self.mod.inspect_archived_session(arch_path, sess_name)
+                arch_hdrs = {k.lower(): v for k, v in info["headers"]}
+                self.assertEqual(arch_hdrs["session"], sess_name)
+                self.assertEqual(Path(arch_hdrs["workdir"]).resolve(), proj.resolve())
+                self.assertIn(sb_mode, arch_hdrs["sandbox"])
+                self.assertEqual(arch_hdrs["role"], "work")
+                self.assertEqual(self.mod.get_sandbox_mode(sdir), sb_mode)
+
+        # Iterator scans with explicit boundary guard against unclosed opening markers while still skipping closed spans
+        raw_stream = (
+            '<!-- bundle:itbnd:part {"kind":"rule"} -->\n'
+            "Unclosed marker line above real session\n\n"
+            "===== Session =====\n"
+            "Session: s_iter\n"
+            "Next-Block: s_iter/1\n"
+            f"Workdir: {proj}\n"
+            "Date: 2026-12-20 20:00 UTC\n\n"
+            '<!-- bundle:itbnd:part {"kind":"file"} -->\n\n'
+            "===== Session =====\n"
+            "Session: s_iter\n"
+            "Next-Block: s_iter/1\n"
+            f"Workdir: {fake}\n"
+            "Date: 2020-01-01 00:00 UTC\n"
+            "<!-- bundle:itbnd:end -->\n"
+        )
+        streamed = self.mod._stream_bundle_header_lines(
+            (ln + "\n" for ln in raw_stream.splitlines()),
+            boundary="itbnd",
+            expected_session="s_iter",
+        )
+        self.assertIn(f"Workdir: {proj}", streamed)
+        self.assertNotIn(f"Workdir: {fake}", streamed)
+
+        # Boundary close marker in raw text allows immediate ===== Session =====, while unseparated mid-file lines do not
+        adj_close_raw = (
+            '<!-- bundle:itbnd:part {"kind":"rule"} -->\nRule\n<!-- bundle:itbnd:end -->\n'
+            "===== Session =====\nSession: s_adj\nNext-Block: s_adj/1\n"
+        )
+        self.assertEqual(
+            self.mod._stream_bundle_header_lines(iter(adj_close_raw.splitlines()), boundary="itbnd"),
+            ["Session: s_adj", "Next-Block: s_adj/1"],
+        )
+        unsep_mid = "Role: work\n===== Session =====\nSession: s_bad\nNext-Block: s_bad/1\n"
+        self.assertEqual(self.mod._stream_bundle_header_lines(iter(unsep_mid.splitlines())), [])
+
 
 if __name__ == "__main__":
     unittest.main()

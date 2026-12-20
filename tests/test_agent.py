@@ -992,6 +992,60 @@ class TestAgentProtocolAndClients(RunBlockTestCase):
         self.mod.refresh_bundle_plan_meta(s_adj, s_adj / "0")
         self.assertEqual((s_adj / "0").read_text(encoding="utf-8"), b0_adj)
 
+    def test_split_bundle_for_api_fallback_preserves_fragments_with_embedded_session_blocks(self) -> None:
+        nonce = "apidec"
+        sys_fmt = (
+            "===== File: FORMAT.md =====\n"
+            "===== Session =====\n"
+            "Session: s_api_dec\n"
+            "Next-Block: s_api_dec/1\n"
+            "Workdir: /tmp/fake_sys\n"
+            "Date: 2025-01-01 00:00 UTC\n"
+            "System format notes after example.\n"
+        )
+        usr_clip = (
+            "===== File: clipboard.txt =====\n"
+            "Captured log:\n\n"
+            "===== Session =====\n"
+            "Session: s_prev\n"
+            "Next-Block: s_prev/1\n"
+            "Workdir: /tmp/fake_usr\n"
+            "Date: 2025-02-01 00:00 UTC\n\n"
+            "Log tail after embedded session.\n"
+        )
+        bundle_in = (
+            "Bundle-Protocol: 1\n"
+            f"Bundle-Boundary: {nonce}\n"
+            "Role: work\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"file","name":"AGENTS.md","chain":[".context.bundle"],"scope":"system"}} -->\n'
+            "===== File: AGENTS.md =====\nRoot agents.\n\n"
+            + sys_fmt
+            + f"<!-- bundle:{nonce}:end -->\n"
+            + f'<!-- bundle:{nonce}:part {{"kind":"file","name":"clipboard.txt","scope":"user"}} -->\n'
+            + usr_clip
+            + f"<!-- bundle:{nonce}:end -->\n"
+            + f'<!-- bundle:{nonce}:part {{"kind":"prompt","name":"Prompt","scope":"user"}} -->\n'
+            + "===== Prompt =====\nVerify fallback API split.\n"
+            + f"<!-- bundle:{nonce}:end -->\n"
+        )
+        sdir = self._init_session_from_bundle("s_api_dec", bundle_in)
+        b0_text = (sdir / "0").read_text(encoding="utf-8")
+        expected_split = self.mod.split_bundle_for_api(sdir)
+
+        # Fallback 1: split_bundle_for_api(bundle_text=...) without preloaded bundle_plan
+        raw_text_split = self.mod.split_bundle_for_api(bundle_text=b0_text)
+        self.assertEqual(raw_text_split["system"], expected_split["system"])
+        self.assertEqual(raw_text_split["user"], expected_split["user"])
+        self.assertIn("System format notes after example.", raw_text_split["system"])
+        self.assertIn("Log tail after embedded session.", raw_text_split["user"])
+        self.assertIn("Workdir: /tmp/fake_usr", raw_text_split["user"])
+
+        # Fallback 2: sdir with bundle_plan cleared from meta.json
+        self.mod.update_session_meta(sdir, bundle_plan=None)
+        sdir_fb_split = self.mod.split_bundle_for_api(sdir)
+        self.assertEqual(sdir_fb_split["system"], expected_split["system"])
+        self.assertEqual(sdir_fb_split["user"], expected_split["user"])
+
 
 if __name__ == "__main__":
     import unittest

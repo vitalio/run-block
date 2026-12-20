@@ -454,6 +454,103 @@ class TestBundlePlan(RunBlockTestCase):
         self.assertEqual([(p["kind"], p["scope"]) for p in rec["parts"]], [("rule", "system"), ("header", "user"), ("prompt", "user")])
         self.assertEqual(self.mod.extract_bundle_part(rec, edited_txt, 3)[1], "===== Prompt =====\nAdded after session section\n")
 
+    def test_headerless_body_fragments_and_session_loader_fallbacks_ignore_embedded_session_decoys(self):
+        proj = self.tmp / "plan_proj"
+        proj.mkdir()
+        fake = self.tmp / "plan_fake"
+        fake.mkdir()
+
+        # 1. Unframed section fallback does not split files at ===== Session ===== or fabricate [header]
+        unframed_body = (
+            "===== Rules =====\n"
+            "- Core rule\n\n"
+            "===== File: FORMAT.md =====\n"
+            "===== Session =====\n"
+            "Session: s1\n"
+            "Next-Block: s1/1\n"
+            f"Workdir: {fake}\n"
+            "Date: 2025-01-01 00:00 UTC\n\n"
+            "===== Session =====\n"
+            "Session: s_decoy\n"
+            "Next-Block: s_decoy/1\n"
+            f"Workdir: {fake}\n"
+            "Date: 2025-01-02 00:00 UTC\n\n"
+            "Trailing line inside FORMAT.md\n\n"
+            "===== Prompt =====\n"
+            "Ship fix\n"
+        )
+        clean_uf, uf_plan = self.mod.parse_bundle_fragments(unframed_body, boundary=None)
+        self.assertEqual(
+            [(p["kind"], p["name"]) for p in uf_plan["parts"]],
+            [("rules", "Rules"), ("file", "FORMAT.md"), ("prompt", "Prompt")],
+        )
+        _, fmt_extracted = self.mod.extract_bundle_part(uf_plan, clean_uf, 2)
+        self.assertIn("Trailing line inside FORMAT.md", fmt_extracted)
+        self.assertIn("Session: s_decoy", fmt_extracted)
+
+        # 2. Session loader fallbacks forward resolved session_span past [system] decoys
+        nonce = "fbplan"
+        sys_doc = (
+            "===== File: FORMAT.md =====\n"
+            "===== Session =====\n"
+            "Session: s1\n"
+            "Next-Block: s1/1\n"
+            f"Workdir: {fake}\n"
+            "Date: 2025-01-01 00:00 UTC\n\n"
+            "===== Session =====\n"
+            "Session: s_other\n"
+            "Next-Block: s_other/1\n"
+            f"Workdir: {fake}\n"
+            "Date: 2025-01-02 00:00 UTC\n\n"
+            "Doc tail.\n"
+        )
+        stdin_text = (
+            "Bundle-Protocol: 1\n"
+            f"Bundle-Boundary: {nonce}\n"
+            "Role: work\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"file","name":"FORMAT.md","scope":"system"}} -->\n'
+            + sys_doc
+            + f"<!-- bundle:{nonce}:end -->\n"
+            + f'<!-- bundle:{nonce}:part {{"kind":"prompt","name":"Prompt","scope":"user"}} -->\n'
+            + "===== Prompt =====\nRun fallback checks.\n"
+            + f"<!-- bundle:{nonce}:end -->\n"
+        )
+        sdir = self.tmp / "s1"
+        res = self.mod.format_start_bundle("s1", stdin_body=stdin_text, work_dir=proj, sandbox_mode="strict")
+        sdir.mkdir(parents=True, exist_ok=True)
+        b0 = sdir / "0"
+        b0.write_text(str(res["full"]), encoding="utf-8")
+        orig_plan = res["bundle_plan"]
+        self.mod.write_session_meta(sdir, list(res["stdin_headers"]), bundle_plan=orig_plan)
+
+        # 2a. Legacy bundle_plan without a header part (_enrich_bundle_plan)
+        legacy_no_hdr = dict(orig_plan)
+        legacy_no_hdr["parts"] = [dict(p) for p in orig_plan["parts"] if p.get("kind") != "header"]
+        self.mod.update_session_meta(sdir, bundle_plan=legacy_no_hdr)
+        enriched = self.mod.load_session_bundle_plan(sdir, b0)
+        assert enriched is not None
+        hdr_p = next(p for p in enriched["parts"] if p["kind"] == "header")
+        _, hdr_txt = self.mod.extract_bundle_part(enriched, b0.read_text(encoding="utf-8"), hdr_p["index"])
+        self.assertIn(f"Workdir: {proj}", hdr_txt)
+        self.assertNotIn(f"Workdir: {fake}", hdr_txt)
+
+        # 2b. Missing bundle_plan in meta.json (load_session_bundle_plan fallback)
+        self.mod.update_session_meta(sdir, bundle_plan=None)
+        fb_loaded = self.mod.load_session_bundle_plan(sdir, b0)
+        assert fb_loaded is not None
+        self.assertEqual([p["kind"] for p in fb_loaded["parts"]].count("header"), 1)
+        fb_hdr = next(p for p in fb_loaded["parts"] if p["kind"] == "header")
+        _, fb_hdr_txt = self.mod.extract_bundle_part(fb_loaded, b0.read_text(encoding="utf-8"), fb_hdr["index"])
+        self.assertIn(f"Workdir: {proj}", fb_hdr_txt)
+
+        # 2c. refresh_bundle_plan_meta fallback without 0.raw
+        self.mod.refresh_bundle_plan_meta(sdir, b0)
+        refreshed = self.mod.load_session_bundle_plan(sdir, b0)
+        assert refreshed is not None
+        ref_hdr = next(p for p in refreshed["parts"] if p["kind"] == "header")
+        _, ref_hdr_txt = self.mod.extract_bundle_part(refreshed, b0.read_text(encoding="utf-8"), ref_hdr["index"])
+        self.assertIn(f"Workdir: {proj}", ref_hdr_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

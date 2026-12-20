@@ -998,7 +998,6 @@ def append_note_to_file(target: Path, note: str, *, as_prompt: bool) -> bool:
                 )
                 curr_hdrs, curr_body, curr_had_sec = split_bundle_session_section(
                     current,
-                    boundary=boundary,
                     expected_session=sdir.name,
                     hint_range=_header_part_line_range(meta),
                 )
