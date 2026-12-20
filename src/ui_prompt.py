@@ -985,19 +985,53 @@ def append_note_to_file(target: Path, note: str, *, as_prompt: bool) -> bool:
     _write_orig_backup_once(_orig_file_backup_path(target), raw)
     current = raw.decode("utf-8", errors="replace")
     if as_prompt:
+        updated: str | None = None
         sdir = _resolve_session_dir(path_hint=target)
         raw_path = (sdir / "0.raw") if (sdir is not None and target.name == "0") else None
         if raw_path is not None and raw_path.is_file() and sdir is not None:
-            meta_hdrs = _parse_meta_header_items(sdir)
-            boundary = get_bundle_boundary(meta_hdrs)
+            meta = read_session_meta(sdir)
+            boundary = get_bundle_boundary(_meta_header_items_from_dict(meta))
             if boundary:
                 raw_txt = raw_path.read_text(encoding="utf-8", errors="replace")
-                pre_hdrs, raw_body = parse_stdin_preamble(raw_txt)
-                new_raw_body = append_note_to_raw_bundle(raw_body, note=text, boundary=boundary)
-                hdr_block = "\n".join(f"{k}: {v}" for k, v in pre_hdrs) + "\n" if pre_hdrs else ""
-                new_raw_full = hdr_block + ("\n" + new_raw_body.strip("\n") + "\n" if (hdr_block and new_raw_body.strip()) else (new_raw_body.strip("\n") + "\n" if new_raw_body.strip() else ""))
-                write_private(raw_path, new_raw_full, overwrite=True)
-        updated = inject_embedded_prompt(current, prompt=text) + "\n"
+                raw_hdrs, raw_body, raw_had_sec = split_bundle_session_section(
+                    raw_txt, boundary=boundary, expected_session=sdir.name
+                )
+                curr_hdrs, curr_body, curr_had_sec = split_bundle_session_section(
+                    current,
+                    boundary=boundary,
+                    expected_session=sdir.name,
+                    hint_range=_header_part_line_range(meta),
+                )
+                hdr_lines = [f"{k}: {v}" for k, v in (curr_hdrs or raw_hdrs)]
+                if raw_had_sec or curr_had_sec:
+                    pre_clean, _, pre_plan = assemble_scoped_bundle(raw_body, hdr_lines, boundary=boundary)
+                    if pre_plan.get("protocol") == "boundary" and pre_clean.strip() == current.strip():
+                        new_raw_body = append_note_to_raw_bundle(raw_body, note=text, boundary=boundary)
+                        clean_full, new_raw_full, _ = assemble_scoped_bundle(
+                            new_raw_body, hdr_lines, boundary=boundary
+                        )
+                        write_private(raw_path, new_raw_full, overwrite=True)
+                        updated = clean_full
+                else:
+                    pre_clean_body, pre_plan = parse_bundle_fragments(raw_body, boundary=boundary)
+                    if pre_plan.get("protocol") == "boundary" and pre_clean_body.strip() == curr_body.strip():
+                        new_raw_body = append_note_to_raw_bundle(raw_body, note=text, boundary=boundary)
+                        new_clean_body, _ = parse_bundle_fragments(new_raw_body, boundary=boundary)
+                        hdr_block = "\n".join(hdr_lines) + "\n" if hdr_lines else ""
+                        raw_tail = new_raw_body.strip("\n")
+                        new_raw_full = hdr_block + (
+                            "\n" + raw_tail + "\n"
+                            if (hdr_block and raw_tail)
+                            else (raw_tail + "\n" if raw_tail else "")
+                        )
+                        write_private(raw_path, new_raw_full, overwrite=True)
+                        updated = hdr_block + (
+                            "\n" + new_clean_body + "\n"
+                            if (hdr_block and new_clean_body)
+                            else (new_clean_body + "\n" if new_clean_body else "")
+                        )
+        if updated is None:
+            updated = inject_embedded_prompt(current, prompt=text) + "\n"
     else:
         updated = current.rstrip("\n") + "\n\n" + text + "\n"
     target.write_text(updated, encoding="utf-8")

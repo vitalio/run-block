@@ -326,5 +326,80 @@ class TestSessionMeta(RunBlockTestCase):
         self.assertEqual(Path(self.mod.parse_bundle_headers(sdir)["workdir"]).resolve(), proj.resolve())
 
 
+    def test_session_header_resolution_ignores_fragment_decoys_active_and_archived(self):
+        proj = self.tmp / "real_proj"
+        proj.mkdir()
+        fake = self.tmp / "decoy_proj"
+        fake.mkdir()
+        decoy_blocks = (
+            "===== Session =====\n"
+            "Role: decoy_only_kv\n\n"
+            "===== Session =====\n"
+            "Session: <session>\n"
+            "Next-Block: <session>/1\n\n"
+            "===== Session =====\n"
+            "Session: s_other\n"
+            "Next-Block: s_other/1\n"
+            f"Workdir: {fake}\n"
+            "Date: 2025-01-01 00:00 UTC\n"
+        )
+        stdin_text = (
+            "Bundle-Protocol: 1\n"
+            "Bundle-Boundary: decarch\n"
+            "Role: work\n"
+            "Task: F106\n\n"
+            '<!-- bundle:decarch:part {"kind":"rule","id":"pkg:doc","scope":"system"} -->\n'
+            + decoy_blocks
+            + "<!-- bundle:decarch:end -->\n"
+            '<!-- bundle:decarch:part {"kind":"prompt","name":"Prompt","scope":"user"} -->\n'
+            "===== Prompt =====\nVerify decoy resistance.\n"
+            "<!-- bundle:decarch:end -->\n"
+        )
+        # Raw boundary text skips <!-- bundle:<nonce>:part --> ... <!-- bundle:<nonce>:end --> even for same-session decoys
+        raw_same_decoy = (
+            '<!-- bundle:decarch:part {"kind":"file","name":"SPEC.md","scope":"system"} -->\n'
+            "===== Session =====\n"
+            "Session: s1\n"
+            "Next-Block: s1/1\n"
+            f"Workdir: {fake}\n"
+            "Date: 2020-01-01 00:00 UTC\n"
+            "<!-- bundle:decarch:end -->\n\n"
+            "===== Session =====\n"
+            "Session: s1\n"
+            "Next-Block: s1/1\n"
+            f"Workdir: {proj}\n"
+            "Date: 2026-12-20 19:46 UTC\n"
+        )
+        span_raw = self.mod._find_session_header_span(raw_same_decoy.splitlines(), boundary="decarch")
+        assert span_raw is not None
+        self.assertEqual(span_raw, (8, 9, 13, True))
+        hdrs_raw, rem_raw, had_sec_raw = self.mod.split_bundle_session_section(raw_same_decoy, boundary="decarch")
+        self.assertTrue(had_sec_raw)
+        self.assertEqual(dict(hdrs_raw)["Workdir"], str(proj))
+        self.assertIn(f"Workdir: {fake}", rem_raw)
+        unclosed_raw = raw_same_decoy.replace("<!-- bundle:decarch:end -->\n", "")
+        span_unclosed = self.mod._find_session_header_span(
+            unclosed_raw.splitlines(), boundary="decarch", hint_range=(8, 12)
+        )
+        self.assertEqual(span_unclosed, (7, 8, 12, True))
+
+        sdir = self.tmp / "s1"
+        res = self.mod.format_start_bundle(
+            "s1", stdin_body=stdin_text, work_dir=proj, sandbox_mode="nonet"
+        )
+        sdir.mkdir(parents=True, exist_ok=True)
+        (sdir / "0").write_text(str(res["full"]), encoding="utf-8")
+        self.assertEqual(self.mod.get_sandbox_mode(sdir), "nonet")
+        self.assertEqual(self.mod.get_work_dir(sdir).resolve(), proj.resolve())
+
+        arch_path = self.mod.archive_session(sdir)
+        info = self.mod.inspect_archived_session(arch_path, "s1")
+        hdr_map = {k.lower(): v for k, v in info["headers"]}
+        self.assertEqual(hdr_map["session"], "s1")
+        self.assertEqual(Path(hdr_map["workdir"]).resolve(), proj.resolve())
+        self.assertIn("nonet", hdr_map["sandbox"])
+        self.assertEqual(self.mod.get_sandbox_mode(sdir), "nonet")
+
+
 if __name__ == "__main__":
     unittest.main()
