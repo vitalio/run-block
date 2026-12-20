@@ -101,14 +101,15 @@ class TestBundleParse(RunBlockTestCase):
         self.assertEqual(plan["boundary"], nonce)
         self.assertEqual(plan["part_count"], 5)
         parts = plan["parts"]
-        self.assertEqual([p["kind"] for p in parts], ["header", "rule", "cmd", "file", "prompt"])
-        self.assertEqual(parts[0]["name"], "Headers & spacing")
-        self.assertEqual(parts[0]["index"], 1)
-        self.assertEqual(parts[1]["id"], "vitalio/run-block:run")
-        self.assertEqual(parts[1]["name"], "vitalio/run-block:run")
-        self.assertEqual(parts[2]["rc"], 0)
-        self.assertEqual(parts[2]["ms"], 7)
-        self.assertEqual(parts[3]["name"], "AGENTS.md")
+        self.assertEqual([p["kind"] for p in parts], ["rule", "file", "header", "cmd", "prompt"])
+        self.assertEqual([p["scope"] for p in parts], ["system", "system", "user", "user", "user"])
+        self.assertEqual(parts[0]["id"], "vitalio/run-block:run")
+        self.assertEqual(parts[0]["name"], "vitalio/run-block:run")
+        self.assertEqual(parts[1]["name"], "AGENTS.md")
+        self.assertEqual(parts[2]["name"], "Session")
+        self.assertEqual(parts[2]["index"], 3)
+        self.assertEqual(parts[3]["rc"], 0)
+        self.assertEqual(parts[3]["ms"], 7)
         for p in parts:
             self.assertNotIn("body", p)
             self.assertNotIn("text", p)
@@ -191,8 +192,8 @@ class TestBundleParse(RunBlockTestCase):
         self.assertEqual(meta2["bundle_plan"]["protocol"], "sections")
         self.assertEqual(meta2["bundle_plan"]["part_count"], 3)
         self.assertEqual(
-            [(part["kind"], part["name"]) for part in meta2["bundle_plan"]["parts"]],
-            [("header", "Headers & spacing"), ("rules", "Rules"), ("prompt", "Prompt")],
+            [(part["kind"], part["name"], part["scope"]) for part in meta2["bundle_plan"]["parts"]],
+            [("rules", "Rules", "system"), ("header", "Session", "user"), ("prompt", "Prompt", "user")],
         )
 
         # 5. Editing <session>/0 refreshes bundle_plan in meta.json via refresh_bundle_meta
@@ -393,15 +394,19 @@ class TestBundleParse(RunBlockTestCase):
             work_dir=proj,
         )
         full_prepend = str(res_prepend["full"])
-        self.assertIn("\n\n===== Rules =====\n## Terminal blocks (`", full_prepend)
-        self.assertLess(full_prepend.index("## Terminal blocks (`"), full_prepend.index("Decoy section inside file"))
+        self.assertTrue(full_prepend.startswith("===== Rules =====\n## Terminal blocks (`"))
+        self.assertLess(full_prepend.index("## Terminal blocks (`"), full_prepend.index("===== Session ====="))
+        self.assertLess(full_prepend.index("===== Session ====="), full_prepend.index("Decoy section inside file"))
         plan_prepend = res_prepend["bundle_plan"]
         assert isinstance(plan_prepend, dict)
-        self.assertEqual(plan_prepend["parts"][0]["kind"], "header")
-        p0 = plan_prepend["parts"][1]
+        p0 = plan_prepend["parts"][0]
         self.assertEqual(p0["kind"], "rule")
         self.assertEqual(p0["id"], "vitalio/run-block:run")
         self.assertEqual(p0["chain"], ["vitalio/run-block"])
+        self.assertEqual(p0["scope"], "system")
+        self.assertEqual(plan_prepend["parts"][1]["kind"], "header")
+        self.assertEqual(plan_prepend["parts"][1]["name"], "Session")
+        self.assertEqual(plan_prepend["parts"][1]["scope"], "user")
 
         # 4. Bundle-Boundary: inserts into top-level '===== Rules =====' outside parts
         top_rules_body = (
@@ -453,7 +458,7 @@ class TestBundleParse(RunBlockTestCase):
         self.assertEqual(res_dedup_new["bundle_plan"]["part_count"], 2)
         self.assertEqual(
             [part.get("id") or part.get("kind") for part in res_dedup_new["bundle_plan"]["parts"]],
-            ["header", "vitalio/run-block:run"],
+            ["vitalio/run-block:run", "header"],
         )
 
         res_dedup_heading = self.mod.format_start_bundle(

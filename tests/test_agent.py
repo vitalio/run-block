@@ -911,6 +911,39 @@ class TestAgentProtocolAndClients(RunBlockTestCase):
         self.assertEqual(oai_req["messages"][-1], {"role": "user", "content": "Proceed with option A."})
 
 
+    def test_flat_bundle_shares_byte_identical_system_prefix_with_api_split(self) -> None:
+        nonce = "parity106"
+        bundle_in = (
+            "Bundle-Protocol: 1\n"
+            f"Bundle-Boundary: {nonce}\n"
+            "Role: work\nTask: F106\n\n"
+            "===== Rules =====\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"rule","id":"pkg:core","chain":["pkg"],"scope":"system"}} -->\n'
+            "- Core rule.\n"
+            f"<!-- bundle:{nonce}:end -->\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"file","name":"SPEC.md","chain":["docs"],"scope":"system"}} -->\n'
+            "===== File: SPEC.md =====\nSystem spec.\n"
+            f"<!-- bundle:{nonce}:end -->\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"file","name":"AGENTS.md","chain":[".context.bundle"],"scope":"user"}} -->\n'
+            "===== File: AGENTS.md =====\nUser-scoped agents.\n"
+            f"<!-- bundle:{nonce}:end -->\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"prompt","name":"Prompt","scope":"user"}} -->\n'
+            "===== Prompt =====\nCheck prefix.\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+        )
+        sdir = self._init_session_from_bundle("s_par", bundle_in)
+        b0 = (sdir / "0").read_text(encoding="utf-8")
+        split = self.mod.split_bundle_for_api(sdir)
+        sys_prefix, usr_suffix = b0.split("\n\n===== Session =====\n", 1)
+        _, bash_rule = self.mod.get_embedded_block_rule()
+        _, api_rule = self.mod.get_embedded_api_rule()
+        self.assertEqual(sys_prefix.replace(bash_rule, api_rule, 1), split["system"])
+        self.assertEqual("===== Session =====\n" + usr_suffix.rstrip("\n"), split["user"])
+        self.assertIn("SPEC.md", split["system"])
+        self.assertNotIn("User-scoped agents.", split["system"])
+        self.assertIn("User-scoped agents.", split["user"])
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

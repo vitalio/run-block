@@ -192,5 +192,50 @@ class TestUiRibbon(RunBlockTestCase):
         self.mod._sync_step_part_logs(rib, "s1/1", "output", part_mode=False)
         self.assertEqual((in_st.log_view["Input Log"], out_st.log_view["Output Log"]), ("input", "output"))
 
+    def test_bundle_panels_cache_key_and_footer_order_hint(self):
+        sdir = self.tmp / "s_rib_ord"
+        sdir.mkdir(parents=True)
+        b0 = sdir / "0"
+        nonce = "rib106"
+        stdin_text = (
+            f"Bundle-Boundary: {nonce}\nRole: work\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"rule","id":"pkg:r1","chain":["pkg","sub"],"scope":"system"}} -->\n'
+            "Rule one\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"rule","id":"pkg:r2","chain":["pkg","sub"],"scope":"system"}} -->\n'
+            "Rule two\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"prompt","name":"Prompt","scope":"user"}} -->\n'
+            "===== Prompt =====\nHello\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+        )
+        res = self.mod.format_start_bundle("s_rib_ord", stdin_body=stdin_text, work_dir=self.tmp, sandbox_mode="off")
+        b0.write_text(str(res["full"]), encoding="utf-8")
+        self.mod.write_session_meta(sdir, list(res["stdin_headers"]), bundle_plan=res["bundle_plan"])
+
+        rib = self.mod.RibbonState()
+        st = self.mod.ribbon_state_for(rib, "s_rib_ord/0", "bundle")
+        self.assertEqual(st.bundle_mode, "tree")
+        view = types.SimpleNamespace(kind="START SESSION", label="s_rib_ord/0", resolved_sdir=sdir, live=None)
+
+        tree_panels = self.mod.ribbon_bundle_panels(view, rib, "s_rib_ord/0", 90)
+        tree_txt = "\n".join(self.mod.ANSI_RE.sub("", ln) for ln in tree_panels["Script"]["subs"][0]["lines"])
+        self.assertIn("[bundle]  pkg (2)", tree_txt)
+        self.assertNotIn("[system]", tree_txt)
+
+        st.bundle_mode = "order"
+        ord_panels = self.mod.ribbon_bundle_panels(view, rib, "s_rib_ord/0", 90)
+        self.assertIsNot(ord_panels, tree_panels)
+        ord_txt = "\n".join(self.mod.ANSI_RE.sub("", ln) for ln in ord_panels["Script"]["subs"][0]["lines"])
+        self.assertIn("[system]  3 parts", ord_txt)
+        self.assertIn("[user]    2 parts", ord_txt)
+        self.assertNotIn("[bundle]", ord_txt)
+
+        tail_b = self.mod.ribbon_footer_tail(view, st, [], [], True, role="bundle")
+        tail_i = self.mod.ribbon_footer_tail(view, st, [], [], True, role="input")
+        self.assertIn("o(rder): model/tree", tail_b)
+        self.assertNotIn("o(rder): model/tree", tail_i)
+
+
 if __name__ == "__main__":
     unittest.main()

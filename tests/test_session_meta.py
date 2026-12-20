@@ -287,5 +287,44 @@ class TestSessionMeta(RunBlockTestCase):
         self.assertIn("Sandbox: nonet (rw: Workdir, /tmp; secrets: hidden; net: off)", end_box_act)
 
 
+    def test_archived_session_headers_read_past_large_system_prefix(self):
+        proj = self.tmp / "arch_proj"
+        proj.mkdir()
+        big_rule = "- System rule padding line for exceeding 4 KB prefix.\n" * 160
+        stdin_text = (
+            "Bundle-Protocol: 1\n"
+            "Bundle-Boundary: archbnd\n"
+            "Role: work\n"
+            "Task: F106\n\n"
+            '<!-- bundle:archbnd:part {"kind":"rule","id":"pkg:big","scope":"system"} -->\n'
+            + big_rule
+            + "<!-- bundle:archbnd:end -->\n"
+            '<!-- bundle:archbnd:part {"kind":"prompt","name":"Prompt","scope":"user"} -->\n'
+            "===== Prompt =====\nVerify archived headers.\n"
+            "<!-- bundle:archbnd:end -->\n"
+        )
+        sdir = self.tmp / "s1"
+        res = self.mod.format_start_bundle(
+            "s1", stdin_body=stdin_text, work_dir=proj, sandbox_mode="strict"
+        )
+        full_b0 = str(res["full"])
+        self.assertGreater(full_b0.index("===== Session ====="), 8192)
+        sdir.mkdir(parents=True, exist_ok=True)
+        (sdir / "0").write_text(full_b0, encoding="utf-8")
+        arch_path = self.mod.archive_session(sdir)
+        self.assertFalse(sdir.exists())
+        self.assertTrue(arch_path.is_file())
+
+        info = self.mod.inspect_archived_session(arch_path, "s1")
+        self.assertTrue(info["has_bundle"])
+        hdr_map = {k.lower(): v for k, v in info["headers"]}
+        self.assertEqual(Path(hdr_map["workdir"]).resolve(), proj.resolve())
+        self.assertIn("strict", hdr_map["sandbox"])
+        self.assertEqual(hdr_map["role"], "work")
+        self.assertEqual(hdr_map["task"], "F106")
+        self.assertEqual(self.mod.get_sandbox_mode(sdir), "strict")
+        self.assertEqual(Path(self.mod.parse_bundle_headers(sdir)["workdir"]).resolve(), proj.resolve())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -590,7 +590,10 @@ class TestBundle(RunBlockTestCase):
         self.assertIn("===== Rules =====\n## Terminal blocks (`", full_empty)
         self.assertIn("\n\n===== Prompt =====\nFirst prompt\n\nSecond prompt\n", full_empty)
         plan_empty = res_empty["bundle_plan"]
-        self.assertEqual([p["kind"] for p in plan_empty["parts"]], ["header", "rules", "prompt"])
+        self.assertEqual([p["kind"] for p in plan_empty["parts"]], ["rules", "header", "prompt"])
+        self.assertEqual([p["scope"] for p in plan_empty["parts"]], ["system", "user", "user"])
+        self.assertTrue(full_empty.startswith("===== Rules =====\n"))
+        self.assertIn("\n\n===== Session =====\nSession: s1\n", full_empty)
         self.assertEqual(plan_empty["parts"][2]["name"], "Prompt")
         _, part2_txt = self.mod.extract_bundle_part(plan_empty, full_empty, 3)
         self.assertEqual(part2_txt, "===== Prompt =====\nFirst prompt\n\nSecond prompt\n")
@@ -610,7 +613,7 @@ class TestBundle(RunBlockTestCase):
         full_plain = str(res_plain["full"])
         self.assertEqual(full_plain.count("===== Prompt ====="), 1)
         self.assertIn("===== Prompt =====\nUnlabeled base request\n\nExtra instruction\n", full_plain)
-        self.assertEqual([p["kind"] for p in res_plain["bundle_plan"]["parts"]], ["header", "rules", "prompt"])
+        self.assertEqual([p["kind"] for p in res_plain["bundle_plan"]["parts"]], ["rules", "header", "prompt"])
 
         # 3. Trailing ===== Prompt ===== section (plain and boundary-marked): appends inside trailing section
         res_trail_plain = self.mod.format_start_bundle(
@@ -646,7 +649,7 @@ class TestBundle(RunBlockTestCase):
         self.assertNotIn(f"bundle:{nonce}", full_trail_bnd)
         self.assertIn(f"Piped bundle prompt\n\nCLI extra prompt\n<!-- bundle:{nonce}:end -->", raw_trail_bnd)
         plan_trail_bnd = res_trail_bnd["bundle_plan"]
-        self.assertEqual([p["kind"] for p in plan_trail_bnd["parts"]], ["header", "rule", "rule", "prompt"])
+        self.assertEqual([p["kind"] for p in plan_trail_bnd["parts"]], ["rule", "rule", "header", "prompt"])
         _, bnd_prompt_chunk = self.mod.extract_bundle_part(plan_trail_bnd, full_trail_bnd, 4)
         self.assertEqual(bnd_prompt_chunk, "===== Prompt =====\nPiped bundle prompt\n\nCLI extra prompt\n")
 
@@ -671,7 +674,7 @@ class TestBundle(RunBlockTestCase):
         full_other_bnd = str(res_other_bnd["full"])
         self.assertTrue(full_other_bnd.endswith("===== Prompt =====\nAppended final prompt\n"))
         plan_other_bnd = res_other_bnd["bundle_plan"]
-        self.assertEqual([p["kind"] for p in plan_other_bnd["parts"]], ["header", "rule", "rule", "cmd", "prompt"])
+        self.assertEqual([p["kind"] for p in plan_other_bnd["parts"]], ["rule", "rule", "header", "cmd", "prompt"])
         self.assertEqual(plan_other_bnd["parts"][-1]["name"], "Prompt")
         _, bnd_appended_chunk = self.mod.extract_bundle_part(plan_other_bnd, full_other_bnd, 5)
         self.assertEqual(bnd_appended_chunk, "===== Prompt =====\nAppended final prompt\n")
@@ -891,6 +894,61 @@ class TestBundle(RunBlockTestCase):
         self.assertFalse(hasattr(self.mod, "record_parent_child_session"))
         for key in ("parent_session", "parent_step", "spawned_sessions"):
             self.assertNotIn(key, self.mod._SESSION_STATE_KEYS)
+
+    def test_scoped_session_section_placement_and_sandbox_header_mutation(self):
+        nonce = "f106bnd"
+        stdin_text = (
+            "Bundle-Protocol: 1\n"
+            f"Bundle-Boundary: {nonce}\n"
+            "Role: work\nTask: F106\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"cmd","name":"git status -sb","scope":"user","rc":0}} -->\n'
+            "===== " + chr(36) + " git status -sb =====\n## main\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"file","name":"POLICY.md","scope":"system"}} -->\n'
+            "===== File: POLICY.md =====\nSystem policy\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"file","name":"AGENTS.md","chain":[".context.bundle"],"scope":"user"}} -->\n'
+            "===== File: AGENTS.md =====\nExplicit user scope overrides filename\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"prompt","name":"Prompt","scope":"user"}} -->\n'
+            "===== Prompt =====\nShip F106\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+        )
+        sdir = self.tmp / "s_scoped"
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_start(["--session", "s_scoped"], stdin_text=stdin_text), 0)
+        b0 = (sdir / "0").read_text(encoding="utf-8")
+        b0_raw = (sdir / "0.raw").read_text(encoding="utf-8")
+        self.assertTrue(b0.startswith("===== Rules =====\n"))
+        self.assertTrue(b0_raw.startswith("===== Rules =====\n"))
+        self.assertLess(b0.index("POLICY.md"), b0.index("===== Session ====="))
+        cmd_hdr = "===== " + chr(36) + " git status -sb ====="
+        self.assertLess(b0.index("===== Session ====="), b0.index(cmd_hdr))
+        self.assertLess(b0.index("===== Session ====="), b0.index("Explicit user scope"))
+        self.assertLess(b0_raw.index("POLICY.md"), b0_raw.index("===== Session ====="))
+        self.assertLess(b0_raw.index("===== Session ====="), b0_raw.index(cmd_hdr))
+        plan = self.mod.load_session_bundle_plan(sdir)
+        assert plan is not None
+        self.assertEqual(
+            [(p["kind"], p.get("name"), p["scope"]) for p in plan["parts"]],
+            [
+                ("rule", "vitalio/run-block:run", "system"),
+                ("file", "POLICY.md", "system"),
+                ("header", "Session", "user"),
+                ("cmd", "git status -sb", "user"),
+                ("file", "AGENTS.md", "user"),
+                ("prompt", "Prompt", "user"),
+            ],
+        )
+        self.mod.set_session_bundle_header(sdir, "Sandbox", self.mod.format_sandbox_header("nonet"))
+        self.assertEqual(self.mod.get_sandbox_mode(sdir), "nonet")
+        b0_sb = (sdir / "0").read_text(encoding="utf-8")
+        self.assertLess(b0_sb.index("===== Session ====="), b0_sb.index("Sandbox: nonet"))
+        self.assertLess(b0_sb.index("Sandbox: nonet"), b0_sb.index("Date:"))
+        plan_sb = self.mod.load_session_bundle_plan(sdir)
+        assert plan_sb is not None
+        _, prompt_chunk = self.mod.extract_bundle_part(plan_sb, b0_sb, 6)
+        self.assertEqual(prompt_chunk, "===== Prompt =====\nShip F106\n")
 
     def test_sandbox_header_reports_mount_count(self):
         fmt = self.mod.format_sandbox_header

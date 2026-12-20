@@ -71,7 +71,7 @@ HELP_INSPECT_COMMANDS = (
     ("--show [session[/step]]", "Show session info (<session>), <session>/0 bundle, or block script, output, and backups"),
     ("--show <session> --part N", "Print only part N of <session>/0 (1-based part index, see --bundle-plan --json)"),
     ("--show <ref> --script|--out", "Print only a block's script or only its output"),
-    ("--bundle-plan [sess]", "Print the Parts table and warnings of a bundle from stdin or session (--json)"),
+    ("--bundle-plan [opts] [sess]", "Print the Parts table and warnings from stdin or session (--order, --tree, --json)"),
     ("--plan", "Analyze the script from stdin and print the JSON execution and safety plan"),
 )
 
@@ -1070,7 +1070,7 @@ def _read_archived_bundle_head(arch_path: Path, session: str) -> tuple[bool, lis
                     if src_f is None:
                         return True, []
                     with src_f:
-                        return True, src_f.read(4096).decode("utf-8", errors="replace").splitlines()
+                        return True, _stream_bundle_header_lines(raw.decode("utf-8", errors="replace") for raw in src_f)
     except (OSError, tarfile.TarError, ValueError):
         pass
     return False, []
@@ -1126,6 +1126,118 @@ def get_session_state(sdir: Path) -> str:
 
 
 BUNDLE_HEADER_RE = re.compile(r"^([A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z0-9-]+)?):\s*(.*)$")
+SESSION_SECTION_RE = re.compile(r"^={5,}\s*session\s*={5,}$", re.IGNORECASE)
+
+
+def _is_bundle_marker_comment(stripped: str) -> bool:
+    return stripped.startswith("<!--") and "bundle:" in stripped
+
+
+def _find_session_header_span(lines: list[str]) -> tuple[int, int, int, bool] | None:
+    for idx, line in enumerate(lines):
+        if line[:1].isspace() or not SESSION_SECTION_RE.match(line.strip()):
+            continue
+        j = idx + 1
+        valid = True
+        while j < len(lines):
+            s = lines[j].strip()
+            if not s or s.startswith("=====") or _is_bundle_marker_comment(s):
+                break
+            if not BUNDLE_HEADER_RE.match(s):
+                valid = False
+                break
+            j += 1
+        if valid and j > idx + 1:
+            return (idx, idx + 1, j, True)
+    j = 0
+    while j < len(lines):
+        s = lines[j].strip()
+        if not s or s.startswith("=====") or _is_bundle_marker_comment(s):
+            break
+        if not BUNDLE_HEADER_RE.match(s):
+            return None
+        j += 1
+    return (0, 0, j, False) if j > 0 else None
+
+
+def _stream_bundle_header_lines(bundle_lines: Iterator[str] | list[str]) -> list[str]:
+    it = iter(bundle_lines)
+    top_cand: list[str] = []
+    in_top = True
+    pending: str | None = None
+    while True:
+        if pending is not None:
+            raw = pending
+            pending = None
+        else:
+            try:
+                raw = next(it)
+            except StopIteration:
+                break
+        s = raw.strip()
+        if in_top:
+            if not s or s.startswith("=====") or _is_bundle_marker_comment(s):
+                in_top = False
+                if top_cand and any(
+                    re.sub(r"\s+", "-", BUNDLE_HEADER_RE.match(x).group(1).strip().lower()) in HIDDEN_SESSION_HEADER_KEYS  # type: ignore[union-attr]
+                    for x in top_cand
+                ):
+                    return top_cand
+                pending = raw
+                continue
+            if BUNDLE_HEADER_RE.match(s):
+                top_cand.append(s)
+                continue
+            top_cand = []
+            in_top = False
+        if not raw[:1].isspace() and SESSION_SECTION_RE.match(s):
+            sec_hdrs: list[str] = []
+            valid = True
+            for nxt in it:
+                ns = nxt.strip()
+                if not ns or ns.startswith("=====") or _is_bundle_marker_comment(ns):
+                    pending = nxt
+                    break
+                if not BUNDLE_HEADER_RE.match(ns):
+                    valid = False
+                    pending = nxt
+                    break
+                sec_hdrs.append(ns)
+            if valid and sec_hdrs:
+                return sec_hdrs
+    return top_cand
+
+
+def split_bundle_session_section(text: str) -> tuple[list[tuple[str, str]], str, bool]:
+    if not text:
+        return [], "", False
+    lines = text.replace("\r\n", "\n").splitlines()
+    span = _find_session_header_span(lines)
+    if span is None:
+        return [], text.strip(), False
+    block_start, kv_start, kv_end, has_sec = span
+    items: list[tuple[str, str]] = []
+    idx_by_norm: dict[str, int] = {}
+    for ln in lines[kv_start:kv_end]:
+        m = BUNDLE_HEADER_RE.match(ln.strip())
+        if not m:
+            continue
+        rk = re.sub(r"\s+", "-", m.group(1).strip())
+        nk = rk.lower()
+        val = m.group(2).strip()
+        if nk in idx_by_norm:
+            items[idx_by_norm[nk]] = (rk, val)
+        else:
+            idx_by_norm[nk] = len(items)
+            items.append((rk, val))
+    before = list(lines[:block_start])
+    while before and not before[-1].strip():
+        before.pop()
+    after = list(lines[kv_end:])
+    while after and not after[0].strip():
+        after.pop(0)
+    rem = "\n".join([*before, "", *after] if (before and after) else [*before, *after]).strip()
+    return items, rem, has_sec
 
 
 HIDDEN_SESSION_HEADER_KEYS = frozenset({
@@ -1472,7 +1584,7 @@ def _merge_bundle_and_meta_headers(
     items: list[tuple[str, str]] = []
     index_by_norm: dict[str, int] = {}
     if has_bundle:
-        for line in bundle_lines:
+        for line in _stream_bundle_header_lines(bundle_lines):
             stripped = line.strip()
             if not stripped:
                 continue
@@ -1567,7 +1679,7 @@ def inspect_archived_session(
                     f_bun = tf.extractfile(member)
                     if f_bun is not None:
                         with f_bun:
-                            bundle_head_lines = f_bun.read(4096).decode("utf-8", errors="replace").splitlines()
+                            bundle_head_lines = _stream_bundle_header_lines(raw.decode("utf-8", errors="replace") for raw in f_bun)
                 elif len(rel) == 2 and _STEP_DIR_RE.fullmatch(rel[0]) and member.isfile():
                     stem, fname = rel[0], rel[1]
                     if fname in _STEP_ARTIFACTS:
@@ -3818,6 +3930,8 @@ _TAG_COLORS = {
 }
 _BUNDLE_TAG_COLORS = {
     "total": "\x1b[1;97m",
+    "system": "\x1b[1;36m",
+    "user": "\x1b[1;34m",
     "header": "\x1b[2m",
     "bundle": "\x1b[1;34m",
     "group": "\x1b[1;34m",
@@ -4786,6 +4900,7 @@ def _build_start_bundle_parts(
     plan: dict[str, object] | None = None,
     edited: bool = False,
     totals: bool = True,
+    mode: str = "tree",
 ) -> tuple[list[str], list[str]]:
     if plan is None:
         loaded = load_session_bundle_plan(sdir, bundle_path)
@@ -4796,7 +4911,7 @@ def _build_start_bundle_parts(
     max_row_len = max_width if max_width is not None else max(24, _hr_width() - 2)
     breakdown: list[str] = []
     if details:
-        part_lines = format_bundle_parts_lines(plan, max_width=max_row_len, edited=edited, totals=totals)
+        part_lines = format_bundle_parts_lines(plan, max_width=max_row_len, edited=edited, totals=totals, mode=mode)
         if part_lines:
             breakdown.extend(_colorize_bundle_lines(part_lines))
     warnings_sec: list[str] = []
@@ -5875,6 +5990,8 @@ def _parse_pager_line(line: str) -> str:
         return "prompt"
     if ans in ("s", "script"):
         return "script"
+    if ans == "order":
+        return "order"
     if ans in ("o", "output"):
         return "output"
     if raw == "L":
@@ -7289,6 +7406,7 @@ def _collect_info_report(
     extra_lines: list[str] | None = None,
     edited: bool | None = None,
     for_sections: bool = False,
+    bundle_mode: str = "tree",
 ) -> tuple[list[str], list[str]]:
     kind = title_kind.strip()
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path)
@@ -7345,6 +7463,7 @@ def _collect_info_report(
                 max_width=max_content_w,
                 plan=plan_obj,
                 edited=b_edited,
+                mode=bundle_mode,
             )
             if breakdown:
                 body_sections.extend(breakdown)
@@ -7459,7 +7578,7 @@ def _collect_info_report(
     if not body_sections and resolved_sdir is not None and (resolved_sdir / "0").is_file():
         s_plan = load_session_bundle_plan(resolved_sdir, resolved_sdir / "0")
         if isinstance(s_plan, dict):
-            part_lines = format_bundle_parts_lines(s_plan, max_width=max_content_w, totals=False)
+            part_lines = format_bundle_parts_lines(s_plan, max_width=max_content_w, totals=False, mode=bundle_mode)
             if part_lines:
                 p_cnt = int(s_plan.get("part_count") or 0)
                 shdr = f"Session Bundle Parts ({p_cnt}):"
@@ -7954,13 +8073,15 @@ def _edit_for_key(view: InfoViewState, target: Path, key: str) -> dict[str, obje
     return _edit_artifact(view, target)
 
 
-def _info_table_rows(sdir: Path | None, bundle_path: Path | None) -> tuple[dict[str, object] | None, list[dict[str, object]]]:
+def _info_table_rows(
+    sdir: Path | None, bundle_path: Path | None, *, mode: str = "tree"
+) -> tuple[dict[str, object] | None, list[dict[str, object]]]:
     if sdir is None or bundle_path is None or not bundle_path.is_file():
         return None, []
     plan = load_session_bundle_plan(sdir, bundle_path)
     if not isinstance(plan, dict):
         return None, []
-    all_rows = _collect_hierarchy_rows(plan)
+    all_rows = _collect_order_rows(plan) if mode == "order" else _collect_hierarchy_rows(plan)
     numbered = [r for r in all_rows if isinstance(r, dict) and str(r.get("num_str") or "").isdigit()]
     return plan, numbered
 
@@ -8160,9 +8281,11 @@ def _build_part_screen(
     return _compose_pager_frame(header_rows, all_items, cols, rows, scroll_top, tail, search=search)
 
 
-def bundle_row_part(sdir: Path | None, bundle_path: Path | None, row_no: int) -> dict[str, object]:
+def bundle_row_part(
+    sdir: Path | None, bundle_path: Path | None, row_no: int, *, mode: str = "tree"
+) -> dict[str, object]:
     """Text of numbered bundle table row row_no: one fragment, or each fragment of a folder row with delimiters."""
-    plan, numbered_rows = _info_table_rows(sdir, bundle_path)
+    plan, numbered_rows = _info_table_rows(sdir, bundle_path, mode=mode)
     res: dict[str, object] = {
         "entry": None, "folder_entries": [], "lines": [], "error": "", "row": None, "indices": [],
         "total_rows": len(numbered_rows), "total_parts": 0,
@@ -8203,10 +8326,32 @@ def bundle_row_part(sdir: Path | None, bundle_path: Path | None, row_no: int) ->
     return res
 
 
-def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, dict[str, object] | None]:
+def _remap_bundle_cursor(
+    sdir: Path | None, bundle_path: Path | None, cursor: int, old_mode: str, new_mode: str
+) -> int:
+    cur_info = bundle_row_part(sdir, bundle_path, cursor, mode=old_mode)
+    indices = list(cur_info.get("indices") or [])  # type: ignore[arg-type]
+    _, new_rows = _info_table_rows(sdir, bundle_path, mode=new_mode)
+    if not new_rows:
+        return 1
+    if indices:
+        target = int(indices[0])
+        for pos, row in enumerate(new_rows, 1):
+            if row.get("part_indices") == [target]:
+                return pos
+        for pos, row in enumerate(new_rows, 1):
+            r_idx = row.get("part_indices")
+            if isinstance(r_idx, list) and target in r_idx:
+                return pos
+    return max(1, min(len(new_rows), cursor))
+
+
+def _open_part_viewer(
+    view: InfoViewState, initial_row_no: int, *, mode: str = "tree"
+) -> tuple[int, dict[str, object] | None]:
     if view.resolved_sdir is None or view.out_path is None:
         return initial_row_no, None
-    total_rows = int(bundle_row_part(view.resolved_sdir, view.out_path, initial_row_no)["total_rows"])
+    total_rows = int(bundle_row_part(view.resolved_sdir, view.out_path, initial_row_no, mode=mode)["total_rows"])
     if total_rows < 1:
         return initial_row_no, None
     meta_file = _info_meta_path("START SESSION", view.resolved_sdir, None, view.out_path)
@@ -8214,7 +8359,7 @@ def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, di
     part_scroll = 0
     search = PagerSearch()
     while True:
-        part = bundle_row_part(view.resolved_sdir, view.out_path, row_no)
+        part = bundle_row_part(view.resolved_sdir, view.out_path, row_no, mode=mode)
         p_indices = list(part["indices"])
         is_single = len(p_indices) == 1
         disp_no = p_indices[0] if is_single else row_no
@@ -8258,12 +8403,14 @@ def _open_part_viewer(view: InfoViewState, initial_row_no: int) -> tuple[int, di
             return row_no, None
 
 
-def bundle_log_source(sdir: Path | None, bundle_path: Path | None, part_cursor: int | None) -> tuple[list[str], bytes]:
+def bundle_log_source(
+    sdir: Path | None, bundle_path: Path | None, part_cursor: int | None, *, mode: str = "tree"
+) -> tuple[list[str], bytes]:
     """Step 0 Log text and plain bytes: the full <session>/0 payload, or the fragments of table row part_cursor."""
     if part_cursor is None:
         data = _read_bytes(bundle_path)
         return data.decode("utf-8", errors="replace").splitlines(), data
-    part = bundle_row_part(sdir, bundle_path, part_cursor)
+    part = bundle_row_part(sdir, bundle_path, part_cursor, mode=mode)
     lines = list(part["lines"]) or [str(part["error"] or "(empty part)")]
     return lines, "\n".join(ANSI_RE.sub("", ln) for ln in lines).encode("utf-8")
 
@@ -8892,6 +9039,8 @@ LOG_PANELS = {
 }
 PART_LOG_MODES = frozenset(modes[1] for modes in LOG_PANELS.values())
 LOG_VIEW_HINT = "L Left/Right: log tab"
+BUNDLE_VIEW_MODES = ("tree", "order")
+BUNDLE_ORDER_HINT = "o(rder): model/tree"
 STEP_SECTION_NAMES = (*HEADER_SECTIONS, "Reasoning", "Script", "Output", INPUT_LOG, OUTPUT_LOG, "Prompt")
 SCROLL_KEYS = frozenset({"up", "down", "pgup", "pgdn", "half_up", "half_down", "top", "bottom"})
 
@@ -8901,7 +9050,7 @@ class PanelState:
 
     __slots__ = (
         "focus", "subs", "scroll", "heights", "cursor", "parts", "fullscreen", "full_view", "log_view",
-        "full_return", "wrap_cache",
+        "bundle_mode", "full_return", "wrap_cache",
     )
 
     def __init__(self) -> None:
@@ -8914,6 +9063,7 @@ class PanelState:
         self.fullscreen = None
         self.full_view = False
         self.log_view = {INPUT_LOG: "input", OUTPUT_LOG: "output", BUNDLE_LOG: "bundle"}
+        self.bundle_mode = "tree"
         self.full_return: str | None = None
         self.wrap_cache: dict[tuple[str, int], tuple[list[str], int, list[str]]] = {}
 
@@ -10037,6 +10187,7 @@ def ribbon_state_for(rib: RibbonState, label: str, role: str) -> PanelState:
         st.wrap_cache = base.wrap_cache
         st.cursor = base.cursor
         st.parts = base.parts
+        st.bundle_mode = base.bundle_mode
     rib.states[(label, role)] = st
     rib.states.setdefault(label, st)
     return st
@@ -10193,15 +10344,22 @@ def bundle_card_panels(sdir: Path | None, label: str, state: PanelState, width: 
     data = _read_bytes(bundle)
     edit = bundle if bundle is not None and bundle.is_file() else None
     table: list[str] = []
+    b_mode = state.bundle_mode
     if edit is not None:
         _, table = _collect_info_report(
-            title_kind="START SESSION", label=label, max_content_w=width, sdir=sdir, out_path=bundle
+            title_kind="START SESSION", label=label, max_content_w=width, sdir=sdir, out_path=bundle,
+            bundle_mode=b_mode,
         )
     mode = state.log_view.get(BUNDLE_LOG, LOG_PANELS[BUNDLE_LOG][0])
     part = state.cursor if mode in PART_LOG_MODES else None
-    log_lines, log_data = bundle_log_source(sdir, bundle, part)
+    log_lines, log_data = bundle_log_source(sdir, bundle, part, mode=b_mode)
     full_lines = [f"  {ln}" for ln in data.decode("utf-8", errors="replace").splitlines()] or ["  (empty bundle)"]
-    log_title = _log_tabs_title(BUNDLE_LOG, mode, log_data) + (f" · #{part}" if part is not None else "")
+    part_badge = ""
+    if part is not None:
+        row_obj = bundle_row_part(sdir, bundle, part, mode=b_mode).get("row")
+        num_lbl = str(row_obj.get("num_str") or part) if isinstance(row_obj, dict) else str(part)
+        part_badge = f" · #{num_lbl}"
+    log_title = _log_tabs_title(BUNDLE_LOG, mode, log_data) + part_badge
     prompt = bundle_prompt_lines(sdir, bundle)
     sections = {
         PARTS_PANEL: ("script", {
@@ -10229,7 +10387,7 @@ def ribbon_bundle_panels(view: InfoViewState, rib: RibbonState, label: str, widt
     sdir = view.resolved_sdir
     mode = state.log_view.get(BUNDLE_LOG, LOG_PANELS[BUNDLE_LOG][0])
     files = (sdir / "0", sdir / "meta.json", _orig_file_backup_path(sdir / "0")) if sdir is not None else ()
-    key = (width, _use_color(), mode, state.cursor if mode in PART_LOG_MODES else None,
+    key = (width, _use_color(), state.bundle_mode, mode, state.cursor if mode in PART_LOG_MODES else None,
            tuple(_stat_sig(f) for f in files))
     hit = rib.cache.get(label)
     if hit is not None and hit[0] == key:
@@ -10353,7 +10511,8 @@ def render_ribbon(
 
 
 def ribbon_footer_tail(
-    view: InfoViewState, state: PanelState, choices: list[tuple[str, str]], actions: list[tuple[str, str]], parts_on: bool
+    view: InfoViewState, state: PanelState, choices: list[tuple[str, str]], actions: list[tuple[str, str]], parts_on: bool,
+    *, role: str = "",
 ) -> list[str]:
     """Ribbon footer hints, most important first since the footer is truncated to the terminal width."""
     tail: list[str] = []
@@ -10365,6 +10524,8 @@ def ribbon_footer_tail(
         tail.extend([LOG_VIEW_HINT, "Enter: fullscreen"])
     elif state.focus in FULLSCREEN_PANELS:
         tail.append("Enter: fullscreen")
+    if role == RIBBON_BUNDLE:
+        tail.append(BUNDLE_ORDER_HINT)
     if view.live is None:
         tail.append("q: quit")
     tail.append(RIBBON_HINT)
@@ -10568,14 +10729,14 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             diag = [str(ln) for ln in actions_sec["lines"]]
             body = render_ribbon(view, rib, cards, active_idx, head_by_name, pills, diag, widths, body_h, content_w)
             parts_on = state.focus == PARTS_PANEL and state.parts > 0
-            tail = ribbon_footer_tail(view, state, choices, actions, parts_on)
+            tail = ribbon_footer_tail(view, state, choices, actions, parts_on, role=act_role)
             ftr = footer_line(tail, cols, toast=footer_badge, modal=modal_msg)
             frame = "\033[H" + "\r\n".join(f"{ln}\033[K" for ln in [*top, *body, ftr])
             height = state.heights.get(_scroll_name(state, cur), 1)
         else:
             rule, items, sel = render_panel(cur, cols, state, active=True, wrap=True)
             parts_on = state.focus == PARTS_PANEL and state.parts > 0
-            tail = ["Esc: back", *(["Enter: open part"] if parts_on else [])]
+            tail = ["Esc: back", *(["Enter: open part"] if parts_on else []), *([BUNDLE_ORDER_HINT] if act_role == RIBBON_BUNDLE else [])]
             if has_full:
                 tail.append("Tab: parts" if state.full_view else "Tab: full")
             if split_focus:
@@ -10654,6 +10815,24 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             continue
         if view.live is not None and key in ("back", "quit"):
             view.status = [LIVE_LEAVE_HINT]
+            continue
+        if act_role == RIBBON_BUNDLE and key in ("output", "order"):
+            old_bmode = state.bundle_mode
+            new_bmode = "order" if old_bmode == "tree" else "tree"
+            b0_path = sdir_now / "0" if sdir_now is not None else view.out_path
+            mapped_cur = _remap_bundle_cursor(sdir_now, b0_path, state.cursor, old_bmode, new_bmode)
+            state.bundle_mode = new_bmode
+            _, next_rows = _info_table_rows(sdir_now, b0_path, mode=new_bmode)
+            state.parts = len(next_rows)
+            state.cursor = mapped_cur
+            state.scroll[PARTS_PANEL] = 0
+            if state.log_view.get(BUNDLE_LOG) in PART_LOG_MODES:
+                state.scroll[BUNDLE_LOG] = 0
+            for peer_key in ((act_label, RIBBON_BUNDLE), act_label):
+                peer_st = rib.states.get(peer_key)
+                if peer_st is not None:
+                    peer_st.bundle_mode = new_bmode
+            _sync_step_cursor(rib, act_label, state.cursor, state.parts)
             continue
         if state.fullscreen is None:
             if ribbon_nav(rib, cards, visible, key):
@@ -10736,7 +10915,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         if parts_on and key == "enter":
             cview = _card_view(view, act_label, act_role)
             if act_role == RIBBON_BUNDLE:
-                state.cursor, cb = _open_part_viewer(cview, state.cursor)
+                state.cursor, cb = _open_part_viewer(cview, state.cursor, mode=state.bundle_mode)
             else:
                 source = "output" if state.sub_index(cur) == 1 else "script"
                 state.cursor, cb = _open_operation_viewer(cview, state.cursor, source)
@@ -12517,6 +12696,7 @@ BUNDLE_BOUNDARY_HEADER = "bundle-boundary"
 BUNDLE_PROTOCOL_HEADER = "bundle-protocol"
 SUPPORTED_BUNDLE_PROTOCOLS = ("1",)
 CANONICAL_FRAGMENT_KINDS = ("rule", "file", "cmd", "prompt")
+CANONICAL_FRAGMENT_SCOPES = ("system", "user")
 DEFAULT_BUNDLE_TOKEN_BUDGET = 100000
 DEFAULT_FRAGMENT_MAX_TOKENS = 20000
 DEDUP_MIN_LINES = 3
@@ -12587,7 +12767,7 @@ def inject_embedded_block_rule(
 
     if boundary_val:
         part_meta = json.dumps(
-            {"kind": "rule", "id": rule_id, "chain": ["vitalio/run-block"]},
+            {"kind": "rule", "id": rule_id, "chain": ["vitalio/run-block"], "scope": "system"},
             ensure_ascii=False,
         )
         part_block = [
@@ -12795,7 +12975,7 @@ def inject_embedded_prompt(
                         if non_empty_inner and not only_header:
                             prefix.append("")
                         return "\n".join([*prefix, *prompt_lines, lines[last_end_idx]])
-            part_meta = json.dumps({"kind": "prompt", "name": "Prompt"}, ensure_ascii=False)
+            part_meta = json.dumps({"kind": "prompt", "name": "Prompt", "scope": "user"}, ensure_ascii=False)
             prompt_block = [
                 f"<!-- bundle:{boundary_val}:part {part_meta} -->",
                 "===== Prompt =====",
@@ -12865,6 +13045,8 @@ def _infer_section_meta(title: str | None, *, is_sections: bool, is_preamble: bo
     low = title.lower()
     if low == "rules":
         return {"kind": "rules", "name": "Rules"}
+    if low == "session":
+        return {"kind": "header", "name": "Session", "scope": "user"}
     if low == "prompt":
         return {"kind": "prompt", "name": "Prompt"}
     if title.startswith(chr(36) + " "):
@@ -13134,6 +13316,9 @@ def analyze_bundle_warnings(
     return warnings
 
 
+_ROOT_AGENTS_MD_CHAINS = frozenset({"", ".context.bundle", "local", "root"})
+
+
 def _part_chars(entry: dict[str, object]) -> int:
     raw = entry.get("chars")
     if isinstance(raw, (int, float)) and not isinstance(raw, bool):
@@ -13173,6 +13358,68 @@ def _child_rel_label(prefix: str, name: str) -> str:
         if name.startswith(prefix + sep):
             return name[len(prefix) + 1 :].lstrip() or name
     return name
+
+
+def is_root_agents_md_part(entry: dict[str, object]) -> bool:
+    """Return True when a bundle_plan part is the root project AGENTS.md file."""
+    if normalize_fragment_kind(entry.get("kind")) != "file":
+        return False
+    if str(entry.get("name") or "").strip() != "AGENTS.md":
+        return False
+    return all(seg in _ROOT_AGENTS_MD_CHAINS for seg in _resolve_part_chain(entry))
+
+
+def _resolve_default_part_scope(
+    entry: dict[str, object], *, allow_root_agents_fallback: bool = True
+) -> tuple[str, bool]:
+    kind = normalize_fragment_kind(entry.get("kind"), default="part")
+    if kind == "header":
+        return "user", False
+    raw_scope = str(entry.get("scope") or "").strip().lower()
+    if raw_scope in CANONICAL_FRAGMENT_SCOPES:
+        return raw_scope, False
+    if kind in ("rule", "rules"):
+        return "system", False
+    if allow_root_agents_fallback and is_root_agents_md_part(entry):
+        return "system", True
+    return "user", False
+
+
+def _ensure_parts_scope(parts: list[dict[str, object]]) -> list[dict[str, object]]:
+    allow_fb = True
+    out: list[dict[str, object]] = []
+    for p in parts:
+        qp = dict(p)
+        scope, used_fb = _resolve_default_part_scope(qp, allow_root_agents_fallback=allow_fb)
+        if used_fb:
+            allow_fb = False
+        qp["scope"] = scope
+        out.append(qp)
+    return out
+
+
+def classify_bundle_parts_for_api(
+    plan: dict[str, object],
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """Partition bundle_plan['parts'] into ([system] parts, [user] parts) in delivery order."""
+    raw_parts = [dict(p) for p in (plan.get("parts") or []) if isinstance(p, dict)]
+    sys_rules: list[dict[str, object]] = []
+    sys_other: list[dict[str, object]] = []
+    usr_hdrs: list[dict[str, object]] = []
+    usr_other: list[dict[str, object]] = []
+    allow_fb = True
+    for part in raw_parts:
+        scope, used_fb = _resolve_default_part_scope(part, allow_root_agents_fallback=allow_fb)
+        if used_fb:
+            allow_fb = False
+        kind = normalize_fragment_kind(part.get("kind"), default="part")
+        if scope == "system":
+            (sys_rules if kind in ("rule", "rules") else sys_other).append(part)
+        elif kind == "header":
+            usr_hdrs.append(part)
+        else:
+            usr_other.append(part)
+    return [*sys_rules, *sys_other], [*usr_hdrs, *usr_other]
 
 
 def _recompute_share_pct(plan: dict[str, object]) -> None:
@@ -13320,17 +13567,117 @@ def format_part_header(target: str, entry: dict[str, object], total: int) -> str
     )
 
 
+def _remap_plan_warnings(warnings: object, old_to_new: dict[int, int]) -> list[dict[str, object]]:
+    if not isinstance(warnings, list):
+        return []
+    changed = any(k != v for k, v in old_to_new.items())
+    out_w: list[dict[str, object]] = []
+    for w in warnings:
+        if not isinstance(w, dict):
+            continue
+        qw = dict(w)
+        if changed:
+            for ref_key in ("part_index", "overlap_with"):
+                rv = qw.get(ref_key)
+                if isinstance(rv, int) and rv in old_to_new:
+                    qw[ref_key] = old_to_new[rv]
+            if qw.get("code") in ("fragment_deduped", "fragment_overlap") and isinstance(qw.get("message"), str):
+                qw["message"] = re.sub(
+                    r"#(\d+)\b",
+                    lambda m: f"#{old_to_new.get(int(m.group(1)), int(m.group(1)))}",
+                    str(qw["message"]),
+                )
+        out_w.append(qw)
+    return out_w
+
+
 def reconcile_bundle_plan(plan: dict[str, object], full_text: str, *, track_lines: bool = True) -> dict[str, object]:
     out = dict(plan)
-    raw_parts = [dict(p) for p in (out.get("parts") or []) if isinstance(p, dict)]
-    had_header_part = bool(raw_parts and str(raw_parts[0].get("kind") or "") == "header")
-    non_hdr_parts = raw_parts[1:] if had_header_part else raw_parts
+    raw_parts = _ensure_parts_scope([dict(p) for p in (out.get("parts") or []) if isinstance(p, dict)])
+    had_header_part = any(str(p.get("kind") or "") == "header" for p in raw_parts)
+    non_hdr_parts = [p for p in raw_parts if str(p.get("kind") or "") != "header"]
     sum_lines = sum(int(p.get("lines") or 0) for p in non_hdr_parts)
     sum_chars = sum(_part_chars(p) for p in non_hdr_parts)
     sum_bytes = sum(int(p.get("bytes") or 0) for p in non_hdr_parts)
     sum_gpt = sum(int(p.get("gpt") or 0) for p in non_hdr_parts)
     sum_claude = sum(int(p.get("claude") or 0) for p in non_hdr_parts)
+    norm_full = full_text.replace("\r\n", "\n")
+    full_lines = norm_full.splitlines()
     full_tok = count_tokens(full_text.encode("utf-8"))
+    span = _find_session_header_span(full_lines)
+    out.pop("header", None)
+
+    if span is not None and span[3]:
+        block_start, _kv_start, kv_end, _ = span
+        sec_text = "\n".join(full_lines[block_start:kv_end]) + "\n"
+        sec_tok = count_tokens(sec_text.encode("utf-8"))
+        hdr_lines = max(0, int(full_tok["lines"]) - sum_lines, int(sec_tok["lines"]))
+        hdr_chars = max(0, int(full_tok["chars"]) - sum_chars, int(sec_tok["chars"]))
+        hdr_bytes = max(0, int(full_tok["bytes"]) - sum_bytes, int(sec_tok["bytes"]))
+        hdr_gpt = max(0, int(full_tok["gpt"]) - sum_gpt, int(sec_tok["gpt"]))
+        hdr_claude = max(0, int(full_tok["claude"]) - sum_claude, int(sec_tok["claude"]))
+        sys_parts, usr_parts = classify_bundle_parts_for_api({"parts": non_hdr_parts})
+        prev_offset = int(plan.get("line_offset") or 0)
+        if track_lines and prev_offset == 0 and not had_header_part:
+            before = list(full_lines[:block_start])
+            while before and not before[-1].strip():
+                before.pop()
+            after_idx = kv_end
+            while after_idx < len(full_lines) and not full_lines[after_idx].strip():
+                after_idx += 1
+            usr_delta = after_idx - (len(before) + 1 if before else 0)
+            if usr_delta:
+                for up in usr_parts:
+                    if isinstance(up.get("line_start"), int) and isinstance(up.get("line_end"), int):
+                        up["line_start"] = int(up["line_start"]) + usr_delta
+                        up["line_end"] = int(up["line_end"]) + usr_delta
+        hdr_part: dict[str, object] = {
+            "index": len(sys_parts) + 1,
+            "kind": "header",
+            "name": "Session",
+            "chain": [],
+            "scope": "user",
+            "lines": hdr_lines,
+            "chars": hdr_chars,
+            "bytes": hdr_bytes,
+            "gpt": hdr_gpt,
+            "claude": hdr_claude,
+            "line_start": block_start + 1,
+            "line_end": kv_end,
+        }
+        old_to_new: dict[int, int] = {}
+        ordered: list[dict[str, object]] = []
+        for qp in sys_parts:
+            old_idx = qp.get("index")
+            new_idx = len(ordered) + 1
+            if isinstance(old_idx, int):
+                old_to_new[old_idx] = new_idx
+            qp["index"] = new_idx
+            qp["scope"] = "system"
+            ordered.append(qp)
+        ordered.append(hdr_part)
+        for qp in usr_parts:
+            old_idx = qp.get("index")
+            new_idx = len(ordered) + 1
+            if isinstance(old_idx, int):
+                old_to_new[old_idx] = new_idx
+            qp["index"] = new_idx
+            qp["scope"] = "user"
+            ordered.append(qp)
+        out["parts"] = ordered
+        out["part_count"] = len(ordered)
+        out["lines"] = sum_lines + hdr_lines
+        out["chars"] = sum_chars + hdr_chars
+        out["bytes"] = sum_bytes + hdr_bytes
+        out["gpt"] = sum_gpt + hdr_gpt
+        out["claude"] = sum_claude + hdr_claude
+        out["gpt_exact"] = bool(full_tok["gpt_exact"])
+        out["line_offset"] = kv_end
+        if not had_header_part and "warnings" in out:
+            out["warnings"] = _remap_plan_warnings(out.get("warnings"), old_to_new)
+        _recompute_share_pct(out)
+        return out
+
     try:
         preamble_headers, _ = parse_stdin_preamble(full_text)
     except Exception:
@@ -13347,7 +13694,6 @@ def reconcile_bundle_plan(plan: dict[str, object], full_text: str, *, track_line
     hdr_bytes = _hdr_val("bytes", sum_bytes) if has_leading_headers else 0
     hdr_gpt = _hdr_val("gpt", sum_gpt) if has_leading_headers else 0
     hdr_claude = _hdr_val("claude", sum_claude) if has_leading_headers else 0
-    out.pop("header", None)
     if has_leading_headers and (hdr_lines > 0 or hdr_chars > 0):
         out["lines"] = sum_lines + hdr_lines
         out["chars"] = sum_chars + hdr_chars
@@ -13356,11 +13702,12 @@ def reconcile_bundle_plan(plan: dict[str, object], full_text: str, *, track_line
         out["claude"] = sum_claude + hdr_claude
         out["gpt_exact"] = bool(full_tok["gpt_exact"])
         hdr_end = max(1, offset) if offset > 0 else max(1, len(prefix.splitlines()))
-        hdr_part: dict[str, object] = {
+        hdr_part = {
             "index": 1,
             "kind": "header",
             "name": "Headers & spacing",
             "chain": [],
+            "scope": "user",
             "lines": hdr_lines,
             "chars": hdr_chars,
             "bytes": hdr_bytes,
@@ -13369,23 +13716,18 @@ def reconcile_bundle_plan(plan: dict[str, object], full_text: str, *, track_line
             "line_start": 1,
             "line_end": hdr_end,
         }
+        old_to_new = {}
         shifted_parts: list[dict[str, object]] = [hdr_part]
         for idx_p, p in enumerate(non_hdr_parts, 2):
             qp = dict(p)
+            if isinstance(qp.get("index"), int):
+                old_to_new[int(qp["index"])] = idx_p
             qp["index"] = idx_p
             shifted_parts.append(qp)
         out["parts"] = shifted_parts
         out["part_count"] = len(shifted_parts)
-        if not had_header_part and isinstance(out.get("warnings"), list):
-            new_warns: list[dict[str, object]] = []
-            for w in out["warnings"]:
-                if isinstance(w, dict):
-                    qw = dict(w)
-                    for ref_key in ("part_index", "overlap_with"):
-                        if isinstance(qw.get(ref_key), int):
-                            qw[ref_key] = int(qw[ref_key]) + 1
-                    new_warns.append(qw)
-            out["warnings"] = new_warns
+        if not had_header_part and "warnings" in out:
+            out["warnings"] = _remap_plan_warnings(out.get("warnings"), old_to_new)
     else:
         renumbered: list[dict[str, object]] = []
         for idx_p, p in enumerate(non_hdr_parts, 1):
@@ -13419,6 +13761,7 @@ def _build_bundle_plan(
     total_gpt = 0
     total_claude = 0
     gpt_exact = False
+    allow_agents_fb = True
 
     for idx, (meta, part_lines) in enumerate(raw_parts, 1):
         part_text = "\n".join(part_lines) + ("\n" if part_lines else "")
@@ -13436,6 +13779,8 @@ def _build_bundle_plan(
             "index": idx,
             "kind": normalize_fragment_kind(meta.get("kind"), default="part"),
         }
+        if meta.get("scope"):
+            entry["scope"] = str(meta["scope"]).strip().lower()
         if meta.get("id"):
             entry["id"] = str(meta["id"])
         name_val = str(meta.get("name") or meta.get("id") or "")
@@ -13459,6 +13804,10 @@ def _build_bundle_plan(
         entry["bytes"] = bytes_cnt
         entry["gpt"] = gpt_cnt
         entry["claude"] = claude_cnt
+        resolved_scope, used_fb = _resolve_default_part_scope(entry, allow_root_agents_fallback=allow_agents_fb)
+        if used_fb:
+            allow_agents_fb = False
+        entry["scope"] = resolved_scope
 
         total_lines += lines_cnt
         total_chars += chars_cnt
@@ -13631,6 +13980,245 @@ def parse_bundle_fragments(body_text: str, boundary: str | None = None) -> tuple
     return _split_section_fallback(norm_text, boundary_val)
 
 
+def _assign_scoped_ranges(
+    entries: list[dict[str, object]],
+    part_lines_list: list[list[str]],
+    hay_lines: list[str],
+    lo: int,
+    hi: int,
+    *,
+    collapse_blanks: bool,
+) -> None:
+    cursor = lo
+    for entry, part_lines in zip(entries, part_lines_list):
+        seq = _collapse_blank_runs(part_lines) if collapse_blanks else list(part_lines)
+        while seq and not seq[0].strip():
+            seq.pop(0)
+        while seq and not seq[-1].strip():
+            seq.pop()
+        if not seq:
+            continue
+        span = len(seq)
+        for pos in range(cursor, hi - span + 1):
+            if hay_lines[pos] == seq[0] and hay_lines[pos : pos + span] == seq:
+                entry["line_start"] = pos + 1
+                entry["line_end"] = pos + span
+                cursor = pos + span
+                break
+
+
+def assemble_scoped_bundle(
+    raw_body: str,
+    session_header_lines: list[str],
+    *,
+    boundary: str | None = None,
+) -> tuple[str, str, dict[str, object]]:
+    norm_text = (raw_body or "").replace("\r\n", "\n")
+    boundary_val = (boundary or "").strip() or None
+    session_block = "\n".join(["===== Session =====", *session_header_lines]) if session_header_lines else ""
+
+    items: list[dict[str, object]] = []
+    dedup_warns: list[dict[str, object]] = []
+    protocol = "empty"
+
+    if boundary_val and norm_text.strip():
+        esc = re.escape(boundary_val)
+        part_re = re.compile(rf"^\s*<!--\s*bundle:{esc}:part(?:\s+(\{{.*\}}))?\s*-->\s*$")
+        end_re = re.compile(rf"^\s*<!--\s*bundle:{esc}:end\s*-->\s*$")
+        cand_items: list[dict[str, object]] = []
+        stripped_lines: list[str] = []
+        part_spans: list[tuple[int, int] | None] = []
+        cur_start = 0
+        in_part = False
+        cur_meta: dict[str, object] = {}
+        cur_lines: list[str] = []
+        cur_open: str | None = None
+        cur_prefix: list[str] = []
+        cur_blank = False
+        unframed: list[str] = []
+        found_markers = 0
+
+        def _flush_unframed() -> tuple[list[str], bool]:
+            nonlocal unframed
+            uf = unframed
+            unframed = []
+            for m_uf, l_uf in _collect_unframed_parts(uf, is_first=(len(cand_items) == 0)):
+                cand_items.append({
+                    "meta": m_uf, "part_lines": l_uf, "prefix_lines": [],
+                    "open_marker": None, "close_marker": None, "had_blank": True,
+                })
+                part_spans.append(None)
+            sec_pfx = [ln for ln in uf if SECTION_HEADER_RE.match(ln.strip())]
+            had_b = (len(cand_items) > 0) and any(not ln.strip() for ln in uf)
+            return sec_pfx, had_b
+
+        for line in norm_text.splitlines():
+            m_part = part_re.match(line)
+            if m_part:
+                found_markers += 1
+                if in_part:
+                    cand_items.append({
+                        "meta": cur_meta, "part_lines": cur_lines, "prefix_lines": cur_prefix,
+                        "open_marker": cur_open, "close_marker": None, "had_blank": cur_blank,
+                    })
+                    part_spans.append((cur_start, len(stripped_lines)))
+                    cur_prefix, cur_blank = [], False
+                else:
+                    cur_prefix, cur_blank = _flush_unframed()
+                in_part = True
+                cur_open = line
+                cur_start = len(stripped_lines)
+                cur_lines = []
+                cur_meta = {}
+                if m_part.group(1):
+                    try:
+                        parsed = json.loads(m_part.group(1))
+                        if isinstance(parsed, dict):
+                            cur_meta = dict(parsed)
+                            if "kind" in cur_meta:
+                                cur_meta["kind"] = normalize_fragment_kind(cur_meta.get("kind"), default="part")
+                    except ValueError:
+                        cur_meta = {"kind": "part"}
+                continue
+            if end_re.match(line):
+                found_markers += 1
+                if in_part:
+                    cand_items.append({
+                        "meta": cur_meta, "part_lines": cur_lines, "prefix_lines": cur_prefix,
+                        "open_marker": cur_open, "close_marker": line, "had_blank": cur_blank,
+                    })
+                    part_spans.append((cur_start, len(stripped_lines)))
+                    in_part = False
+                    cur_meta, cur_lines, cur_open, cur_prefix, cur_blank = {}, [], None, [], False
+                continue
+            stripped_lines.append(line)
+            if in_part:
+                cur_lines.append(line)
+            else:
+                unframed.append(line)
+
+        if in_part:
+            cand_items.append({
+                "meta": cur_meta, "part_lines": cur_lines, "prefix_lines": cur_prefix,
+                "open_marker": cur_open, "close_marker": None, "had_blank": cur_blank,
+            })
+            part_spans.append((cur_start, len(stripped_lines)))
+        else:
+            _flush_unframed()
+
+        if found_markers > 0:
+            protocol = "boundary"
+            raw_pairs = [(it["meta"], it["part_lines"]) for it in cand_items]  # type: ignore[misc]
+            kept_pairs, _, dedup_warns = _dedupe_fragments(raw_pairs, part_spans, stripped_lines)
+            kept_ids = {id(pl) for _, pl in kept_pairs}
+            items = [it for it in cand_items if id(it["part_lines"]) in kept_ids]
+
+    if protocol != "boundary" and norm_text.strip():
+        clean_fb, plan_fb = _split_section_fallback(norm_text, boundary_val)
+        protocol = str(plan_fb.get("protocol") or "empty")
+        lines = clean_fb.splitlines()
+        for p in plan_fb.get("parts") or []:
+            if isinstance(p, dict):
+                ls, le = p.get("line_start"), p.get("line_end")
+                pl = lines[int(ls) - 1 : int(le)] if isinstance(ls, int) and isinstance(le, int) else []
+                items.append({
+                    "meta": dict(p), "part_lines": pl, "prefix_lines": [],
+                    "open_marker": None, "close_marker": None, "had_blank": True,
+                })
+
+    if not items:
+        full_text = (session_block + "\n") if session_block else ""
+        empty_plan = _build_bundle_plan("empty", boundary_val, [])
+        return full_text, full_text, (reconcile_bundle_plan(empty_plan, full_text) if full_text else empty_plan)
+
+    raw_parts_in = [(dict(it["meta"]), list(it["part_lines"])) for it in items]  # type: ignore[arg-type]
+    plan = _build_bundle_plan(protocol, boundary_val, raw_parts_in)
+    if dedup_warns:
+        plan["warnings"] = dedup_warns + list(plan["warnings"])  # type: ignore[arg-type]
+    plan_parts = [dict(p) for p in (plan.get("parts") or []) if isinstance(p, dict)]
+
+    sys_rules_i = [
+        i for i, p in enumerate(plan_parts)
+        if p.get("scope") == "system" and normalize_fragment_kind(p.get("kind")) in ("rule", "rules")
+    ]
+    sys_other_i = [
+        i for i, p in enumerate(plan_parts)
+        if p.get("scope") == "system" and normalize_fragment_kind(p.get("kind")) not in ("rule", "rules")
+    ]
+    usr_i = [i for i, p in enumerate(plan_parts) if p.get("scope") != "system"]
+    sys_i = [*sys_rules_i, *sys_other_i]
+
+    def _stitch(indices: list[int], *, raw: bool) -> str:
+        pieces: list[str] = []
+        for pos, idx in enumerate(indices):
+            it = items[idx]
+            pl = list(it["part_lines"])  # type: ignore[arg-type]
+            if not raw:
+                if protocol == "boundary":
+                    pl = _collapse_blank_runs(pl)
+                while pl and not pl[0].strip():
+                    pl.pop(0)
+                while pl and not pl[-1].strip():
+                    pl.pop()
+            pfx = list(it["prefix_lines"])  # type: ignore[arg-type]
+            blk: list[str] = list(pfx)
+            if raw and it["open_marker"] is not None:
+                blk.append(str(it["open_marker"]))
+                blk.extend(pl)
+                if it["close_marker"] is not None:
+                    blk.append(str(it["close_marker"]))
+            else:
+                blk.extend(pl)
+            if not blk:
+                continue
+            btxt = "\n".join(blk)
+            if not pieces:
+                pieces.append(btxt)
+            else:
+                prev_idx = indices[pos - 1]
+                single_nl = (prev_idx + 1 == idx) and not bool(it["had_blank"]) and not pfx
+                pieces.append(("\n" if single_nl else "\n\n") + btxt)
+        joined = "".join(pieces)
+        if not raw and protocol == "boundary":
+            joined = re.sub(r"\n{3,}", "\n\n", joined)
+        return joined.strip("\n")
+
+    sys_clean = _stitch(sys_i, raw=False)
+    usr_clean = _stitch(usr_i, raw=False)
+    sys_raw = _stitch(sys_i, raw=True)
+    usr_raw = _stitch(usr_i, raw=True)
+
+    clean_chunks = [c for c in (sys_clean, session_block, usr_clean) if c]
+    raw_chunks = [c for c in (sys_raw, session_block, usr_raw) if c]
+    full_text = ("\n\n".join(clean_chunks) + "\n") if clean_chunks else ""
+    raw_full_text = ("\n\n".join(raw_chunks) + "\n") if raw_chunks else ""
+
+    full_lines = full_text.splitlines()
+    span = _find_session_header_span(full_lines)
+    sys_entries = [plan_parts[i] for i in sys_i]
+    usr_entries = [plan_parts[i] for i in usr_i]
+    collapse = protocol == "boundary"
+    if span is not None and span[3]:
+        b_start, _, kv_end, _ = span
+        _assign_scoped_ranges(
+            sys_entries, [list(items[i]["part_lines"]) for i in sys_i], full_lines, 0, b_start, collapse_blanks=collapse  # type: ignore[arg-type]
+        )
+        _assign_scoped_ranges(
+            usr_entries, [list(items[i]["part_lines"]) for i in usr_i], full_lines, kv_end, len(full_lines), collapse_blanks=collapse  # type: ignore[arg-type]
+        )
+        plan["line_offset"] = kv_end
+    else:
+        _assign_scoped_ranges(
+            [*sys_entries, *usr_entries],
+            [list(items[i]["part_lines"]) for i in (*sys_i, *usr_i)],  # type: ignore[arg-type]
+            full_lines, 0, len(full_lines), collapse_blanks=collapse,
+        )
+        plan["line_offset"] = 0
+    plan["parts"] = [*sys_entries, *usr_entries]
+    plan = reconcile_bundle_plan(plan, full_text)
+    return full_text, raw_full_text, plan
+
+
 def _is_trailing_root_prompt_part(entry: dict[str, object]) -> bool:
     return normalize_fragment_kind(entry.get("kind")) == "prompt" and not _resolve_part_chain(entry)
 
@@ -13646,12 +14234,12 @@ def refresh_bundle_plan_after_edit(
         and parsed_plan.get("protocol") != "boundary"
     ):
         return None
-    prev_parts = [dict(p) for p in (prev_plan.get("parts") or []) if isinstance(p, dict)]
+    prev_parts = _ensure_parts_scope([dict(p) for p in (prev_plan.get("parts") or []) if isinstance(p, dict)])
     non_hdr = [p for p in prev_parts if str(p.get("kind") or "") != "header"]
     if not non_hdr:
         return None
-    has_trailing_root_prompt = _is_trailing_root_prompt_part(non_hdr[-1])
-    fixed_parts = non_hdr[:-1] if has_trailing_root_prompt else non_hdr
+    has_trailing_root_prompt = _is_trailing_root_prompt_part(prev_parts[-1])
+    fixed_parts = prev_parts[:-1] if has_trailing_root_prompt else prev_parts
     lines = text.splitlines()
     last_fixed_end = 0
     for p in fixed_parts:
@@ -13676,12 +14264,13 @@ def refresh_bundle_plan_after_edit(
         return None
     p_text = "\n".join(tail_lines) + "\n"
     tok = count_tokens(p_text.encode("utf-8"))
-    if has_trailing_root_prompt:
+    if has_trailing_root_prompt and _is_trailing_root_prompt_part(non_hdr[-1]):
         p_entry = dict(non_hdr[-1])
         non_hdr[-1] = p_entry
     else:
-        p_entry = {"kind": "prompt", "name": "Prompt", "chain": []}
+        p_entry = {"kind": "prompt", "name": "Prompt", "chain": [], "scope": "user"}
         non_hdr.append(p_entry)
+    p_entry["scope"] = "user"
     p_entry["lines"] = int(tok["lines"])
     p_entry["chars"] = int(tok["chars"])
     p_entry["bytes"] = int(tok["bytes"])
@@ -13691,7 +14280,8 @@ def refresh_bundle_plan_after_edit(
     p_entry["line_end"] = tail_end
     kept_plan = dict(prev_plan)
     kept_plan["parts"] = non_hdr
-    kept_plan["line_offset"] = _body_line_offset(text)
+    span = _find_session_header_span(lines)
+    kept_plan["line_offset"] = span[2] if (span is not None and span[3]) else _body_line_offset(text)
     return reconcile_bundle_plan(kept_plan, text, track_lines=False)
 
 
@@ -13699,32 +14289,54 @@ def refresh_bundle_plan_meta(sdir: Path, bundle_path: Path) -> None:
     if not bundle_path.is_file():
         return
     text = bundle_path.read_text(encoding="utf-8", errors="replace")
-    preamble_hdrs, body = parse_stdin_preamble(text)
+    sess_hdrs, body, had_sec = split_bundle_session_section(text)
+    hdr_lines = [f"{k}: {v}" for k, v in sess_hdrs]
     meta = read_session_meta(sdir)
     prev_plan = meta.get("bundle_plan") if isinstance(meta.get("bundle_plan"), dict) else None
     meta_hdrs = _parse_meta_header_items(sdir)
     boundary = get_bundle_boundary(meta_hdrs)
-    clean_body, parsed_plan = parse_bundle_fragments(body, boundary=boundary)
     raw_path = sdir / "0.raw"
+    if boundary and had_sec:
+        clean_full, raw_full, assembled = assemble_scoped_bundle(body, hdr_lines, boundary=boundary)
+        if assembled.get("protocol") == "boundary":
+            write_private(raw_path, raw_full, overwrite=True)
+            write_private(bundle_path, clean_full, overwrite=True)
+            update_session_meta(sdir, bundle_plan=assembled)
+            return
+    clean_body, parsed_plan = parse_bundle_fragments(body, boundary=boundary)
     if boundary and parsed_plan.get("protocol") == "boundary":
-        write_private(raw_path, text, overwrite=True)
-        hdr_block = "\n".join(f"{k}: {v}" for k, v in preamble_hdrs) + "\n" if preamble_hdrs else ""
-        text = hdr_block + ("\n" + clean_body + "\n" if (hdr_block and clean_body) else (clean_body + "\n" if clean_body else ""))
-        write_private(bundle_path, text, overwrite=True)
-        plan = reconcile_bundle_plan(parsed_plan, text)
+        if had_sec:
+            clean_full, raw_full, plan = assemble_scoped_bundle(body, hdr_lines, boundary=boundary)
+            write_private(raw_path, raw_full, overwrite=True)
+            write_private(bundle_path, clean_full, overwrite=True)
+        else:
+            write_private(raw_path, text, overwrite=True)
+            hdr_block = "\n".join(hdr_lines) + "\n" if hdr_lines else ""
+            text = hdr_block + ("\n" + clean_body + "\n" if (hdr_block and clean_body) else (clean_body + "\n" if clean_body else ""))
+            write_private(bundle_path, text, overwrite=True)
+            plan = reconcile_bundle_plan(parsed_plan, text)
         update_session_meta(sdir, bundle_plan=plan)
         return
     if raw_path.is_file() and boundary:
         raw_text = raw_path.read_text(encoding="utf-8", errors="replace")
-        _, raw_body = parse_stdin_preamble(raw_text)
-        raw_clean_body, raw_plan = parse_bundle_fragments(raw_body, boundary=boundary)
-        if raw_plan.get("protocol") == "boundary" and raw_clean_body == body:
-            hdr_block = "\n".join(f"{k}: {v}" for k, v in preamble_hdrs) + "\n" if preamble_hdrs else ""
-            new_raw = hdr_block + ("\n" + raw_body.strip("\n") + "\n" if (hdr_block and raw_body.strip()) else (raw_body.strip("\n") + "\n" if raw_body.strip() else ""))
-            write_private(raw_path, new_raw, overwrite=True)
-            plan = reconcile_bundle_plan(raw_plan, text)
-            update_session_meta(sdir, bundle_plan=plan)
-            return
+        _, raw_body, raw_had_sec = split_bundle_session_section(raw_text)
+        if had_sec or raw_had_sec:
+            exp_clean, new_raw, raw_plan = assemble_scoped_bundle(raw_body, hdr_lines, boundary=boundary)
+            if raw_plan.get("protocol") == "boundary" and exp_clean.strip() == text.strip():
+                write_private(raw_path, new_raw, overwrite=True)
+                if exp_clean != text:
+                    write_private(bundle_path, exp_clean, overwrite=True)
+                update_session_meta(sdir, bundle_plan=raw_plan)
+                return
+        else:
+            raw_clean_body, raw_plan = parse_bundle_fragments(raw_body, boundary=boundary)
+            if raw_plan.get("protocol") == "boundary" and raw_clean_body == body:
+                hdr_block = "\n".join(hdr_lines) + "\n" if hdr_lines else ""
+                new_raw = hdr_block + ("\n" + raw_body.strip("\n") + "\n" if (hdr_block and raw_body.strip()) else (raw_body.strip("\n") + "\n" if raw_body.strip() else ""))
+                write_private(raw_path, new_raw, overwrite=True)
+                plan = reconcile_bundle_plan(raw_plan, text)
+                update_session_meta(sdir, bundle_plan=plan)
+                return
     reconciled_edit = refresh_bundle_plan_after_edit(prev_plan, parsed_plan, text)
     if reconciled_edit is not None:
         update_session_meta(sdir, bundle_plan=reconciled_edit)
@@ -13733,16 +14345,16 @@ def refresh_bundle_plan_meta(sdir: Path, bundle_path: Path) -> None:
     plan = reconcile_bundle_plan(parsed_plan, text)
     update_session_meta(sdir, bundle_plan=plan)
 
+
 def _enrich_bundle_plan(plan: dict[str, object], full_text: str | None = None) -> dict[str, object]:
     out = dict(plan)
-    parts = [dict(p) for p in (out.get("parts") or []) if isinstance(p, dict)]
+    parts = _ensure_parts_scope([dict(p) for p in (out.get("parts") or []) if isinstance(p, dict)])
     for p in parts:
-        chars = int(p.get("chars", 0) or 0)
-        p["chars"] = chars
+        p["chars"] = int(p.get("chars", 0) or 0)
     out["parts"] = parts
     if out.get("chars") is None:
         out["chars"] = sum(_part_chars(p) for p in parts)
-    has_hdr_part = bool(parts and str(parts[0].get("kind") or "") == "header")
+    has_hdr_part = any(str(p.get("kind") or "") == "header" for p in parts)
     if full_text is not None and not has_hdr_part:
         out = reconcile_bundle_plan(out, full_text)
     if "warnings" not in out:
@@ -13758,7 +14370,7 @@ def load_session_bundle_plan(sdir: Path | None, bundle_path: Path | None = None)
     if isinstance(raw_plan, dict) and "parts" in raw_plan and "warnings" in raw_plan:
         return _enrich_bundle_plan(raw_plan, full_text=btext)
     if btext is not None:
-        _, body = parse_stdin_preamble(btext)
+        _, body, _ = split_bundle_session_section(btext)
         meta_hdrs = _parse_meta_header_items(sdir) if sdir is not None else []
         boundary = get_bundle_boundary(meta_hdrs)
         _, parsed_plan = parse_bundle_fragments(body, boundary=boundary)
@@ -13874,7 +14486,7 @@ def bundle_row_heavy_level(line: str) -> str:
     m = _TABLE_ROW_RE.match(line)
     if not m:
         return ""
-    if m.group(3) == "total":
+    if m.group(3) in ("total", "system", "user"):
         return ""
     return _heavy_level(float(m.group(1)), _parse_tok_hi(m.group(2)))
 
@@ -13930,21 +14542,7 @@ def _collect_hierarchy_rows(
     plan: dict[str, object], *, edited: bool = False, totals: bool = True
 ) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
-    parts = [dict(p) for p in (plan.get("parts") or []) if isinstance(p, dict)]
-    hdr = plan.get("header")
-    if isinstance(hdr, dict) and (_part_chars(hdr) > 0 or int(hdr.get("lines") or 0) > 0):
-        if not (parts and str(parts[0].get("kind") or "") == "header"):
-            hdr_part = dict(hdr)
-            hdr_part.setdefault("index", 1)
-            hdr_part.setdefault("kind", "header")
-            hdr_part.setdefault("name", "Headers & spacing")
-            hdr_part.setdefault("chain", [])
-            shifted: list[dict[str, object]] = [hdr_part]
-            for idx_p, ep in enumerate(parts, 2):
-                qp = dict(ep)
-                qp["index"] = idx_p
-                shifted.append(qp)
-            parts = shifted
+    parts = _normalize_plan_parts_for_view(plan)
 
     if not parts:
         return []
@@ -14049,12 +14647,39 @@ def _collect_hierarchy_rows(
         else:
             _emit_part(it_obj, "", [], None, 0)
 
+    _, tot_row = _bundle_total_row(plan, parts, edited=edited)
+    return [dict(tot_row), *rows, dict(tot_row)] if totals else rows
+
+
+def _normalize_plan_parts_for_view(plan: dict[str, object]) -> list[dict[str, object]]:
+    parts = [dict(p) for p in (plan.get("parts") or []) if isinstance(p, dict)]
+    hdr = plan.get("header")
+    if isinstance(hdr, dict) and (_part_chars(hdr) > 0 or int(hdr.get("lines") or 0) > 0):
+        if not any(str(p.get("kind") or "") == "header" for p in parts):
+            hdr_part = dict(hdr)
+            hdr_part.setdefault("index", 1)
+            hdr_part.setdefault("kind", "header")
+            hdr_part.setdefault("name", "Headers & spacing")
+            hdr_part.setdefault("chain", [])
+            hdr_part.setdefault("scope", "user")
+            shifted: list[dict[str, object]] = [hdr_part]
+            for idx_p, ep in enumerate(parts, 2):
+                qp = dict(ep)
+                qp["index"] = idx_p
+                shifted.append(qp)
+            parts = shifted
+    return parts
+
+
+def _bundle_total_row(
+    plan: dict[str, object], parts: list[dict[str, object]], *, edited: bool
+) -> tuple[int, dict[str, object]]:
     part_cnt = len(parts)
     tot_chars = int(plan.get("chars") if plan.get("chars") is not None else (plan.get("bytes") or sum(_part_chars(p) for p in parts)))
     tot_gpt = int(plan.get("gpt") if plan.get("gpt") is not None else sum(int(p.get("gpt") or 0) for p in parts))
     tot_claude = int(plan.get("claude") if plan.get("claude") is not None else sum(int(p.get("claude") or 0) for p in parts))
     tot_desc = f"{part_cnt} part{'s' if part_cnt != 1 else ''}" + (" (edited)" if edited else "")
-    tot_row = _make_table_row(
+    return tot_chars, _make_table_row(
         kind="total",
         desc=tot_desc,
         chars_cnt=tot_chars,
@@ -14064,7 +14689,68 @@ def _collect_hierarchy_rows(
         part_num="",
         depth=0,
     )
+
+
+def _collect_order_rows(
+    plan: dict[str, object], *, edited: bool = False, totals: bool = True
+) -> list[dict[str, object]]:
+    parts = _normalize_plan_parts_for_view(plan)
+    if not parts:
+        return []
+    tot_chars, tot_row = _bundle_total_row(plan, parts, edited=edited)
+    sys_parts, usr_parts = classify_bundle_parts_for_api({"parts": parts})
+    rows: list[dict[str, object]] = []
+    for scope_kind, grp_parts in (("system", sys_parts), ("user", usr_parts)):
+        grp_chars = sum(_part_chars(p) for p in grp_parts)
+        grp_gpt = sum(int(p.get("gpt") or 0) for p in grp_parts)
+        grp_claude = sum(int(p.get("claude") or 0) for p in grp_parts)
+        grp_share = (
+            round(grp_chars * 100.0 / tot_chars, 1)
+            if tot_chars > 0
+            else round(sum(float(p.get("share_pct") or 0.0) for p in grp_parts), 1)
+        )
+        rc_errs = sum(1 for p in grp_parts if isinstance(p.get("rc"), int) and int(p["rc"]) != 0)
+        cnt = len(grp_parts)
+        grp_desc = f"{cnt} part{'s' if cnt != 1 else ''}" + (f" ({rc_errs} rc!=0)" if rc_errs else "")
+        grp_indices = [int(p["index"]) for p in grp_parts if isinstance(p.get("index"), int) and int(p["index"]) > 0]
+        rows.append(
+            _make_table_row(
+                kind=scope_kind,
+                desc=grp_desc,
+                chars_cnt=grp_chars,
+                gpt_cnt=grp_gpt,
+                claude_cnt=grp_claude,
+                share_pct=grp_share,
+                part_num="",
+                depth=0,
+                part_indices=grp_indices,
+            )
+        )
+        for pos, p in enumerate(grp_parts):
+            p_idx = int(p.get("index") or (pos + 1))
+            rows.append(
+                _make_table_row(
+                    kind=str(p.get("kind") or "part"),
+                    desc=_part_label(p) + _part_extras_suffix(p),
+                    chars_cnt=_part_chars(p),
+                    gpt_cnt=int(p.get("gpt") or 0),
+                    claude_cnt=int(p.get("claude") or 0),
+                    share_pct=float(p.get("share_pct") or 0.0),
+                    tree_prefix=_tree_connector([], pos == len(grp_parts) - 1),
+                    part_num=str(p_idx),
+                    depth=1,
+                    part_indices=[p_idx] if p_idx > 0 else [],
+                )
+            )
     return [dict(tot_row), *rows, dict(tot_row)] if totals else rows
+
+
+def _collect_bundle_rows(
+    plan: dict[str, object], *, mode: str = "tree", edited: bool = False, totals: bool = True
+) -> list[dict[str, object]]:
+    if mode == "order":
+        return _collect_order_rows(plan, edited=edited, totals=totals)
+    return _collect_hierarchy_rows(plan, edited=edited, totals=totals)
 
 
 def _render_bundle_table(rows: list[dict[str, object]], max_width: int, indent: str = "  ") -> list[str]:
@@ -14151,9 +14837,9 @@ def format_operation_table_lines(
     return _render_bundle_table(rows, max_width=max_width)
 
 def format_bundle_parts_lines(
-    plan: dict[str, object], max_width: int = 120, *, edited: bool = False, totals: bool = True
+    plan: dict[str, object], max_width: int = 120, *, edited: bool = False, totals: bool = True, mode: str = "tree"
 ) -> list[str]:
-    return _render_bundle_table(_collect_hierarchy_rows(plan, edited=edited, totals=totals), max_width=max_width)
+    return _render_bundle_table(_collect_bundle_rows(plan, mode=mode, edited=edited, totals=totals), max_width=max_width)
 
 
 def format_bundle_warning_items(plan: dict[str, object]) -> list[tuple[str, str]]:
@@ -14164,7 +14850,7 @@ def format_bundle_warning_items(plan: dict[str, object]) -> list[tuple[str, str]
         if w.get("message")
     ]
 
-def format_bundle_plan_text(plan: dict[str, object], *, session: str | None = None) -> str:
+def format_bundle_plan_text(plan: dict[str, object], *, session: str | None = None, mode: str = "tree") -> str:
     protocol = str(plan.get("protocol") or "empty")
     part_cnt = int(plan.get("part_count") or 0)
     lines_cnt = int(plan.get("lines") or 0)
@@ -14176,7 +14862,7 @@ def format_bundle_plan_text(plan: dict[str, object], *, session: str | None = No
         f"Bundle Plan ({hdr_target}, protocol: {protocol}):",
         f"Total: {lines_cnt} line{'s' if lines_cnt != 1 else ''} · {_human_chars(chars_cnt)} · {_format_tok_pair(gpt_cnt, claude_cnt)} ({part_cnt} part{'s' if part_cnt != 1 else ''})",
     ]
-    part_lines = format_bundle_parts_lines(plan, max_width=120)
+    part_lines = format_bundle_parts_lines(plan, max_width=120, mode=mode)
     if part_lines:
         out_lines.append("")
         out_lines.append(f"Parts ({part_cnt}):")
@@ -14191,18 +14877,27 @@ def format_bundle_plan_text(plan: dict[str, object], *, session: str | None = No
 
 def cmd_bundle_plan(argv: list[str], stdin_text: str | None = None) -> int:
     prog = prog_name()
-    usage = f"{prog} --bundle-plan [<session>] [--json]"
+    usage = f"{prog} --bundle-plan [<session>] [--order | --tree] [--json]"
     as_json = False
+    saw_order = False
+    saw_tree = False
     session_arg: str | None = None
     for a in argv:
         if a == "--json":
             as_json = True
+        elif a == "--order":
+            saw_order = True
+        elif a == "--tree":
+            saw_tree = True
         elif a.startswith("-"):
             raise SystemExit(f"{prog}: usage: {usage}")
         elif session_arg is None:
             session_arg = a
         else:
             raise SystemExit(f"{prog}: usage: {usage}")
+    if saw_order and saw_tree:
+        raise SystemExit(f"{prog}: --order and --tree cannot be combined (usage: {usage})")
+    mode = "order" if saw_order else "tree"
 
     plan: dict[str, object] | None = None
     if session_arg is not None:
@@ -14237,7 +14932,7 @@ def cmd_bundle_plan(argv: list[str], stdin_text: str | None = None) -> int:
             payload["session"] = session_arg
         sys.stdout.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
     else:
-        sys.stdout.write(format_bundle_plan_text(plan, session=session_arg))
+        sys.stdout.write(format_bundle_plan_text(plan, session=session_arg, mode=mode))
     sys.stdout.flush()
     return 0
 
@@ -17530,10 +18225,11 @@ def _is_non_reply_clipboard_artifact(norm: str) -> str | None:
         m_start = re.match(r"^\[([A-Za-z0-9._-]+/\d+(?:_\d+)?)\] START$", nonempty[0])
         if m_start and re.match(rf"^\[{re.escape(m_start.group(1))}\] END\b", nonempty[-1]):
             return f"reply is captured step output ({m_start.group(1)}), not a model reply"
-    head_block = stripped.split("\n\n", 1)[0]
+    span = _find_session_header_span(stripped.splitlines())
+    hdr_block = "\n".join(stripped.splitlines()[span[1] : span[2]]) if span is not None else stripped.split("\n\n", 1)[0]
     if (
-        re.search(r"^Session:\s+\S+$", head_block, flags=re.MULTILINE)
-        and re.search(r"^Next-Block:\s+\S+$", head_block, flags=re.MULTILINE)
+        re.search(r"^Session:\s+\S+$", hdr_block, flags=re.MULTILINE)
+        and re.search(r"^Next-Block:\s+\S+$", hdr_block, flags=re.MULTILINE)
         and re.search(r"^===== Rules =====$", stripped, flags=re.MULTILINE)
     ):
         return "reply is a session context bundle (<session>/0), not a model reply"
@@ -19716,7 +20412,6 @@ RUN_TOOL_INPUT_SCHEMA: dict[str, object] = {
     "additionalProperties": False,
 }
 
-_ROOT_AGENTS_MD_CHAINS = frozenset({"", ".context.bundle", "local", "root"})
 _USAGE_COUNTER_KEYS = (
     "input_tokens",
     "output_tokens",
@@ -19922,46 +20617,6 @@ def process_assistant_tool_calls(
     }
 
 
-def is_root_agents_md_part(entry: dict[str, object]) -> bool:
-    """Return True when a bundle_plan part is the root project AGENTS.md file."""
-    kind = normalize_fragment_kind(entry.get("kind"))
-    if kind != "file":
-        return False
-    name = str(entry.get("name") or "").strip()
-    if name != "AGENTS.md":
-        return False
-    chain = _resolve_part_chain(entry)
-    return all(seg in _ROOT_AGENTS_MD_CHAINS for seg in chain)
-
-
-def classify_bundle_parts_for_api(
-    plan: dict[str, object],
-) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-    """Partition bundle_plan['parts'] into ([system] parts, [user] parts) in delivery order.
-
-    [system]: all kind == 'rule'/'rules' parts in exact plan order + root AGENTS.md part.
-    [user]: kind == 'header' preamble + dynamic cmd, remaining file, and prompt parts.
-    """
-    raw_parts = [dict(p) for p in (plan.get("parts") or []) if isinstance(p, dict)]
-    rule_parts: list[dict[str, object]] = []
-    agents_md_part: dict[str, object] | None = None
-    user_parts: list[dict[str, object]] = []
-
-    for part in raw_parts:
-        kind = normalize_fragment_kind(part.get("kind"), default="part")
-        if kind in ("rule", "rules"):
-            rule_parts.append(part)
-        elif agents_md_part is None and is_root_agents_md_part(part):
-            agents_md_part = part
-        else:
-            user_parts.append(part)
-
-    system_parts = list(rule_parts)
-    if agents_md_part is not None:
-        system_parts.append(agents_md_part)
-    return system_parts, user_parts
-
-
 def _is_embedded_run_rule_part(part: dict[str, object]) -> bool:
     kind = normalize_fragment_kind(part.get("kind"))
     if kind not in ("rule", "rules"):
@@ -20025,7 +20680,7 @@ def split_bundle_for_api(
         if sdir is not None:
             bundle_plan = load_session_bundle_plan(sdir)
         if bundle_plan is None:
-            _, body = parse_stdin_preamble(bundle_text)
+            _, body, _ = split_bundle_session_section(bundle_text)
             _, parsed_plan = parse_bundle_fragments(body, boundary=None)
             bundle_plan = reconcile_bundle_plan(parsed_plan, bundle_text)
 
@@ -20040,7 +20695,7 @@ def split_bundle_for_api(
     swapped_rule = False
 
     rule_items: list[tuple[list[str], bool]] = []
-    agents_md_lines: list[str] | None = None
+    other_sys_chunks: list[str] = []
     user_chunks: list[str] = []
 
     system_parts: list[dict[str, object]] = []
@@ -20072,7 +20727,9 @@ def split_bundle_for_api(
             if full_rule_lines:
                 rule_items.append((full_rule_lines, had_blank))
         else:
-            agents_md_lines = [*prefix_lines, *body_lines]
+            sys_chunk = [*prefix_lines, *body_lines]
+            if sys_chunk:
+                other_sys_chunks.append("\n".join(sys_chunk))
 
     for tagged in tagged_usr:
         item = sliced[int(tagged["_slice_idx"])]
@@ -20091,7 +20748,7 @@ def split_bundle_for_api(
             sep = "\n\n" if had_blank else "\n"
             rules_pieces.append(sep + r_text)
     rules_text = "".join(rules_pieces).strip("\n")
-    agents_md_text = "\n".join(agents_md_lines).strip("\n") if agents_md_lines else ""
+    agents_md_text = "\n\n".join(other_sys_chunks).strip("\n")
 
     system_blocks: list[dict[str, str]] = []
     if rules_text:
@@ -21378,7 +22035,6 @@ def format_start_bundle(
                     "",
                     raw_body,
                 )
-    clean_body, bundle_plan = parse_bundle_fragments(raw_body, boundary=eff_boundary)
     exposed_headers = filter_exposed_headers(stdin_headers)
     sb_hdr = format_sandbox_header(sb_mode, len(get_session_mounts(headers=stdin_headers)))
     dt_utc = now.astimezone(timezone.utc) if now is not None else datetime.now(timezone.utc)
@@ -21393,15 +22049,13 @@ def format_start_bundle(
     bundle_header_lines.append(f"Date: {ts}")
     for exp_k, exp_v in exposed_headers:
         bundle_header_lines.append(f"{exp_k}: {exp_v}")
-    bundle_header_text = "\n".join(bundle_header_lines) + "\n"
-    full_text = bundle_header_text + ("\n" + clean_body + "\n" if clean_body else "")
-    norm_raw_body = raw_body.strip("\n")
-    raw_full_text = bundle_header_text + ("\n" + norm_raw_body + "\n" if norm_raw_body else "")
+    full_text, raw_full_text, bundle_plan = assemble_scoped_bundle(
+        raw_body, bundle_header_lines, boundary=eff_boundary
+    )
     full_tok = count_tokens(full_text.encode("utf-8"))
     total_lines = int(full_tok["lines"])
     total_chars = int(full_tok["chars"])
     total_tokens = int(full_tok["gpt"])
-    bundle_plan = reconcile_bundle_plan(bundle_plan, full_text)
     console_lines = [
         f"Session: {session_name}",
         f"Next-Block: {session_name}/1",
@@ -21427,23 +22081,21 @@ def format_start_bundle(
 
 def _update_bundle_text_header(text: str, key: str, value: str) -> str:
     lines = text.splitlines()
-    header_end = 0
-    target_idx = -1
     key_lower = re.sub(r"\s+", "-", key.strip().lower())
     remove_line = key_lower == "sandbox" and normalize_sandbox_mode(value.split()[0] if value.strip() else "") == "off"
-    for idx, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("====="):
-            header_end = idx
-            break
-        m = BUNDLE_HEADER_RE.match(stripped)
+    span = _find_session_header_span(lines)
+    kv_start, kv_end = (span[1], span[2]) if span is not None else (0, 0)
+    target_idx = -1
+    workdir_idx = -1
+    for idx in range(kv_start, kv_end):
+        m = BUNDLE_HEADER_RE.match(lines[idx].strip())
         if not m:
-            header_end = idx
             break
         k = re.sub(r"\s+", "-", m.group(1).strip().lower())
         if k == key_lower:
             target_idx = idx
-        header_end = idx + 1
+        if k == "workdir":
+            workdir_idx = idx
     if remove_line:
         if target_idx >= 0:
             lines.pop(target_idx)
@@ -21451,8 +22103,10 @@ def _update_bundle_text_header(text: str, key: str, value: str) -> str:
         new_line = f"{key}: {value}"
         if target_idx >= 0:
             lines[target_idx] = new_line
+        elif key_lower == "sandbox" and workdir_idx >= 0:
+            lines.insert(workdir_idx + 1, new_line)
         else:
-            insert_at = max(0, header_end - 1) if header_end > 0 else 0
+            insert_at = max(kv_start, kv_end - 1) if kv_end > kv_start else kv_start
             lines.insert(insert_at, new_line)
     return "\n".join(lines) + "\n"
 
@@ -21465,6 +22119,8 @@ def set_session_bundle_header(sdir: Path, key: str, value: str) -> None:
     if raw_path.is_file():
         raw_text = raw_path.read_text(encoding="utf-8", errors="replace")
         write_private(raw_path, _update_bundle_text_header(raw_text, key, value), overwrite=True)
+    if "bundle_plan" in read_session_meta(sdir):
+        refresh_bundle_plan_meta(sdir, bundle_path)
 
 
 def cmd_start(
@@ -22029,7 +22685,7 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_plan(sys.stdin.read())
     if args and args[0] == "--bundle-plan":
         if prompt_args:
-            _reject_prompt_for("--bundle-plan", f"{prog} --bundle-plan [<session>] [--json]")
+            _reject_prompt_for("--bundle-plan", f"{prog} --bundle-plan [<session>] [--order | --tree] [--json]")
         return cmd_bundle_plan(args[1:])
 
     has_start_opt = any(

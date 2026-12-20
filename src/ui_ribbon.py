@@ -230,6 +230,7 @@ def ribbon_state_for(rib: RibbonState, label: str, role: str) -> PanelState:
         st.wrap_cache = base.wrap_cache
         st.cursor = base.cursor
         st.parts = base.parts
+        st.bundle_mode = base.bundle_mode
     rib.states[(label, role)] = st
     rib.states.setdefault(label, st)
     return st
@@ -386,15 +387,22 @@ def bundle_card_panels(sdir: Path | None, label: str, state: PanelState, width: 
     data = _read_bytes(bundle)
     edit = bundle if bundle is not None and bundle.is_file() else None
     table: list[str] = []
+    b_mode = state.bundle_mode
     if edit is not None:
         _, table = _collect_info_report(
-            title_kind="START SESSION", label=label, max_content_w=width, sdir=sdir, out_path=bundle
+            title_kind="START SESSION", label=label, max_content_w=width, sdir=sdir, out_path=bundle,
+            bundle_mode=b_mode,
         )
     mode = state.log_view.get(BUNDLE_LOG, LOG_PANELS[BUNDLE_LOG][0])
     part = state.cursor if mode in PART_LOG_MODES else None
-    log_lines, log_data = bundle_log_source(sdir, bundle, part)
+    log_lines, log_data = bundle_log_source(sdir, bundle, part, mode=b_mode)
     full_lines = [f"  {ln}" for ln in data.decode("utf-8", errors="replace").splitlines()] or ["  (empty bundle)"]
-    log_title = _log_tabs_title(BUNDLE_LOG, mode, log_data) + (f" · #{part}" if part is not None else "")
+    part_badge = ""
+    if part is not None:
+        row_obj = bundle_row_part(sdir, bundle, part, mode=b_mode).get("row")
+        num_lbl = str(row_obj.get("num_str") or part) if isinstance(row_obj, dict) else str(part)
+        part_badge = f" · #{num_lbl}"
+    log_title = _log_tabs_title(BUNDLE_LOG, mode, log_data) + part_badge
     prompt = bundle_prompt_lines(sdir, bundle)
     sections = {
         PARTS_PANEL: ("script", {
@@ -422,7 +430,7 @@ def ribbon_bundle_panels(view: InfoViewState, rib: RibbonState, label: str, widt
     sdir = view.resolved_sdir
     mode = state.log_view.get(BUNDLE_LOG, LOG_PANELS[BUNDLE_LOG][0])
     files = (sdir / "0", sdir / "meta.json", _orig_file_backup_path(sdir / "0")) if sdir is not None else ()
-    key = (width, _use_color(), mode, state.cursor if mode in PART_LOG_MODES else None,
+    key = (width, _use_color(), state.bundle_mode, mode, state.cursor if mode in PART_LOG_MODES else None,
            tuple(_stat_sig(f) for f in files))
     hit = rib.cache.get(label)
     if hit is not None and hit[0] == key:
@@ -546,7 +554,8 @@ def render_ribbon(
 
 
 def ribbon_footer_tail(
-    view: InfoViewState, state: PanelState, choices: list[tuple[str, str]], actions: list[tuple[str, str]], parts_on: bool
+    view: InfoViewState, state: PanelState, choices: list[tuple[str, str]], actions: list[tuple[str, str]], parts_on: bool,
+    *, role: str = "",
 ) -> list[str]:
     """Ribbon footer hints, most important first since the footer is truncated to the terminal width."""
     tail: list[str] = []
@@ -558,6 +567,8 @@ def ribbon_footer_tail(
         tail.extend([LOG_VIEW_HINT, "Enter: fullscreen"])
     elif state.focus in FULLSCREEN_PANELS:
         tail.append("Enter: fullscreen")
+    if role == RIBBON_BUNDLE:
+        tail.append(BUNDLE_ORDER_HINT)
     if view.live is None:
         tail.append("q: quit")
     tail.append(RIBBON_HINT)
@@ -761,14 +772,14 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             diag = [str(ln) for ln in actions_sec["lines"]]
             body = render_ribbon(view, rib, cards, active_idx, head_by_name, pills, diag, widths, body_h, content_w)
             parts_on = state.focus == PARTS_PANEL and state.parts > 0
-            tail = ribbon_footer_tail(view, state, choices, actions, parts_on)
+            tail = ribbon_footer_tail(view, state, choices, actions, parts_on, role=act_role)
             ftr = footer_line(tail, cols, toast=footer_badge, modal=modal_msg)
             frame = "\033[H" + "\r\n".join(f"{ln}\033[K" for ln in [*top, *body, ftr])
             height = state.heights.get(_scroll_name(state, cur), 1)
         else:
             rule, items, sel = render_panel(cur, cols, state, active=True, wrap=True)
             parts_on = state.focus == PARTS_PANEL and state.parts > 0
-            tail = ["Esc: back", *(["Enter: open part"] if parts_on else [])]
+            tail = ["Esc: back", *(["Enter: open part"] if parts_on else []), *([BUNDLE_ORDER_HINT] if act_role == RIBBON_BUNDLE else [])]
             if has_full:
                 tail.append("Tab: parts" if state.full_view else "Tab: full")
             if split_focus:
@@ -847,6 +858,24 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             continue
         if view.live is not None and key in ("back", "quit"):
             view.status = [LIVE_LEAVE_HINT]
+            continue
+        if act_role == RIBBON_BUNDLE and key in ("output", "order"):
+            old_bmode = state.bundle_mode
+            new_bmode = "order" if old_bmode == "tree" else "tree"
+            b0_path = sdir_now / "0" if sdir_now is not None else view.out_path
+            mapped_cur = _remap_bundle_cursor(sdir_now, b0_path, state.cursor, old_bmode, new_bmode)
+            state.bundle_mode = new_bmode
+            _, next_rows = _info_table_rows(sdir_now, b0_path, mode=new_bmode)
+            state.parts = len(next_rows)
+            state.cursor = mapped_cur
+            state.scroll[PARTS_PANEL] = 0
+            if state.log_view.get(BUNDLE_LOG) in PART_LOG_MODES:
+                state.scroll[BUNDLE_LOG] = 0
+            for peer_key in ((act_label, RIBBON_BUNDLE), act_label):
+                peer_st = rib.states.get(peer_key)
+                if peer_st is not None:
+                    peer_st.bundle_mode = new_bmode
+            _sync_step_cursor(rib, act_label, state.cursor, state.parts)
             continue
         if state.fullscreen is None:
             if ribbon_nav(rib, cards, visible, key):
@@ -929,7 +958,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         if parts_on and key == "enter":
             cview = _card_view(view, act_label, act_role)
             if act_role == RIBBON_BUNDLE:
-                state.cursor, cb = _open_part_viewer(cview, state.cursor)
+                state.cursor, cb = _open_part_viewer(cview, state.cursor, mode=state.bundle_mode)
             else:
                 source = "output" if state.sub_index(cur) == 1 else "script"
                 state.cursor, cb = _open_operation_viewer(cview, state.cursor, source)

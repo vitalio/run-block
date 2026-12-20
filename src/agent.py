@@ -40,7 +40,6 @@ RUN_TOOL_INPUT_SCHEMA: dict[str, object] = {
     "additionalProperties": False,
 }
 
-_ROOT_AGENTS_MD_CHAINS = frozenset({"", ".context.bundle", "local", "root"})
 _USAGE_COUNTER_KEYS = (
     "input_tokens",
     "output_tokens",
@@ -246,46 +245,6 @@ def process_assistant_tool_calls(
     }
 
 
-def is_root_agents_md_part(entry: dict[str, object]) -> bool:
-    """Return True when a bundle_plan part is the root project AGENTS.md file."""
-    kind = normalize_fragment_kind(entry.get("kind"))
-    if kind != "file":
-        return False
-    name = str(entry.get("name") or "").strip()
-    if name != "AGENTS.md":
-        return False
-    chain = _resolve_part_chain(entry)
-    return all(seg in _ROOT_AGENTS_MD_CHAINS for seg in chain)
-
-
-def classify_bundle_parts_for_api(
-    plan: dict[str, object],
-) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-    """Partition bundle_plan['parts'] into ([system] parts, [user] parts) in delivery order.
-
-    [system]: all kind == 'rule'/'rules' parts in exact plan order + root AGENTS.md part.
-    [user]: kind == 'header' preamble + dynamic cmd, remaining file, and prompt parts.
-    """
-    raw_parts = [dict(p) for p in (plan.get("parts") or []) if isinstance(p, dict)]
-    rule_parts: list[dict[str, object]] = []
-    agents_md_part: dict[str, object] | None = None
-    user_parts: list[dict[str, object]] = []
-
-    for part in raw_parts:
-        kind = normalize_fragment_kind(part.get("kind"), default="part")
-        if kind in ("rule", "rules"):
-            rule_parts.append(part)
-        elif agents_md_part is None and is_root_agents_md_part(part):
-            agents_md_part = part
-        else:
-            user_parts.append(part)
-
-    system_parts = list(rule_parts)
-    if agents_md_part is not None:
-        system_parts.append(agents_md_part)
-    return system_parts, user_parts
-
-
 def _is_embedded_run_rule_part(part: dict[str, object]) -> bool:
     kind = normalize_fragment_kind(part.get("kind"))
     if kind not in ("rule", "rules"):
@@ -349,7 +308,7 @@ def split_bundle_for_api(
         if sdir is not None:
             bundle_plan = load_session_bundle_plan(sdir)
         if bundle_plan is None:
-            _, body = parse_stdin_preamble(bundle_text)
+            _, body, _ = split_bundle_session_section(bundle_text)
             _, parsed_plan = parse_bundle_fragments(body, boundary=None)
             bundle_plan = reconcile_bundle_plan(parsed_plan, bundle_text)
 
@@ -364,7 +323,7 @@ def split_bundle_for_api(
     swapped_rule = False
 
     rule_items: list[tuple[list[str], bool]] = []
-    agents_md_lines: list[str] | None = None
+    other_sys_chunks: list[str] = []
     user_chunks: list[str] = []
 
     system_parts: list[dict[str, object]] = []
@@ -396,7 +355,9 @@ def split_bundle_for_api(
             if full_rule_lines:
                 rule_items.append((full_rule_lines, had_blank))
         else:
-            agents_md_lines = [*prefix_lines, *body_lines]
+            sys_chunk = [*prefix_lines, *body_lines]
+            if sys_chunk:
+                other_sys_chunks.append("\n".join(sys_chunk))
 
     for tagged in tagged_usr:
         item = sliced[int(tagged["_slice_idx"])]
@@ -415,7 +376,7 @@ def split_bundle_for_api(
             sep = "\n\n" if had_blank else "\n"
             rules_pieces.append(sep + r_text)
     rules_text = "".join(rules_pieces).strip("\n")
-    agents_md_text = "\n".join(agents_md_lines).strip("\n") if agents_md_lines else ""
+    agents_md_text = "\n\n".join(other_sys_chunks).strip("\n")
 
     system_blocks: list[dict[str, str]] = []
     if rules_text:

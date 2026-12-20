@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
+### 🔎 [REVIEW] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info
 
 > - **Depends on:** `F102`, `F108`, `F126`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36`
+> - **Note:** Added Bundle-Protocol v1 scope ingestion, [system] -> ===== Session ===== -> [user] bundle assembly, --bundle-plan --order/--tree, and Step 0 o(rder) live toggle
 
 - Bump: `MINOR`
 - Consume `Bundle-Protocol: 1` `"scope": "system" | "user"` fragment metadata, place the dynamic session header block under an explicit `===== Session =====` section between `[system]` and `[user]` in `<session>/0`, and add a model-delivery order view mode alongside the source-chain hierarchy tree across `src/bundle.py`, `src/bundle_parse.py`, `src/bundle_plan.py`, `src/bundle_view.py`, `src/session_meta.py`, `src/agent.py`, `src/cli.py`, `src/ui_viewers.py`, `src/ui_pager.py`, `src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`, `src/header.py`, and `README.md`:

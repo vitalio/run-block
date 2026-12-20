@@ -130,7 +130,7 @@ class TestUiViewers(RunBlockTestCase):
             opened_b_meta.append(target)
 
         buf_b = io.StringIO()
-        keys_b = iter(["hist_bundle", "down", "down", "enter", "meta", "next_part", "meta", "back", "back"])
+        keys_b = iter(["hist_bundle", "down", "enter", "meta", "next_part", "meta", "back", "back"])
         with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_open_b_meta),              unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys_b)),              unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
             self.mod._show_info_fullscreen(
                 title_kind="START SESSION",
@@ -144,8 +144,8 @@ class TestUiViewers(RunBlockTestCase):
             )
         self.assertEqual(opened_b_meta, [s_meta, s_meta])
         shown_b = self.mod.ANSI_RE.sub("", buf_b.getvalue())
-        self.assertIn("BUNDLE 3/5 · s9_bundle/0", shown_b)
-        self.assertIn("PART 3/4 · s9_bundle/0", shown_b)
+        self.assertIn("BUNDLE 2/5 · s9_bundle/0", shown_b)
+        self.assertIn("PART 2/4 · s9_bundle/0", shown_b)
         self.assertIn("e(dit) bundle · m(eta) · Esc: back", shown_b)
 
     def _plain(self, frame):
@@ -251,6 +251,47 @@ class TestUiViewers(RunBlockTestCase):
         self.assertEqual(sum(fr.count("[total]") for fr in frames), 0)
         self.assertGreaterEqual(frames[0].count("BODY-LINE-"), 1)
         self.assertLessEqual(max(self.mod.display_width(ln) for ln in frames[0].split("\r\n")), 100)
+
+
+    def test_order_mode_table_rows_part_viewer_and_bundle_log_sync(self):
+        sdir = self.tmp / "s_ord_v"
+        sdir.mkdir(parents=True)
+        b0 = sdir / "0"
+        nonce = "ordv"
+        stdin_text = (
+            "Bundle-Protocol: 1\n"
+            f"Bundle-Boundary: {nonce}\n"
+            "Role: work\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"rule","id":"pkg:r1","chain":["pkg","sub"],"scope":"system"}} -->\n'
+            "Rule 1 body\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"rule","id":"pkg:r2","chain":["pkg","sub"],"scope":"system"}} -->\n'
+            "Rule 2 body\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"prompt","name":"Prompt","scope":"user"}} -->\n'
+            "===== Prompt =====\nOrder viewer prompt\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+        )
+        res = self.mod.format_start_bundle("s_ord_v", stdin_body=stdin_text, work_dir=self.tmp, sandbox_mode="off")
+        b0.write_text(str(res["full"]), encoding="utf-8")
+        self.mod.write_session_meta(sdir, list(res["stdin_headers"]), bundle_plan=res["bundle_plan"])
+
+        _, tree_rows = self.mod._info_table_rows(sdir, b0, mode="tree")
+        _, order_rows = self.mod._info_table_rows(sdir, b0, mode="order")
+        self.assertEqual(len(tree_rows), 7)
+        self.assertEqual(len(order_rows), 5)
+        self.assertEqual([r["num_str"] for r in order_rows], ["1", "2", "3", "4", "5"])
+
+        # Folder row #2 in tree mode (pkg (2) -> parts [2, 3]) remaps to row #2 in order mode (part #2);
+        # Prompt row #5 in order mode remaps to row #7 in tree mode.
+        self.assertEqual(self.mod._remap_bundle_cursor(sdir, b0, 2, "tree", "order"), 2)
+        self.assertEqual(self.mod._remap_bundle_cursor(sdir, b0, 5, "order", "tree"), 7)
+
+        part_p = self.mod.bundle_row_part(sdir, b0, 5, mode="order")
+        self.assertEqual(part_p["indices"], [5])
+        self.assertIn("Order viewer prompt", "\n".join(part_p["lines"]))
+        log_lines, _ = self.mod.bundle_log_source(sdir, b0, 4, mode="order")
+        self.assertEqual(log_lines[0], "===== Session =====")
 
 
 if __name__ == "__main__":

@@ -231,7 +231,8 @@ class TestUiInfo(RunBlockTestCase):
         self.assertNotIn("(edited)", plain_frame)
         self.assertIn("╭─ b(undle)", plain_frame)
         self.assertIn("╰─", plain_frame)
-        self.assertIn("Session: s77", plain_frame)
+        self.assertIn("[s77]", plain_frame)
+        self.assertIn("===== Rules =====", plain_frame)
         self.assertNotIn("Stats:", plain_frame)
 
         # 3. p(rompt) inside fullscreen i(nfo) appends prompt, creates 0.orig, refreshes bundle_plan and [total] (edited)
@@ -270,7 +271,7 @@ class TestUiInfo(RunBlockTestCase):
         self.assertIn("Appended from info screen", b0.read_text(encoding="utf-8"))
         out_txt = self.mod.ANSI_RE.sub("", tty_w.getvalue())
         self.assertIn("[edited]", out_txt)
-        self.assertIn("PART 2/5 · s77/0", out_txt)
+        self.assertIn("BUNDLE 2/7 · s77/0", out_txt)
 
         # 4. Sequential row numbers (1..7), dim number coloring even on heavy warn/accent rows,
         #    top-to-bottom Tab cursor across folder rows, BUNDLE folder viewer with delimiters,
@@ -291,8 +292,8 @@ class TestUiInfo(RunBlockTestCase):
         self.assertNotIn("#", raw_tbl[0])
         self.assertIn(self.mod._TABLE_HEADER_STYLE, col_tbl[0])
         self.assertNotIn("\x1b[7m", col_tbl[0])
-        row2_col = next(ln for ln in col_tbl if "vitalio/run-block:run" in ln)
-        self.assertIn(f"{self.mod._KEY_COLOR}2 {self.mod._ANSI_RESET}{self.mod._WARN_COLOR}", row2_col)
+        row1_col = next(ln for ln in col_tbl if "vitalio/run-block:run" in ln)
+        self.assertIn(f"{self.mod._KEY_COLOR}1 {self.mod._ANSI_RESET}{self.mod._WARN_COLOR}", row1_col)
 
         # Verify top-to-bottom selectable rows 1..7 and folder viewer on row 3 (pkg (2)) and row 4 (sub (2))
         b0_raw = sdir / "0.raw"
@@ -312,7 +313,7 @@ class TestUiInfo(RunBlockTestCase):
         # b -> parts table at row 1, down -> row 2, down -> row 3 (pkg (2) folder), Enter -> open BUNDLE 3/7,
         # next_part -> row 4 (sub (2) folder, BUNDLE 4/7), next_part -> row 5 (PART 3/5 pkg:r1),
         # edit -> edits raw boundary-marked bundle, back -> exit info
-        keys_folder = iter(["hist_bundle", "down", "down", "enter", "next_part", "next_part", "edit", "back"])
+        keys_folder = iter(["hist_bundle", "down", "enter", "next_part", "next_part", "edit", "back"])
         with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_raw_editor), \
              unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys_folder)), \
              unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 28)):
@@ -329,12 +330,12 @@ class TestUiInfo(RunBlockTestCase):
             )
         self.assertTrue(res_folder["edited"])
         folder_out = self.mod.ANSI_RE.sub("", tty_w_folder.getvalue())
-        self.assertIn("BUNDLE 3/7 · s77/0", folder_out)
+        self.assertIn("BUNDLE 2/7 · s77/0", folder_out)
         self.assertIn("Source: pkg (2) (bundle)", folder_out)
-        self.assertIn("===== [part 3/5] [rule] pkg:r1 (lines ", folder_out)
-        self.assertIn("===== [part 4/5] [rule] pkg:r2 (lines ", folder_out)
-        self.assertIn("BUNDLE 4/7 · s77/0", folder_out)
-        self.assertIn("PART 3/5 · s77/0", folder_out)
+        self.assertIn("===== [part 2/5] [rule] pkg:r1 (lines ", folder_out)
+        self.assertIn("===== [part 3/5] [rule] pkg:r2 (lines ", folder_out)
+        self.assertIn("BUNDLE 3/7 · s77/0", folder_out)
+        self.assertIn("PART 2/5 · s77/0", folder_out)
         # Editor saw the raw boundary markers, while saved b0 and 0.orig are clean without markers
         self.assertEqual(len(seen_editor_texts), 1)
         self.assertIn(f"<!-- bundle:{nonce}:part", seen_editor_texts[0])
@@ -408,6 +409,59 @@ class TestUiInfo(RunBlockTestCase):
         self.assertIn(f"Bundle-Mount: {mnt}", lines)
         self.assertIn("Sandbox: strict (rw: Workdir, +1 mount, /tmp; secrets: hidden; net: on)", lines)
         self.assertEqual(sum(1 for ln in lines if ln.startswith("Workdir:")), 1)
+
+
+    def test_step0_interactive_order_hotkey_toggles_table_part_log_and_viewer(self):
+        sdir = self.tmp / "s_tog"
+        sdir.mkdir(parents=True)
+        b0 = sdir / "0"
+        nonce = "tog106"
+        stdin_text = (
+            f"Bundle-Boundary: {nonce}\nRole: work\nTask: F106\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"rule","id":"pkg:r1","chain":["pkg","sub"],"scope":"system"}} -->\n'
+            "Rule 1 unique text\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"rule","id":"pkg:r2","chain":["pkg","sub"],"scope":"system"}} -->\n'
+            "Rule 2 unique text\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"prompt","name":"Prompt","scope":"user"}} -->\n'
+            "===== Prompt =====\nPrompt unique text\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+        )
+        res = self.mod.format_start_bundle("s_tog", stdin_body=stdin_text, work_dir=self.tmp, sandbox_mode="off")
+        b0.write_text(str(res["full"]), encoding="utf-8")
+        self.mod.write_session_meta(sdir, list(res["stdin_headers"]), bundle_plan=res["bundle_plan"])
+
+        buf = io.StringIO()
+        # b focuses Bundle (7 rows in tree), bottom selects row 7 (Prompt, part #5),
+        # o ('output') toggles to model order (5 parts, cursor remaps to #5 Prompt),
+        # Enter opens PART 5/5, back returns, o ('order') toggles back to tree (cursor remaps to row 7)
+        keys = iter(["hist_bundle", "bottom", "output", "enter", "back", "order", "back"])
+        with unittest.mock.patch.object(
+            self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys)
+        ), unittest.mock.patch.object(self.mod, "_term_size", return_value=(120, 34)):
+            out = self.mod._show_info_fullscreen(
+                title_kind="START SESSION", label="s_tog/0", tty_r=io.StringIO(), tty_w=buf,
+                sdir=sdir, out_path=b0, edit_target=b0, allow_copy=True,
+            )
+        self.assertEqual(out["action"], "back")
+        frames = [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
+        # Frame 0: initial overview with o(rder): model/tree hint
+        self.assertIn("o(rder): model/tree", frames[0])
+        # Frame 2: bottom in tree mode -> Part 7/7
+        self.assertIn("Part 7/7", frames[2])
+        self.assertIn("[bundle]  pkg (2)", frames[2])
+        # Frame 3: toggled to model order -> Part 5/5, [system] / [user], Part log stays on #5 Prompt
+        self.assertIn("Part 5/5", frames[3])
+        self.assertIn("[system]  3 parts", frames[3])
+        self.assertIn("[user]    2 parts", frames[3])
+        self.assertIn("Prompt unique text", frames[3])
+        # Frame 4: Enter opens PART 5/5 viewer
+        self.assertIn("PART 5/5 · s_tog/0", frames[4])
+        self.assertIn("Prompt unique text", frames[4])
+        # Frame 6: toggled back to tree -> Part 7/7 and [bundle] restored
+        self.assertIn("Part 7/7", frames[6])
+        self.assertIn("[bundle]  pkg (2)", frames[6])
 
 
 if __name__ == "__main__":

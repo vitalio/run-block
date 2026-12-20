@@ -2,6 +2,7 @@ BUNDLE_BOUNDARY_HEADER = "bundle-boundary"
 BUNDLE_PROTOCOL_HEADER = "bundle-protocol"
 SUPPORTED_BUNDLE_PROTOCOLS = ("1",)
 CANONICAL_FRAGMENT_KINDS = ("rule", "file", "cmd", "prompt")
+CANONICAL_FRAGMENT_SCOPES = ("system", "user")
 DEFAULT_BUNDLE_TOKEN_BUDGET = 100000
 DEFAULT_FRAGMENT_MAX_TOKENS = 20000
 DEDUP_MIN_LINES = 3
@@ -72,7 +73,7 @@ def inject_embedded_block_rule(
 
     if boundary_val:
         part_meta = json.dumps(
-            {"kind": "rule", "id": rule_id, "chain": ["vitalio/run-block"]},
+            {"kind": "rule", "id": rule_id, "chain": ["vitalio/run-block"], "scope": "system"},
             ensure_ascii=False,
         )
         part_block = [
@@ -280,7 +281,7 @@ def inject_embedded_prompt(
                         if non_empty_inner and not only_header:
                             prefix.append("")
                         return "\n".join([*prefix, *prompt_lines, lines[last_end_idx]])
-            part_meta = json.dumps({"kind": "prompt", "name": "Prompt"}, ensure_ascii=False)
+            part_meta = json.dumps({"kind": "prompt", "name": "Prompt", "scope": "user"}, ensure_ascii=False)
             prompt_block = [
                 f"<!-- bundle:{boundary_val}:part {part_meta} -->",
                 "===== Prompt =====",
@@ -350,6 +351,8 @@ def _infer_section_meta(title: str | None, *, is_sections: bool, is_preamble: bo
     low = title.lower()
     if low == "rules":
         return {"kind": "rules", "name": "Rules"}
+    if low == "session":
+        return {"kind": "header", "name": "Session", "scope": "user"}
     if low == "prompt":
         return {"kind": "prompt", "name": "Prompt"}
     if title.startswith(chr(36) + " "):
