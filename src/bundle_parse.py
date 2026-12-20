@@ -351,8 +351,6 @@ def _infer_section_meta(title: str | None, *, is_sections: bool, is_preamble: bo
     low = title.lower()
     if low == "rules":
         return {"kind": "rules", "name": "Rules"}
-    if low == "session":
-        return {"kind": "header", "name": "Session", "scope": "user"}
     if low == "prompt":
         return {"kind": "prompt", "name": "Prompt"}
     if title.startswith(chr(36) + " "):
