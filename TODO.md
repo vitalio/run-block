@@ -1,20 +1,3 @@
-### 🔎 [REVIEW] B39: Disambiguate unnumbered function-body operations in START STEP preview numbering
-
-> - **Depends on:** `B38`
-> - **Note:** Propagate explicit operation_items step/child metadata and disambiguate unnumbered shell function-body operations from Python AST sub-items in START STEP and i(nfo) plan previews
-
-- Bump: `PATCH`
-- Disambiguate top-level step operations, Python AST child sub-items, and unnumbered shell function-body operations across `src/safety.py`, `src/ui.py`, and `src/ui_info.py`:
-  - **Problem**: `summarize_script_actions()` in `src/safety.py` records both multi-path/external Python AST child items (`_emit_py_op()`) and shell function-body commands (`in_func=True` / `include_step=False`) in `operations` and `operation_groups` without entries in `operation_steps`. `_match_operation_step_numbers()`, `_group_operations_for_display()`, and `_wrap_labeled_items()` in `src/ui.py` match `operation_steps` greedily by `(tag, desc)` text alone and treat every `num is None` item (when `has_nums` is true) as a `├─ ` / `└─ ` (`|- ` / backtick-dash) tree child of the preceding step, allowing a function-body command to steal the step number of a matching top-level command below or render false tree connectors (even before step `1.` or merged into an unrelated preceding directory group).
-  - **Explicit step linkage & item kind (`src/safety.py`)**: propagate explicit per-operation step linkage and child-sub-item classification from `summarize_script_actions()` / `analyze_script()` alongside `operations`, `operation_groups`, and `operation_steps` (preserving backward-compatible `run --plan` JSON fields `operations`, `operation_groups`, and `operation_steps`) so UI callers know exact step numbers and whether an unnumbered entry is a genuine AST child sub-item vs a standalone unnumbered function-body operation.
-  - **Preview grouping & tree connector rendering (`src/ui.py`, `src/ui_info.py`)**: update `_match_operation_step_numbers()`, `_group_operations_for_display()`, `_wrap_labeled_items()`, `format_safety_box()`, and `_format_info_plan_section()` so step numbers bind strictly to the top-level operations that produced `operation_steps`, `├─ ` / `└─ ` tree connectors and parent-group merging apply strictly to genuine child sub-items (such as `[read]` / `[write]` AST items under `[python]`), and unnumbered shell function-body operations render at aligned non-tree indentation without stealing top-level step numbers or collapsing into unrelated preceding directory groups.
-- Acceptance criteria:
-  - Helper functions whose body commands share `(tag, desc)` with later top-level commands never steal top-level step numbers in inline `START STEP` (`format_safety_box()`) or fullscreen `i(nfo)` (`_format_info_plan_section()`).
-  - Unnumbered shell function-body operations (defined before step `1.` or between numbered top-level steps, including across `cd` / external-repo `operation_groups`) render without `├─ ` / `└─ ` tree connectors and without merging into unrelated preceding directory buckets, while multi-file/external `[python]` AST `[read]` / `[write]` sub-items keep `├─ ` / `└─ ` tree rendering.
-  - Unit tests in `tests/test_safety.py`, `tests/test_ui.py`, and `tests/test_ui_info.py` cover shared-`(tag, desc)` helper functions, leading and mid-script helper functions, `[python]` AST sub-items (top-level and inside functions), and multi-directory groups, passing `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests`.
-
----
-
 ### 🎯 [NEXT] B40: Preserve vertical tree continuation bars across wrapped multi-line rows
 
 > - **Depends on:** `B39`
