@@ -1,4 +1,6 @@
-### 🎯 [NEXT] B41: Fix macOS CI test failures (TMPDIR paths, Bash 3.2 cmdsub comments) and HTTPError cleanup
+### 🔎 [REVIEW] B41: Fix macOS CI test failures (TMPDIR paths, Bash 3.2 cmdsub comments) and HTTPError cleanup
+
+> - **Note:** Resolved macOS symlinked/long TMPDIR path failures, Bash 3.2 cmdsub comment syntax check failure, and Python 3.15 HTTPError ResourceWarning.
 
 - Bump: `PATCH`
 - Resolve all 9 `macos-latest` unit test failures plus the Python 3.15 `HTTPError` `ResourceWarning`:

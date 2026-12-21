@@ -218,8 +218,20 @@ class TestUi(RunBlockTestCase):
 
                 # 3. PLAN with differing Workdir (highlighted) and no safety warnings (prompt uncolored),
                 #    including wrapped >70-column Workdir paths (both differing and matching cwd)
-                other_dir = self.tmp / ("long_segment_" * 5) / "other_workdir"
+                base_w_cols = len("Workdir: ") + len(str(self.tmp))
+                if base_w_cols + 1 + len("other_workdir") <= 120:
+                    pad_len = max(0, 96 - (base_w_cols + 1 + len("other_workdir")) - 1)
+                    other_dir = (
+                        self.tmp / ("long_segment_" * 8)[:pad_len] / "other_workdir"
+                        if pad_len > 0
+                        else self.tmp / "other_workdir"
+                    )
+                else:
+                    rem_len = max(1, 120 - base_w_cols - 1)
+                    other_dir = self.tmp / ("other_workdir"[:rem_len])
                 other_dir.mkdir(parents=True)
+                self.assertGreaterEqual(len(f"Workdir: {other_dir}"), 70)
+                self.assertLessEqual(len(f"Workdir: {other_dir}"), 120)
                 sum_clean = self.mod.summarize_script_actions("ls -la\n", work_dir=other_dir)
                 box_clean, _, _ = self.mod.format_safety_box(
                     "s1/3", [], default_yes=True, summary=sum_clean
@@ -247,6 +259,18 @@ class TestUi(RunBlockTestCase):
                     r"\x1b\[2mWorkdir:\s+" + re.escape(str(other_dir)) + r"\x1b\[0m",
                 )
                 self.assertNotIn("\x1b[1;33m", box_same_long)
+                trunc_dir = self.tmp.joinpath(*(["deep_workdir_seg"] * 9), "leaf_workdir")
+                trunc_dir.mkdir(parents=True)
+                sum_trunc = self.mod.summarize_script_actions("ls -la\n", work_dir=trunc_dir)
+                box_trunc, _, _ = self.mod.format_safety_box(
+                    "s1/3c", [], default_yes=True, summary=sum_trunc
+                )
+                plain_trunc = [self.mod.ANSI_RE.sub("", ln) for ln in box_trunc.splitlines()]
+                w_idx = next(i for i, ln in enumerate(plain_trunc) if ln.startswith("│ Workdir:"))
+                self.assertTrue(plain_trunc[w_idx + 1].startswith("│          "))
+                self.assertTrue(plain_trunc[w_idx + 1].endswith("…"))
+                self.assertFalse(plain_trunc[w_idx + 2].startswith("│          "))
+                self.assertNotIn("leaf_workdir", box_trunc)
                 self.assertIn("-> Execute this block? [Y/n] · i(nfo):", box_clean)
                 self.assertNotIn("\x1b[1;31m-> Execute this block?", box_clean)
                 self.assertNotIn("\x1b[1;93m-> Execute this block?", box_clean)

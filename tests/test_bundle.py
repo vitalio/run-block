@@ -236,7 +236,7 @@ class TestBundle(RunBlockTestCase):
         mock_copy.assert_called_once_with(["pbcopy"], bundle_file)
         self.assertIn("Edited prompt", bundle_file.read_text(encoding="utf-8"))
         self.assertIn("-> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:", tty_w.getvalue())
-        self.assertIn(f"✓ Copied {bundle_file} to clipboard.", tty_w.getvalue())
+        self._assert_inline_status(tty_w.getvalue(), f"✓ Copied {bundle_file} to clipboard.")
 
         tty_w_esc = _KeepOpenStringIO()
         tty_r_esc = io.StringIO("i\ne\nq\nesc\n")

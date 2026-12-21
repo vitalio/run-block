@@ -470,7 +470,9 @@ class TestUiPrompt(RunBlockTestCase):
         self.assertEqual(copy_out.count("╭─ START SESSION "), 1)
         self.assertIn("\033[?1049h", copy_out)
         self.assertIn("\033[?1049l", copy_out)
-        self.assertIn(f"Copied {b0} to clipboard.", copy_out)
+        toast_raw = f"[✓ Copied {b0} to clipboard.]"
+        expected_toast = self.mod.layout_fit(toast_raw, min(80, self.mod._vis_w(toast_raw))).rstrip()
+        self.assertIn(expected_toast, copy_out)
         self.assertIn("Skipped clipboard copy.", copy_out)
 
         # 4. Row clamping is computed per render for START STEP, CLEAN SESSIONS, and END STEP cards
@@ -929,11 +931,10 @@ class TestUiPrompt(RunBlockTestCase):
         self.assertIn("cleaned failure reason", tty_out)
         self.assertRegex(tty_out, r"Error:\s+" + self.mod.re.escape("updated final error"))
         self.assertIn("│   (no detected operations)", tty_out)
-        self.assertIn(f"Copied {attach_file} to clipboard", tty_out)
         attach_stats = self.mod.stats_line(attach_file)
         assert attach_stats is not None
         self.assertRegex(tty_out, r"Stats:\s+" + self.mod.re.escape(f"{attach_stats} (edited)"))
-        self.assertIn(f"✓ Copied {attach_file} to clipboard.", tty_out)
+        self._assert_inline_status(tty_out, f"✓ Copied {attach_file} to clipboard.", term_cols=120)
 
         # 3. START SESSION preserves 0.orig on first e(dit) inside i(nfo) without overwriting on subsequent edits
         b0 = self.tmp / "s1" / "0"
@@ -1055,7 +1056,7 @@ class TestUiPrompt(RunBlockTestCase):
         self.assertEqual(tty_out.count("╭─ END STEP "), 3)
         self.assertEqual(tty_out.count("│ Prompt ("), 2)
         self.assertIn("│   also check docs", tty_out)
-        self.assertIn(f"✓ Copied {f} + {self.mod.STEP_PROMPT_FILE} to clipboard.", tty_out)
+        self._assert_inline_status(tty_out, f"✓ Copied {f} + {self.mod.STEP_PROMPT_FILE} to clipboard.", term_cols=100)
 
     def test_copy_file_to_clipboard_joins_output_and_prompt(self):
         out_p = self.tmp / "out"
