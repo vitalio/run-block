@@ -403,9 +403,13 @@ def _render_bundle_table(rows: list[dict[str, object]], max_width: int, indent: 
             f"{_time_col(str(r.get('time_str') or ''))}"
             f"{kind_col}  "
         )
-        full_pfx = f"{cols_prefix}{r.get('tree_prefix') or ''}"
-        sub_indent = " " * display_width(full_pfx)
-        avail = max(16, max_width - display_width(full_pfx))
+        tree_pfx = str(r.get("tree_prefix") or "")
+        full_pfx = f"{cols_prefix}{tree_pfx}"
+        pfx_w = display_width(full_pfx)
+        sub_indent = (" " * display_width(cols_prefix)) + (
+            _tree_continuation_indent(tree_pfx) if tree_pfx else ""
+        )
+        avail = max(1, max_width - pfx_w) if max_width > pfx_w else 16
         desc = str(r.get("desc") or "")
         wrapped = textwrap.wrap(desc, width=avail, break_long_words=True, break_on_hyphens=False) or [desc]
         out.append(full_pfx + wrapped[0])
