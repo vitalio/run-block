@@ -504,9 +504,51 @@ class TestUi(RunBlockTestCase):
         tree_wrapped = self.mod._wrap_box_line(
             "  ├─ [write]   alpha_file.py, beta_file.py, gamma_file.py, delta_file.py", 42
         )
-        self.assertGreater(len(tree_wrapped), 1)
+        self.assertGreater(len(tree_wrapped), 2)
         for cont in tree_wrapped[1:]:
+            self.assertTrue(cont.startswith("  │            "), repr(cont))
+            self.assertNotIn("\x1b[", cont)
+            self.assertLessEqual(self.mod.display_width(cont), 42)
+
+        rewrapped = self.mod._wrap_box_line(tree_wrapped[1] + ", epsilon_file.py", 32)
+        self.assertGreater(len(rewrapped), 1)
+        for cont in rewrapped:
+            self.assertTrue(cont.startswith("  │            "), repr(cont))
+            self.assertLessEqual(self.mod.display_width(cont), 32)
+
+        last_wrapped = self.mod._wrap_box_line(
+            "  └─ [write]   alpha_file.py, beta_file.py, gamma_file.py, delta_file.py", 42
+        )
+        self.assertGreater(len(last_wrapped), 1)
+        for cont in last_wrapped[1:]:
             self.assertTrue(cont.startswith("               "), repr(cont))
+            self.assertLessEqual(self.mod.display_width(cont), 42)
+
+        ascii_tree_wrapped = self.mod._wrap_box_line(
+            "  |  |- alpha_token beta_token gamma_token delta_token", 26
+        )
+        self.assertGreater(len(ascii_tree_wrapped), 2)
+        for cont in ascii_tree_wrapped[1:]:
+            self.assertTrue(cont.startswith("  |  |  "), repr(cont))
+            self.assertLessEqual(self.mod.display_width(cont), 26)
+
+        narrow_fallback = self.mod._wrap_box_line(
+            "  ├─ [write]   alpha_file.py, beta_file.py", 20
+        )
+        self.assertGreater(len(narrow_fallback), 1)
+        for row in narrow_fallback:
+            self.assertLessEqual(self.mod.display_width(row), 20)
+
+        colored_tree_wrapped = self.mod._wrap_box_line(
+            "  \x1b[2m├─ \x1b[0m\x1b[1;33m[write]\x1b[0m   \x1b[33malpha_file.py, beta_file.py, gamma_file.py\x1b[0m",
+            42,
+        )
+        self.assertGreater(len(colored_tree_wrapped), 1)
+        for cont in colored_tree_wrapped[1:]:
+            self.assertTrue(
+                cont.startswith("  \x1b[2m│\x1b[0m            \x1b[33m"),
+                repr(cont),
+            )
             self.assertLessEqual(self.mod.display_width(cont), 42)
 
         ws_wrapped = self.mod._wrap_box_line(
@@ -1313,6 +1355,136 @@ class TestStepCardSections(RunBlockTestCase):
         )
         self.assertEqual(legacy_groups[0][2], [1, None, None, 2])
         self.assertEqual(legacy_groups[0][3], [False, True, False, False])
+
+
+    def test_wrapped_tree_operations_preserve_continuation_trunks_and_colors(self):
+        wdir = Path("/tmp/work")
+        script_text = (
+            "python3 - <<'PY'\n"
+            "from pathlib import Path\n"
+            "Path('alpha_one.py').write_text('1')\n"
+            "Path('alpha_two.py').write_text('2')\n"
+            "Path('alpha_three.py').write_text('3')\n"
+            "Path('alpha_four.py').write_text('4')\n"
+            "Path('beta_one.py').read_text()\n"
+            "Path('beta_two.py').read_text()\n"
+            "Path('beta_three.py').read_text()\n"
+            "Path('beta_four.py').read_text()\n"
+            "Path('beta_five.py').read_text()\n"
+            "PY\n"
+            "custom_runner --flag-alpha --flag-beta --flag-gamma --flag-delta\n"
+        )
+        summary = self.mod.summarize_script_actions(script_text, wdir)
+        plan = self.mod.analyze_script(script_text, work_dir=wdir, label="s1/1", check_syntax=False)
+
+        for utf8_mode, branch, last_branch, bar in (
+            (True, "├─ ", "└─ ", "│"),
+            (False, "|- ", "`- ", "|"),
+        ):
+            with self.subTest(utf8=utf8_mode), self._no_color():
+                enc = "utf-8" if utf8_mode else "ascii"
+                with io.TextIOWrapper(io.BytesIO(), encoding=enc) as stream, \
+                     unittest.mock.patch.object(self.mod.sys, "stdout", stream):
+                    box, _, _ = self.mod.format_safety_box(
+                        "s1/1", [], default_yes=True, summary=summary, term_cols=54, term_rows=40
+                    )
+                    self.assertNotIn("\x1b[", box)
+                    border_pfx = "│ " if utf8_mode else "| "
+                    body = [ln[2:] for ln in box.splitlines() if ln.startswith(border_pfx)]
+                    w_idx = next(i for i, ln in enumerate(body) if f"{branch}[write]" in ln)
+                    r_idx = next(i for i, ln in enumerate(body) if f"{last_branch}[read]" in ln)
+                    e_idx = next(i for i, ln in enumerate(body) if "2. [exec]" in ln)
+                    b_col = body[w_idx].index(branch[0])
+                    self.assertEqual(r_idx - w_idx, 2)
+                    self.assertEqual(body[w_idx + 1][b_col], bar)
+                    self.assertEqual(body[w_idx + 1][:b_col].strip(), "")
+                    self.assertEqual(body[r_idx + 1][: b_col + 3], " " * (b_col + 3))
+                    self.assertEqual(body[e_idx + 1][:10], " " * 10)
+
+                    info_lines = self.mod._format_info_plan_section("Original Plan (block.orig.sh):", plan, 46)
+                    self.assertTrue(all("\x1b[" not in ln for ln in info_lines))
+                    iw_idx = next(i for i, ln in enumerate(info_lines) if f"{branch}[write]" in ln)
+                    ir_idx = next(i for i, ln in enumerate(info_lines) if f"{last_branch}[read]" in ln)
+                    ie_idx = next(i for i, ln in enumerate(info_lines) if "2. [exec]" in ln)
+                    ib_col = info_lines[iw_idx].index(branch[0])
+                    self.assertGreaterEqual(ir_idx - iw_idx, 3)
+                    for cont in info_lines[iw_idx + 1 : ir_idx]:
+                        self.assertEqual(cont[ib_col], bar)
+                        self.assertEqual(cont[:ib_col], " " * ib_col)
+                    self.assertGreaterEqual(ie_idx - ir_idx, 3)
+                    for cont in info_lines[ir_idx + 1 : ie_idx]:
+                        self.assertEqual(cont[: ib_col + 3], " " * (ib_col + 3))
+                    for cont in info_lines[ie_idx + 1 :]:
+                        self.assertTrue(cont.startswith(" " * 12))
+
+        # Verify build_step_sections() preserves multi-line tree trunks in Original Plan
+        sdir = self.tmp / "s_tree_sec"
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        (sdir / "0").write_text(f"Session: s_tree_sec\nNext-Block: s_tree_sec/1\nWorkdir: {wdir}\n\n", encoding="utf-8")
+        (step_dir / "block.orig.sh").write_text(script_text, encoding="utf-8")
+        (step_dir / "block.sh").write_text("git status -sb\n", encoding="utf-8")
+        with self._no_color():
+            sections = self.mod.build_step_sections(
+                kind="START STEP", label="s_tree_sec/1", cols=46, sdir=sdir, out_path=None,
+                script_path=step_dir / "block.sh", rc=None, duration_s=None, op_timings=None,
+                failed_step=None, summary=self.mod.summarize_script_actions("git status -sb\n", wdir),
+                findings=None, note="", sandbox_mode=None, extra_lines=None, edited=True,
+            )
+        sec_lines = next(s["lines"] for s in sections if s["name"] == "Script")
+        sw_idx = next(i for i, ln in enumerate(sec_lines) if "├─ [write]" in ln)
+        sr_idx = next(i for i, ln in enumerate(sec_lines) if "└─ [read]" in ln)
+        self.assertGreaterEqual(sr_idx - sw_idx, 3)
+        for cont in sec_lines[sw_idx + 1 : sr_idx]:
+            self.assertEqual(cont[sec_lines[sw_idx].index("├")], "│")
+
+        # Verify ANSI coloring for [read], [write], [python] tree continuations vs plain continuations and NO_COLOR=1
+        sample_ops = [
+            "     ├─ [read]    alpha.txt, beta.txt,",
+            "     │            gamma.txt, delta.txt,",
+            "     │            epsilon.txt",
+            "     ├─ [write]   out_one.py,",
+            "     │            out_two.py",
+            "     ├─ [python]  3 lines — writes: a.py;",
+            "     │            reads: b.py; calls: ast.parse",
+            "     └─ [read]    tail_one.txt,",
+            "                  tail_two.txt",
+            "  2. [exec]       run_cmd --arg",
+            "                  | grep ok",
+        ]
+        tty_stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        tty_stream.isatty = lambda: True  # type: ignore[method-assign]
+        saved_nc = os.environ.pop("NO_COLOR", None)
+        try:
+            with unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream):
+                colored_ops = self.mod._colorize_operation_lines(sample_ops)
+                os.environ["NO_COLOR"] = "1"
+                nc_ops = self.mod._colorize_operation_lines(sample_ops)
+        finally:
+            if saved_nc is None:
+                os.environ.pop("NO_COLOR", None)
+            else:
+                os.environ["NO_COLOR"] = saved_nc
+        self.assertEqual(nc_ops, sample_ops)
+        self.assertTrue(all("\x1b[" not in ln for ln in nc_ops))
+        self.assertEqual(
+            colored_ops[1],
+            "     \x1b[2m│\x1b[0m            \x1b[94mgamma.txt, delta.txt,\x1b[0m",
+        )
+        self.assertEqual(
+            colored_ops[2],
+            "     \x1b[2m│\x1b[0m            \x1b[94mepsilon.txt\x1b[0m",
+        )
+        self.assertEqual(
+            colored_ops[4],
+            "     \x1b[2m│\x1b[0m            \x1b[33mout_two.py\x1b[0m",
+        )
+        self.assertEqual(
+            colored_ops[6],
+            "     \x1b[2m│\x1b[0m            \x1b[94mreads: b.py\x1b[0m\x1b[32m; calls: ast.parse\x1b[0m",
+        )
+        self.assertEqual(colored_ops[8], "\x1b[94m                  tail_two.txt\x1b[0m")
+        self.assertEqual(colored_ops[10], "\x1b[35m                  | grep ok\x1b[0m")
 
 
 class TestTerminalTextColors(RunBlockTestCase):

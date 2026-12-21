@@ -576,5 +576,131 @@ class TestBundleView(RunBlockTestCase):
         self.assertRegex(r_dec_ord.stdout, r"(?m)^\s*1\s+.*\[file\]\s+├─ clipboard\.txt$")
 
 
+    def test_narrow_bundle_tree_rows_preserve_continuation_trunks(self):
+        plan = {
+            "protocol": "boundary",
+            "part_count": 4,
+            "lines": 4,
+            "chars": 400,
+            "bytes": 400,
+            "gpt": 100,
+            "claude": 120,
+            "parts": [
+                {
+                    "index": 1,
+                    "kind": "rule",
+                    "name": "alpha_seg1 alpha_seg2 alpha_seg3",
+                    "chain": ["pkgA", "subB"],
+                    "scope": "system",
+                    "lines": 1,
+                    "chars": 100,
+                    "bytes": 100,
+                    "gpt": 25,
+                    "claude": 30,
+                    "share_pct": 25.0,
+                },
+                {
+                    "index": 2,
+                    "kind": "rule",
+                    "name": "beta_seg1 beta_seg2 beta_seg3",
+                    "chain": ["pkgA", "subB"],
+                    "scope": "system",
+                    "lines": 1,
+                    "chars": 100,
+                    "bytes": 100,
+                    "gpt": 25,
+                    "claude": 30,
+                    "share_pct": 25.0,
+                },
+                {
+                    "index": 3,
+                    "kind": "rule",
+                    "name": "gamma_seg1 gamma_seg2 gamma_seg3",
+                    "chain": ["pkgA", "subC"],
+                    "scope": "system",
+                    "lines": 1,
+                    "chars": 100,
+                    "bytes": 100,
+                    "gpt": 25,
+                    "claude": 30,
+                    "share_pct": 25.0,
+                },
+                {
+                    "index": 4,
+                    "kind": "cmd",
+                    "name": "git log --oneline | grep release_marker_token_value",
+                    "chain": [],
+                    "scope": "user",
+                    "lines": 1,
+                    "chars": 100,
+                    "bytes": 100,
+                    "gpt": 25,
+                    "claude": 30,
+                    "share_pct": 25.0,
+                },
+            ],
+            "warnings": [],
+        }
+
+        for utf8_mode, bar, branch, last_branch in (
+            (True, "│", "├─ ", "└─ "),
+            (False, "|", "|- ", "`- "),
+        ):
+            with self.subTest(utf8=utf8_mode), \
+                 unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=utf8_mode):
+                lines = self.mod.format_bundle_parts_lines(plan, max_width=58, totals=False)
+                for ln in lines:
+                    self.assertLessEqual(self.mod.display_width(ln), 58, repr(ln))
+                a_idx = next(i for i, ln in enumerate(lines) if "alpha_seg1" in ln)
+                b_idx = next(i for i, ln in enumerate(lines) if "beta_seg1" in ln)
+                c_idx = next(i for i, ln in enumerate(lines) if "subC" in ln)
+                c_end = next(i for i, ln in enumerate(lines) if "git log" in ln)
+                # alpha sits under non-final subB and non-final leaf -> two active trunk columns across 3+ lines
+                self.assertIn(f"{bar}  {branch}alpha_seg1", lines[a_idx])
+                self.assertGreaterEqual(b_idx - a_idx, 3)
+                outer_col = lines[a_idx].index(bar)
+                inner_col = outer_col + 3
+                for cont in lines[a_idx + 1 : b_idx]:
+                    self.assertEqual(cont[:outer_col], " " * outer_col)
+                    self.assertEqual(cont[outer_col : inner_col + 3], f"{bar}  {bar}  ")
+                # beta is final leaf under non-final subB -> outer trunk kept, inner branch blanked to spaces
+                self.assertIn(f"{bar}  {last_branch}beta_seg1", lines[b_idx])
+                self.assertGreaterEqual(c_idx - b_idx, 3)
+                for cont in lines[b_idx + 1 : c_idx]:
+                    self.assertEqual(cont[outer_col : inner_col + 3], f"{bar}     ")
+                # subC is final child of pkgA -> continuation lines have pure spaces only
+                self.assertGreaterEqual(c_end - c_idx, 3)
+                for cont in lines[c_idx + 1 : c_end]:
+                    self.assertNotIn(bar, cont[: inner_col + 3])
+
+                ord_lines = self.mod.format_bundle_parts_lines(plan, max_width=58, totals=False, mode="order")
+                for ln in ord_lines:
+                    self.assertLessEqual(self.mod.display_width(ln), 58, repr(ln))
+                oa_idx = next(i for i, ln in enumerate(ord_lines) if "alpha_seg1" in ln)
+                ob_idx = next(i for i, ln in enumerate(ord_lines) if "beta_seg1" in ln)
+                ord_col = ord_lines[oa_idx].index(branch[0])
+                for cont in ord_lines[oa_idx + 1 : ob_idx]:
+                    self.assertEqual(cont[ord_col : ord_col + 3], f"{bar}  ")
+
+        # Verify _colorize_bundle_lines styles continuation trunk bars with _KEY_COLOR and respects NO_COLOR=1
+        tty_stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        tty_stream.isatty = lambda: True  # type: ignore[method-assign]
+        saved_nc = os.environ.pop("NO_COLOR", None)
+        try:
+            with unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream):
+                utf8_lines = self.mod.format_bundle_parts_lines(plan, max_width=58, totals=False)
+                colored = self.mod._colorize_bundle_lines(utf8_lines)
+                os.environ["NO_COLOR"] = "1"
+                uncolored = self.mod._colorize_bundle_lines(utf8_lines)
+        finally:
+            if saved_nc is None:
+                os.environ.pop("NO_COLOR", None)
+            else:
+                os.environ["NO_COLOR"] = saved_nc
+        self.assertEqual(uncolored, utf8_lines)
+        a_col_idx = next(i for i, ln in enumerate(colored) if "alpha_seg1" in ln)
+        self.assertIn("\x1b[2m│\x1b[0m  \x1b[2m│\x1b[0m  alpha_seg2", colored[a_col_idx + 1])
+
+
 if __name__ == "__main__":
     unittest.main()

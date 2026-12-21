@@ -1,6 +1,7 @@
-### 🎯 [NEXT] B40: Preserve vertical tree continuation bars across wrapped multi-line rows
+### 🔎 [REVIEW] B40: Preserve vertical tree continuation bars across wrapped multi-line rows
 
 > - **Depends on:** `B39`
+> - **Note:** Preserved vertical tree continuation bars and dim SGR styling across wrapped operation, box, and bundle table rows
 
 - Bump: `PATCH`
 - Fix missing vertical tree trunk connectors (`│` in UTF-8, `|` in ASCII fallback) on wrapped 2-line and multi-line tree rows across `src/ui.py` and `src/bundle_view.py`:
