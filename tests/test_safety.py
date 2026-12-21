@@ -1079,6 +1079,224 @@ class TestSafety(RunBlockTestCase):
         self.assertEqual((self.tmp / "case_out.txt").read_text(encoding="utf-8"), "line_b\n")
         self.assertEqual((self.tmp / "final_top.txt").read_text(encoding="utf-8"), "line_a\n")
 
+    def test_array_literals_preserve_compound_depth_and_top_level_markers(self):
+        d = chr(36)
+        (self.tmp / "a.txt").write_text("arr_ok\n", encoding="utf-8")
+        script = (
+            "words=(case foo in)\n"
+            "words+=(if then fi do done esac)\n"
+            "kw=case\n"
+            "a=(do done) b=(case bar in)\n"
+            "declare -a decl_words=(case baz in)\n"
+            "declare -A assoc_map=([case]='in )' [(1+1)]=esac)\n"
+            "multi_words=(\n"
+            "  # comment with ) and case\n"
+            "  case\n"
+            "  foo\n"
+            "  in\n"
+            "  bar\n"
+            ")\n"
+            "check_local_arr() {\n"
+            "  local -a fn_words=(case inner in)\n"
+            "  local -a fn_multi=(\n"
+            "    case\n"
+            "    in\n"
+            "  )\n"
+            f'  printf "%s:%s\\n" "{d}{{fn_words[0]}}" "{d}{{fn_multi[0]}}"'
+            " > fn_arr.txt\n"
+            "}\n"
+            "if true; then\n"
+            "  scoped=(\n"
+            "    case\n"
+            "    foo\n"
+            "    in\n"
+            "  )\n"
+            "  cat a.txt > inside_if_arr.txt\n"
+            "fi\n"
+            "check_local_arr\n"
+            "cat a.txt > after_arr.txt\n"
+        )
+        summary = self.mod.summarize_script_actions(script, self.tmp)
+        steps = summary["operation_steps"]
+        step_descs = [s["desc"] for s in steps]
+        self.assertIn("check_local_arr", step_descs)
+        self.assertEqual(steps[-1]["desc"], "cat a.txt > after_arr.txt")
+        for forbidden in ("words=(", "multi_words=(", "case", "foo", "in", "bar"):
+            self.assertNotIn(forbidden, step_descs)
+
+        # Enclosing depth is restored at ')' both at top level (0) and inside 'if ... fi' (1 -> 2 -> 1 -> 0)
+        stack: list[str] = []
+        depths: list[int] = []
+        for raw_ln in (
+            "if true; then",
+            "  scoped=(",
+            "    case",
+            "    in",
+            "  )",
+            "  cat a.txt",
+            "fi",
+        ):
+            self.mod._bash_compound_delta(raw_ln, stack=stack)
+            depths.append(len(stack))
+        self.assertEqual(depths, [1, 2, 2, 2, 1, 1, 0])
+
+        inst = self.mod.instrument_script_for_progress(script, steps)
+        ok_syn, syn_err, _ = self.mod.check_script_syntax(inst, self.tmp)
+        self.assertTrue(ok_syn, syn_err)
+
+        proc = subprocess.run(
+            ["bash", "-c", inst],
+            cwd=str(self.tmp),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        markers = [ln for ln in proc.stdout.splitlines() if ln.startswith("__RB_STEP__:")]
+        call_step = next(s["step"] for s in steps if s["desc"] == "check_local_arr")
+        final_step = steps[-1]["step"]
+        if_cat_steps = [s["step"] for s in steps if s["desc"] == "cat a.txt > inside_if_arr.txt"]
+        self.assertEqual(markers, [f"__RB_STEP__:{call_step}", f"__RB_STEP__:{final_step}"])
+        for inner_st in if_cat_steps:
+            self.assertNotIn(f"__RB_STEP__:{inner_st}", markers)
+        self.assertEqual((self.tmp / "fn_arr.txt").read_text(encoding="utf-8"), "case:case\n")
+        self.assertEqual((self.tmp / "after_arr.txt").read_text(encoding="utf-8"), "arr_ok\n")
+
+    def test_double_quoted_cmdsub_case_backticks_and_comments(self):
+        d = chr(36)
+        bt = "`"
+        q1, q2 = "'", '"'
+        (self.tmp / "after.txt").write_text("after_ok\n", encoding="utf-8")
+        (self.tmp / "in_if.txt").write_text("if_ok\n", encoding="utf-8")
+        (self.tmp / "in_fn.txt").write_text("fn_ok\n", encoding="utf-8")
+
+        script = (
+            "m='a'\n"
+            f'x1="{d}(case "{d}m" in a) printf {q1}%s{q1} {q1}{q2}{q1} ;; esac)"\n'
+            f'x2="{d}(\n'
+            f'  case "{d}m" in\n'
+            "    # comment with ) and \" inside case\n"
+            "    a|b)\n"
+            f"      printf {q1}%s{q1} {q1}{q2}{q1}\n"
+            "      ;;\n"
+            "    *)\n"
+            "      echo fallback\n"
+            "      ;;\n"
+            "  esac\n"
+            ')"\n'
+            f'x3="{bt}printf {q1}{q2}{q1}{bt}"\n'
+            f'x4="{d}(printf {q1}%s%s{q1} {bt}printf {q1}){q1}{bt} {bt}printf {q1}{q2}{q1}{bt})"\n'
+            f'x5="{d}(\n'
+            "  # comment before closing cmdsub with ) and \"\n"
+            "  echo ok\n"
+            ')"; helper_after_comment() {\n'
+            "  cat in_fn.txt\n"
+            "}\n"
+            f'if [ -n "{d}(\n'
+            "  # comment before ]; then\n"
+            "  echo ready\n"
+            ')" ]; then\n'
+            "  cat in_if.txt > from_if.txt\n"
+            "fi\n"
+            "cat after.txt > final_after.txt\n"
+        )
+
+        # 1. _advance_quote_state returns to None at the end of the script and after single-line cases
+        q_state = None
+        for phys_line in script.splitlines():
+            q_state = self.mod._advance_quote_state(phys_line, q_state)
+        self.assertIsNone(q_state)
+
+        # 2. _iter_logical_lines keeps trailing top-level commands separate and preserves newlines in multiline cmdsub
+        logical = self.mod._iter_logical_lines(script)
+        self.assertEqual(logical[-1][1], "cat after.txt > final_after.txt")
+        helper_logical = [txt for _s, txt, _e in logical if "helper_after_comment()" in txt]
+        self.assertEqual(len(helper_logical), 1)
+        self.assertIn("\n", helper_logical[0])
+
+        # 3. summarize_script_actions skips helper_after_comment internals from operation_steps and skips 'if ...; then' header
+        summary = self.mod.summarize_script_actions(script, self.tmp)
+        steps = summary["operation_steps"]
+        step_descs = [s["desc"] for s in steps]
+        self.assertNotIn("cat in_fn.txt", step_descs)
+        self.assertIn(("read", "cat in_fn.txt"), summary["operations"])
+        self.assertFalse(any(desc.startswith("if [") for desc in step_descs))
+        self.assertEqual(steps[-1]["desc"], "cat after.txt > final_after.txt")
+
+        # 4. instrument_script_for_progress emits valid Bash and reaches final top-level command without marker leak
+        inst = self.mod.instrument_script_for_progress(script, steps)
+        ok_syn, syn_err, _ = self.mod.check_script_syntax(inst, self.tmp)
+        self.assertTrue(ok_syn, syn_err)
+
+        proc = subprocess.run(
+            ["bash", "-c", inst],
+            cwd=str(self.tmp),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        markers = [ln for ln in proc.stdout.splitlines() if ln.startswith("__RB_STEP__:")]
+        if_step_nums = [s["step"] for s in steps if s["desc"] == "cat in_if.txt > from_if.txt"]
+        for st_num in if_step_nums:
+            self.assertNotIn(f"__RB_STEP__:{st_num}", markers)
+        self.assertEqual(markers[-1], f"__RB_STEP__:{steps[-1]['step']}")
+        self.assertEqual((self.tmp / "from_if.txt").read_text(encoding="utf-8"), "if_ok\n")
+        self.assertEqual((self.tmp / "final_after.txt").read_text(encoding="utf-8"), "after_ok\n")
+
+    def test_plus_equals_and_multi_assignment_sh_vars_resolution(self):
+        d = chr(36)
+        cases = [
+            (
+                "scalar_append",
+                "dir=..\n"
+                "dir+=/outside_repo\n"
+                f'cd "{d}dir"\n'
+                "rm -rf build\n",
+                ["../outside_repo"],
+                "(in ../outside_repo)",
+            ),
+            (
+                "multi_assign_bare",
+                "a=1 dir=../outside_repo\n"
+                f'cd "{d}dir"\n'
+                "rm -rf build\n",
+                ["../outside_repo"],
+                "(in ../outside_repo)",
+            ),
+            (
+                "multi_assign_local",
+                "local a=1 dir=../outside_repo\n"
+                f'cd "{d}dir"\n'
+                "rm -rf build\n",
+                ["../outside_repo"],
+                "(in ../outside_repo)",
+            ),
+            (
+                "array_append",
+                "dirs=(../repo_a)\n"
+                "dirs+=(../repo_b)\n"
+                f'cd "{d}{{dirs}}"\n'
+                "rm -rf build\n",
+                ["../repo_a", "../repo_b"],
+                "(in ../repo_a, ../repo_b)",
+            ),
+        ]
+        work_dir = self.tmp / "nested_work" / "repo"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        for name, script, exp_cd_dirs, exp_risk_suffix in cases:
+            with self.subTest(case=name):
+                summary = self.mod.summarize_script_actions(script, work_dir)
+                self.assertEqual(summary["cd_dirs"], exp_cd_dirs)
+                group_dirs = [g[0] for g in summary["operation_groups"] if g[0]]
+                self.assertTrue(
+                    any("outside_repo" in gd or "repo_b" in gd for gd in group_dirs),
+                    group_dirs,
+                )
+                risks = self.mod.scan_script_risks(script)
+                self.assertEqual(len(risks), 1)
+                self.assertIn(exp_risk_suffix, risks[0]["snippet"])
+
 
 class TestSandboxMounts(RunBlockTestCase):
     @staticmethod
