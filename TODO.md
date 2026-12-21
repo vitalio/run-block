@@ -1,4 +1,22 @@
+### 🎯 [NEXT] B39: Disambiguate unnumbered function-body operations in START STEP preview numbering
+
+> - **Depends on:** `B38`
+
+- Bump: `PATCH`
+- Disambiguate top-level step operations, Python AST child sub-items, and unnumbered shell function-body operations across `src/safety.py`, `src/ui.py`, and `src/ui_info.py`:
+  - **Problem**: `summarize_script_actions()` in `src/safety.py` records both multi-path/external Python AST child items (`_emit_py_op()`) and shell function-body commands (`in_func=True` / `include_step=False`) in `operations` and `operation_groups` without entries in `operation_steps`. `_match_operation_step_numbers()`, `_group_operations_for_display()`, and `_wrap_labeled_items()` in `src/ui.py` match `operation_steps` greedily by `(tag, desc)` text alone and treat every `num is None` item (when `has_nums` is true) as a `├─ ` / `└─ ` (`|- ` / backtick-dash) tree child of the preceding step, allowing a function-body command to steal the step number of a matching top-level command below or render false tree connectors (even before step `1.` or merged into an unrelated preceding directory group).
+  - **Explicit step linkage & item kind (`src/safety.py`)**: propagate explicit per-operation step linkage and child-sub-item classification from `summarize_script_actions()` / `analyze_script()` alongside `operations`, `operation_groups`, and `operation_steps` (preserving backward-compatible `run --plan` JSON fields `operations`, `operation_groups`, and `operation_steps`) so UI callers know exact step numbers and whether an unnumbered entry is a genuine AST child sub-item vs a standalone unnumbered function-body operation.
+  - **Preview grouping & tree connector rendering (`src/ui.py`, `src/ui_info.py`)**: update `_match_operation_step_numbers()`, `_group_operations_for_display()`, `_wrap_labeled_items()`, `format_safety_box()`, and `_format_info_plan_section()` so step numbers bind strictly to the top-level operations that produced `operation_steps`, `├─ ` / `└─ ` tree connectors and parent-group merging apply strictly to genuine child sub-items (such as `[read]` / `[write]` AST items under `[python]`), and unnumbered shell function-body operations render at aligned non-tree indentation without stealing top-level step numbers or collapsing into unrelated preceding directory groups.
+- Acceptance criteria:
+  - Helper functions whose body commands share `(tag, desc)` with later top-level commands never steal top-level step numbers in inline `START STEP` (`format_safety_box()`) or fullscreen `i(nfo)` (`_format_info_plan_section()`).
+  - Unnumbered shell function-body operations (defined before step `1.` or between numbered top-level steps, including across `cd` / external-repo `operation_groups`) render without `├─ ` / `└─ ` tree connectors and without merging into unrelated preceding directory buckets, while multi-file/external `[python]` AST `[read]` / `[write]` sub-items keep `├─ ` / `└─ ` tree rendering.
+  - Unit tests in `tests/test_safety.py`, `tests/test_ui.py`, and `tests/test_ui_info.py` cover shared-`(tag, desc)` helper functions, leading and mid-script helper functions, `[python]` AST sub-items (top-level and inside functions), and multi-directory groups, passing `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests`.
+
+---
+
 ### 🎯 [NEXT] B40: Preserve vertical tree continuation bars across wrapped multi-line rows
+
+> - **Depends on:** `B39`
 
 - Bump: `PATCH`
 - Fix missing vertical tree trunk connectors (`│` in UTF-8, `|` in ASCII fallback) on wrapped 2-line and multi-line tree rows across `src/ui.py` and `src/bundle_view.py`:
@@ -17,7 +35,7 @@
 
 ### 🎯 [NEXT] F135: Color-grade bold token counts in inline card Stats rows
 
-> - **Depends on:** `F131`
+> - **Depends on:** `F131`, `B40`
 
 - Bump: `MINOR`
 - Update inline card `Stats:` token styling in `src/ui.py` (`_kv_line_colors()`, `_colorize_kv_line()`, `_colorize_kv_lines()`, `_build_end_step_lines()`) while keeping fullscreen `bright=True` header callers (`src/ui_info.py`, `src/ui_viewers.py`, `src/ui_sections.py`) unchanged:
@@ -37,7 +55,7 @@
 
 ### 🎯 [NEXT] D9: Design machine-readable --json runner contract and extract built-in LLM API client
 
-> - **Depends on:** `F79`, `F83`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36 -> F106`
+> - **Depends on:** `F79`, `F83`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36 -> F106`, `F136`
 
 - Author an ADR under `docs/adr/` (superseding the in-process LLM transport and model-invoked `--done` sections of `docs/adr/0001-built-in-api-agent-mode.md`) scoping `run` strictly as a zero-dependency single-file session ledger, static risk scanner (`src/safety.py`), OS sandbox executor (`bwrap` / `sandbox-exec`), clipboard handler, and lightweight `i(nfo)` bundle/step inspector, while delegating LLM API loops and rich fullscreen TUI frontends to external tools over a machine-readable CLI and filesystem contract.
 - Define the `--json` / NDJSON CLI contract across `src/cli.py`, `src/runner.py`, `src/bundle.py`, `src/session_meta.py`, `src/fix.py`, `src/safety.py`, and `src/inspect_cmd.py`:
@@ -48,6 +66,16 @@
 - Define the extraction and cleanup sequence to decompose into follow-up `F*`/`B*` tasks in `TODO.md` once the ADR is approved:
   - Remove built-in HTTP/SSE LLM provider transport, model profile/role routing (`-P`/`--profile`, `RUN_BLOCK_MODEL*`, `RUN_BLOCK_CACHE`, `RUN_BLOCK_COMPACT_TOKENS`, `persist_session_profile()`), and `chat.json` compaction code (`src/agent.py`, `tests/test_agent.py`, `agents/run-api.md`, `EMBEDDED_RULE_API` in `src/header.py` and `build.py`, and model profile/compaction settings in `src/config.py`), decide whether `RUN_BLOCK_APPROVE_CMD` / `approve_cmd` remains a local `START STEP` pre-execution hook or moves out with external autopilot loops (`src/config.py`, `src/ui_prompt.py`), and decouple `src/ui_ribbon.py`, `src/ui_sections.py`, `src/ui_prompt.py`, `src/cli.py`, `src/bundle.py`, `src/header.py`, `AGENTS.md`, and `README.md` from `src/agent.py` while retaining pure `Bundle-Protocol: 1` `"scope"` `[system]`/`[user]` part classification in `src/bundle_plan.py` and `src/bundle_view.py` (`F106`), optional zero-dependency read-only `<session>/chat.json` inspection if kept for `i(nfo)`, and `scrub_child_env()` stripping provider and cloud secret environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`).
   - Freeze the built-in `run -i` / `i(nfo)` fullscreen inspector (`src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`) at its current lightweight zero-dependency bundle, step, and output inspection scope.
+
+---
+
+### ⚪ [NEW] F136: Extract shell lexer and unify compound/quote state machines in safety.py
+
+> - **Depends on:** `B38`, `F135`
+
+- **Problem**: `src/safety.py` has grown to 3,081 lines mixing four distinct responsibilities: shell quote/compound lexing and progress instrumentation (`_scan_quote_stack()`, `_iter_logical_lines()`, `_scan_bash_compound_tokens()`, `instrument_script_for_progress()`), static action summarization and risk scanning (`summarize_script_actions()`, `scan_script_risks()`, `run_approve_cmd()`, `cmd_plan()`), `--fix` Python AST validation (`validate_fix_ast()`), and secret scanning / OS sandbox construction (`scan_content_secrets()`, `scrub_child_env()`, `build_sandbox_exec()`).
+- **Evidence**: `_scan_quote_stack()` (`src/safety.py:508..957`) and `_scan_bash_compound_tokens()` (`src/safety.py:1973..2391`) maintain two separate ~430-line Bash tokenizers tracking parallel command/declaration positions, array literals (`arr:*`), arithmetic blocks (`((:*`), and `case` header/pattern/body states.
+- **Impact**: Exceeds the ~300-800 / ~1,000-line single-responsibility module guideline by more than 3x and increases drift risk whenever shell grammar coverage is extended in one state machine without the other.
 
 ---
 
@@ -88,22 +116,6 @@
 - Explore recording explicit `parent_step` / `parent_hash` metadata for every step, `--fix` patch (`s1/1_1`), and `--retry` run in `<session>/<step>/meta.json` (`src/runner.py`) so on-disk session history forms an unambiguous DAG rather than relying solely on lexical step names, while keeping the built-in `run -i` ribbon frozen at its lightweight inspection scope and LLM conversation history decoupled per `D9`:
   - Support two distinct runner-level branching points in `<session>/<step>/meta.json` and candidate step materialization (`D9`): pre-execution branching (`parent_step = k - 1`: replacing, editing, or patching an unexecuted/proposed step against the post-`k-1` workspace state) and post-execution branching (`parent_step = k`: allocating a new branch step from a completed step `k` or after reverting to step `k`'s workspace snapshot).
   - Define how branch lineage (`parent_step`, `parent_hash`, active head vs sibling branches) is exposed in `run --list --json` and `run --show --json` (`D9`) for external drivers and TUI frontends (and rendered read-only in `--list` / `--show`), and how it is verified in `tests/test_runner.py` and `tests/test_cli.py`.
-
----
-
-### ⚪ [NEW] B39: Disambiguate unnumbered function-body operations in START STEP preview numbering
-
-- **Problem**: `_match_operation_step_numbers()`, `_wrap_labeled_items()`, and `_group_operations_for_display()` in `src/ui.py` assume every entry in `summary["operations"]` / `summary["operation_groups"]` without an `operation_steps` number is a Python AST sub-item of the preceding numbered step, matching `operation_steps` greedily by `(tag, desc)` alone.
-- **Context**: When `summarize_script_actions()` keeps shell function-body commands in static `START STEP` preview summaries (`operations`, `operation_groups`) while excluding them from `operation_steps`, an unnumbered function-body command renders with `├─` / `└─` tree connectors (even before step `1.` or under an unrelated preceding step) and can steal the step number of a matching `(tag, desc)` command invoked later at top level.
-- **Impact**: `START STEP` and `i(nfo)` plan previews misnumber or visually nest shell function-body operations under unrelated steps when scripts define helper functions.
-
----
-
-### ⚪ [NEW] F136: Extract shell lexer and unify compound/quote state machines in safety.py
-
-- **Problem**: `src/safety.py` has grown to 3,081 lines mixing four distinct responsibilities: shell quote/compound lexing and progress instrumentation (`_scan_quote_stack()`, `_iter_logical_lines()`, `_scan_bash_compound_tokens()`, `instrument_script_for_progress()`), static action summarization and risk scanning (`summarize_script_actions()`, `scan_script_risks()`, `run_approve_cmd()`, `cmd_plan()`), `--fix` Python AST validation (`validate_fix_ast()`), and secret scanning / OS sandbox construction (`scan_content_secrets()`, `scrub_child_env()`, `build_sandbox_exec()`).
-- **Evidence**: `_scan_quote_stack()` (`src/safety.py:508..957`) and `_scan_bash_compound_tokens()` (`src/safety.py:1973..2391`) maintain two separate ~430-line Bash tokenizers tracking parallel command/declaration positions, array literals (`arr:*`), arithmetic blocks (`((:*`), and `case` header/pattern/body states.
-- **Impact**: Exceeds the ~300-800 / ~1,000-line single-responsibility module guideline by more than 3x and increases drift risk whenever shell grammar coverage is extended in one state machine without the other.
 
 ---
 
