@@ -289,20 +289,44 @@ def _colorize_python_op_rest(rest: str) -> str:
         parts.append(f"{py_col}{rest[pos:]}{_ANSI_RESET}")
     return "".join(parts)
 
+_BOX_TREE_CONT_RE = re.compile(r"^(\s*(?:(?:│\s+|\|\s{2,}))+)(.*\S.*)$")
+_OP_TAG_LINE_RE = re.compile(
+    r"^(\s*)(\d+\.\s+|(?:(?:│  |\|  |   )*(?:├─|└─|\|-|`-)\s+))?(\[([a-z0-9_-]+)\])(\s+)(.*)$"
+)
+
+
+def _tree_continuation_indent(prefix: str) -> str:
+    expanded = _expand_tabs(prefix)
+    blanked = re.sub(r"\[[^\]]+\]", lambda m: " " * display_width(m.group(0)), expanded)
+    for branch, trunk in (("├─", "│ "), ("|-", "| "), ("└─", "  "), ("`-", "  ")):
+        blanked = blanked.replace(branch, trunk)
+    return "".join(ch if ch in ("│", "|") else (" " * char_width(ch)) for ch in blanked)
+
+
+def _style_tree_continuation_indent(indent: str) -> str:
+    if "│" not in indent and "|" not in indent:
+        return indent
+    return re.sub(r"[│|]", lambda m: f"{_KEY_COLOR}{m.group(0)}{_ANSI_RESET}", indent)
+
+
 def _colorize_operation_lines(lines: list[str]) -> list[str]:
     if not _use_color():
         return lines
     out: list[str] = []
     last_tag = ""
+    last_tree_indent: str | None = None
     for line in lines:
-        m = re.match(r"^(\s*)(\d+\.\s+|(?:├─|└─|\|-|`-)\s+)?(\[([a-z0-9_-]+)\])(\s+)(.*)$", line)
+        m = _OP_TAG_LINE_RE.match(line)
         if m:
             indent, num_part, tag_br, tag, spaces, rest = m.groups()
             num_str = num_part or ""
-            if num_str and num_str.lstrip().startswith(("├─", "└─", "|-", "`-")):
+            tree_cand = _tree_continuation_indent(f"{indent}{num_str}{tag_br}{spaces}")
+            has_trunk = ("│" in tree_cand) or ("|" in tree_cand)
+            if num_str and num_str.lstrip().startswith(("│", "|", "├─", "└─", "|-", "`-")):
                 num_str = f"{_KEY_COLOR}{num_str}{_ANSI_RESET}"
             if tag in _TAG_COLORS:
                 last_tag = tag
+                last_tree_indent = tree_cand if has_trunk else ""
                 t_col = _TAG_COLORS[tag]
                 if tag == "python":
                     out.append(f"{indent}{num_str}{t_col}{tag_br}{_ANSI_RESET}{spaces}{_colorize_python_op_rest(rest)}")
@@ -311,7 +335,27 @@ def _colorize_operation_lines(lines: list[str]) -> list[str]:
                     out.append(f"{indent}{num_str}{t_col}{tag_br}{_ANSI_RESET}{spaces}{body_col}{rest}{_ANSI_RESET}")
             else:
                 last_tag = ""
+                last_tree_indent = ""
                 out.append(line)
+            continue
+        cont_pfx = ""
+        cont_rest = ""
+        if last_tree_indent and line.startswith(last_tree_indent):
+            cont_pfx = last_tree_indent
+            cont_rest = line[len(last_tree_indent) :]
+        elif last_tree_indent is None or last_tree_indent != "":
+            m_tc = _BOX_TREE_CONT_RE.match(line)
+            if m_tc:
+                cont_pfx, cont_rest = m_tc.group(1), m_tc.group(2)
+        if cont_pfx:
+            styled_pfx = _style_tree_continuation_indent(cont_pfx)
+            if last_tag == "python":
+                out.append(f"{styled_pfx}{_colorize_python_op_rest(cont_rest)}")
+            elif last_tag in _TAG_COLORS:
+                body_col = _regular_color(_TAG_COLORS[last_tag])
+                out.append(f"{styled_pfx}{body_col}{cont_rest}{_ANSI_RESET}" if cont_rest else styled_pfx)
+            else:
+                out.append(f"{styled_pfx}{cont_rest}")
         elif line.startswith("  ") and not line.lstrip().startswith("[") and not line.rstrip().endswith(":"):
             if last_tag == "python":
                 out.append(_colorize_python_op_rest(line))
@@ -322,6 +366,7 @@ def _colorize_operation_lines(lines: list[str]) -> list[str]:
                 out.append(line)
         else:
             last_tag = ""
+            last_tree_indent = None
             out.append(line)
     return out
 def _colorize_warning_lines(lines: list[str]) -> list[str]:
@@ -353,14 +398,17 @@ def _colorize_bundle_lines(lines: list[str]) -> list[str]:
         r"^(\s{2})((?:#\s+|\s+)%\s+CHARS\s+" + re.escape(TABLE_TOKENS_HEADER) + r"\s+(?:TIME\s+)?KIND\s+SOURCE)\s*$"
     )
     heavy_colors = {"warn": _WARN_COLOR, "accent": _HIGHLIGHT_COLOR}
+    last_tree_indent: str | None = None
     for line in lines:
         m_hdr = hdr_re.match(line)
         if m_hdr:
+            last_tree_indent = ""
             out.append(f"{m_hdr.group(1)}{_TABLE_HEADER_STYLE}{m_hdr.group(2)}{_ANSI_RESET}")
             continue
         m_tab = tab_re.match(line)
         if m_tab:
             lead_sp, row_num_part, metrics_prefix, tag_br, tag, spaces, rest = m_tab.groups()
+            cols_w = display_width(f"{lead_sp}{row_num_part or ''}{metrics_prefix}{tag_br}{spaces}")
             num_col_s = f"{lead_sp}{_KEY_COLOR}{row_num_part}{_ANSI_RESET}" if row_num_part else lead_sp
             level = bundle_row_heavy_level(line)
             if level in heavy_colors:
@@ -368,19 +416,41 @@ def _colorize_bundle_lines(lines: list[str]) -> list[str]:
             t_col = _BUNDLE_TAG_COLORS.get(tag, _TAG_COLORS.get(tag, _BORDER_COLOR))
             m_tree = tree_re.match(rest)
             if m_tree:
+                tree_cont = _tree_continuation_indent(m_tree.group(1))
+                last_tree_indent = ((" " * cols_w) + tree_cont) if ("│" in tree_cont or "|" in tree_cont) else ""
                 rest = f"{_KEY_COLOR}{m_tree.group(1)}{_ANSI_RESET}{m_tree.group(2)}"
+            else:
+                last_tree_indent = ""
             out.append(f"{num_col_s}{metrics_prefix}{t_col}{tag_br}{_ANSI_RESET}{spaces}{rest}")
             continue
         m = re.match(r"^(\s*)(\d+\.\s+)?(\[([a-z0-9_-]+)\])(\s+)(.*)$", line)
         if m:
             indent, num_part, tag_br, tag, spaces, rest = m.groups()
             num_str = num_part or ""
+            cols_w = display_width(f"{indent}{num_str}{tag_br}{spaces}")
             t_col = _BUNDLE_TAG_COLORS.get(tag, _TAG_COLORS.get(tag, _BORDER_COLOR))
+            m_tree = tree_re.match(rest)
+            if m_tree:
+                tree_cont = _tree_continuation_indent(m_tree.group(1))
+                last_tree_indent = ((" " * cols_w) + tree_cont) if ("│" in tree_cont or "|" in tree_cont) else ""
+                rest = f"{_KEY_COLOR}{m_tree.group(1)}{_ANSI_RESET}{m_tree.group(2)}"
+            else:
+                last_tree_indent = ""
             out.append(f"{indent}{num_str}{t_col}{tag_br}{_ANSI_RESET}{spaces}{rest}")
-        else:
-            out.append(line)
+            continue
+        if last_tree_indent and line.startswith(last_tree_indent):
+            cont_rest = line[len(last_tree_indent) :]
+            out.append(f"{_style_tree_continuation_indent(last_tree_indent)}{cont_rest}")
+            continue
+        if last_tree_indent is None or last_tree_indent != "":
+            m_tc = _BOX_TREE_CONT_RE.match(line)
+            if m_tc:
+                out.append(f"{_style_tree_continuation_indent(m_tc.group(1))}{m_tc.group(2)}")
+                continue
+        if not line.startswith("  "):
+            last_tree_indent = None
+        out.append(line)
     return out
-
 
 def char_width(ch: str) -> int:
     if unicodedata.category(ch) in ("Mn", "Me", "Cf", "Cc"):
@@ -505,8 +575,11 @@ def _prefix_block_line(line: str, border_color: str | None = None) -> str:
 
 
 _BOX_TAG_ITEM_RE = re.compile(
-    r"^(\s*(?:\S+%\s+\S+\s+ch\s+~\S+\s+tok\s+)?(?:\d+\.\s+)?"
-    r"(?:(?:├─|└─|\|-|`-)\s+)?\[[^\]]+\]\s+(?:(?:│  |\|  |   )*(?:├─ |└─ |\|- |`- ))?(?:\d+\.\s+)?)(.*)$"
+    r"^(\s*(?:(?:\S+%\s+\S+\s+ch\s+~\S+\s+tok\s+)"
+    r"|(?:(?:\d+\s+)?\s*\d+(?:\.\d+)?%\s+\S+\s+\S+\s+" + TABLE_TIME_COL_PATTERN + r"))?"
+    r"(?:\d+\.\s+)?"
+    r"(?:(?:│  |\|  |   )*(?:├─|└─|\|-|`-)\s+)?\[[^\]]+\]\s+"
+    r"(?:(?:│  |\|  |   )*(?:├─ |└─ |\|- |`- ))?(?:\d+\.\s+)?)(.*)$"
 )
 _BOX_TREE_ITEM_RE = re.compile(
     r"^(\s*(?:(?:│  |\|  |   )*(?:├─ |└─ |\|- |`- )|\d+\.\s+|[-*•]\s+))(.*)$"
@@ -532,13 +605,13 @@ def _detect_box_hanging_indent(plain: str, max_width: int) -> tuple[int, str]:
         return len(pfx), sub
     lead_ws = re.match(r"^\s*", plain).group(0)  # type: ignore[union-attr]
     lead_w = display_width(lead_ws)
-    for pat in (_BOX_TAG_ITEM_RE, _BOX_TREE_ITEM_RE):
+    for pat in (_BOX_TAG_ITEM_RE, _BOX_TREE_ITEM_RE, _BOX_TREE_CONT_RE):
         m_it = pat.match(plain)
         if m_it:
             pfx = m_it.group(1)
             indent_w = display_width(pfx)
             if max_width - indent_w >= 8:
-                return len(pfx), " " * indent_w
+                return len(pfx), _tree_continuation_indent(pfx)
             if max_width - lead_w >= 8:
                 return len(pfx), lead_ws
             return len(pfx), ("  " if max_width >= 10 else "")
@@ -584,6 +657,7 @@ def _wrap_box_line(line: str, max_width: int, *, hang: tuple[int, str] | None = 
     line = _expand_tabs(line)
     if max_width <= 0 or display_width(line) <= max_width:
         return [line]
+    has_sgr = bool(SGR_RE.search(line))
     plain = ANSI_RE.sub("", line)
     if not plain.strip():
         return [line]
@@ -696,6 +770,11 @@ def _wrap_box_line(line: str, max_width: int, *, hang: tuple[int, str] | None = 
     if cur_line or not wrapped_lines:
         wrapped_lines.append((cur_line, line_start_sgr))
 
+    cont_indent = (
+        _style_tree_continuation_indent(sub_indent)
+        if (has_sgr and "\x1b[" not in sub_indent)
+        else sub_indent
+    )
     out: list[str] = []
     last_idx = len(wrapped_lines) - 1
     for idx, (l_elems, start_sgr) in enumerate(wrapped_lines):
@@ -709,7 +788,7 @@ def _wrap_box_line(line: str, max_width: int, *, hang: tuple[int, str] | None = 
                 first_ansi = l_elems[0][2] if l_elems else ""
                 if not (first_ansi.startswith("\x1b[0m") or first_ansi.startswith("\x1b[m")):
                     reopen = start_sgr
-            row = sub_indent + reopen + body_str
+            row = cont_indent + reopen + body_str
             end_sgr = l_elems[-1][3] if l_elems else start_sgr
         if idx == last_idx:
             row += tail_ansi
@@ -1555,7 +1634,7 @@ def _wrap_labeled_items(
                 sub_marker = "`- " if is_last_sub else "|- "
         tag = f"[{k}]".ljust(tag_w)
         prefix = f"{indent}{num_prefix}{sub_marker}{tag}  "
-        sub_indent = " " * len(prefix)
+        sub_indent = _tree_continuation_indent(prefix) if sub_marker else " " * len(prefix)
         avail = max(12, max_width - len(prefix))
         if single_line:
             out.append(prefix + _truncate_display_width(v, avail))
