@@ -1,6 +1,21 @@
+### 🎯 [NEXT] B41: Fix macOS CI test failures (TMPDIR paths, Bash 3.2 cmdsub comments) and HTTPError cleanup
+
+- Bump: `PATCH` (`0.57.4`, publishing a current GitHub Release with `run`, `install.sh`, and `LICENSE` assets after skipped `v0.53.0..v0.57.3` tag runs).
+- Resolve all 9 `macos-latest` unit test failures plus the Python 3.15 `HTTPError` `ResourceWarning`:
+  1. **Canonical resolved `self.tmp` (`tests/helpers.py`)**: resolve `self.tmp = Path(tempfile.mkdtemp(prefix="rb_test_")).resolve()` in `RunBlockTestCase.setUp()` (`tests/helpers.py:106`) so `self.tmp` matches canonical `.resolve()` paths produced by `format_start_bundle()` (`src/bundle.py:30`) and `analyze_script()` on macOS (`/var` -> `/private/var`), fixing `test_headerless_body_fragments_and_session_loader_fallbacks_ignore_embedded_session_decoys` (`tests/test_bundle_plan.py:534`) and `test_info_plan_section_disambiguates_function_bodies_and_python_subitems` (`tests/test_ui_info.py:500`).
+  2. **Wrapped inline closing status & clamped 80-col fullscreen toast assertions (`tests/test_bundle.py`, `tests/test_runner.py`, `tests/test_ui_prompt.py`)**: `_format_closing_status()` (`src/ui_prompt.py:208-213`) wraps `✓ Copied <path>[ + prompt.md] to clipboard.` across multiple `│ ...` rows at `card_cols(cols) - 2` (`68` columns), and `footer_line()` (`src/ui_layout.py:434-440`) clamps fullscreen toasts via `layout_fit()` to terminal `width` (`80` columns in `test_ui_prompt.py:464`). Update the assertions in `tests/test_bundle.py:239`, `tests/test_runner.py:140`, and `tests/test_ui_prompt.py:473, 932, 936, 1058` so inline card status checks unwrap `│ `-prefixed continuation rows and the `80`-column fullscreen toast check accounts for `layout_fit()` truncation on long `TMPDIR` paths.
+  3. **2-row `Workdir:` wrapping vs `> 2`-row truncation in `START STEP` (`tests/test_ui.py`)**: in `test_visual_hierarchy_border_colors_and_block_plan_highlights` (`tests/test_ui.py:221-249`), size `other_dir` relative to `len(str(self.tmp))` so `"Workdir: <path>"` spans strictly 2 wrapped card rows (`70..120` display columns regardless of `TMPDIR` length) without hitting the `len(parts) > 2` `…` truncation in `_build_session_kv_lines()` (`src/ui.py`), and add a separate assertion covering `> 2`-row `Workdir:` truncation with `…`.
+  4. **macOS `/bin/bash` 3.2 command-substitution `#` comment compatibility (`tests/test_safety.py`)**: in `test_double_quoted_cmdsub_case_backticks_and_comments` (`tests/test_safety.py:1189-1238`), macOS `/bin/bash` 3.2.57 fails `bash -n` with `syntax error near unexpected token ')'` when a `#` comment inside double-quoted command substitution contains unbalanced `)` and `"`. Keep the pure-Python quote/logical-line/summarizer/instrumentation assertions testing `)` and `"` inside command-substitution `#` comments unconditionally, while using a Bash-3.2-compatible script (or gating the Bash-4+-only comment syntax execution check on `BASH_VERSINFO[0] >= 4`) when invoking host `bash -n` (`check_script_syntax()`) and `bash -c`.
+  5. **Close `urllib.error.HTTPError` wrapper (`src/agent.py`, `tests/test_agent.py`)**: close `exc` (`exc.close()` in a `finally:` block) after reading `exc.fp` in `src/agent.py:1217-1229` to eliminate `ResourceWarning: Implicitly cleaning up <HTTPError 401: 'Unauthorized'>` on Python 3.15, and assert zero `ResourceWarning` warnings in `test_http_error_wrapped_in_agent_api_error` (`tests/test_agent.py`).
+- Acceptance criteria:
+  - `python3 build.py && python3 build.py --check` and `python3 -W error::ResourceWarning -m unittest discover -s tests` pass cleanly, including when `TMPDIR` points to a 70+-character symlinked directory path.
+  - After pushing the release commit and annotated `v0.57.4` tag, verify via `gh` (when available) that both `ubuntu-latest` and `macos-latest` jobs in `.github/workflows/ci.yml` succeed and the `v0.57.4` GitHub Release is published.
+
+---
+
 ### 🎯 [NEXT] F135: Color-grade bold token counts in inline card Stats rows
 
-> - **Depends on:** `F131`, `B40`
+> - **Depends on:** `F131`, `B40`, `B41`
 
 - Bump: `MINOR`
 - Update inline card `Stats:` token styling in `src/ui.py` (`_kv_line_colors()`, `_colorize_kv_line()`, `_colorize_kv_lines()`, `_build_end_step_lines()`) while keeping fullscreen `bright=True` header callers (`src/ui_info.py`, `src/ui_viewers.py`, `src/ui_sections.py`) unchanged:
