@@ -1,6 +1,6 @@
-### 🔎 [REVIEW] B41: Fix macOS CI test failures (TMPDIR paths, Bash 3.2 cmdsub comments) and HTTPError cleanup
+### 🎯 [NEXT] B41: Fix macOS CI test failures (TMPDIR paths, Bash 3.2 cmdsub comments) and HTTPError cleanup
 
-> - **Note:** Resolved macOS symlinked/long TMPDIR path failures, Bash 3.2 cmdsub comment syntax check failure, and Python 3.15 HTTPError ResourceWarning.
+> - **Note:** changes requested: 3 tests still fail when symlinked TMPDIR resolves to >= 84 chars (src/bundle.py, tests/test_bundle_view.py, tests/test_ui.py, tests/test_ui_prompt.py)
 
 - Bump: `PATCH`
 - Resolve all 9 `macos-latest` unit test failures plus the Python 3.15 `HTTPError` `ResourceWarning`:
@@ -11,6 +11,17 @@
   5. **Close `urllib.error.HTTPError` wrapper (`src/agent.py`, `tests/test_agent.py`)**: close `exc` (`exc.close()` in a `finally:` block) after reading `exc.fp` in `src/agent.py:1217-1229` to eliminate `ResourceWarning: Implicitly cleaning up <HTTPError 401: 'Unauthorized'>` on Python 3.15, and assert zero `ResourceWarning` warnings in `test_http_error_wrapped_in_agent_api_error` (`tests/test_agent.py`).
 - Acceptance criteria:
   - `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -W error::ResourceWarning -m unittest discover -s tests` pass cleanly, including when `TMPDIR` points to a 70+-character symlinked directory path.
+
+- Review (6c81178 — changes requested):
+  - Delivered & verified:
+    - Canonical `self.tmp = Path(tempfile.mkdtemp(prefix="rb_test_")).resolve()` in `RunBlockTestCase.setUp()` (`tests/helpers.py:106`) and wrapped inline closing status helper `RunBlockTestCase._assert_inline_status()` (`tests/helpers.py:146-164`).
+    - Wrapped inline closing status and `layout_fit()`-clamped fullscreen toast assertions in `tests/test_bundle.py:239`, `tests/test_runner.py:140`, `tests/test_ui_dialogue.py:158-160`, and `tests/test_ui_prompt.py:473-475, 937, 1059`, plus `> 2`-row `Workdir:` `…` truncation coverage in `tests/test_ui.py:262-273`.
+    - Bash 3.2 command-substitution `#` comment compatibility in `test_double_quoted_cmdsub_case_backticks_and_comments` (`tests/test_safety.py:1226-1276`) while keeping pure-Python quote, logical-line, summarizer, and instrumentation assertions on unbalanced `)` and `"` comments unconditional.
+    - `exc.close()` cleanup in `_open_sse_request()` (`src/agent.py:1224-1228`) and `ResourceWarning`-free verification for both non-empty and `None` error streams in `test_http_error_wrapped_in_agent_api_error` (`tests/test_agent.py:808-840`).
+  - To fix:
+    1. **`tests/test_ui.py` (`TestUi.test_visual_hierarchy_border_colors_and_block_plan_highlights`, lines `221-234`)**: `other_dir` is constructed under `self.tmp` in both branches, so when resolved `TMPDIR` is `>= 93` chars (`len(str(self.tmp)) >= 110`), `rem_len = max(1, 120 - base_w_cols - 1)` clamps to `1` and `len(f"Workdir: {other_dir}")` is `>= 121` (failing `self.assertLessEqual(..., 120)` at line `234` and hitting `…` truncation at `len(str(self.tmp)) >= 117`), violating Item 3's `70..120` display-column invariant regardless of `TMPDIR` length. Anchor or bound `other_dir` (with cleanup if outside `self.tmp`) so `f"Workdir: {other_dir}"` stays strictly within `70..120` display columns and 2 wrapped card rows across arbitrary `TMPDIR` lengths (`93..140+` chars).
+    2. **`src/bundle.py` (`render_start_session_card`, lines `313-316`) & `tests/test_bundle_view.py` (`TestBundleView.test_bundle_diagnostics_details_view_and_cli`, lines `120-138`)**: unlike `format_clipboard_box()` (`src/ui.py:1497`), `render_start_session_card()` calls `build_box_body_lines(...)` without `max_width=max(24, card_cols() - 2)`, leaving `Bundle: <sessions>/s1/0` unclamped by `format_session_header_lines()` (`src/ui.py:1429-1431, 1836-1850`). When resolved `TMPDIR` is `>= 84` chars, `Bundle:` wraps onto a 3rd row in `format_info_box()`, pushing the 6th warning `[token_budget]` off the default 24-row inline card height budget (`│   ... +2 more`) and failing `self.assertIn("[token_budget]", r_start.stdout)` at `tests/test_bundle_view.py:138`. Pass consistent card width clamping in `render_start_session_card()` so `START SESSION` clamps header/extra rows to 2 lines like `format_clipboard_box()` and `test_bundle_diagnostics_details_view_and_cli` passes on `84..140+`-char symlinked `TMPDIR` paths.
+    3. **`tests/test_ui_prompt.py` (`TestUiPrompt.test_end_not_run_syntax_error_headers_with_step_meta`, lines `150, 176-245`)**: `proj = self.tmp / "b10_proj"` aligned alongside 11-column `Component: ` has a 2-row inline card capacity of `2 * (68 - 11) = 114` path columns; when resolved `TMPDIR` is `>= 89` chars (`len(str(proj)) >= 115`), `format_session_header_lines()` (`src/ui.py:1845-1849`) truncates row 2 of `Workdir:` with `…`, failing `self.assertRegex(_unwrap_card(...), workdir_re)` at lines `187, 204, 213, 229, 245`. Bound the test `proj` path or match the 2-row clamped `Workdir:` rendering so all 5 card checks pass on `89..140+`-char symlinked `TMPDIR` paths, and verify `TMPDIR=<100+-char symlink> python3 -W error::ResourceWarning -m unittest discover -s tests` passes all 355 tests cleanly.
 
 ---
 
