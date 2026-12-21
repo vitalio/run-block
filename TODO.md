@@ -1,6 +1,6 @@
-### 🎯 [NEXT] B38: Skip shell function bodies and compound blocks in progress instrumentation
+### 🔎 [REVIEW] B38: Skip shell function bodies and compound blocks in progress instrumentation
 
-> - **Note:** changes requested: fix array-literal compound tracking, double-quoted cmdsub case/comment lexing, += and multi-assign sh_vars updates, post-run _pre_text filtering, and dead symbols/fields
+> - **Note:** Fixed array-literal depth tracking, double-quoted cmdsub case/backtick/comment lexing, += and multi-assign sh_vars resolution, post-run _pre_text filtering, and dead symbols
 
 - Fix shell progress instrumentation and step counting for function definitions, brace groups, and subshells across `src/safety.py` and `src/runner.py`:
   - **Problem**: `_bash_compound_delta()` in `src/safety.py` tracks nesting `depth` only for `if`/`for`/`while`/`until`/`case` keywords and ignores `{`, `}`, `(`, and `)`. As a result, `instrument_script_for_progress()` keeps `depth == 0` inside shell function bodies (`name() { ... }`, `function name { ... }`), brace groups (`{ ...; }`), and multiline subshells (`( ... )`), injecting `printf '%s\n' '__RB_STEP__:<k>'` markers directly inside function bodies. Calling a helper function multiple times re-emits its internal `[k/N]` progress indices on every call (closing the outer call step in `0ms`), pollutes captured stdout when a function is invoked inside `out=$(helper)`, and overwrites `step_durations` / misaligns `out_line_start..out_line_end` in `_ProgressLineFilter.operation_timings()`.

@@ -364,9 +364,7 @@ class _ProgressLineFilter:
         self._active_started: float | None = None
         self._active_has_output: bool = False
         self.step_durations: dict[int, float] = {}
-        self.step_order: list[int] = []
         self.line_base = 0
-        self._op_text: dict[int, list[str]] = {}
         self._runs: list[dict[str, object]] = []
         self._pre_text: list[str] = []
         self._at_line_start: bool = True
@@ -498,8 +496,6 @@ class _ProgressLineFilter:
         self.active_step = step_num
         self._active_started = now
         self._active_has_output = False
-        if step_num not in self.step_order:
-            self.step_order.append(step_num)
         self._runs.append({"step": step_num, "duration": 0.0, "chunks": []})
         banner = self._format_step_banner(step_num)
         if banner:
@@ -511,7 +507,6 @@ class _ProgressLineFilter:
             return
         if self.active_step is not None:
             self._active_has_output = True
-            self._op_text.setdefault(self.active_step, []).append(text)
             if self._runs:
                 chunks = self._runs[-1]["chunks"]
                 if isinstance(chunks, list):
@@ -614,12 +609,16 @@ class _ProgressLineFilter:
 
     def clear_captured_output(self) -> None:
         self._pre_text.clear()
-        self._op_text.clear()
         for run in self._runs:
             run["chunks"] = []
 
     def filter_captured_output(self, filter_fn: object) -> None:
-        self._op_text.clear()
+        pre_raw = _clean_out_text("".join(self._pre_text))
+        if pre_raw:
+            filt_pre, ok_pre = filter_fn(pre_raw)  # type: ignore[operator]
+            self._pre_text = [filt_pre] if (ok_pre and filt_pre) else []
+        else:
+            self._pre_text = []
         for run in self._runs:
             chunks = run.get("chunks")
             raw_s = "".join(chunks) if isinstance(chunks, list) else ""
@@ -630,8 +629,6 @@ class _ProgressLineFilter:
             else:
                 new_chunks = []
             run["chunks"] = new_chunks
-            if new_chunks:
-                self._op_text.setdefault(int(run["step"]), []).extend(new_chunks)
 
     def operation_timings(self, total_chars: int | None = None) -> list[dict[str, object]]:
         raw_pre = "".join(self._pre_text)
