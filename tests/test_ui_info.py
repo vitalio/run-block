@@ -463,6 +463,83 @@ class TestUiInfo(RunBlockTestCase):
         self.assertIn("Part 7/7", frames[6])
         self.assertIn("[bundle]  pkg (2)", frames[6])
 
+    def test_info_plan_section_disambiguates_function_bodies_and_python_subitems(self):
+        wdir = self.tmp / "plan_work"
+        wdir.mkdir()
+        orig_script_text = (
+            "check_git() {\n"
+            "  git status -sb\n"
+            "}\n"
+            "cd /tmp/repo_a\n"
+            "git status -sb\n"
+            "sync_b() {\n"
+            "  cd /tmp/repo_b\n"
+            "  git status -sb\n"
+            "  python3 - <<'PY'\n"
+            "from pathlib import Path\n"
+            "Path('x.py').write_text('1')\n"
+            "Path('y.py').read_text()\n"
+            "PY\n"
+            "}\n"
+            "python3 - <<'PY'\n"
+            "from pathlib import Path\n"
+            "Path('m.py').write_text('1')\n"
+            "Path('n.py').read_text()\n"
+            "PY\n"
+            "check_git\n"
+            "sync_b\n"
+            "cd /tmp/repo_b\n"
+            "git status -sb\n"
+        )
+        plan = self.mod.analyze_script(orig_script_text, work_dir=wdir, label="s_plan/1", check_syntax=False)
+        lines = [
+            self.mod.ANSI_RE.sub("", ln)
+            for ln in self.mod._format_info_plan_section("Original Plan (block.orig.sh):", plan, 100)
+        ]
+        op_lines = lines[2:]
+        self.assertEqual(
+            op_lines,
+            [
+                f"  {wdir}:",
+                "       [git]  git status -sb",
+                "  /tmp/repo_a:",
+                "    1. [git]  git status -sb",
+                "  /tmp/repo_b:",
+                "       [git]     git status -sb",
+                "       [python]  3 lines",
+                "       ├─ [write]   x.py",
+                "       └─ [read]    y.py",
+                "  /tmp/repo_a:",
+                "    2. [python]  3 lines",
+                "       ├─ [write]   m.py",
+                "       └─ [read]    n.py",
+                "    3. [exec]    check_git",
+                "    4. [exec]    sync_b",
+                "  /tmp/repo_b:",
+                "    5. [git]  git status -sb",
+            ],
+        )
+
+        # Verify _collect_info_report renders Original Plan with the same disambiguated numbering
+        sdir = self.tmp / "s_plan"
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        (sdir / "0").write_text(f"Session: s_plan\nNext-Block: s_plan/1\nWorkdir: {wdir}\n\n", encoding="utf-8")
+        (step_dir / "block.orig.sh").write_text(orig_script_text, encoding="utf-8")
+        (step_dir / "block.sh").write_text("git status -sb\n", encoding="utf-8")
+        cur_sum = self.mod.summarize_script_actions("git status -sb\n", wdir)
+        _, body = self.mod._collect_info_report(
+            title_kind="START STEP",
+            label="s_plan/1",
+            max_content_w=100,
+            sdir=sdir,
+            script_path=step_dir / "block.sh",
+            summary=cur_sum,
+        )
+        plain_body = [self.mod.ANSI_RE.sub("", ln) for ln in body]
+        orig_idx = plain_body.index("Original Plan (block.orig.sh):")
+        self.assertEqual(plain_body[orig_idx + 2 :], op_lines)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,7 @@
-### 🎯 [NEXT] B39: Disambiguate unnumbered function-body operations in START STEP preview numbering
+### 🔎 [REVIEW] B39: Disambiguate unnumbered function-body operations in START STEP preview numbering
 
 > - **Depends on:** `B38`
+> - **Note:** Propagate explicit operation_items step/child metadata and disambiguate unnumbered shell function-body operations from Python AST sub-items in START STEP and i(nfo) plan previews
 
 - Bump: `PATCH`
 - Disambiguate top-level step operations, Python AST child sub-items, and unnumbered shell function-body operations across `src/safety.py`, `src/ui.py`, and `src/ui_info.py`:
