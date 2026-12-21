@@ -103,7 +103,7 @@ class RunBlockTestCase(unittest.TestCase):
         os.environ.pop("IN_RUN_BLOCK", None)
         os.environ.pop("RUN_BLOCK_PARENT_SESSION", None)
         os.environ.pop("RUN_BLOCK_PARENT_STEP", None)
-        self.tmp = Path(tempfile.mkdtemp(prefix="rb_test_"))
+        self.tmp = Path(tempfile.mkdtemp(prefix="rb_test_")).resolve()
         os.environ["XDG_STATE_HOME"] = str(self.tmp / ".xdg_state")
         os.environ["XDG_CONFIG_HOME"] = str(self.tmp / ".xdg_config")
         os.environ.pop("RUN_BLOCK_CONFIG", None)
@@ -141,6 +141,26 @@ class RunBlockTestCase(unittest.TestCase):
             proc.returncode,
             expected_rc,
             msg=f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}",
+        )
+
+    def _assert_inline_status(
+        self, raw_tty: str, expected_status: str, *, term_cols: int | None = None
+    ) -> None:
+        cols = self.mod._term_size()[0] if term_cols is None else term_cols
+        max_content_w = max(1, self.mod.card_cols(cols) - 2)
+        expected_rows = [f"│ {w}" for w in self.mod._wrap_box_line(expected_status, max_content_w)]
+        rendered_rows = [
+            self.mod.ANSI_RE.sub("", seg.rsplit("\r", 1)[-1])
+            for seg in raw_tty.split("\n")
+        ]
+        n = len(expected_rows)
+        found = any(
+            rendered_rows[i : i + n] == expected_rows
+            for i in range(max(0, len(rendered_rows) - n + 1))
+        )
+        self.assertTrue(
+            found,
+            msg=f"expected wrapped status rows {expected_rows!r} in {rendered_rows[-10:]!r}",
         )
 
     def _normalize_cmd(self, cmd: list[str] | tuple[str, ...]) -> tuple[str, list[str]]:

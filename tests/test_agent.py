@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Offline unit tests for src/agent.py: Bundle-Protocol v1 cache-prefix splitter, SSE clients, and chat.json."""
 
+import gc
 import io
 import json
 import os
 import urllib.error
+import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -808,15 +810,34 @@ class TestAgentProtocolAndClients(RunBlockTestCase):
         chat = self.mod.init_session_chat(sdir)
         profile = {"provider": "anthropic", "model": "claude-sonnet-4-5"}
 
+        opened_fps: list[io.BytesIO] = []
+
         def failing_urlopen(req, timeout=300.0):
             err_fp = io.BytesIO(b'{"error":{"message":"invalid x-api-key"}}')
+            opened_fps.append(err_fp)
             raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, err_fp)
 
-        with self.assertRaises(self.mod.AgentAPIError) as ctx:
-            self.mod.stream_anthropic_messages(chat, profile, api_key="bad", urlopen=failing_urlopen)
-        self.assertEqual(ctx.exception.status_code, 401)
-        self.assertEqual(ctx.exception.provider, "anthropic")
-        self.assertIn("invalid x-api-key", str(ctx.exception))
+        def empty_fp_urlopen(req, timeout=300.0):
+            raise urllib.error.HTTPError(req.full_url, 502, "Bad Gateway", {}, None)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", ResourceWarning)
+            with self.assertRaises(self.mod.AgentAPIError) as ctx:
+                self.mod.stream_anthropic_messages(chat, profile, api_key="bad", urlopen=failing_urlopen)
+            exc = ctx.exception
+            self.assertEqual(exc.status_code, 401)
+            self.assertEqual(exc.provider, "anthropic")
+            self.assertIn("invalid x-api-key", str(exc))
+            with self.assertRaises(self.mod.AgentAPIError) as ctx_empty:
+                self.mod.stream_anthropic_messages(chat, profile, api_key="bad", urlopen=empty_fp_urlopen)
+            self.assertEqual(ctx_empty.exception.status_code, 502)
+            self.assertIn("Bad Gateway", str(ctx_empty.exception))
+            del ctx, exc, ctx_empty
+            gc.collect()
+        self.assertEqual(len(opened_fps), 1)
+        self.assertTrue(opened_fps[0].closed)
+        res_warnings = [w for w in caught if issubclass(w.category, ResourceWarning)]
+        self.assertEqual(res_warnings, [])
 
 
     def test_classify_bundle_parts_for_api_ordering_and_dedup(self) -> None:

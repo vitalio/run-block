@@ -155,7 +155,9 @@ class TestUiDialogue(RunBlockTestCase):
         self.assertEqual(res["action"], "back")
         mock_copy.assert_called_once_with(["cat"], bundle)
         self.assertEqual(frames[0].count("› Copy to clipboard"), 1)
-        self.assertEqual(frames[1].count("to clipboard."), 1)
+        toast_raw = f"[✓ Copied {bundle} to clipboard.]"
+        expected_toast = self.mod.layout_fit(toast_raw, min(100, self.mod._vis_w(toast_raw))).rstrip()
+        self.assertEqual(frames[1].count(expected_toast), 1)
         self.assertEqual(frames[1].count("› Paste from clipboard"), 1)
         for text in ("Execute script", "Copy prompt only", "End session"):
             with self.subTest(text=text):

@@ -23433,6 +23433,11 @@ def _open_sse_request(
                 err_body = exc.fp.read().decode("utf-8", errors="replace")
         except Exception:
             err_body = ""
+        finally:
+            try:
+                exc.close()
+            except Exception:
+                pass
         raise AgentAPIError(
             f"{provider} API error (HTTP {exc.code}): {err_body or exc.reason}",
             provider=provider,
