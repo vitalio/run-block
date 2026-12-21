@@ -1297,6 +1297,90 @@ class TestSafety(RunBlockTestCase):
                 self.assertEqual(len(risks), 1)
                 self.assertIn(exp_risk_suffix, risks[0]["snippet"])
 
+    def test_operation_items_classify_steps_ast_children_and_function_bodies(self):
+        d = chr(36)
+        script = (
+            "check_git() {\n"
+            "  git status -sb\n"
+            "}\n"
+            "inline_touch() { touch note.txt; }; touch note.txt\n"
+            "git status -sb\n"
+            "python3 - <<'PY'\n"
+            "from pathlib import Path\n"
+            "Path('src/a.py').write_text('1')\n"
+            f"Path('{d}HOME/ext_repo/b.py').read_text()\n"
+            "PY\n"
+            "sync_other() {\n"
+            "  cd /tmp/repo_b\n"
+            "  git status -sb\n"
+            "  python3 - <<'PY'\n"
+            "from pathlib import Path\n"
+            "Path('x.py').write_text('1')\n"
+            "Path('y.py').read_text()\n"
+            "PY\n"
+            "}\n"
+            "check_git\n"
+            "sync_other\n"
+            "cd /tmp/repo_b\n"
+            "git status -sb\n"
+        )
+        wdir = Path("/tmp/work")
+        summary = self.mod.summarize_script_actions(script, wdir)
+        ops = summary["operations"]
+        items = summary["operation_items"]
+        groups = summary["operation_groups"]
+        steps = summary["operation_steps"]
+
+        flat_group_ops = [op for _, g_items in groups for op in g_items]
+        self.assertEqual(len(items), len(ops))
+        self.assertEqual(len(items), len(flat_group_ops))
+        self.assertEqual([s["step"] for s in steps], [1, 2, 3, 4, 5, 6])
+        self.assertEqual(
+            [s["tag"] for s in steps],
+            ["write", "git", "python", "exec", "exec", "git"],
+        )
+
+        expected = [
+            ("git", None, "function", False, None, ""),
+            ("write", None, "function", False, None, ""),
+            ("write", 1, "step", False, None, ""),
+            ("git", 2, "step", False, None, ""),
+            ("python", 3, "step", False, None, ""),
+            ("write", None, "child", True, 3, "src"),
+            ("read", None, "child", True, 3, f"{d}HOME/ext_repo"),
+            ("git", None, "function", False, None, "/tmp/repo_b"),
+            ("python", None, "function", False, None, "/tmp/repo_b"),
+            ("write", None, "child", True, None, "/tmp/repo_b"),
+            ("read", None, "child", True, None, "/tmp/repo_b"),
+            ("exec", 4, "step", False, None, ""),
+            ("exec", 5, "step", False, None, ""),
+            ("git", 6, "step", False, None, "/tmp/repo_b"),
+        ]
+        actual = [
+            (
+                op[0],
+                it["step"],
+                it["kind"],
+                it["child"],
+                it["parent_step"],
+                it["dir"],
+            )
+            for op, it in zip(ops, items)
+        ]
+        self.assertEqual(actual, expected)
+
+        plan = self.mod.analyze_script(script, work_dir=wdir, check_syntax=False)
+        self.assertEqual(plan["operation_items"], items)
+        plan_buf = io.StringIO()
+        with contextlib.redirect_stdout(plan_buf):
+            rc_plan = self.mod.cmd_plan("helper() { git status -sb; }\ngit status -sb\n")
+        self.assertEqual(rc_plan, 0)
+        plan_json = json.loads(plan_buf.getvalue())
+        self.assertEqual(
+            [(it["kind"], it["step"], it["child"]) for it in plan_json["operation_items"]],
+            [("function", None, False), ("step", 1, False)],
+        )
+
 
 class TestSandboxMounts(RunBlockTestCase):
     @staticmethod

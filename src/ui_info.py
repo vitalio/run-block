@@ -138,13 +138,19 @@ def _format_info_plan_section(
             ]
             op_groups.append((str(grp[0]), g_items))
     op_steps = [s for s in (plan_obj.get("operation_steps") or []) if isinstance(s, dict)]
+    raw_op_items = plan_obj.get("operation_items")
+    op_items = (
+        [it for it in raw_op_items if isinstance(it, dict)]
+        if isinstance(raw_op_items, list)
+        else None
+    )
     max_step_num = max((int(s.get("step") or 0) for s in op_steps), default=0)
     step_num_w = len(f"{max_step_num}.") if max_step_num > 0 else None
     wdir = str(plan_obj.get("work_dir") or ".")
     if ops:
         op_lines: list[str] = []
-        display_groups = _group_operations_for_display(ops, op_groups, op_steps)
-        for g_dir, g_items, g_nums in display_groups:
+        display_groups = _group_operations_for_display(ops, op_groups, op_steps, op_items)
+        for g_dir, g_items, g_nums, g_children in display_groups:
             if g_dir is not None:
                 dir_hdr = g_dir if g_dir else wdir
                 op_lines.append(f"  {dir_hdr}:")
@@ -153,7 +159,12 @@ def _format_info_plan_section(
                 item_indent = "  "
             op_lines.extend(
                 _wrap_labeled_items(
-                    g_items, max_width, indent=item_indent, step_nums=g_nums, num_width=step_num_w
+                    g_items,
+                    max_width,
+                    indent=item_indent,
+                    step_nums=g_nums,
+                    num_width=step_num_w,
+                    child_flags=g_children,
                 )
             )
         out.extend(_colorize_operation_lines(op_lines))

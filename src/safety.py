@@ -1327,6 +1327,7 @@ def summarize_script_actions(
     exec_cmds: list[str] = []
     cd_dirs: list[str] = []
     operations: list[tuple[str, str]] = []
+    operation_items: list[dict[str, object]] = []
     operation_groups: list[tuple[str, list[tuple[str, str]]]] = []
     operation_steps: list[dict[str, object]] = []
     cur_group_dir = ""
@@ -1457,14 +1458,15 @@ def summarize_script_actions(
         end_line: int = 0,
         *,
         include_step: bool = True,
-    ) -> None:
+    ) -> int | None:
         operations.append((tag, desc))
         g_dir, short_desc = _infer_op_dir(desc) if tag in ("read", "write", "git", "exec") else (cur_group_dir, desc)
         _append_group_item(g_dir, tag, short_desc)
         if include_step:
+            step_no: int | None = len(operation_steps) + 1
             operation_steps.append(
                 {
-                    "step": len(operation_steps) + 1,
+                    "step": step_no,
                     "line": line,
                     "end_line": end_line or line,
                     "tag": tag,
@@ -1472,6 +1474,20 @@ def summarize_script_actions(
                     "dir": g_dir,
                 }
             )
+            item_kind = "step"
+        else:
+            step_no = None
+            item_kind = "function"
+        operation_items.append(
+            {
+                "step": step_no,
+                "kind": item_kind,
+                "child": False,
+                "parent_step": None,
+                "dir": g_dir,
+            }
+        )
+        return step_no
 
     py_blocks = 0
     py_eof: str | None = None
@@ -1535,7 +1551,7 @@ def summarize_script_actions(
             head_desc = f"{n_lines} line{'s' if n_lines != 1 else ''}" + (
                 f" — calls: {', '.join(pe)}" if pe else ""
             )
-            add_op("python", head_desc, line=start_line, end_line=end_line, include_step=include_step)
+            parent_step = add_op("python", head_desc, line=start_line, end_line=end_line, include_step=include_step)
             for g_dir, bucket in dir_buckets.items():
                 for kind in ("write", "read"):
                     k_items = bucket[kind]
@@ -1545,6 +1561,15 @@ def summarize_script_actions(
                     op_text = f"{g_dir}: {formatted}" if (g_dir and g_dir != cur_group_dir) else formatted
                     operations.append((kind, op_text))
                     _append_group_item(g_dir, kind, formatted)
+                    operation_items.append(
+                        {
+                            "step": None,
+                            "kind": "child",
+                            "child": True,
+                            "parent_step": parent_step,
+                            "dir": g_dir,
+                        }
+                    )
             return
 
         parts = []
@@ -1805,6 +1830,7 @@ def summarize_script_actions(
         "meta": meta,
         "rows": rows,
         "operations": operations,
+        "operation_items": operation_items,
         "operation_groups": operation_groups,
         "operation_steps": operation_steps,
         "cd_dirs": cd_dirs,
@@ -2761,6 +2787,7 @@ def analyze_script(
         "meta": summary.get("meta", ""),
         "rows": [list(r) for r in (summary.get("rows") or [])],
         "operations": [list(op) for op in (summary.get("operations") or [])],
+        "operation_items": [dict(it) for it in (summary.get("operation_items") or [])],
         "operation_steps": list(summary.get("operation_steps") or []),
         "operation_groups": [
             [g_dir, [list(op) for op in g_items]]

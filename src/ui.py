@@ -1458,14 +1458,34 @@ def _match_operation_step_numbers(
     items: list[tuple[str, str]],
     operation_steps: list[dict[str, object]],
     *,
+    operation_items: list[dict[str, object]] | None = None,
     group_dir: str | None = None,
     step_cursor: int = 0,
-) -> tuple[list[int | None], int]:
+    allow_py_children: bool = False,
+) -> tuple[list[int | None], list[bool], int]:
+    if operation_items is not None and len(operation_items) == len(items):
+        result: list[int | None] = []
+        child_flags: list[bool] = []
+        idx = step_cursor
+        n_steps = len(operation_steps)
+        for meta in operation_items:
+            raw_step = meta.get("step")
+            if not isinstance(raw_step, bool) and isinstance(raw_step, int) and raw_step > 0:
+                result.append(raw_step)
+                child_flags.append(False)
+                if idx < n_steps:
+                    idx += 1
+            else:
+                result.append(None)
+                child_flags.append(bool(meta.get("child")) or str(meta.get("kind") or "") == "child")
+        return result, child_flags, idx
     if not operation_steps:
-        return [None] * len(items), step_cursor
-    result: list[int | None] = []
+        return [None] * len(items), [False] * len(items), step_cursor
+    result = []
+    child_flags = []
     idx = step_cursor
     n_steps = len(operation_steps)
+    has_py_parent = allow_py_children
     for tag, desc in items:
         if idx < n_steps:
             st = operation_steps[idx]
@@ -1477,10 +1497,16 @@ def _match_operation_step_numbers(
                 matches = st_tag == tag and st_desc == desc
             if matches:
                 result.append(int(st.get("step") or (idx + 1)))
+                child_flags.append(False)
+                has_py_parent = tag == "python"
                 idx += 1
                 continue
         result.append(None)
-    return result, idx
+        is_child = has_py_parent and tag in ("write", "read")
+        child_flags.append(is_child)
+        if not is_child:
+            has_py_parent = False
+    return result, child_flags, idx
 
 
 def _wrap_labeled_items(
@@ -1491,19 +1517,29 @@ def _wrap_labeled_items(
     num_width: int | None = None,
     single_line: bool = False,
     max_lines: int | None = None,
+    child_flags: list[bool] | None = None,
 ) -> list[str]:
     if not items:
         return []
     tag_w = max(len(f"[{k}]") for k, _ in items)
     nums = step_nums if step_nums is not None else [None] * len(items)
     has_nums = num_width is not None or any(n is not None for n in nums)
+    if child_flags is not None:
+        children = [
+            bool(child_flags[i]) and nums[i] is None if i < len(child_flags) else False
+            for i in range(len(items))
+        ]
+    elif step_nums is not None and has_nums:
+        children = [n is None for n in nums]
+    else:
+        children = [False] * len(items)
     if has_nums:
         nw = num_width if num_width is not None else max(len(f"{n}.") for n in nums if n is not None)
     else:
         nw = 0
     utf8_ok = _supports_utf8()
     out: list[str] = []
-    for idx, ((k, v), num) in enumerate(zip(items, nums)):
+    for idx, ((k, v), num, is_child) in enumerate(zip(items, nums, children)):
         num_prefix = ""
         sub_marker = ""
         if has_nums:
@@ -1511,11 +1547,12 @@ def _wrap_labeled_items(
                 num_prefix = f"{num}.".rjust(nw) + " "
             else:
                 num_prefix = " " * (nw + 1)
-                is_last_sub = idx + 1 >= len(nums) or nums[idx + 1] is not None
-                if utf8_ok:
-                    sub_marker = "└─ " if is_last_sub else "├─ "
-                else:
-                    sub_marker = "`- " if is_last_sub else "|- "
+        if is_child:
+            is_last_sub = idx + 1 >= len(children) or not children[idx + 1]
+            if utf8_ok:
+                sub_marker = "└─ " if is_last_sub else "├─ "
+            else:
+                sub_marker = "`- " if is_last_sub else "|- "
         tag = f"[{k}]".ljust(tag_w)
         prefix = f"{indent}{num_prefix}{sub_marker}{tag}  "
         sub_indent = " " * len(prefix)
@@ -1539,36 +1576,69 @@ def _group_operations_for_display(
     ops: list[tuple[str, str]],
     op_groups: list[tuple[str, list[tuple[str, str]]]],
     op_steps: list[dict[str, object]],
-) -> list[tuple[str | None, list[tuple[str, str]], list[int | None]]]:
+    op_items: list[dict[str, object]] | None = None,
+) -> list[tuple[str | None, list[tuple[str, str]], list[int | None], list[bool]]]:
+    flat_items = op_items if (op_items is not None and len(op_items) == len(ops)) else None
     if not op_groups:
-        op_nums, _ = _match_operation_step_numbers(ops, op_steps)
-        return [(None, list(ops), op_nums)]
-    has_step_subdirs = (
-        any(bool(s.get("dir")) for s in op_steps)
-        if op_steps
-        else any(bool(g_dir) for g_dir, _ in op_groups)
-    )
-    if not has_step_subdirs:
-        op_nums, _ = _match_operation_step_numbers(ops, op_steps)
-        return [(None, list(ops), op_nums)]
-    merged: list[tuple[str, list[tuple[str, str]], list[int | None]]] = []
-    step_cursor = 0
-    for g_dir, g_items in op_groups:
-        g_nums, step_cursor = _match_operation_step_numbers(
-            g_items, op_steps, group_dir=g_dir, step_cursor=step_cursor
+        op_nums, op_children, _ = _match_operation_step_numbers(
+            ops, op_steps, operation_items=flat_items
         )
-        if merged and g_nums and all(n is None for n in g_nums):
-            parent_dir, parent_items, parent_nums = merged[-1]
-            for tag, desc in g_items:
+        return [(None, list(ops), op_nums, op_children)]
+    total_group_items = sum(len(g_items) for _, g_items in op_groups)
+    group_items_meta = (
+        op_items if (op_items is not None and len(op_items) == total_group_items) else None
+    )
+    if group_items_meta is not None:
+        has_step_subdirs = any(
+            bool(it.get("dir")) and not (bool(it.get("child")) or str(it.get("kind") or "") == "child")
+            for it in group_items_meta
+        )
+    elif op_steps:
+        has_step_subdirs = any(bool(s.get("dir")) for s in op_steps)
+    else:
+        has_step_subdirs = any(bool(g_dir) for g_dir, _ in op_groups)
+    if not has_step_subdirs:
+        op_nums, op_children, _ = _match_operation_step_numbers(
+            ops, op_steps, operation_items=flat_items
+        )
+        return [(None, list(ops), op_nums, op_children)]
+    merged: list[tuple[str, list[tuple[str, str]], list[int | None], list[bool]]] = []
+    step_cursor = 0
+    item_cursor = 0
+    for g_dir, g_items in op_groups:
+        g_meta = (
+            group_items_meta[item_cursor : item_cursor + len(g_items)]
+            if group_items_meta is not None
+            else None
+        )
+        item_cursor += len(g_items)
+        prev_can_have_children = bool(
+            merged
+            and merged[-1][1]
+            and (merged[-1][1][-1][0] == "python" or merged[-1][3][-1])
+        )
+        g_nums, g_children, step_cursor = _match_operation_step_numbers(
+            g_items,
+            op_steps,
+            operation_items=g_meta,
+            group_dir=g_dir,
+            step_cursor=step_cursor,
+            allow_py_children=prev_can_have_children,
+        )
+        for (tag, desc), num, is_child in zip(g_items, g_nums, g_children):
+            if is_child and merged:
+                parent_dir, parent_items, parent_nums, parent_children = merged[-1]
                 disp_desc = f"{g_dir}: {desc}" if (g_dir and g_dir != parent_dir) else desc
                 parent_items.append((tag, disp_desc))
                 parent_nums.append(None)
-        elif merged and merged[-1][0] == g_dir:
-            merged[-1][1].extend(g_items)
-            merged[-1][2].extend(g_nums)
-        else:
-            merged.append((g_dir, list(g_items), list(g_nums)))
-    return [(g_dir, items, nums) for g_dir, items, nums in merged]
+                parent_children.append(True)
+            elif merged and merged[-1][0] == g_dir:
+                merged[-1][1].append((tag, desc))
+                merged[-1][2].append(num)
+                merged[-1][3].append(is_child)
+            else:
+                merged.append((g_dir, [(tag, desc)], [num], [is_child]))
+    return [(g_dir, items, nums, children) for g_dir, items, nums, children in merged]
 
 
 def _is_step_meta_file(meta_path: Path) -> bool:
@@ -1824,11 +1894,19 @@ def format_safety_box(
         ops = list(summary.get("operations") or [])
         op_groups = list(summary.get("operation_groups") or [])
         op_steps = list(summary.get("operation_steps") or [])
+        raw_op_items = summary.get("operation_items")
+        op_items = (
+            [it for it in raw_op_items if isinstance(it, dict)]
+            if isinstance(raw_op_items, list)
+            else None
+        )
         max_step_num = max((int(s.get("step") or 0) for s in op_steps), default=0)
         step_num_w = len(f"{max_step_num}.") if max_step_num > 0 else None
         if ops:
             op_lines: list[str] = []
-            for g_dir, g_items, g_nums in _group_operations_for_display(ops, op_groups, op_steps):
+            for g_dir, g_items, g_nums, g_children in _group_operations_for_display(
+                ops, op_groups, op_steps, op_items
+            ):
                 if g_dir is not None:
                     dir_hdr = g_dir if g_dir else (wdir or ".")
                     op_lines.append(f"  {_truncate_display_width(dir_hdr, max_row_len - 3)}:")
@@ -1843,6 +1921,7 @@ def format_safety_box(
                         step_nums=g_nums,
                         num_width=step_num_w,
                         max_lines=2,
+                        child_flags=g_children,
                     )
                 )
             content_lines.extend(_colorize_operation_lines(op_lines))

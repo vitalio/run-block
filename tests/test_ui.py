@@ -1096,6 +1096,224 @@ class TestStepCardSections(RunBlockTestCase):
         self.assertIn("  (no detected operations)", lines)
         self.assertFalse(any("plain" in ln for ln in lines))
 
+    def test_start_step_disambiguates_function_bodies_and_python_subitems(self):
+        d = chr(36)
+        wdir = Path("/tmp/work")
+
+        def render_lines(script_text: str, *, cols: int = 96, rows: int = 40) -> list[str]:
+            summary = self.mod.summarize_script_actions(script_text, wdir)
+            box, _, _ = self.mod.format_safety_box(
+                "s1/1", [], default_yes=True, summary=summary, term_cols=cols, term_rows=rows
+            )
+            plain = [self.mod.ANSI_RE.sub("", ln) for ln in box.splitlines()]
+            body = [ln[2:] for ln in plain if ln.startswith(("│ ", "| "))]
+            s_idx = next(i for i, ln in enumerate(body) if ln.startswith("Script"))
+            out: list[str] = []
+            for ln in body[s_idx + 1 :]:
+                if not ln.strip() or ln.startswith(("Safety warnings", "Analyzer:", "-> ")):
+                    break
+                out.append(ln)
+            return out
+
+        # 1. Leading and inline helper functions sharing (tag, desc) never steal step numbers or show tree connectors
+        shared_script = (
+            "check_git() {\n"
+            "  git status -sb\n"
+            "}\n"
+            "inline_rm() { rm -f out.txt; }; git status -sb\n"
+            "check_git\n"
+            "rm -f out.txt\n"
+        )
+        self.assertEqual(
+            render_lines(shared_script),
+            [
+                "     [git]    git status -sb",
+                "     [write]  rm -f out.txt",
+                "  1. [git]    git status -sb",
+                "  2. [exec]   check_git",
+                "  3. [write]  rm -f out.txt",
+            ],
+        )
+
+        # 2. Mid-script helper after expanded [python] closes └─ cleanly and keeps later matching step number
+        mid_after_py = (
+            "python3 - <<'PY'\n"
+            "from pathlib import Path\n"
+            "Path('a.txt').write_text('1')\n"
+            "Path('b.txt').read_text()\n"
+            "PY\n"
+            "verify_and_clean() {\n"
+            "  cat a.txt\n"
+            "  rm -f a.txt\n"
+            "}\n"
+            "verify_and_clean\n"
+            "rm -f a.txt\n"
+        )
+        self.assertEqual(
+            render_lines(mid_after_py),
+            [
+                "  1. [python]  3 lines",
+                "     ├─ [write]   a.txt",
+                "     └─ [read]    b.txt",
+                "     [read]    cat a.txt",
+                "     [write]   rm -f a.txt",
+                "  2. [exec]    verify_and_clean",
+                "  3. [write]   rm -f a.txt",
+            ],
+        )
+
+        # 3. Function-only script with in-function multi-file [python] keeps tree connectors on AST children only
+        fn_only_py = (
+            "prepare_files() {\n"
+            "  git status -sb\n"
+            "  python3 - <<'PY'\n"
+            "from pathlib import Path\n"
+            "Path('src/a.py').write_text('1')\n"
+            "Path('tests/b.py').read_text()\n"
+            "PY\n"
+            "}\n"
+        )
+        self.assertEqual(
+            render_lines(fn_only_py),
+            [
+                "  [git]     git status -sb",
+                "  [python]  3 lines",
+                "  ├─ [write]   src: a.py",
+                "  └─ [read]    tests: b.py",
+            ],
+        )
+
+        # 4. Multi-directory cd / external-repo groups: helper cd does not collapse into preceding bucket or steal step 3
+        multidir_script = (
+            "cd /tmp/repo_a\n"
+            "git status -sb\n"
+            "sync_b() {\n"
+            "  cd /tmp/repo_b\n"
+            "  git status -sb\n"
+            "  python3 - <<'PY'\n"
+            "from pathlib import Path\n"
+            "Path('x.py').write_text('1')\n"
+            "Path('y.py').read_text()\n"
+            "PY\n"
+            "}\n"
+            "sync_b\n"
+            "cd /tmp/repo_b\n"
+            "git status -sb\n"
+        )
+        self.assertEqual(
+            render_lines(multidir_script),
+            [
+                "  /tmp/repo_a:",
+                "    1. [git]  git status -sb",
+                "  /tmp/repo_b:",
+                "       [git]     git status -sb",
+                "       [python]  3 lines",
+                "       ├─ [write]   x.py",
+                "       └─ [read]    y.py",
+                "  /tmp/repo_a:",
+                "    2. [exec]  sync_b",
+                "  /tmp/repo_b:",
+                "    3. [git]  git status -sb",
+            ],
+        )
+
+        # Leading helper cd when top-level commands stay in Workdir still emits directory headers
+        leading_cd_fn = (
+            "sync_b() {\n"
+            "  cd /tmp/repo_b\n"
+            "  git status -sb\n"
+            "}\n"
+            "git status -sb\n"
+            "sync_b\n"
+        )
+        self.assertEqual(
+            render_lines(leading_cd_fn),
+            [
+                "  /tmp/repo_b:",
+                "       [git]  git status -sb",
+                "  /tmp/work:",
+                "    1. [git]   git status -sb",
+                "    2. [exec]  sync_b",
+            ],
+        )
+
+        # External-repo Python AST child followed immediately by same-external-repo helper command splits cleanly
+        ext_py_then_fn = (
+            "python3 - <<'PY'\n"
+            "from pathlib import Path\n"
+            f"Path('{d}HOME/proj_b/a.py').write_text('1')\n"
+            f"Path('{d}HOME/proj_b/b.py').write_text('2')\n"
+            "PY\n"
+            "read_ext() {\n"
+            f'  cat "{d}HOME/proj_b/README.md"\n'
+            "}\n"
+            "read_ext\n"
+        )
+        self.assertEqual(
+            render_lines(ext_py_then_fn),
+            [
+                "  /tmp/work:",
+                "    1. [python]  3 lines",
+                f"       └─ [write]   {d}HOME/proj_b: a.py, b.py",
+                f"  {d}HOME/proj_b:",
+                '       [read]  cat "README.md"',
+                "  /tmp/work:",
+                "    2. [exec]  read_ext",
+            ],
+        )
+
+        # 5. ASCII fallback and TTY color mode keep non-tree helper rows connector-free
+        sum_mid = self.mod.summarize_script_actions(mid_after_py, wdir)
+        with io.TextIOWrapper(io.BytesIO(), encoding="ascii") as ascii_stream:
+            with unittest.mock.patch.object(self.mod.sys, "stdout", ascii_stream):
+                ascii_box, _, _ = self.mod.format_safety_box(
+                    "s1/1", [], default_yes=True, summary=sum_mid, term_cols=96, term_rows=40
+                )
+        self.assertIn("     |- [write]   a.txt", ascii_box)
+        self.assertIn("     `- [read]    b.txt", ascii_box)
+        self.assertIn("     [read]    cat a.txt", ascii_box)
+        self.assertNotIn("`- [write]   rm -f a.txt", ascii_box)
+
+        tty_stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        tty_stream.isatty = lambda: True  # type: ignore[method-assign]
+        saved_nc = os.environ.pop("NO_COLOR", None)
+        try:
+            with unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream):
+                col_box, _, _ = self.mod.format_safety_box(
+                    "s1/1", [], default_yes=True, summary=sum_mid, term_cols=96, term_rows=40
+                )
+        finally:
+            if saved_nc is not None:
+                os.environ["NO_COLOR"] = saved_nc
+        self.assertIn("     \x1b[1;94m[read]\x1b[0m    \x1b[94mcat a.txt\x1b[0m", col_box)
+        self.assertNotIn("\x1b[2m└─ \x1b[0m\x1b[1;94m[read]\x1b[0m    \x1b[94mcat a.txt", col_box)
+        self.assertIn("  3. \x1b[1;33m[write]\x1b[0m   \x1b[33mrm -f a.txt\x1b[0m", col_box)
+
+        # 6. Legacy summary dict without operation_items preserves [python] AST children without marking other unnumbered ops
+        legacy_summary = {
+            "work_dir": "/tmp/work",
+            "operations": [
+                ("python", "3 lines"),
+                ("write", "a.txt"),
+                ("git", "git fetch"),
+                ("exec", "run_task"),
+            ],
+            "operation_groups": [
+                ("", [("python", "3 lines"), ("write", "a.txt"), ("git", "git fetch"), ("exec", "run_task")])
+            ],
+            "operation_steps": [
+                {"step": 1, "tag": "python", "desc": "3 lines", "dir": ""},
+                {"step": 2, "tag": "exec", "desc": "run_task", "dir": ""},
+            ],
+        }
+        legacy_groups = self.mod._group_operations_for_display(
+            legacy_summary["operations"],
+            legacy_summary["operation_groups"],
+            legacy_summary["operation_steps"],
+        )
+        self.assertEqual(legacy_groups[0][2], [1, None, None, 2])
+        self.assertEqual(legacy_groups[0][3], [False, True, False, False])
+
 
 class TestTerminalTextColors(RunBlockTestCase):
     def test_clean_terminal_text_keeps_only_sgr_on_request(self):
