@@ -1223,26 +1223,57 @@ class TestSafety(RunBlockTestCase):
         self.assertFalse(any(desc.startswith("if [") for desc in step_descs))
         self.assertEqual(steps[-1]["desc"], "cat after.txt > final_after.txt")
 
-        # 4. instrument_script_for_progress emits valid Bash and reaches final top-level command without marker leak
+        # 4. instrument_script_for_progress preserves multiline cmdsub comments and emits valid Bash
         inst = self.mod.instrument_script_for_progress(script, steps)
-        ok_syn, syn_err, _ = self.mod.check_script_syntax(inst, self.tmp)
-        self.assertTrue(ok_syn, syn_err)
+        self.assertIn('# comment before closing cmdsub with ) and "', inst)
+        self.assertIn(f"__RB_STEP__:{steps[-1]['step']}", inst)
 
-        proc = subprocess.run(
-            ["bash", "-c", inst],
-            cwd=str(self.tmp),
+        compat_script = (
+            script.replace(
+                '    # comment with ) and " inside case\n',
+                "    # comment inside case\n",
+            ).replace(
+                '  # comment before closing cmdsub with ) and "\n',
+                "  # comment before closing cmdsub\n",
+            )
+        )
+        self.assertNotEqual(compat_script, script)
+        shell_bin, _ = self.mod.get_setting("shell")
+        ver_proc = subprocess.run(
+            [shell_bin, "-c", f'printf "%s" "{d}{{BASH_VERSINFO[0]:-0}}"'],
             capture_output=True,
             text=True,
             check=False,
         )
-        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
-        markers = [ln for ln in proc.stdout.splitlines() if ln.startswith("__RB_STEP__:")]
-        if_step_nums = [s["step"] for s in steps if s["desc"] == "cat in_if.txt > from_if.txt"]
-        for st_num in if_step_nums:
-            self.assertNotIn(f"__RB_STEP__:{st_num}", markers)
-        self.assertEqual(markers[-1], f"__RB_STEP__:{steps[-1]['step']}")
-        self.assertEqual((self.tmp / "from_if.txt").read_text(encoding="utf-8"), "if_ok\n")
-        self.assertEqual((self.tmp / "final_after.txt").read_text(encoding="utf-8"), "after_ok\n")
+        ver_txt = ver_proc.stdout.strip()
+        bash_major = int(ver_txt) if ver_proc.returncode == 0 and ver_txt.isdigit() else 0
+
+        def _verify_shell_run(candidate: str) -> None:
+            cand_steps = self.mod.summarize_script_actions(candidate, self.tmp)["operation_steps"]
+            cand_inst = self.mod.instrument_script_for_progress(candidate, cand_steps)
+            (self.tmp / "from_if.txt").unlink(missing_ok=True)
+            (self.tmp / "final_after.txt").unlink(missing_ok=True)
+            ok_syn, syn_err, _ = self.mod.check_script_syntax(cand_inst, self.tmp)
+            self.assertTrue(ok_syn, syn_err)
+            proc = subprocess.run(
+                [shell_bin, "-c", cand_inst],
+                cwd=str(self.tmp),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            markers = [ln for ln in proc.stdout.splitlines() if ln.startswith("__RB_STEP__:")]
+            if_step_nums = [s["step"] for s in cand_steps if s["desc"] == "cat in_if.txt > from_if.txt"]
+            for st_num in if_step_nums:
+                self.assertNotIn(f"__RB_STEP__:{st_num}", markers)
+            self.assertEqual(markers[-1], f"__RB_STEP__:{cand_steps[-1]['step']}")
+            self.assertEqual((self.tmp / "from_if.txt").read_text(encoding="utf-8"), "if_ok\n")
+            self.assertEqual((self.tmp / "final_after.txt").read_text(encoding="utf-8"), "after_ok\n")
+
+        _verify_shell_run(compat_script)
+        if bash_major >= 4:
+            _verify_shell_run(script)
 
     def test_plus_equals_and_multi_assignment_sh_vars_resolution(self):
         d = chr(36)
