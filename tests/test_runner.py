@@ -1500,6 +1500,117 @@ class TestRepeatedMarkersAndFunctionProgress(RunBlockTestCase):
                 self.assertLessEqual(op["out_line_end"], len(out_lines))
                 prev_end = op["out_line_end"]
 
+    def test_post_run_filters_pre_marker_output_and_keeps_line_ranges_aligned(self):
+        step_map = {
+            1: {"step": 1, "tag": "read", "desc": "cat a.txt", "line": 3, "end_line": 3},
+            2: {"step": 2, "tag": "read", "desc": "cat b.txt", "line": 4, "end_line": 4},
+        }
+        # 1. Unit checks: Bundle-Post-Run removing or expanding pre-marker lines keeps out_line_start..out_line_end aligned
+        for mode, filter_fn, exp_pre, exp_s1, exp_s2 in (
+            (
+                "shrink_pre",
+                lambda s: ("".join(ln for ln in s.splitlines(keepends=True) if "DROP" not in ln), True),
+                ["PRE_KEEP"],
+                ["STEP1_KEEP"],
+                ["STEP2_A", "STEP2_B"],
+            ),
+            (
+                "drop_all_pre",
+                lambda s: ("".join(ln for ln in s.splitlines(keepends=True) if not ln.startswith("PRE_")), True),
+                [],
+                ["STEP1_DROP", "STEP1_KEEP"],
+                ["STEP2_A", "STEP2_B"],
+            ),
+            (
+                "expand_pre",
+                lambda s: (s.replace("PRE_KEEP\n", "PRE_KEEP_1\nPRE_KEEP_2\nPRE_KEEP_3\n"), True),
+                ["PRE_DROP", "PRE_KEEP_1", "PRE_KEEP_2", "PRE_KEEP_3"],
+                ["STEP1_DROP", "STEP1_KEEP"],
+                ["STEP2_A", "STEP2_B"],
+            ),
+        ):
+            with self.subTest(mode=mode):
+                ticks = iter([1.0, 1.1, 1.25])
+                pf = self.mod._ProgressLineFilter(step_map, total_steps=2, clock=lambda: next(ticks))
+                pf.line_base = 2
+                out1, _ = pf.feed(
+                    "PRE_DROP\nPRE_KEEP\n"
+                    "__RB_STEP__:1\nSTEP1_DROP\nSTEP1_KEEP\n"
+                    "__RB_STEP__:2\nSTEP2_A\nSTEP2_B\n"
+                )
+                out2, _ = pf.flush(rc=0)
+                raw_captured = self.mod._clean_out_text(out1 + out2)
+                filt_captured, _ = filter_fn(raw_captured)
+                pf.filter_captured_output(filter_fn)
+                full_out = "[s1/1] START\n\n" + filt_captured + "\n[s1/1] END (250ms)\n"
+                out_lines = full_out.splitlines()
+                timings = pf.operation_timings(total_chars=len(full_out))
+                self.assertEqual(len(timings), 2)
+                self.assertEqual(
+                    out_lines[2 : 2 + len(exp_pre)],
+                    exp_pre,
+                )
+                self.assertEqual(
+                    out_lines[timings[0]["out_line_start"] - 1 : timings[0]["out_line_end"]],
+                    exp_s1,
+                )
+                self.assertEqual(
+                    out_lines[timings[1]["out_line_start"] - 1 : timings[1]["out_line_end"]],
+                    exp_s2,
+                )
+
+        # 2. End-to-end execution with Bundle-Post-Run and uninstrumented leading echo output
+        work = self.tmp / "post_pre_work"
+        work.mkdir()
+        (work / "a.txt").write_text("DROP_INNER\nALPHA_LINE\n", encoding="utf-8")
+        (work / "b.txt").write_text("BETA_LINE\n", encoding="utf-8")
+        bundle = (
+            "Bundle-Protocol: 1\n"
+            f"Bundle-Workdir: {work}\n"
+            "Bundle-Post-Run: sed '/^DROP_/d'\n"
+            "\n"
+            "===== Rules =====\n"
+            "Rule text.\n"
+        )
+        buf_init = io.StringIO()
+        with contextlib.redirect_stdout(buf_init):
+            self.assertEqual(self.mod.cmd_start(["--session", "s_post_pre"], stdin_text=bundle), 0)
+
+        step_dir = self.tmp / "s_post_pre" / "1"
+        step_dir.mkdir(parents=True, exist_ok=True)
+        script_p = step_dir / "block.sh"
+        out_p = step_dir / "out"
+        script_p.write_text(
+            "echo DROP_PRE_1\n"
+            "echo KEEP_PRE\n"
+            "echo DROP_PRE_2\n"
+            "cat a.txt\n"
+            "cat b.txt\n",
+            encoding="utf-8",
+        )
+        os.environ.pop("RUN_BLOCK_PROGRESS", None)
+        buf_live = io.StringIO()
+        buf_live.isatty = lambda: True  # type: ignore[method-assign]
+        with unittest.mock.patch.object(self.mod.sys, "stdout", buf_live), \
+             unittest.mock.patch.object(self.mod, "confirm_execution", return_value=(True, "")), \
+             unittest.mock.patch.object(self.mod, "offer_clipboard_copy"):
+            rc = self.mod.run_script("s_post_pre/1", script_p, out_p, auto_yes=False)
+        self.assertEqual(rc, 0)
+        saved_out = out_p.read_text(encoding="utf-8")
+        saved_lines = saved_out.splitlines()
+        self.assertEqual(saved_out.count("DROP_"), 0)
+        meta = self.mod.read_step_meta(step_dir)
+        ops = meta.get("operations") or []
+        self.assertEqual(len(ops), 2)
+        self.assertEqual(
+            saved_lines[ops[0]["out_line_start"] - 1 : ops[0]["out_line_end"]],
+            ["ALPHA_LINE"],
+        )
+        self.assertEqual(
+            saved_lines[ops[1]["out_line_start"] - 1 : ops[1]["out_line_end"]],
+            ["BETA_LINE"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

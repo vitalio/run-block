@@ -2315,13 +2315,10 @@ PY_DASH_C_START_RE = re.compile(r"^python3?(?:\s+-[A-Za-z0-9]+)*\s+-c\s+(['\"])(
 SHELL_HEREDOC_START_RE = re.compile(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")
 HEREDOC_REDIRECT_TARGET_RE = re.compile(r">>?\s*([^\s;<>&|]+)")
 FOR_LOOP_RE = re.compile(r"^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+(.+?)(?:\s*;\s*do|\s*)$")
-VAR_ASSIGN_RE = re.compile(
-    r"^(?:(?:export|local|readonly|declare|typeset)\s+)?([A-Za-z_][A-Za-z0-9_]*)\+?=(.*)$"
-)
-_DECL_BUILTIN_RE = re.compile(r"^(export|local|readonly|declare|typeset)(?=\s)(.*)$")
+_DECL_BUILTIN_RE = re.compile(r"^(export|local|readonly|declare|typeset)(?=\s)(.*)$", re.DOTALL)
 _DECL_FLAG_RE = re.compile(r"^(?:[-+][aAilurxgnt]+|--)$")
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_ASSIGN_HEAD_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\+?=(.*)$")
+_ASSIGN_HEAD_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(\+?=)(.*)$", re.DOTALL)
 _BASH_RESERVED_WORDS = frozenset(
     {
         "if", "then", "else", "elif", "fi",
@@ -2330,15 +2327,13 @@ _BASH_RESERVED_WORDS = frozenset(
     }
 )
 _FUNC_NAME_PAT = (
-    r"(?!(?:if|then|else|elif|fi|case|esac|for|select|while|until|do|done|in|function|time)\b)"
+    rf"(?!(?:{'|'.join(sorted(_BASH_RESERVED_WORDS))})\b)"
     r"[A-Za-z_][A-Za-z0-9_.:-]*"
 )
-_FUNC_HEADER_RE = re.compile(
-    rf"^(?:function\s+{_FUNC_NAME_PAT}(?:\s*\(\s*\))?|{_FUNC_NAME_PAT}\s*\(\s*\))\s*(?:[\{{(])?$"
-)
-_FUNC_INLINE_BODY_RE = re.compile(
-    rf"^(?:function\s+{_FUNC_NAME_PAT}(?:\s*\(\s*\))?|{_FUNC_NAME_PAT}\s*\(\s*\))\s*([\{{(])(.*)$"
-)
+_FUNC_DECL_PAT = rf"(?:function\s+{_FUNC_NAME_PAT}(?:\s*\(\s*\))?|{_FUNC_NAME_PAT}\s*\(\s*\))"
+_FUNC_HEADER_PAT = rf"{_FUNC_DECL_PAT}\s*[\{{(]?"
+_FUNC_HEADER_RE = re.compile(rf"^{_FUNC_HEADER_PAT}$")
+_FUNC_INLINE_BODY_RE = re.compile(rf"^{_FUNC_DECL_PAT}\s*([\{{(])(.*)$", re.DOTALL)
 _COMPOUND_CLOSER_START_RE = re.compile(
     r"^(?:(?:fi|done|esac|elif|else|\})(?=$|[\s;|&)<>#])|\)|;;&?|;&)"
 )
@@ -2357,6 +2352,7 @@ def _consume_pure_assign_rhs(rhs: str) -> tuple[list[str], str] | None:
     dollar = chr(36)
     if rhs[0] == "(":
         i = 1
+        p_depth = 0
         in_sq = False
         in_ansi_sq = False
         in_dq = False
@@ -2407,13 +2403,25 @@ def _consume_pure_assign_rhs(rhs: str) -> tuple[list[str], str] | None:
                 in_dq = True
                 i += 1
                 continue
+            if ch == "#" and (rhs[i - 1].isspace() or rhs[i - 1] in ";|&()"):
+                nl = rhs.find("\n", i + 1)
+                if nl == -1:
+                    return None
+                i = nl + 1
+                continue
             if ch == "(":
-                return None
+                p_depth += 1
+                i += 1
+                continue
             if ch == ")":
+                if p_depth > 0:
+                    p_depth -= 1
+                    i += 1
+                    continue
                 closed = True
                 break
             i += 1
-        if not closed or in_sq or in_ansi_sq or in_dq:
+        if not closed or p_depth != 0 or in_sq or in_ansi_sq or in_dq:
             return None
         tail = rhs[i + 1 :]
         if tail and not tail[0].isspace():
@@ -2488,7 +2496,7 @@ def _consume_pure_assign_rhs(rhs: str) -> tuple[list[str], str] | None:
     return (vals or [""]), tail
 
 
-def _parse_var_assignment(line: str) -> tuple[str, list[str]] | None:
+def _parse_var_assignment(line: str) -> list[tuple[str, str, bool, list[str]]] | None:
     """Parses pure shell variable/array assignments and bare variable declarations without commands or substitutions."""
     rest = line.strip()
     if not rest or rest.startswith("#"):
@@ -2512,24 +2520,21 @@ def _parse_var_assignment(line: str) -> tuple[str, list[str]] | None:
             if tok == "--":
                 flags_allowed = False
 
-    first_name: str | None = None
-    first_assign: tuple[str, list[str]] | None = None
+    assigns: list[tuple[str, str, bool, list[str]]] = []
     operand_count = 0
     while rest:
         if rest.startswith("#"):
             break
         m_asgn = _ASSIGN_HEAD_RE.match(rest)
         if m_asgn:
-            vname, rhs = m_asgn.group(1), m_asgn.group(2)
+            vname, op, rhs = m_asgn.group(1), m_asgn.group(2), m_asgn.group(3)
+            is_array = rhs.startswith("(")
             parsed_rhs = _consume_pure_assign_rhs(rhs)
             if parsed_rhs is None:
                 return None
             vals, tail = parsed_rhs
             operand_count += 1
-            if first_name is None:
-                first_name = vname
-            if first_assign is None:
-                first_assign = (vname, vals)
+            assigns.append((vname, op, is_array, vals))
             rest = tail.lstrip()
             continue
         if has_decl_kw:
@@ -2543,17 +2548,38 @@ def _parse_var_assignment(line: str) -> tuple[str, list[str]] | None:
             if tail and not tail[0].isspace():
                 return None
             operand_count += 1
-            if first_name is None:
-                first_name = ident
             rest = tail.lstrip()
             continue
         return None
 
-    if operand_count == 0 or first_name is None:
+    if operand_count == 0:
         return None
-    if first_assign is not None:
-        return first_assign
-    return first_name, []
+    return assigns
+
+
+def _apply_var_assignments(
+    sh_vars: dict[str, list[str]],
+    assigns: list[tuple[str, str, bool, list[str]]],
+) -> None:
+    """Applies parsed '=' and '+=' variable/array assignments to sh_vars in left-to-right order."""
+    for vname, op, is_array, vals in assigns:
+        if op == "+=":
+            if is_array:
+                if vals:
+                    sh_vars[vname] = sh_vars.get(vname, []) + vals
+            elif vals and vals != [""]:
+                prev = sh_vars.get(vname, [])
+                sh_vars[vname] = [p + v for p in prev for v in vals] if prev else list(vals)
+        else:
+            if is_array:
+                if vals:
+                    sh_vars[vname] = list(vals)
+                else:
+                    sh_vars.pop(vname, None)
+            elif vals and vals != [""]:
+                sh_vars[vname] = list(vals)
+            else:
+                sh_vars.pop(vname, None)
 
 
 def _strip_single_quoted_literals(line: str) -> str:
@@ -2608,8 +2634,8 @@ def _strip_single_quoted_literals(line: str) -> str:
         i += 1
     return "".join(out)
 CONTROL_FLOW_SKIP_RE = re.compile(
-    rf"^(?:\{{|\}}|do|done|then|else|fi|esac|(?:while|until|if|elif)\s+.+?;\s*(?:do|then)|case\s+.+\s+in|"
-    rf"(?:function\s+{_FUNC_NAME_PAT}(?:\s*\(\s*\))?|{_FUNC_NAME_PAT}\s*\(\s*\))\s*(?:[\{{(])?)$"
+    rf"^(?:\{{|\}}|do|done|then|else|fi|esac|(?:while|until|if|elif)\s+.+?;\s*(?:do|then)|case\s+.+\s+in|{_FUNC_HEADER_PAT})$",
+    re.DOTALL,
 )
 
 
@@ -2687,10 +2713,35 @@ def _scan_quote_stack(
     param_sub = dollar + "{"
     n = len(s)
     i = start
+
+    def _push_quote_atom(ch_at: str, pos: int, *, allow_sq: bool = True) -> int:
+        if allow_sq and ch_at == dollar and pos + 1 < n and s[pos + 1] == "'":
+            stack.append(ansi_sq)
+            return pos + 2
+        if allow_sq and ch_at == "'":
+            stack.append("'")
+            return pos + 1
+        if ch_at == '"':
+            stack.append('"')
+            return pos + 1
+        if ch_at == "`":
+            stack.append("`")
+            return pos + 1
+        if ch_at == dollar and pos + 2 < n and s[pos + 1 : pos + 3] == "((":
+            stack.append(arith_sub + ":0")
+            return pos + 3
+        if ch_at == dollar and pos + 1 < n and s[pos + 1] == "(":
+            stack.append(cmd_sub + ":cmd")
+            return pos + 2
+        if ch_at == dollar and pos + 1 < n and s[pos + 1] == "{":
+            stack.append(param_sub + ":0")
+            return pos + 2
+        return -1
+
     while i < n:
         ch = s[i]
         top = stack[-1] if stack else None
-        if top is None or top in (cmd_sub, "("):
+        if top is None:
             if ch == "#" and (i == 0 or s[i - 1].isspace() or s[i - 1] in ";|&()"):
                 nl = s.find("\n", i + 1)
                 if nl == -1:
@@ -2704,53 +2755,34 @@ def _scan_quote_stack(
                 stack.append(ansi_sq)
                 i += 2
                 continue
-            if top is not None and ch == dollar and i + 2 < n and s[i + 1 : i + 3] == "((":
-                stack.append(arith_sub + ":0")
-                i += 3
-                continue
-            if top is not None and ch == dollar and i + 1 < n and s[i + 1] == "(":
-                stack.append(cmd_sub)
-                i += 2
-                continue
-            if top is not None and ch == dollar and i + 1 < n and s[i + 1] == "{":
-                stack.append(param_sub + ":0")
-                i += 2
-                continue
-            if ch == "'":
-                stack.append("'")
+            if ch in ("'", '"', "`"):
+                stack.append(ch)
                 i += 1
-                continue
-            if ch == '"':
-                stack.append('"')
-                i += 1
-                continue
-            if top is not None and ch == "(":
-                stack.append("(")
-                i += 1
-                continue
-            if top is not None and ch == ")":
-                stack.pop()
-                i += 1
-                if stop_when_empty and not stack:
-                    return i
                 continue
             i += 1
-        elif top == "'":
+            continue
+
+        if top == "'":
             i += 1
             if ch == "'":
                 stack.pop()
                 if stop_when_empty and not stack:
                     return i
-        elif top == ansi_sq:
+            continue
+
+        if top in (ansi_sq, "`"):
+            close_ch = "'" if top == ansi_sq else "`"
             if ch == "\\":
                 i = min(n, i + 2)
                 continue
             i += 1
-            if ch == "'":
+            if ch == close_ch:
                 stack.pop()
                 if stop_when_empty and not stack:
                     return i
-        elif top == '"':
+            continue
+
+        if top == '"':
             if ch == "\\":
                 i = min(n, i + 2)
                 continue
@@ -2759,13 +2791,17 @@ def _scan_quote_stack(
                 i += 1
                 if stop_when_empty and not stack:
                     return i
+                continue
+            if ch == "`":
+                stack.append("`")
+                i += 1
                 continue
             if ch == dollar and i + 2 < n and s[i + 1 : i + 3] == "((":
                 stack.append(arith_sub + ":0")
                 i += 3
                 continue
             if ch == dollar and i + 1 < n and s[i + 1] == "(":
-                stack.append(cmd_sub)
+                stack.append(cmd_sub + ":cmd")
                 i += 2
                 continue
             if ch == dollar and i + 1 < n and s[i + 1] == "{":
@@ -2773,10 +2809,16 @@ def _scan_quote_stack(
                 i += 2
                 continue
             i += 1
-        elif top.startswith(arith_sub + ":"):
+            continue
+
+        if top.startswith(arith_sub + ":"):
             depth_k = int(top.rsplit(":", 1)[1])
             if ch == "\\":
                 i = min(n, i + 2)
+                continue
+            nxt_i = _push_quote_atom(ch, i, allow_sq=False)
+            if nxt_i != -1:
+                i = nxt_i
                 continue
             if ch == "(":
                 stack[-1] = f"{arith_sub}:{depth_k + 1}"
@@ -2793,30 +2835,16 @@ def _scan_quote_stack(
                 i += 1
                 continue
             i += 1
-        elif top.startswith(param_sub + ":"):
+            continue
+
+        if top.startswith(param_sub + ":"):
             depth_k = int(top.rsplit(":", 1)[1])
             if ch == "\\":
                 i = min(n, i + 2)
                 continue
-            if ch == dollar and i + 1 < n and s[i + 1] == "'":
-                stack.append(ansi_sq)
-                i += 2
-                continue
-            if ch == "'":
-                stack.append("'")
-                i += 1
-                continue
-            if ch == '"':
-                stack.append('"')
-                i += 1
-                continue
-            if ch == dollar and i + 2 < n and s[i + 1 : i + 3] == "((":
-                stack.append(arith_sub + ":0")
-                i += 3
-                continue
-            if ch == dollar and i + 1 < n and s[i + 1] == "(":
-                stack.append(cmd_sub)
-                i += 2
+            nxt_i = _push_quote_atom(ch, i)
+            if nxt_i != -1:
+                i = nxt_i
                 continue
             if ch == "{":
                 stack[-1] = f"{param_sub}:{depth_k + 1}"
@@ -2832,22 +2860,307 @@ def _scan_quote_stack(
                     return i
                 continue
             i += 1
-        else:
+            continue
+
+        # Command / compound contexts inside $(...)
+        if ch == "\n":
             i += 1
+            if top in (cmd_sub, "(", "case:body") or top.startswith((cmd_sub + ":", "(:", "case:body:")):
+                cbase = (
+                    top
+                    if top in (cmd_sub, "(", "case:body")
+                    else ("case:body" if top.startswith("case:body:") else top.split(":", 1)[0])
+                )
+                stack[-1] = f"{cbase}:cmd"
+            continue
+        if ch in " \t\r":
+            if top.endswith(":asgn_cmd"):
+                stack[-1] = top[:-9] + ":cmd"
+            elif top.endswith(":asgn_decl"):
+                stack[-1] = top[:-10] + ":decl"
+            i += 1
+            continue
+        if ch == "#" and (i == 0 or s[i - 1].isspace() or s[i - 1] in ";|&()"):
+            nl = s.find("\n", i + 1)
+            if nl == -1:
+                return n
+            i = nl
+            continue
+
+        if top.startswith("((:"):
+            p_depth = int(top.split(":", 1)[1])
+            if ch == "\\":
+                i = min(n, i + 2)
+                continue
+            nxt_i = _push_quote_atom(ch, i, allow_sq=False)
+            if nxt_i != -1:
+                i = nxt_i
+                continue
+            if ch == "(":
+                stack[-1] = f"((:{p_depth + 1}"
+                i += 1
+                continue
+            if ch == ")" and p_depth == 0 and i + 1 < n and s[i + 1] == ")":
+                stack.pop()
+                i += 2
+                if stop_when_empty and not stack:
+                    return i
+                continue
+            if ch == ")" and p_depth > 0:
+                stack[-1] = f"((:{p_depth - 1}"
+                i += 1
+                continue
+            i += 1
+            continue
+
+        if top.startswith("arr:"):
+            _, arr_mode, arr_depth_s = top.split(":", 2)
+            arr_depth = int(arr_depth_s)
+            if ch == "\\":
+                i = min(n, i + 2)
+                continue
+            nxt_i = _push_quote_atom(ch, i)
+            if nxt_i != -1:
+                i = nxt_i
+                continue
+            if ch == "(":
+                stack[-1] = f"arr:{arr_mode}:{arr_depth + 1}"
+                i += 1
+                continue
+            if ch == ")":
+                if arr_depth > 0:
+                    stack[-1] = f"arr:{arr_mode}:{arr_depth - 1}"
+                    i += 1
+                    continue
+                stack.pop()
+                if stack:
+                    ptop = stack[-1]
+                    if ptop in (cmd_sub, "(", "case:body") or ptop.startswith((cmd_sub + ":", "(:", "case:body:")):
+                        pbase = (
+                            ptop
+                            if ptop in (cmd_sub, "(", "case:body")
+                            else ("case:body" if ptop.startswith("case:body:") else ptop.split(":", 1)[0])
+                        )
+                        stack[-1] = f"{pbase}:{arr_mode}"
+                i += 1
+                if stop_when_empty and not stack:
+                    return i
+                continue
+            i += 1
+            continue
+
+        if top in ("case:head0", "case:head1"):
+            if ch == "\\":
+                if not (i + 1 < n and s[i + 1] == "\n"):
+                    stack[-1] = "case:head1"
+                i = min(n, i + 2)
+                continue
+            head_idx = len(stack) - 1
+            nxt_i = _push_quote_atom(ch, i)
+            if nxt_i != -1:
+                stack[head_idx] = "case:head1"
+                i = nxt_i
+                continue
+            m_w = re.match(rf"[^\s;|&()<>#'\"`{dollar}\\]+", s[i:])
+            if m_w:
+                w = m_w.group(0)
+                after_w = i + len(w)
+                is_w_start = i == 0 or s[i - 1].isspace() or s[i - 1] in ";|&()"
+                is_w_end = after_w >= n or s[after_w].isspace() or s[after_w] in ";|&()<>#"
+                if top == "case:head1" and w == "in" and is_w_start and is_w_end:
+                    stack[-1] = "case:pat:start"
+                else:
+                    stack[-1] = "case:head1"
+                i = after_w
+                continue
+            stack[-1] = "case:head1"
+            i += 1
+            continue
+
+        if top.startswith("case:pat:"):
+            sub = top.rsplit(":", 1)[1]
+            if sub == "start":
+                if ch == ";":
+                    i += 1
+                    continue
+                if re.match(r"esac(?=$|[\s;|&)<>#])", s[i:]):
+                    stack.pop()
+                    i += 4
+                    if stop_when_empty and not stack:
+                        return i
+                    continue
+                if ch == "(":
+                    stack[-1] = "case:pat:0"
+                    i += 1
+                    continue
+            if sub == "alt" and ch == "(":
+                stack[-1] = "case:pat:0"
+                i += 1
+                continue
+            p_depth = 0 if sub in ("start", "alt") else int(sub)
+            if ch == "\\":
+                if not (i + 1 < n and s[i + 1] == "\n"):
+                    stack[-1] = f"case:pat:{p_depth}"
+                i = min(n, i + 2)
+                continue
+            pat_idx = len(stack) - 1
+            nxt_i = _push_quote_atom(ch, i)
+            if nxt_i != -1:
+                stack[pat_idx] = f"case:pat:{p_depth}"
+                i = nxt_i
+                continue
+            if ch == "|" and p_depth == 0:
+                stack[-1] = "case:pat:alt"
+                i += 1
+                continue
+            if ch == "(":
+                stack[-1] = f"case:pat:{p_depth + 1}"
+                i += 1
+                continue
+            if ch == ")":
+                stack[-1] = f"case:pat:{p_depth - 1}" if p_depth > 0 else "case:body:cmd"
+                i += 1
+                continue
+            stack[-1] = f"case:pat:{p_depth}"
+            i += 1
+            continue
+
+        if top in (cmd_sub, "(", "case:body") or top.startswith((cmd_sub + ":", "(:", "case:body:")):
+            if top in (cmd_sub, "(", "case:body"):
+                base, pos_mode = top, "cmd"
+            elif top.startswith("case:body:"):
+                base, pos_mode = "case:body", top[10:]
+            else:
+                base, pos_mode = top.split(":", 1)
+
+            if ch == "\\":
+                if i + 1 < n and s[i + 1] == "\n":
+                    i += 2
+                    continue
+                if pos_mode == "cmd":
+                    stack[-1] = f"{base}:arg"
+                i = min(n, i + 2)
+                continue
+            if s.startswith((";;&", ";;", ";&"), i):
+                step_w = 3 if s.startswith(";;&", i) else 2
+                stack[-1] = "case:pat:start" if base == "case:body" else f"{base}:cmd"
+                i += step_w
+                continue
+            if ch == "&" and i + 1 < n and s[i + 1] == ">":
+                i += 3 if (i + 2 < n and s[i + 2] == ">") else 2
+                continue
+            if ch in "<>":
+                if i + 1 < n and s[i + 1] == "(":
+                    stack.append("(:cmd")
+                    i += 2
+                    continue
+                if s.startswith(("<<<", "<<-"), i):
+                    i += 3
+                elif s.startswith((">>", "<<", "<&", ">&", "<>", ">|"), i):
+                    i += 2
+                else:
+                    i += 1
+                continue
+            if ch in (";", "|", "&"):
+                i += 2 if s.startswith(("||", "&&", "|&"), i) else 1
+                stack[-1] = f"{base}:cmd"
+                continue
+            if s.startswith("((", i):
+                stack[-1] = f"{base}:arg"
+                stack.append("((:0")
+                i += 2
+                continue
+            if ch == "(":
+                stack[-1] = f"{base}:arg"
+                stack.append("(:cmd")
+                i += 1
+                continue
+            if ch == ")":
+                if base == "case:body":
+                    stack.pop()
+                    continue
+                stack.pop()
+                i += 1
+                if stop_when_empty and not stack:
+                    return i
+                continue
+            if ch == "{" and (i + 1 >= n or s[i + 1].isspace() or s[i + 1] == "#") and pos_mode == "cmd":
+                stack[-1] = f"{base}:cmd"
+                i += 1
+                continue
+            if ch == "}" and (i + 1 >= n or s[i + 1].isspace() or s[i + 1] in ";|&)<>#") and pos_mode == "cmd":
+                stack[-1] = f"{base}:arg"
+                i += 1
+                continue
+            if pos_mode in ("cmd", "decl") and (i == 0 or s[i - 1].isspace() or s[i - 1] in ";|&()"):
+                m_asgn = re.match(r"[A-Za-z_][A-Za-z0-9_]*\+?=", s[i:])
+                if m_asgn:
+                    j = i + len(m_asgn.group(0))
+                    if j < n and s[j] == "(":
+                        stack.append(f"arr:{pos_mode}:0")
+                        i = j + 1
+                        continue
+                    stack[-1] = f"{base}:asgn_{pos_mode}"
+                    i = j
+                    continue
+            cmd_idx = len(stack) - 1
+            nxt_i = _push_quote_atom(ch, i)
+            if nxt_i != -1:
+                if pos_mode == "cmd":
+                    stack[cmd_idx] = f"{base}:arg"
+                i = nxt_i
+                continue
+            if pos_mode == "cmd":
+                m_fn = re.match(rf"{_FUNC_DECL_PAT}(?=$|[\s\{{(#])", s[i:])
+                if m_fn:
+                    i += len(m_fn.group(0))
+                    continue
+                if ch == "!" and (i + 1 >= n or s[i + 1].isspace()):
+                    i += 1
+                    continue
+            m_word = re.match(r"[A-Za-z_][A-Za-z0-9_.:-]*", s[i:])
+            if m_word:
+                word = m_word.group(0)
+                after_i = i + len(word)
+                at_delim = after_i >= n or s[after_i].isspace() or s[after_i] in ";|&()<>#"
+                if pos_mode == "cmd" and at_delim:
+                    if word == "case":
+                        stack[-1] = f"{base}:arg"
+                        stack.append("case:head0")
+                    elif word == "esac" and base == "case:body":
+                        stack.pop()
+                    elif word in ("if", "then", "else", "elif", "while", "until", "do", "time", "builtin"):
+                        stack[-1] = f"{base}:cmd"
+                    elif word in ("local", "declare", "typeset", "export", "readonly"):
+                        stack[-1] = f"{base}:decl"
+                    else:
+                        stack[-1] = f"{base}:arg"
+                elif pos_mode == "cmd":
+                    stack[-1] = f"{base}:arg"
+                i = after_i
+                if stop_when_empty and not stack:
+                    return i
+                continue
+            if pos_mode == "cmd":
+                stack[-1] = f"{base}:arg"
+            i += 1
+            continue
+
+        i += 1
     return n
 
 
 def _advance_quote_state(
     line: str, state: str | tuple[str, ...] | None
 ) -> str | tuple[str, ...] | None:
-    """Tracks open single/ANSI-C/double quote state (including nested $(...) inside double quotes) across a physical line."""
+    """Tracks open single/ANSI-C/double/backtick quote state (including nested $(...) inside double quotes) across a physical line."""
     if state is None:
         stack: list[str] = []
     elif isinstance(state, tuple):
         stack = list(state)
     else:
         stack = [state]
-    _scan_quote_stack(line, 0, stack, stop_when_empty=False)
+    _scan_quote_stack(line + "\n", 0, stack, stop_when_empty=False)
     if not stack:
         return None
     if len(stack) == 1:
@@ -2877,8 +3190,8 @@ def _iter_logical_lines(script_text: str) -> list[tuple[int, str, int]]:
     pending_eof: str | None = None
     heredoc_in_quote = False
     py_quote: str | None = None
-    quote_state: str | None = None
-    cont_buf: list[str] = []
+    quote_state: str | tuple[str, ...] | None = None
+    cont_parts: list[str] = []
     cont_start: int = 0
 
     for idx, raw in enumerate(script_text.splitlines(), start=1):
@@ -2906,44 +3219,47 @@ def _iter_logical_lines(script_text: str) -> list[tuple[int, str, int]]:
         if quote_state is not None:
             quote_state = _advance_quote_state(raw, quote_state)
             if quote_state is not None:
-                if s and pending_eof is None:
-                    cont_buf.append(s)
-                if pending_eof is not None and not _has_trailing_continuation(raw):
+                if pending_eof is None:
+                    cont_parts.append(raw.rstrip("\r\n") + "\n")
+                elif not _has_trailing_continuation(raw):
                     eof_token = pending_eof
                     pending_eof = None
                     heredoc_in_quote = True
                 continue
             if _has_trailing_continuation(raw):
-                piece = raw.rstrip()[:-1].strip()
+                piece = raw.rstrip()[:-1].rstrip()
                 if piece:
-                    cont_buf.append(piece)
+                    cont_parts.append(piece + " ")
                 continue
-            if s:
-                cont_buf.append(s)
-            logical = " ".join(cont_buf)
+            cont_parts.append(raw.rstrip("\r\n"))
+            logical = "".join(cont_parts)
             logical_idx = cont_start
-            cont_buf = []
-        elif cont_buf:
+            cont_parts = []
+        elif cont_parts:
             q_after = _advance_quote_state(raw, None)
             if q_after is not None:
                 quote_state = q_after
-                if s:
-                    cont_buf.append(s)
-                if pending_eof is not None and not _has_trailing_continuation(raw):
-                    eof_token = pending_eof
-                    pending_eof = None
-                    heredoc_in_quote = True
+                if pending_eof is not None:
+                    cleaned_hd = SHELL_HEREDOC_START_RE.sub("", raw.strip())
+                    if cleaned_hd:
+                        cont_parts.append(cleaned_hd + "\n")
+                    if not _has_trailing_continuation(raw):
+                        eof_token = pending_eof
+                        pending_eof = None
+                        heredoc_in_quote = True
+                else:
+                    cont_parts.append(raw.lstrip() + "\n")
                 continue
             if _has_trailing_continuation(raw):
                 piece = raw.rstrip()[:-1].strip()
                 if piece:
-                    cont_buf.append(piece)
+                    cont_parts.append(piece + " ")
                 continue
             if s:
-                cont_buf.append(s)
-            logical = " ".join(cont_buf)
+                cont_parts.append(s)
+            logical = "".join(cont_parts).rstrip()
             logical_idx = cont_start
-            cont_buf = []
+            cont_parts = []
         else:
             if s and not s.startswith("#"):
                 m_pyc_early = PY_DASH_C_START_RE.match(s)
@@ -2960,18 +3276,18 @@ def _iter_logical_lines(script_text: str) -> list[tuple[int, str, int]]:
                     cont_start = idx
                     if pending_eof is not None:
                         cleaned_hd = SHELL_HEREDOC_START_RE.sub("", raw.rstrip())
-                        cont_buf = [cleaned_hd]
+                        cont_parts = [cleaned_hd + "\n"]
                         if not _has_trailing_continuation(raw):
                             eof_token = pending_eof
                             pending_eof = None
                             heredoc_in_quote = True
                     else:
-                        cont_buf = [raw.rstrip()]
+                        cont_parts = [raw.rstrip() + "\n"]
                     continue
             if _has_trailing_continuation(raw):
                 cont_start = idx
                 first_piece = raw.rstrip()[:-1].rstrip()
-                cont_buf = [first_piece] if first_piece else []
+                cont_parts = [first_piece + " "] if first_piece else []
                 continue
             logical = raw
             logical_idx = idx
@@ -3000,8 +3316,8 @@ def _iter_logical_lines(script_text: str) -> list[tuple[int, str, int]]:
         if m_sh:
             eof_token = m_sh.group(1)
 
-    if cont_buf:
-        out.append((cont_start, " ".join(cont_buf), len(script_text.splitlines())))
+    if cont_parts:
+        out.append((cont_start, "".join(cont_parts).rstrip(), len(script_text.splitlines())))
     return out
 
 
@@ -3440,6 +3756,7 @@ def summarize_script_actions(
     sh_in_func: bool = False
     compound_stack: list[str] = []
     func_dir_stack: list[str] = []
+    arr_target_var: str | None = None
 
     def _classify_shell_stmt(stmt: str, line_no: int, end_no: int, *, in_func: bool) -> None:
         nonlocal cur_group_dir
@@ -3465,12 +3782,11 @@ def summarize_script_actions(
             if items:
                 sh_vars[m_for.group(1)] = items
             return
-        parsed_var = _parse_var_assignment(st)
-        if parsed_var is not None:
-            if parsed_var[1]:
-                sh_vars[parsed_var[0]] = parsed_var[1]
+        parsed_vars = _parse_var_assignment(st)
+        if parsed_vars is not None:
+            _apply_var_assignments(sh_vars, parsed_vars)
             return
-        if CONTROL_FLOW_SKIP_RE.match(st_code) or _FUNC_HEADER_RE.match(st_code):
+        if CONTROL_FLOW_SKIP_RE.match(st_code):
             return
         m_cd = re.match(r"^cd\s+(.+)$", st_code)
         if m_cd:
@@ -3554,6 +3870,7 @@ def summarize_script_actions(
             continue
 
         was_in_func = any(f.startswith("func:") for f in compound_stack)
+        was_in_arr = any(_frame_kind(f).startswith("arr:") for f in compound_stack)
         _bash_compound_delta(raw, stack=compound_stack)
         now_func_cnt = sum(1 for f in compound_stack if f.startswith("func:"))
         while len(func_dir_stack) < now_func_cnt:
@@ -3561,8 +3878,45 @@ def summarize_script_actions(
         while len(func_dir_stack) > now_func_cnt:
             cur_group_dir = func_dir_stack.pop()
         now_in_func = now_func_cnt > 0
+        now_in_arr = any(_frame_kind(f).startswith("arr:") for f in compound_stack)
 
         s_code = _strip_unquoted_comment(s).strip()
+        if not was_in_arr and now_in_arr:
+            open_assigns = _parse_var_assignment(s_code + ")")
+            if open_assigns is not None:
+                _apply_var_assignments(sh_vars, open_assigns)
+                arr_target_var = open_assigns[-1][0] if open_assigns else None
+                continue
+            arr_target_var = None
+        elif was_in_arr and now_in_arr:
+            inner_rhs = _consume_pure_assign_rhs("(" + s_code + ")")
+            if inner_rhs is not None and not inner_rhs[1].strip():
+                if arr_target_var and inner_rhs[0]:
+                    sh_vars[arr_target_var] = sh_vars.get(arr_target_var, []) + inner_rhs[0]
+                continue
+            _classify_shell_stmt(s, idx, end_idx, in_func=True)
+            continue
+        elif was_in_arr and not now_in_arr:
+            close_rhs = _consume_pure_assign_rhs("(" + s_code)
+            if close_rhs is not None and not close_rhs[1].strip():
+                if arr_target_var and close_rhs[0]:
+                    sh_vars[arr_target_var] = sh_vars.get(arr_target_var, []) + close_rhs[0]
+                arr_target_var = None
+                continue
+            arr_target_var = None
+            probe_arr = ["arr:cmd:0"]
+            close_idx, _, _ = _scan_bash_compound_tokens(
+                s_code, 0, probe_arr, stop_when_empty=True
+            )
+            if not probe_arr:
+                before_close = s_code[: max(0, close_idx - 1)].strip()
+                after_close = s_code[close_idx:].strip()
+                if before_close and _consume_pure_assign_rhs("(" + before_close + ")") is None:
+                    _classify_shell_stmt(before_close, idx, end_idx, in_func=True)
+                for clause in _split_unquoted_semicolons(after_close):
+                    _classify_shell_stmt(clause, idx, end_idx, in_func=was_in_func)
+                continue
+
         if _FUNC_HEADER_RE.match(s_code):
             continue
 
@@ -3825,6 +4179,19 @@ def _scan_bash_compound_tokens(
     opens = 0
     closes = 0
     cmd_pos = True
+    decl_pos = False
+
+    def _scan_inline_cmd_sub(pos_after_open: int) -> int | None:
+        nonlocal opens
+        sub_stack = [cmd_sub]
+        end_j, _, _ = _scan_bash_compound_tokens(
+            s, pos_after_open, sub_stack, stop_when_empty=True
+        )
+        if not sub_stack:
+            return end_j
+        work_stack.extend(sub_stack)
+        opens += len(sub_stack)
+        return None
 
     while i < n:
         top_raw = work_stack[-1] if work_stack else ""
@@ -3834,8 +4201,14 @@ def _scan_bash_compound_tokens(
         ch = s[i]
         if ch == "\n":
             i += 1
-            if not (top.startswith("case:head") or top.startswith("case:pat:") or top.startswith("((:")):
+            if not (
+                top.startswith("case:head")
+                or top.startswith("case:pat:")
+                or top.startswith("((:")
+                or top.startswith("arr:")
+            ):
                 cmd_pos = True
+                decl_pos = False
             continue
         if ch in " \t\r":
             i += 1
@@ -3851,6 +4224,12 @@ def _scan_bash_compound_tokens(
             if ch == "\\" and i + 1 < n:
                 i += 2
                 continue
+            if ch == dollar and i + 1 < n and s[i + 1] == "(" and not (i + 2 < n and s[i + 2] == "("):
+                end_sub = _scan_inline_cmd_sub(i + 2)
+                if end_sub is None:
+                    return n, opens, closes
+                i = end_sub
+                continue
             if ch in ("'", '"', "`") or (ch == dollar and i + 1 < n and s[i + 1] in ("'", "{", "(")):
                 i = _skip_shell_atom(s, i)
                 continue
@@ -3862,6 +4241,7 @@ def _scan_bash_compound_tokens(
                 work_stack.pop()
                 closes += 1
                 cmd_pos = False
+                decl_pos = False
                 i += 2
                 if stop_when_empty and not work_stack:
                     return i, opens, closes
@@ -3873,25 +4253,73 @@ def _scan_bash_compound_tokens(
             i += 1
             continue
 
+        # 1b. Array literal assignment name=(...) / name+=(...)
+        if top.startswith("arr:"):
+            _, arr_mode, arr_depth_s = top.split(":", 2)
+            arr_depth = int(arr_depth_s)
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == dollar and i + 1 < n and s[i + 1] == "(" and not (i + 2 < n and s[i + 2] == "("):
+                end_sub = _scan_inline_cmd_sub(i + 2)
+                if end_sub is None:
+                    return n, opens, closes
+                i = end_sub
+                continue
+            if ch in ("'", '"', "`") or (ch == dollar and i + 1 < n and s[i + 1] in ("'", "{", "(")):
+                i = _skip_shell_atom(s, i)
+                continue
+            if ch == "(":
+                work_stack[-1] = f"{func_pfx}arr:{arr_mode}:{arr_depth + 1}"
+                i += 1
+                continue
+            if ch == ")":
+                if arr_depth > 0:
+                    work_stack[-1] = f"{func_pfx}arr:{arr_mode}:{arr_depth - 1}"
+                    i += 1
+                    continue
+                work_stack.pop()
+                closes += 1
+                cmd_pos = arr_mode == "cmd"
+                decl_pos = arr_mode == "decl"
+                i += 1
+                if stop_when_empty and not work_stack:
+                    return i, opens, closes
+                continue
+            i += 1
+            continue
+
         # 2. case <word> in header
         if top in ("case:head0", "case:head1"):
             if ch == "\\" and i + 1 < n:
-                work_stack[-1] = f"{func_pfx}case:head1"
+                if s[i + 1] != "\n":
+                    work_stack[-1] = f"{func_pfx}case:head1"
                 i += 2
+                continue
+            if ch == dollar and i + 1 < n and s[i + 1] == "(" and not (i + 2 < n and s[i + 2] == "("):
+                work_stack[-1] = f"{func_pfx}case:head1"
+                end_sub = _scan_inline_cmd_sub(i + 2)
+                if end_sub is None:
+                    return n, opens, closes
+                i = end_sub
                 continue
             if ch in ("'", '"', "`") or (ch == dollar and i + 1 < n and s[i + 1] in ("'", "{", "(")):
                 i = _skip_shell_atom(s, i)
                 work_stack[-1] = f"{func_pfx}case:head1"
                 continue
-            m_w = re.match(r"[^\s;|&()<>#]+", s[i:])
+            m_w = re.match(rf"[^\s;|&()<>#'\"`{dollar}\\]+", s[i:])
             if m_w:
                 w = m_w.group(0)
-                if top == "case:head1" and w == "in":
+                after_w = i + len(w)
+                is_w_start = i == 0 or s[i - 1].isspace() or s[i - 1] in ";|&()"
+                is_w_end = after_w >= n or s[after_w].isspace() or s[after_w] in ";|&()<>#"
+                if top == "case:head1" and w == "in" and is_w_start and is_w_end:
                     work_stack[-1] = f"{func_pfx}case:pat:start"
                 else:
                     work_stack[-1] = f"{func_pfx}case:head1"
-                i += len(w)
+                i = after_w
                 continue
+            work_stack[-1] = f"{func_pfx}case:head1"
             i += 1
             continue
 
@@ -3907,6 +4335,7 @@ def _scan_bash_compound_tokens(
                     work_stack.pop()
                     closes += 1
                     cmd_pos = False
+                    decl_pos = False
                     i += 4
                     if stop_when_empty and not work_stack:
                         return i, opens, closes
@@ -3921,8 +4350,16 @@ def _scan_bash_compound_tokens(
                 continue
             p_depth = 0 if sub in ("start", "alt") else int(sub)
             if ch == "\\" and i + 1 < n:
-                work_stack[-1] = f"{func_pfx}case:pat:{p_depth}"
+                if s[i + 1] != "\n":
+                    work_stack[-1] = f"{func_pfx}case:pat:{p_depth}"
                 i += 2
+                continue
+            if ch == dollar and i + 1 < n and s[i + 1] == "(" and not (i + 2 < n and s[i + 2] == "("):
+                work_stack[-1] = f"{func_pfx}case:pat:{p_depth}"
+                end_sub = _scan_inline_cmd_sub(i + 2)
+                if end_sub is None:
+                    return n, opens, closes
+                i = end_sub
                 continue
             if ch in ("'", '"', "`") or (ch == dollar and i + 1 < n and s[i + 1] in ("'", "{", "(")):
                 i = _skip_shell_atom(s, i)
@@ -3942,6 +4379,7 @@ def _scan_bash_compound_tokens(
                 else:
                     work_stack[-1] = f"{func_pfx}case:body"
                     cmd_pos = True
+                    decl_pos = False
                 i += 1
                 continue
             work_stack[-1] = f"{func_pfx}case:pat:{p_depth}"
@@ -3950,6 +4388,9 @@ def _scan_bash_compound_tokens(
 
         # 4. Normal command / compound body scanning
         if ch == "\\" and i + 1 < n:
+            if s[i + 1] == "\n":
+                i += 2
+                continue
             i += 2
             cmd_pos = False
             continue
@@ -3959,6 +4400,7 @@ def _scan_bash_compound_tokens(
             if top == "case:body":
                 work_stack[-1] = f"{func_pfx}case:pat:start"
             cmd_pos = True
+            decl_pos = False
             i += step_w
             continue
 
@@ -3969,6 +4411,7 @@ def _scan_bash_compound_tokens(
             if i + 1 < n and s[i + 1] == "(":
                 opens += _push_compound_frame(work_stack, "(")
                 cmd_pos = True
+                decl_pos = False
                 i += 2
                 continue
             if s.startswith(("<<<", "<<-"), i):
@@ -3985,17 +4428,20 @@ def _scan_bash_compound_tokens(
             else:
                 i += 1
             cmd_pos = True
+            decl_pos = False
             continue
 
         if s.startswith("((", i):
             opens += _push_compound_frame(work_stack, "((:0")
             cmd_pos = False
+            decl_pos = False
             i += 2
             continue
 
         if ch == "(":
             opens += _push_compound_frame(work_stack, "(")
             cmd_pos = True
+            decl_pos = False
             i += 1
             continue
 
@@ -4004,6 +4450,7 @@ def _scan_bash_compound_tokens(
                 work_stack, lambda k: k in ("(", cmd_sub), stateless
             )
             cmd_pos = False
+            decl_pos = False
             i += 1
             if stop_when_empty and not work_stack:
                 return i, opens, closes
@@ -4014,6 +4461,7 @@ def _scan_bash_compound_tokens(
             if is_standalone and (cmd_pos or top_raw == "func:pending"):
                 opens += _push_compound_frame(work_stack, "{}")
                 cmd_pos = True
+                decl_pos = False
                 i += 1
                 continue
 
@@ -4024,21 +4472,51 @@ def _scan_bash_compound_tokens(
                     work_stack, lambda k: k == "{}", stateless
                 )
                 cmd_pos = False
+                decl_pos = False
                 i += 1
                 if stop_when_empty and not work_stack:
                     return i, opens, closes
                 continue
 
-        if ch == dollar and i + 1 < n and s[i + 1] == "(" and not (i + 2 < n and s[i + 2] == "("):
-            sub_stack = [cmd_sub]
-            end_j, _, _ = _scan_bash_compound_tokens(s, i + 2, sub_stack, stop_when_empty=True)
-            if not sub_stack:
-                i = end_j
-                cmd_pos = False
+        if (cmd_pos or decl_pos) and (i == 0 or s[i - 1].isspace() or s[i - 1] in ";|&()"):
+            m_asgn_pfx = re.match(r"[A-Za-z_][A-Za-z0-9_]*\+?=", s[i:])
+            if m_asgn_pfx:
+                j = i + len(m_asgn_pfx.group(0))
+                if j < n and s[j] == "(":
+                    arr_mode = "cmd" if cmd_pos else "decl"
+                    work_stack.append(f"arr:{arr_mode}:0")
+                    opens += 1
+                    cmd_pos = False
+                    decl_pos = False
+                    i = j + 1
+                    continue
+                while j < n:
+                    c = s[j]
+                    if c.isspace() or c in ";|&()<>":
+                        break
+                    if c == "\\" and j + 1 < n:
+                        j += 2
+                        continue
+                    if c == dollar and j + 1 < n and s[j + 1] == "(" and not (j + 2 < n and s[j + 2] == "("):
+                        end_sub = _scan_inline_cmd_sub(j + 2)
+                        if end_sub is None:
+                            return n, opens, closes
+                        j = end_sub
+                        continue
+                    if c in ("'", '"', "`") or (c == dollar and j + 1 < n and s[j + 1] in ("'", "{", "(")):
+                        j = _skip_shell_atom(s, j)
+                        continue
+                    j += 1
+                i = j
                 continue
-            work_stack.extend(sub_stack)
-            opens += len(sub_stack)
-            return n, opens, closes
+
+        if ch == dollar and i + 1 < n and s[i + 1] == "(" and not (i + 2 < n and s[i + 2] == "("):
+            end_sub = _scan_inline_cmd_sub(i + 2)
+            if end_sub is None:
+                return n, opens, closes
+            i = end_sub
+            cmd_pos = False
+            continue
 
         if ch in ("'", '"', "`") or (ch == dollar and i + 1 < n and s[i + 1] in ("'", "{", "(")):
             i = _skip_shell_atom(s, i)
@@ -4046,34 +4524,14 @@ def _scan_bash_compound_tokens(
             continue
 
         if cmd_pos:
-            m_asgn_pfx = re.match(r"[A-Za-z_][A-Za-z0-9_]*\+?=", s[i:])
-            if m_asgn_pfx:
-                i += len(m_asgn_pfx.group(0))
-                continue
-
-            m_fn_kw = re.match(
-                rf"function\s+({_FUNC_NAME_PAT})(?:\s*\(\s*\))?(?=$|[\s\{{(#])",
-                s[i:],
-            )
-            if m_fn_kw:
-                opens += _push_compound_frame(work_stack, "func:pending")
-                # Fix potential double func: prefix if already pending
-                if work_stack[-1] == "func:func:pending":
-                    work_stack[-1] = "func:pending"
-                cmd_pos = True
-                i += len(m_fn_kw.group(0))
-                continue
-
-            m_fn_sh = re.match(
-                rf"({_FUNC_NAME_PAT})\s*\(\s*\)(?=$|[\s\{{(#])",
-                s[i:],
-            )
-            if m_fn_sh:
+            m_fn_decl = re.match(rf"{_FUNC_DECL_PAT}(?=$|[\s\{{(#])", s[i:])
+            if m_fn_decl:
                 opens += _push_compound_frame(work_stack, "func:pending")
                 if work_stack[-1] == "func:func:pending":
                     work_stack[-1] = "func:pending"
                 cmd_pos = True
-                i += len(m_fn_sh.group(0))
+                decl_pos = False
+                i += len(m_fn_decl.group(0))
                 continue
 
         if ch == "!" and (i + 1 >= n or s[i + 1].isspace()):
@@ -4106,8 +4564,11 @@ def _scan_bash_compound_tokens(
                         work_stack, lambda k: k.startswith("case:"), stateless
                     )
                     cmd_pos = False
-                elif word in ("then", "do", "else", "elif", "time"):
+                elif word in ("then", "do", "else", "elif", "time", "builtin"):
                     cmd_pos = True
+                elif word in ("local", "declare", "typeset", "export", "readonly"):
+                    cmd_pos = False
+                    decl_pos = True
                 else:
                     cmd_pos = False
             else:
@@ -4286,6 +4747,8 @@ def scan_script_risks(script_text: str) -> list[dict[str, object]]:
     cur_cd_dir: str = ""
     cd_stack: list[str] = []
     sh_vars: dict[str, list[str]] = {}
+    risk_compound_stack: list[str] = []
+    risk_arr_var: str | None = None
     for idx, raw_line, _end_idx in _iter_logical_lines(script_text):
         stripped = raw_line.strip()
         if py_eof_token is not None:
@@ -4328,6 +4791,28 @@ def scan_script_risks(script_text: str) -> list[dict[str, object]]:
 
         if not stripped or stripped.startswith("#"):
             continue
+        was_in_arr = any(_frame_kind(f).startswith("arr:") for f in risk_compound_stack)
+        _bash_compound_delta(raw_line, stack=risk_compound_stack)
+        now_in_arr = any(_frame_kind(f).startswith("arr:") for f in risk_compound_stack)
+        st_code = _strip_unquoted_comment(stripped).strip()
+        if not was_in_arr and now_in_arr:
+            open_assigns = _parse_var_assignment(st_code + ")")
+            if open_assigns is not None:
+                _apply_var_assignments(sh_vars, open_assigns)
+                risk_arr_var = open_assigns[-1][0] if open_assigns else None
+            else:
+                risk_arr_var = None
+        elif was_in_arr and now_in_arr:
+            inner_rhs = _consume_pure_assign_rhs("(" + st_code + ")")
+            if inner_rhs is not None and not inner_rhs[1].strip() and risk_arr_var and inner_rhs[0]:
+                sh_vars[risk_arr_var] = sh_vars.get(risk_arr_var, []) + inner_rhs[0]
+        elif was_in_arr and not now_in_arr:
+            close_rhs = _consume_pure_assign_rhs("(" + st_code)
+            if close_rhs is not None and not close_rhs[1].strip() and risk_arr_var and close_rhs[0]:
+                sh_vars[risk_arr_var] = sh_vars.get(risk_arr_var, []) + close_rhs[0]
+            risk_arr_var = None
+            if st_code == ")":
+                continue
         if stripped == "(":
             cd_stack.append(cur_cd_dir)
             continue
@@ -4340,10 +4825,9 @@ def scan_script_risks(script_text: str) -> list[dict[str, object]]:
             if items:
                 sh_vars[m_for.group(1)] = items
             continue
-        parsed_var = _parse_var_assignment(stripped)
-        if parsed_var is not None:
-            if parsed_var[1]:
-                sh_vars[parsed_var[0]] = parsed_var[1]
+        parsed_vars = _parse_var_assignment(stripped)
+        if parsed_vars is not None:
+            _apply_var_assignments(sh_vars, parsed_vars)
             for category, desc, pat in active_rules:
                 if category not in ("unicode-spoof", "secrets-exposure"):
                     continue
@@ -16387,9 +16871,7 @@ class _ProgressLineFilter:
         self._active_started: float | None = None
         self._active_has_output: bool = False
         self.step_durations: dict[int, float] = {}
-        self.step_order: list[int] = []
         self.line_base = 0
-        self._op_text: dict[int, list[str]] = {}
         self._runs: list[dict[str, object]] = []
         self._pre_text: list[str] = []
         self._at_line_start: bool = True
@@ -16521,8 +17003,6 @@ class _ProgressLineFilter:
         self.active_step = step_num
         self._active_started = now
         self._active_has_output = False
-        if step_num not in self.step_order:
-            self.step_order.append(step_num)
         self._runs.append({"step": step_num, "duration": 0.0, "chunks": []})
         banner = self._format_step_banner(step_num)
         if banner:
@@ -16534,7 +17014,6 @@ class _ProgressLineFilter:
             return
         if self.active_step is not None:
             self._active_has_output = True
-            self._op_text.setdefault(self.active_step, []).append(text)
             if self._runs:
                 chunks = self._runs[-1]["chunks"]
                 if isinstance(chunks, list):
@@ -16637,12 +17116,16 @@ class _ProgressLineFilter:
 
     def clear_captured_output(self) -> None:
         self._pre_text.clear()
-        self._op_text.clear()
         for run in self._runs:
             run["chunks"] = []
 
     def filter_captured_output(self, filter_fn: object) -> None:
-        self._op_text.clear()
+        pre_raw = _clean_out_text("".join(self._pre_text))
+        if pre_raw:
+            filt_pre, ok_pre = filter_fn(pre_raw)  # type: ignore[operator]
+            self._pre_text = [filt_pre] if (ok_pre and filt_pre) else []
+        else:
+            self._pre_text = []
         for run in self._runs:
             chunks = run.get("chunks")
             raw_s = "".join(chunks) if isinstance(chunks, list) else ""
@@ -16653,8 +17136,6 @@ class _ProgressLineFilter:
             else:
                 new_chunks = []
             run["chunks"] = new_chunks
-            if new_chunks:
-                self._op_text.setdefault(int(run["step"]), []).extend(new_chunks)
 
     def operation_timings(self, total_chars: int | None = None) -> list[dict[str, object]]:
         raw_pre = "".join(self._pre_text)
