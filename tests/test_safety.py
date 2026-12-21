@@ -916,6 +916,169 @@ class TestSafety(RunBlockTestCase):
         for skipped in ("__RB_STEP__:2", "__RB_STEP__:3", "__RB_STEP__:4", "__RB_STEP__:5", "__RB_STEP__:6"):
             self.assertNotIn(skipped, inst_complex)
 
+    def test_function_definitions_and_bare_declarations_progress_and_summary(self):
+        d = chr(36)
+        (self.tmp / "a.txt").write_text("alpha_val\n", encoding="utf-8")
+        (self.tmp / "b.txt").write_text("beta_val\n", encoding="utf-8")
+        script = (
+            "read_one() {\n"
+            "  local target extra\n"
+            "  local -r label='item'\n"
+            "  declare -a items\n"
+            "  typeset -i count\n"
+            "  export EXPORTED_FLAG\n"
+            "  readonly CONST_TAG\n"
+            f'  cat "{d}1"\n'
+            "}\n"
+            "function check_status {\n"
+            "  git status -sb\n"
+            "}\n"
+            "function inline_touch() { touch touched.txt; }\n"
+            "split_header()\n"
+            "{\n"
+            "  ls -la a.txt\n"
+            "}\n"
+            "read_one a.txt\n"
+            f"res={d}(read_one b.txt)\n"
+            f'printf "CAPTURED=%s\\n" "{d}res" > captured.txt\n'
+            "check_status\n"
+            "read_one a.txt\n"
+        )
+        summary = self.mod.summarize_script_actions(script, self.tmp)
+        op_tags_descs = list(summary["operations"])
+        # Function internals remain visible in static preview summaries (rows/operations/operation_groups)
+        self.assertIn(("read", f'cat "{d}1"'), op_tags_descs)
+        self.assertIn(("git", "git status -sb"), op_tags_descs)
+        self.assertIn(("write", "touch touched.txt"), op_tags_descs)
+        self.assertIn(("read", "ls -la a.txt"), op_tags_descs)
+        row_map = dict(summary["rows"])
+        self.assertIn("git status -sb", row_map.get("git", ""))
+        self.assertIn("touch touched.txt", row_map.get("write", ""))
+        # Function headers and bare local/declare/typeset/export/readonly declarations are not classified as exec
+        for op_tag, op_desc in op_tags_descs:
+            for forbidden in (
+                "read_one()",
+                "function check_status",
+                "function inline_touch",
+                "split_header()",
+                "local target",
+                "declare -a",
+                "typeset -i",
+                "export EXPORTED_FLAG",
+                "readonly CONST_TAG",
+            ):
+                self.assertNotIn(forbidden, op_desc)
+
+        # Only top-level executable statements are numbered in operation_steps
+        steps = summary["operation_steps"]
+        self.assertEqual([s["step"] for s in steps], [1, 2, 3, 4, 5])
+        self.assertEqual(
+            [s["desc"] for s in steps],
+            [
+                "read_one a.txt",
+                f"res={d}(read_one b.txt)",
+                f'printf "CAPTURED=%s\\n" "{d}res" > captured.txt',
+                "check_status",
+                "read_one a.txt",
+            ],
+        )
+
+        # Negative declaration checks: command substitutions, env-prefixed commands, and declare -p are NOT skipped
+        neg_decl = (
+            f"local captured={d}(cat a.txt)\n"
+            "declare -p HOME\n"
+            "FOO=1 rm -f missing.txt\n"
+        )
+        neg_sum = self.mod.summarize_script_actions(neg_decl, self.tmp)
+        self.assertEqual(len(neg_sum["operation_steps"]), 3)
+
+        # Instrumentation emits markers strictly at depth == 0 and never leaks into function bodies or $(...)
+        inst = self.mod.instrument_script_for_progress(script)
+        ok_syn, syn_err, _ = self.mod.check_script_syntax(inst, self.tmp)
+        self.assertTrue(ok_syn, syn_err)
+        self.assertEqual(inst.count("__RB_STEP__:"), 5)
+        proc = subprocess.run(
+            ["bash", "-c", "git() { echo GIT_CLEAN; }; " + inst],
+            cwd=str(self.tmp),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        markers = [ln for ln in proc.stdout.splitlines() if ln.startswith("__RB_STEP__:")]
+        self.assertEqual(
+            markers,
+            ["__RB_STEP__:1", "__RB_STEP__:2", "__RB_STEP__:3", "__RB_STEP__:4", "__RB_STEP__:5"],
+        )
+        captured_file = (self.tmp / "captured.txt").read_text(encoding="utf-8")
+        self.assertEqual(captured_file, "CAPTURED=beta_val\n")
+
+    def test_brace_groups_subshells_case_patterns_and_param_expansions(self):
+        d = chr(36)
+        (self.tmp / "sub").mkdir(exist_ok=True)
+        (self.tmp / "a.txt").write_text("line_a\n", encoding="utf-8")
+        (self.tmp / "sub/b.txt").write_text("line_b\n", encoding="utf-8")
+        script = (
+            "{\n"
+            "  cat a.txt\n"
+            "  cat sub/b.txt\n"
+            "} > grouped.txt\n"
+            "(\n"
+            "  cd sub\n"
+            "  cat b.txt > sub_copy.txt\n"
+            ")\n"
+            "mode='full'\n"
+            f'case "{d}mode" in\n'
+            "  fast|quick)\n"
+            "    cat a.txt\n"
+            "    ;;\n"
+            "  (full)\n"
+            "    cat sub/b.txt > case_out.txt\n"
+            "    ;;\n"
+            '  *")" | *\\)*)\n'
+            "    cat a.txt\n"
+            "    ;;\n"
+            "  *)\n"
+            "    ls -la\n"
+            "    ;;\n"
+            "esac\n"
+            "true && \\\n"
+            "{\n"
+            "  cat a.txt > cont_brace.txt\n"
+            "}\n"
+            f"val={d}{{UNSET_VAR:-{{fallback}}}}\n"
+            f"clean={d}{{val//\\}}/x}}\n"
+            f'inline_sub="{d}(echo "paren)brace{{")"\n'
+            f"arith_val={d}(( (2 + 3) * 4 ))\n"
+            "cat a.txt > final_top.txt\n"
+        )
+        summary = self.mod.summarize_script_actions(script, self.tmp)
+        steps = summary["operation_steps"]
+        final_step_num = steps[-1]["step"]
+        self.assertEqual(steps[-1]["desc"], "cat a.txt > final_top.txt")
+
+        # Even if all steps (including inner lines) are passed, depth > 0 suppresses inner markers
+        inst = self.mod.instrument_script_for_progress(script, steps)
+        ok_syn, syn_err, _ = self.mod.check_script_syntax(inst, self.tmp)
+        self.assertTrue(ok_syn, syn_err)
+
+        proc = subprocess.run(
+            ["bash", "-c", inst],
+            cwd=str(self.tmp),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        markers = [ln for ln in proc.stdout.splitlines() if ln.startswith("__RB_STEP__:")]
+        # Only top-level depth == 0 steps emit markers: continued command line, inline_sub assignment, final cat
+        self.assertIn(f"__RB_STEP__:{final_step_num}", markers)
+        self.assertEqual(markers[-1], f"__RB_STEP__:{final_step_num}")
+        grouped_txt = (self.tmp / "grouped.txt").read_text(encoding="utf-8")
+        self.assertEqual(grouped_txt, "line_a\nline_b\n")
+        self.assertEqual((self.tmp / "case_out.txt").read_text(encoding="utf-8"), "line_b\n")
+        self.assertEqual((self.tmp / "final_top.txt").read_text(encoding="utf-8"), "line_a\n")
+
 
 class TestSandboxMounts(RunBlockTestCase):
     @staticmethod

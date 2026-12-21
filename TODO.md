@@ -1,4 +1,6 @@
-### 🎯 [NEXT] B38: Skip shell function bodies and compound blocks in progress instrumentation
+### 🔎 [REVIEW] B38: Skip shell function bodies and compound blocks in progress instrumentation
+
+> - **Note:** Skipped shell function bodies and compound blocks in progress instrumentation, excluded function headers/declarations and function-body internals from operation_steps, and hardened _ProgressLineFilter for repeated step markers.
 
 - Fix shell progress instrumentation and step counting for function definitions, brace groups, and subshells across `src/safety.py` and `src/runner.py`:
   - **Problem**: `_bash_compound_delta()` in `src/safety.py` tracks nesting `depth` only for `if`/`for`/`while`/`until`/`case` keywords and ignores `{`, `}`, `(`, and `)`. As a result, `instrument_script_for_progress()` keeps `depth == 0` inside shell function bodies (`name() { ... }`, `function name { ... }`), brace groups (`{ ...; }`), and multiline subshells (`( ... )`), injecting `printf '%s\n' '__RB_STEP__:<k>'` markers directly inside function bodies. Calling a helper function multiple times re-emits its internal `[k/N]` progress indices on every call (closing the outer call step in `0ms`), pollutes captured stdout when a function is invoked inside `out=$(helper)`, and overwrites `step_durations` / misaligns `out_line_start..out_line_end` in `_ProgressLineFilter.operation_timings()`.
@@ -62,6 +64,14 @@
 - Explore recording explicit `parent_step` / `parent_hash` metadata for every step, `--fix` patch (`s1/1_1`), and `--retry` run in `<session>/<step>/meta.json` (`src/runner.py`) so on-disk session history forms an unambiguous DAG rather than relying solely on lexical step names, while keeping the built-in `run -i` ribbon frozen at its lightweight inspection scope and LLM conversation history decoupled per `D9`:
   - Support two distinct runner-level branching points in `<session>/<step>/meta.json` and candidate step materialization (`D9`): pre-execution branching (`parent_step = k - 1`: replacing, editing, or patching an unexecuted/proposed step against the post-`k-1` workspace state) and post-execution branching (`parent_step = k`: allocating a new branch step from a completed step `k` or after reverting to step `k`'s workspace snapshot).
   - Define how branch lineage (`parent_step`, `parent_hash`, active head vs sibling branches) is exposed in `run --list --json` and `run --show --json` (`D9`) for external drivers and TUI frontends (and rendered read-only in `--list` / `--show`), and how it is verified in `tests/test_runner.py` and `tests/test_cli.py`.
+
+---
+
+### ⚪ [NEW] B39: Disambiguate unnumbered function-body operations in START STEP preview numbering
+
+- **Problem**: `_match_operation_step_numbers()`, `_wrap_labeled_items()`, and `_group_operations_for_display()` in `src/ui.py` assume every entry in `summary["operations"]` / `summary["operation_groups"]` without an `operation_steps` number is a Python AST sub-item of the preceding numbered step, matching `operation_steps` greedily by `(tag, desc)` alone.
+- **Context**: When `summarize_script_actions()` keeps shell function-body commands in static `START STEP` preview summaries (`operations`, `operation_groups`) while excluding them from `operation_steps`, an unnumbered function-body command renders with `├─` / `└─` tree connectors (even before step `1.` or under an unrelated preceding step) and can steal the step number of a matching `(tag, desc)` command invoked later at top level.
+- **Impact**: `START STEP` and `i(nfo)` plan previews misnumber or visually nest shell function-body operations under unrelated steps when scripts define helper functions.
 
 ---
 

@@ -1356,5 +1356,150 @@ class TestBundlePreRunAndPostRunStepHooks(RunBlockTestCase):
         self.assertIn("output suppressed by Bundle-Post-Run (", out)
 
 
+class TestRepeatedMarkersAndFunctionProgress(RunBlockTestCase):
+    def test_repeated_markers_accumulate_durations_and_keep_monotonic_ranges(self):
+        step_map = {
+            1: {"step": 1, "tag": "exec", "desc": "helper", "line": 1, "end_line": 1},
+            2: {"step": 2, "tag": "read", "desc": "cat mid.txt", "line": 2, "end_line": 2},
+            3: {"step": 3, "tag": "git", "desc": "git status -sb", "line": 3, "end_line": 3},
+        }
+
+        # 1. Consecutive and silent-interleaved repeats coalesce cleanly and accumulate step_durations
+        ticks_a = iter([1.0, 1.10, 1.25, 1.30, 1.50, 1.58])
+        pf_a = self.mod._ProgressLineFilter(step_map, total_steps=3, clock=lambda: next(ticks_a))
+        out_a1, _ = pf_a.feed(
+            "__RB_STEP__:1\na1\n__RB_STEP__:1\na2\n__RB_STEP__:2\n__RB_STEP__:1\na3\n__RB_STEP__:3\nc1\n"
+        )
+        out_a2, _ = pf_a.flush(rc=0)
+        cleaned_a = self.mod._clean_out_text(out_a1 + out_a2)
+        lines_a = cleaned_a.splitlines()
+        self.assertAlmostEqual(pf_a.step_durations[1], 0.45, places=6)
+        self.assertAlmostEqual(pf_a.step_durations[2], 0.05, places=6)
+        self.assertAlmostEqual(pf_a.step_durations[3], 0.08, places=6)
+        timings_a = pf_a.operation_timings(total_chars=len(cleaned_a))
+        self.assertEqual([t["step"] for t in timings_a], [1, 2, 3])
+        self.assertEqual([t["duration_ms"] for t in timings_a], [450, 50, 80])
+        self.assertEqual(
+            lines_a[timings_a[0]["out_line_start"] - 1 : timings_a[0]["out_line_end"]],
+            ["a1", "a2", "a3"],
+        )
+        self.assertNotIn("out_line_start", timings_a[1])
+        self.assertEqual(
+            lines_a[timings_a[2]["out_line_start"] - 1 : timings_a[2]["out_line_end"]],
+            ["c1"],
+        )
+
+        # 2. Silent first invocation followed by output after another step relocates range monotonically
+        ticks_b = iter([2.0, 2.12, 2.20, 2.38])
+        pf_b = self.mod._ProgressLineFilter(step_map, total_steps=2, clock=lambda: next(ticks_b))
+        out_b1, _ = pf_b.feed("__RB_STEP__:1\n__RB_STEP__:2\nfirst_out\n__RB_STEP__:1\nsecond_out\n")
+        out_b2, _ = pf_b.flush(rc=0)
+        cleaned_b = self.mod._clean_out_text(out_b1 + out_b2)
+        lines_b = cleaned_b.splitlines()
+        timings_b = pf_b.operation_timings(total_chars=len(cleaned_b))
+        self.assertEqual([t["step"] for t in timings_b], [2, 1])
+        self.assertEqual([t["duration_ms"] for t in timings_b], [80, 300])
+        self.assertEqual(lines_b[timings_b[0]["out_line_start"] - 1 : timings_b[0]["out_line_end"]], ["first_out"])
+        self.assertEqual(lines_b[timings_b[1]["out_line_start"] - 1 : timings_b[1]["out_line_end"]], ["second_out"])
+
+        # 3. Interleaved non-empty output across repeated markers stays monotonic, non-overlapping, and aligned
+        ticks_c = iter([5.0, 5.10, 5.30, 5.60, 5.85, 5.90])
+        pf_c = self.mod._ProgressLineFilter(step_map, total_steps=3, clock=lambda: next(ticks_c))
+        pf_c.line_base = 2
+        chunks_c = ["[s1/1] START\n", "\n"]
+        out_c1, _ = pf_c.feed(
+            "__RB_STEP__:1\nh1_a\n__RB_STEP__:2\nh2_a\n__RB_STEP__:1\nh1_b\n__RB_STEP__:2\nh2_b\n__RB_STEP__:3\ntail\n"
+        )
+        out_c2, _ = pf_c.flush(rc=0)
+        chunks_c.extend([out_c1, out_c2, "\n[s1/1] END (900ms)\n"])
+        cleaned_c = self.mod._clean_out_text("".join(chunks_c))
+        lines_c = cleaned_c.splitlines()
+        self.assertAlmostEqual(pf_c.step_durations[1], 0.40, places=6)
+        self.assertAlmostEqual(pf_c.step_durations[2], 0.45, places=6)
+        self.assertAlmostEqual(pf_c.step_durations[3], 0.05, places=6)
+        timings_c = pf_c.operation_timings(total_chars=len(cleaned_c))
+        prev_end = 0
+        expected_slices = [["h1_a"], ["h2_a"], ["h1_b"], ["h2_b"], ["tail"]]
+        self.assertEqual(len(timings_c), len(expected_slices))
+        for op, exp_lines in zip(timings_c, expected_slices):
+            with self.subTest(step=op["step"], start=op.get("out_line_start")):
+                self.assertGreater(op["out_line_start"], prev_end)
+                self.assertEqual(op["out_line_end"] - op["out_line_start"] + 1, op["lines"])
+                self.assertEqual(
+                    lines_c[op["out_line_start"] - 1 : op["out_line_end"]],
+                    exp_lines,
+                )
+                prev_end = op["out_line_end"]
+        self.assertEqual(sum(op["duration_ms"] for op in timings_c if op["step"] == 1), 400)
+        self.assertEqual(sum(op["duration_ms"] for op in timings_c if op["step"] == 2), 450)
+        self.assertEqual(sum(op["duration_ms"] for op in timings_c if op["step"] == 3), 50)
+
+    def test_interactive_run_script_skips_function_bodies_and_preserves_captured_stdout(self):
+        d = chr(36)
+        work = self.tmp / "fn_prog_work"
+        work.mkdir()
+        (work / "a.txt").write_text("alpha\n", encoding="utf-8")
+        (work / "b.txt").write_text("beta\n", encoding="utf-8")
+        sdir = self.tmp / "s_fn_prog"
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        script_p = step_dir / "block.sh"
+        out_p = step_dir / "out"
+        script_p.write_text(
+            "emit_file() {\n"
+            "  local path_arg unused_var\n"
+            f'  path_arg="{d}1"\n'
+            f'  cat "{d}path_arg"\n'
+            "}\n"
+            "function format_tag {\n"
+            "  local val\n"
+            f'  val="{d}1"\n'
+            f'  printf "TAG:%s\\n" "{d}val"\n'
+            "}\n"
+            "emit_file a.txt\n"
+            f"res={d}(emit_file b.txt)\n"
+            f"tag={d}(format_tag ok)\n"
+            "{\n"
+            "  cat a.txt\n"
+            "} > brace_out.txt\n"
+            "(\n"
+            "  cat b.txt\n"
+            ")\n"
+            "emit_file a.txt\n"
+            f'printf "CAP=%s|%s\\n" "{d}res" "{d}tag"\n',
+            encoding="utf-8",
+        )
+        os.environ["RUN_BLOCK_CWD"] = str(work)
+        os.environ.pop("RUN_BLOCK_PROGRESS", None)
+        buf_live = io.StringIO()
+        buf_live.isatty = lambda: True  # type: ignore[method-assign]
+        with unittest.mock.patch.object(self.mod.sys, "stdout", buf_live), \
+             unittest.mock.patch.object(self.mod, "confirm_execution", return_value=(True, "")), \
+             unittest.mock.patch.object(self.mod, "offer_clipboard_copy"):
+            rc = self.mod.run_script("s_fn_prog/1", script_p, out_p, auto_yes=False)
+        self.assertEqual(rc, 0)
+        live_text = self.mod.ANSI_RE.sub("", buf_live.getvalue())
+        self.assertEqual(live_text.count("__RB_STEP__"), 0)
+        # Top-level steps execute once each without repeating internal helper indices
+        banner_indices = re.findall(r"[▸>] \[(\d+/\d+)\]", live_text)
+        self.assertEqual(len(banner_indices), len(set(banner_indices)))
+        self.assertGreaterEqual(len(banner_indices), 4)
+
+        saved_out = out_p.read_text(encoding="utf-8")
+        self.assertEqual(saved_out.count("__RB_STEP__"), 0)
+        self.assertIn("CAP=beta|TAG:ok\n", saved_out)
+        self.assertEqual((work / "brace_out.txt").read_text(encoding="utf-8"), "alpha\n")
+
+        meta = self.mod.read_step_meta(step_dir)
+        out_lines = saved_out.splitlines()
+        prev_end = 0
+        for op in meta.get("operations") or []:
+            if op["lines"] > 0:
+                self.assertGreater(op["out_line_start"], prev_end)
+                self.assertEqual(op["out_line_end"] - op["out_line_start"] + 1, op["lines"])
+                self.assertLessEqual(op["out_line_end"], len(out_lines))
+                prev_end = op["out_line_end"]
+
+
 if __name__ == "__main__":
     unittest.main()

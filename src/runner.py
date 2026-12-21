@@ -367,6 +367,7 @@ class _ProgressLineFilter:
         self.step_order: list[int] = []
         self.line_base = 0
         self._op_text: dict[int, list[str]] = {}
+        self._runs: list[dict[str, object]] = []
         self._pre_text: list[str] = []
         self._at_line_start: bool = True
 
@@ -483,7 +484,11 @@ class _ProgressLineFilter:
         parts: list[str] = []
         if self.active_step is not None and self._active_started is not None:
             elapsed = max(0.0, now - self._active_started)
-            self.step_durations[self.active_step] = elapsed
+            self.step_durations[self.active_step] = (
+                self.step_durations.get(self.active_step, 0.0) + elapsed
+            )
+            if self._runs:
+                self._runs[-1]["duration"] = float(self._runs[-1]["duration"]) + elapsed
             collapsed = self._is_tty and not self._active_has_output
             done_line = self._format_step_done(
                 self.active_step, elapsed, collapsed=collapsed
@@ -495,6 +500,7 @@ class _ProgressLineFilter:
         self._active_has_output = False
         if step_num not in self.step_order:
             self.step_order.append(step_num)
+        self._runs.append({"step": step_num, "duration": 0.0, "chunks": []})
         banner = self._format_step_banner(step_num)
         if banner:
             parts.append(banner)
@@ -506,6 +512,10 @@ class _ProgressLineFilter:
         if self.active_step is not None:
             self._active_has_output = True
             self._op_text.setdefault(self.active_step, []).append(text)
+            if self._runs:
+                chunks = self._runs[-1]["chunks"]
+                if isinstance(chunks, list):
+                    chunks.append(text)
         else:
             self._pre_text.append(text)
         self._at_line_start = text.endswith("\n")
@@ -588,7 +598,11 @@ class _ProgressLineFilter:
                 rem_out = rem
         if self.active_step is not None and self._active_started is not None:
             elapsed = max(0.0, float(self._clock()) - self._active_started)
-            self.step_durations[self.active_step] = elapsed
+            self.step_durations[self.active_step] = (
+                self.step_durations.get(self.active_step, 0.0) + elapsed
+            )
+            if self._runs:
+                self._runs[-1]["duration"] = float(self._runs[-1]["duration"]) + elapsed
             collapsed = self._is_tty and not self._active_has_output
             done_line = self._format_step_done(
                 self.active_step, elapsed, failed=(rc != 0), collapsed=collapsed
@@ -598,6 +612,27 @@ class _ProgressLineFilter:
             self._active_started = None
         return rem_out, "".join(prog_parts)
 
+    def clear_captured_output(self) -> None:
+        self._pre_text.clear()
+        self._op_text.clear()
+        for run in self._runs:
+            run["chunks"] = []
+
+    def filter_captured_output(self, filter_fn: object) -> None:
+        self._op_text.clear()
+        for run in self._runs:
+            chunks = run.get("chunks")
+            raw_s = "".join(chunks) if isinstance(chunks, list) else ""
+            op_raw = _clean_out_text(raw_s)
+            if op_raw:
+                filt_text, ok = filter_fn(op_raw)  # type: ignore[operator]
+                new_chunks = [filt_text] if (ok and filt_text) else []
+            else:
+                new_chunks = []
+            run["chunks"] = new_chunks
+            if new_chunks:
+                self._op_text.setdefault(int(run["step"]), []).extend(new_chunks)
+
     def operation_timings(self, total_chars: int | None = None) -> list[dict[str, object]]:
         raw_pre = "".join(self._pre_text)
         if raw_pre and not raw_pre.endswith("\n"):
@@ -605,15 +640,58 @@ class _ProgressLineFilter:
         pre = count_tokens(_clean_out_text(raw_pre).encode("utf-8"))
         pos = self.line_base + int(pre["lines"])
         total = int(total_chars or 0)
-        timings: list[dict[str, object]] = []
-        for step_num in self.step_order:
-            if step_num not in self.step_durations:
-                continue
-            info = self.step_map.get(step_num) or {}
-            raw_op = "".join(self._op_text.get(step_num, []))
+        completed_runs = (
+            self._runs[:-1]
+            if (self._runs and self._active_started is not None)
+            else self._runs
+        )
+
+        segments: list[dict[str, object]] = []
+        for run in completed_runs:
+            step_num = int(run["step"])
+            dur = float(run["duration"])
+            chunks = run.get("chunks")
+            raw_op = "".join(chunks) if isinstance(chunks, list) else ""
             if raw_op and not raw_op.endswith("\n"):
                 raw_op += "\n"
             text = _clean_out_text(raw_op)
+            has_lines = int(count_tokens(text.encode("utf-8"))["lines"]) > 0
+
+            prev_idx: int | None = None
+            for idx in range(len(segments) - 1, -1, -1):
+                if int(segments[idx]["step"]) == step_num:
+                    prev_idx = idx
+                    break
+            if prev_idx is None:
+                segments.append(
+                    {"step": step_num, "duration": dur, "text": text, "has_lines": has_lines}
+                )
+                continue
+
+            prev = segments[prev_idx]
+            intervening_out = any(bool(seg["has_lines"]) for seg in segments[prev_idx + 1 :])
+            if not intervening_out:
+                prev["duration"] = float(prev["duration"]) + dur
+                prev["text"] = str(prev["text"]) + text
+                prev["has_lines"] = bool(prev["has_lines"]) or has_lines
+            elif not has_lines:
+                prev["duration"] = float(prev["duration"]) + dur
+            elif not bool(prev["has_lines"]):
+                moved_dur = float(prev["duration"]) + dur
+                del segments[prev_idx]
+                segments.append(
+                    {"step": step_num, "duration": moved_dur, "text": text, "has_lines": True}
+                )
+            else:
+                segments.append(
+                    {"step": step_num, "duration": dur, "text": text, "has_lines": True}
+                )
+
+        timings: list[dict[str, object]] = []
+        for seg in segments:
+            step_num = int(seg["step"])
+            info = self.step_map.get(step_num) or {}
+            text = str(seg["text"])
             st = count_tokens(text.encode("utf-8"))
             lines = int(st["lines"])
             chars = int(st["chars"])
@@ -622,7 +700,7 @@ class _ProgressLineFilter:
                 "step": step_num,
                 "tag": str(info.get("tag") or ""),
                 "desc": str(info.get("desc") or "").replace("\n", " ").strip(),
-                "duration_ms": int(round(self.step_durations[step_num] * 1000.0)),
+                "duration_ms": int(round(float(seg["duration"]) * 1000.0)),
                 "line": line_no,
                 "end_line": int(info.get("end_line") or line_no),
                 "lines": lines,
@@ -1161,21 +1239,18 @@ class _StepExecution:
             self.log_chunks[self.pre_child_count:] = [captured] if captured else []
             if self.progress is not None:
                 if not post_run_ok:
-                    self.progress._pre_text.clear()
-                    self.progress._op_text.clear()
+                    self.progress.clear_captured_output()
                 else:
-                    for step_k, op_chunks in list(self.progress._op_text.items()):
-                        op_raw = _clean_out_text("".join(op_chunks))
-                        if op_raw:
-                            op_filt, op_ok = run_bundle_post_run_filter(
-                                op_raw,
-                                self.post_run_cmd,
-                                label=self.label,
-                                work_dir=self.work_dir,
-                                shell_bin=self.shell_bin,
-                                sandbox_mode=self.sandbox_mode,
-                            )
-                            self.progress._op_text[step_k] = [op_filt] if (op_ok and op_filt) else []
+                    self.progress.filter_captured_output(
+                        lambda op_raw: run_bundle_post_run_filter(
+                            op_raw,
+                            self.post_run_cmd,
+                            label=self.label,
+                            work_dir=self.work_dir,
+                            shell_bin=self.shell_bin,
+                            sandbox_mode=self.sandbox_mode,
+                        )
+                    )
             self._echo(captured_sgr if (not self.headless and captured_sgr != captured) else captured)
         post: list[str] = []
         if rc != 0:
