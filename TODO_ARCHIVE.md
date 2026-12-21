@@ -1,3 +1,20 @@
+### ✅ [DONE] B39: Disambiguate unnumbered function-body operations in START STEP preview numbering
+
+> - **Depends on:** `B38`
+> - **Note:** 2026-12-21, Verified operation_items step/child classification, non-tree function-body rendering and directory grouping across START STEP and i(nfo), and unit test coverage (330224c)
+
+- Bump: `PATCH`
+- Disambiguate top-level step operations, Python AST child sub-items, and unnumbered shell function-body operations across `src/safety.py`, `src/ui.py`, and `src/ui_info.py`:
+  - **Problem**: `summarize_script_actions()` in `src/safety.py` records both multi-path/external Python AST child items (`_emit_py_op()`) and shell function-body commands (`in_func=True` / `include_step=False`) in `operations` and `operation_groups` without entries in `operation_steps`. `_match_operation_step_numbers()`, `_group_operations_for_display()`, and `_wrap_labeled_items()` in `src/ui.py` match `operation_steps` greedily by `(tag, desc)` text alone and treat every `num is None` item (when `has_nums` is true) as a `├─ ` / `└─ ` (`|- ` / backtick-dash) tree child of the preceding step, allowing a function-body command to steal the step number of a matching top-level command below or render false tree connectors (even before step `1.` or merged into an unrelated preceding directory group).
+  - **Explicit step linkage & item kind (`src/safety.py`)**: propagate explicit per-operation step linkage and child-sub-item classification from `summarize_script_actions()` / `analyze_script()` alongside `operations`, `operation_groups`, and `operation_steps` (preserving backward-compatible `run --plan` JSON fields `operations`, `operation_groups`, and `operation_steps`) so UI callers know exact step numbers and whether an unnumbered entry is a genuine AST child sub-item vs a standalone unnumbered function-body operation.
+  - **Preview grouping & tree connector rendering (`src/ui.py`, `src/ui_info.py`)**: update `_match_operation_step_numbers()`, `_group_operations_for_display()`, `_wrap_labeled_items()`, `format_safety_box()`, and `_format_info_plan_section()` so step numbers bind strictly to the top-level operations that produced `operation_steps`, `├─ ` / `└─ ` tree connectors and parent-group merging apply strictly to genuine child sub-items (such as `[read]` / `[write]` AST items under `[python]`), and unnumbered shell function-body operations render at aligned non-tree indentation without stealing top-level step numbers or collapsing into unrelated preceding directory groups.
+- Acceptance criteria:
+  - Helper functions whose body commands share `(tag, desc)` with later top-level commands never steal top-level step numbers in inline `START STEP` (`format_safety_box()`) or fullscreen `i(nfo)` (`_format_info_plan_section()`).
+  - Unnumbered shell function-body operations (defined before step `1.` or between numbered top-level steps, including across `cd` / external-repo `operation_groups`) render without `├─ ` / `└─ ` tree connectors and without merging into unrelated preceding directory buckets, while multi-file/external `[python]` AST `[read]` / `[write]` sub-items keep `├─ ` / `└─ ` tree rendering.
+  - Unit tests in `tests/test_safety.py`, `tests/test_ui.py`, and `tests/test_ui_info.py` cover shared-`(tag, desc)` helper functions, leading and mid-script helper functions, `[python]` AST sub-items (top-level and inside functions), and multi-directory groups, passing `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests`.
+
+---
+
 ### ✅ [DONE] B38: Skip shell function bodies and compound blocks in progress instrumentation
 
 > - **Note:** 2026-12-21, Verified array-literal compound depth tracking, double-quoted cmdsub case/backtick/comment lexing, += and multi-assign sh_vars resolution, post-run _pre_text filtering, and dead-symbol cleanup (4b48595)
@@ -443,21 +460,7 @@
 
 ---
 
-### ❌ [CANCELED] B23: Replace remaining non-English text and language tags in code, tests, and archive
-
-> - **Note:** 2026-12-15, Consolidated into B32
-
-- Bump: `PATCH`
-- Replace all remaining non-English text, comments, test fixtures, and non-English language tags across `src/reply.py` (comment on `_match_heredoc_terminator()`), `tests/test_bundle.py`, `tests/test_reply.py`, `tests/test_ui.py`, and the `F104` example line in `TODO_ARCHIVE.md`:
-  - Rewrite non-English comments, sample headers (such as `Chat-Lang`), and sample reply prose to English.
-  - Keep multi-byte UTF-8 test cases using short neutral Unicode tokens (for example `café` or `日本語`) rather than non-English prose.
-  - Rebuild `run` via `python3 build.py && python3 build.py --check`.
-- Acceptance criteria:
-  - No non-English prose or non-English language tags remain in `src/`, `run`, `tests/`, `README.md`, `docs/`, `agents/`, `AGENTS.md`, `TODO.md`, or `TODO_ARCHIVE.md`.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
----
-
+- ❌ [CANCELED] B23: Replace remaining non-English text and language tags in code, tests, and archive — *2026-12-15, Consolidated into B32*
 - ✅ [DONE] F131: Bold Stats line in inline END STEP cards when output exceeds 100k chars — *2026-12-15, verified: LARGE_OUTPUT_WARN_BYTES in src/ui.py, bold Stats row on END STEP output > 100k bytes, and unit tests in tests/test_ui.py* · depends: `B28`
 - ✅ [DONE] B28: Wrap inline card status lines to card width before closing bottom border — *2026-12-15, Verified inline card closing status wrapping to card_cols(term_cols) - 2 via _format_closing_status across offer_clipboard_copy, confirm_execution, and prompt_yes_no_box with terminal grid simulation tests.* · depends: `F130 -> F126 -> B29`, `B30`
 - ✅ [DONE] B29: Match wrapped 70-column Workdir lines and normalize macOS /private/var symlinks in UI tests — *2026-12-15, verified wrapped Workdir KV SGR continuation, full cwd comparison, and absolute-only symlink resolution in _shorten_home_path* · depends: `F130 -> F126`
