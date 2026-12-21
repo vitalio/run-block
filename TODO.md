@@ -1,3 +1,23 @@
+### 🎯 [NEXT] F135: Color-grade bold token counts in inline card Stats rows
+
+> - **Depends on:** `F131`
+
+- Bump: `MINOR`
+- Update inline card `Stats:` token styling in `src/ui.py` (`_kv_line_colors()`, `_colorize_kv_line()`, `_colorize_kv_lines()`, `_build_end_step_lines()`) while keeping fullscreen `bright=True` header callers (`src/ui_info.py`, `src/ui_viewers.py`, `src/ui_sections.py`) unchanged:
+  - **Key & non-token segments:** keep the `Stats:` header key dim (`_KEY_COLOR = "\x1b[2m"`) and render all non-token segments of the `Stats:` value (`<N> chars`, `<duration>`, `(<N> parts)`, `(edited)`, and ` · ` separators) in normal unbolded default foreground text across all inline cards (`START SESSION`, `START STEP`, `END STEP`, `SYNTAX ERROR`, `NOT RUN`).
+  - **Remove large-output whole-row bolding:** remove `_bold_stats_header_lines()` and its `len(out_bytes) > LARGE_OUTPUT_WARN_BYTES` call in `_build_end_step_lines()` (introduced in `F131`), keeping `LARGE_OUTPUT_WARN_BYTES = 100_000` solely for outbound large-output copy/send warnings and confirmations (`src/ui_dialogue.py`, `src/ui_prompt.py`, `src/ui_ribbon.py`).
+  - **Always-bold color-graded token span:** when `_use_color()` is enabled (`bright=False`), render only the token span (`~<lo>–<hi> tokens` or `~<n> tokens`) always bold and color-graded by the upper token estimate (`hi`, consistently across both `_phase_stats_line()` and preformatted `stats: str` callers of `build_box_body_lines()`, `format_clipboard_box()`, and `format_info_box()`):
+    - `<= 10_000` tokens (`<= 10.0k`): bold green (`\x1b[1;32m`);
+    - `10_001 .. 30_000` tokens (`10.1k .. 30.0k`): bold yellow (`\x1b[1;33m`);
+    - `> 30_000` tokens (`> 30.0k`): bold red (`\x1b[1;31m`).
+  - **Wrapped continuation lines:** handle both pre-wrapped `Stats:` continuation lines produced by `format_session_header_lines()` (`val` + `cont_vals` in `_colorize_kv_lines()`, including when `~... tokens` splits across lines) and post-colorization wrapping in `_wrap_box_line()` on narrow cards (`MAX_CARD_COLS = 70` or narrower terminals) so bold+color SGR applies strictly to the token span without bleeding into adjacent segments or dropping across line wraps, and emit zero ANSI codes when `_use_color()` is false (`NO_COLOR` or non-TTY).
+- Acceptance criteria:
+  - Inline card `Stats:` rows across `START SESSION`, `START STEP`, `END STEP`, `SYNTAX ERROR`, and `NOT RUN` keep `Stats:` dim gray, render non-token segments as normal unbolded default text (even when `END STEP` output exceeds `100_000` bytes), and render the `~... tokens` span always bold in green (`<= 10k`), yellow (`10k..30k`), or red (`> 30k`), including when wrapped across continuation lines.
+  - Fullscreen `bright=True` `_colorize_kv_line()` rendering and `NO_COLOR` / non-TTY plain-text output remain unaffected, and `LARGE_OUTPUT_WARN_BYTES = 100_000` remains intact for outbound copy/send guards.
+  - Unit tests in `tests/test_ui.py` cover all three color thresholds (range and single-value token spans), all inline card kinds, `> 100_000`-byte `END STEP` output, wrapped `Stats:` continuation lines splitting the token span, `bright=True` invariance, and `NO_COLOR=1`, passing `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests`.
+
+---
+
 ### 🎯 [NEXT] B38: Skip shell function bodies and compound blocks in progress instrumentation
 
 > - **Note:** changes requested: fix array-literal compound tracking, double-quoted cmdsub case/comment lexing, += and multi-assign sh_vars updates, post-run _pre_text filtering, and dead symbols/fields
