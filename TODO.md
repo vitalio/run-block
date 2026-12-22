@@ -1,6 +1,7 @@
-### 🎯 [NEXT] B43: Clamp non-interactive NOT RUN and SYNTAX ERROR card headers to card width
+### 🔎 [REVIEW] B43: Clamp non-interactive NOT RUN and SYNTAX ERROR card headers to card width
 
 > - **Depends on:** `B42`
+> - **Note:** Clamped non-interactive NOT RUN and SYNTAX ERROR inline card headers via card_cols() max_width and added TestRunner path/height regression tests.
 
 - Bump: `PATCH`
 - Clamp non-interactive `NOT RUN` and `SYNTAX ERROR` inline card headers in `src/runner.py`:
