@@ -1,11 +1,11 @@
 ### 🎯 [NEXT] B42: Close urllib.error.HTTPError in fetch_remote_script on --update HTTP failures
 
 - Bump: `PATCH`
-- Close `urllib.error.HTTPError` response streams in `fetch_remote_script()` (`src/cli.py:16-32`):
-  - Catch `urllib.error.HTTPError` around `urllib.request.urlopen(req, timeout=15)` in `fetch_remote_script()` and call `exc.close()` in a `finally:` block before re-raising (matching `_open_sse_request()` in `src/agent.py:1217-1228`), so `cmd_check_update()` (`src/cli.py:35-48`) and `cmd_update()` (`src/cli.py:51-82`) never leak unclosed HTTP 4xx/5xx error streams or emit `ResourceWarning` on Python 3.14+/3.15.
-  - Add HTTP 4xx/5xx regression coverage in `TestCli` (`tests/test_cli.py`) for both `--check-update` and `--update`, asserting exit code `1`, `stderr` failure diagnostics, deterministic `exc.close()` cleanup, and zero `ResourceWarning` warnings.
+- Close `urllib.error.HTTPError` response streams in `fetch_remote_script()` (`src/cli.py:14-30`):
+  - Lazy-import `urllib.error` alongside `urllib.request` inside `fetch_remote_script()` (keeping `urllib.*` out of `src/header.py` so `TestCli.test_help_and_version`'s lazy-import check passes), catch `urllib.error.HTTPError` around `urllib.request.urlopen(req, timeout=15)`, and close the error stream via `try: exc.close() except Exception: pass` in a `finally:` block before re-raising (matching `_open_sse_request()` in `src/agent.py:1207-1208, 1217-1228`), so `cmd_check_update()` (`src/cli.py:33-45`) and `cmd_update()` (`src/cli.py:48-75`) never leak unclosed HTTP 4xx/5xx error streams or emit `ResourceWarning` on Python 3.14+/3.15.
+  - Add offline HTTP 4xx/5xx regression coverage in `TestCli` (`tests/test_cli.py`, mocking `urllib.request.urlopen` following `test_http_error_wrapped_in_agent_api_error` in `tests/test_agent.py:808-840` across both non-`None` error streams and `fp=None`) for both `--update --check` and `--update`, asserting exit code `1`, `stderr` failure diagnostics, an untouched target binary on failed `--update`, deterministic `exc.close()` cleanup, and zero `ResourceWarning` warnings after `gc.collect()`.
 - Acceptance criteria:
-  - Failed `--check-update` and `--update` HTTP responses return exit code `1` with diagnostics on `stderr` and close the `HTTPError` stream without `ResourceWarning`.
+  - Failed `--update --check` and `--update` HTTP responses return exit code `1` with diagnostics on `stderr`, leave the installed binary untouched, and close the `HTTPError` stream without `ResourceWarning`.
   - `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -W error::ResourceWarning -m unittest discover -s tests` pass.
 
 ---
