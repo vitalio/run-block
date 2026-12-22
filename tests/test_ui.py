@@ -1062,7 +1062,11 @@ class TestStepCardSections(RunBlockTestCase):
         self.assertTrue(out_line.endswith(f"/tmp/out{reset}"))
 
     def test_stats_token_color_grading_across_cards_and_wraps(self):
+        self.assertEqual(self.mod._STATS_TOK_LOW_MAX, 10_000)
+        self.assertEqual(self.mod._STATS_TOK_MID_MAX, 50_000)
         self.assertEqual(self.mod.LARGE_OUTPUT_WARN_BYTES, 100_000)
+        self.assertEqual(self.mod.HEAVY_ACCENT_TOK, 3000)
+        self.assertEqual(self.mod.HEAVY_WARN_TOK, 10000)
         self.assertFalse(hasattr(self.mod, "_BOLD_STYLE"))
         self.assertFalse(hasattr(self.mod, "_bold_stats_header_lines"))
 
@@ -1082,14 +1086,18 @@ class TestStepCardSections(RunBlockTestCase):
             ("~10.1k tokens", yellow),
             ("~30000 tokens", yellow),
             ("~30.0k tokens", yellow),
+            ("~30.1k tokens", yellow),
+            ("~50000 tokens", yellow),
+            ("~50.0k tokens", yellow),
             ("~9.5k–10.1k tokens", yellow),
             ("~25.0k–28.6k tokens", yellow),
-            ("~26.2k–30.0k tokens", yellow),
-            ("~30001 tokens", red),
-            ("~30.1k tokens", red),
+            ("~30.0k–34.3k tokens", yellow),
+            ("~43.8k–50.0k tokens", yellow),
+            ("~50001 tokens", red),
+            ("~50.1k tokens", red),
             ("~1.0M tokens", red),
-            ("~28.0k–30.1k tokens", red),
-            ("~30.0k–34.3k tokens", red),
+            ("~43.8k–50.1k tokens", red),
+            ("~50.0k–57.1k tokens", red),
             ("~875.0k–1.0M tokens", red),
         ]
         with unittest.mock.patch.object(self.mod, "_use_color", return_value=True):
@@ -1106,8 +1114,9 @@ class TestStepCardSections(RunBlockTestCase):
             for raw_len, expected_hi, expected_sgr in (
                 (35_171, "10.0k", green),
                 (35_172, "10.1k", yellow),
-                (105_171, "30.0k", yellow),
-                (105_172, "30.1k", red),
+                (105_172, "30.1k", yellow),
+                (175_175, "50.0k", yellow),
+                (175_176, "50.1k", red),
             ):
                 with self.subTest(raw_len=raw_len):
                     stats_ln = self.mod._phase_stats_line(b"x" * raw_len, "1.2s", False)
@@ -1144,11 +1153,19 @@ class TestStepCardSections(RunBlockTestCase):
                     ],
                 ),
                 (
-                    "mid_range",
+                    "mid_range_yellow",
                     ["Stats:   120.0k chars · ~30.0k–", "         34.3k tokens · 1.5s"],
                     [
-                        f"{key_col}Stats:{reset}   120.0k chars · {red}~30.0k–{reset}",
-                        f"         {red}34.3k tokens{reset} · 1.5s",
+                        f"{key_col}Stats:{reset}   120.0k chars · {yellow}~30.0k–{reset}",
+                        f"         {yellow}34.3k tokens{reset} · 1.5s",
+                    ],
+                ),
+                (
+                    "mid_range",
+                    ["Stats:   200.0k chars · ~50.0k–", "         57.1k tokens · 1.5s"],
+                    [
+                        f"{key_col}Stats:{reset}   200.0k chars · {red}~50.0k–{reset}",
+                        f"         {red}57.1k tokens{reset} · 1.5s",
                     ],
                 ),
                 (
@@ -1205,7 +1222,7 @@ class TestStepCardSections(RunBlockTestCase):
                 )
                 syn_box = self.mod.format_info_box("SYNTAX ERROR", syn_body)
                 nr_body = self.mod.build_box_body_lines(
-                    out, rc=2, stats="140.0k chars · ~35.0k–40.0k tokens",
+                    out, rc=2, stats="210.0k chars · ~52.5k–60.0k tokens",
                     extra_lines=["Reason: blocked", f"Output: {out}"],
                     label="s_grade/1", sdir=sdir,
                 )
@@ -1227,10 +1244,11 @@ class TestStepCardSections(RunBlockTestCase):
                         self.assertIn(exp_col, s_row)
                         self.assertEqual(s_row.split("tokens", 1)[1], f"{reset}{tail_txt}")
 
-                # > 100_000-byte END STEP outputs: 100_001 B (~28.6k -> yellow) and 120_000 B (~34.3k -> red)
+                # > 100_000-byte END STEP outputs: 100_001 B and 120_000 B grade yellow; 200_000 B (> 50.0k) grades red
                 for n_bytes, chars_lbl, range_lbl, exp_col in (
                     (self.mod.LARGE_OUTPUT_WARN_BYTES + 1, "100.0k chars", "~25.0k–28.6k", yellow),
-                    (120_000, "120.0k chars", "~30.0k–34.3k", red),
+                    (120_000, "120.0k chars", "~30.0k–34.3k", yellow),
+                    (200_000, "200.0k chars", "~50.0k–57.1k", red),
                 ):
                     out.write_bytes(b"x" * n_bytes)
                     clip_gt, _, _ = self.mod.format_clipboard_box(
