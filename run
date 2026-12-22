@@ -3679,6 +3679,278 @@ def _analyze_python_ast(
     _visit(tree)
 
 
+_PY_DASH_C_HEAD_RE = re.compile(r"^python3?(?:\s+-[A-Za-z0-9]+)*\s+-c\s+(['\"])")
+
+
+def _consume_shell_ws(s: str) -> tuple[bool, str]:
+    n = len(s)
+    i = 0
+    saw_blank = False
+    while i < n:
+        ch = s[i]
+        if ch in (" ", "\t"):
+            saw_blank = True
+            i += 1
+        elif ch == "\\" and i + 1 < n and s[i + 1] == "\n":
+            i += 2
+        elif ch == "\\" and i + 2 < n and s[i + 1 : i + 3] == "\r\n":
+            i += 3
+        else:
+            break
+    return (True, s[i:]) if saw_blank else (False, s)
+
+
+def _consume_shell_token(s: str, *, allow_empty: bool = False) -> tuple[str, str] | None:
+    if not s:
+        return ("", "") if allow_empty else None
+    if _consume_shell_ws(s)[0]:
+        return ("", s) if allow_empty else None
+    if s[0] in ";|&()<>\r\n" or (not allow_empty and s[0] == "#"):
+        return None
+    if allow_empty:
+        pure = _consume_pure_assign_rhs(s)
+        if pure is not None:
+            tail = pure[1]
+            return s[: len(s) - len(tail)], tail
+    dollar = chr(36)
+    n, i = len(s), 0
+    while i < n:
+        ch = s[i]
+        if ch in " \t\r\n;|&()<>":
+            break
+        if ch == "\\":
+            if i + 1 >= n:
+                return None
+            if s[i + 1] == "\n":
+                if i + 2 >= n or s[i + 2] in " \t\r\n;|&()<>":
+                    break
+                i += 2
+                continue
+            if s[i + 1 : i + 3] == "\r\n":
+                if i + 3 >= n or s[i + 3] in " \t\r\n;|&()<>":
+                    break
+                i += 3
+                continue
+            i += 2
+            continue
+        if ch == "'":
+            j = s.find("'", i + 1)
+            if j == -1:
+                return None
+            i = j + 1
+            continue
+        if ch == '"':
+            q_stack = ['"']
+            j = _scan_quote_stack(s, i + 1, q_stack, stop_when_empty=True)
+            if q_stack:
+                return None
+            i = j
+            continue
+        if ch == "`":
+            j = _skip_shell_atom(s, i)
+            if j < i + 2 or j > n or s[j - 1] != "`":
+                return None
+            i = j
+            continue
+        if ch == dollar and i + 1 < n and s[i + 1] in ("'", "{", "("):
+            nxt = s[i + 1]
+            if nxt in ("'", "{"):
+                end_ch = "'" if nxt == "'" else "}"
+                j = _skip_shell_atom(s, i)
+                if j < i + 3 or j > n or s[j - 1] != end_ch:
+                    return None
+                i = j
+                continue
+            if i + 2 < n and s[i + 2] == "(":
+                j = _skip_shell_atom(s, i)
+                if j < i + 5 or j > n or s[j - 2 : j] != "))":
+                    return None
+                i = j
+                continue
+            sub_stack = [dollar + "("]
+            j = _scan_bash_compound_tokens(s, i + 2, sub_stack, stop_when_empty=True)[0]
+            if sub_stack:
+                return None
+            i = j
+            continue
+        i += 1
+    if i == 0 and not allow_empty:
+        return None
+    return s[:i], s[i:]
+
+
+def _extract_assign_scalar(raw_token: str) -> str:
+    if not raw_token:
+        return ""
+    pure = _consume_pure_assign_rhs(raw_token)
+    if pure is not None and pure[0] and not pure[1]:
+        return pure[0][0]
+    try:
+        parts = shlex.split(raw_token)
+        if parts:
+            return parts[0]
+    except ValueError:
+        pass
+    return raw_token.strip().strip("'\"")
+
+
+def _is_valid_core_cmd(cand: str) -> bool:
+    return bool(cand) and cand[0] != "#" and cand[0] not in ";|&()<>\r\n"
+
+
+def _split_leading_env_prefix_details(stmt: str) -> tuple[list[str], str, tuple[str, str] | None]:
+    orig = stmt.strip()
+    if not orig or orig.startswith("#"):
+        return [], orig, None
+    env_items: list[str] = []
+    cwd_assign: tuple[str, str] | None = None
+    used_wrapper = False
+    cur = orig
+
+    def _rec(item: str) -> None:
+        if item and item not in env_items:
+            env_items.append(item)
+
+    while _is_valid_core_cmd(cur):
+        while _is_valid_core_cmd(cur):
+            m_asgn = _ASSIGN_HEAD_RE.match(cur)
+            if not m_asgn:
+                break
+            vname, rhs = m_asgn.group(1), m_asgn.group(3)
+            tok_res = _consume_shell_token(rhs, allow_empty=True)
+            if tok_res is None:
+                return [], orig, None
+            raw_rhs, tail = tok_res
+            saw_ws, next_cur = _consume_shell_ws(tail)
+            if not saw_ws or not _is_valid_core_cmd(next_cur):
+                return [], orig, None
+            _rec(vname)
+            if vname.endswith("_CWD"):
+                cwd_assign = (vname, _extract_assign_scalar(raw_rhs))
+            cur = next_cur
+
+        w_res = _consume_shell_token(cur, allow_empty=False)
+        if w_res is None or w_res[0] not in ("env", "/usr/bin/env"):
+            break
+        checkpoint = (list(env_items), cur, cwd_assign)
+        saw_ws, env_cur = _consume_shell_ws(w_res[1])
+        if not saw_ws or not _is_valid_core_cmd(env_cur):
+            break
+        opts_open, env_ok = True, True
+        while env_cur:
+            if not _is_valid_core_cmd(env_cur):
+                env_ok = False
+                break
+            m_asgn = _ASSIGN_HEAD_RE.match(env_cur)
+            if m_asgn:
+                vname, rhs = m_asgn.group(1), m_asgn.group(3)
+                tok_res = _consume_shell_token(rhs, allow_empty=True)
+                if tok_res is None:
+                    env_ok = False
+                    break
+                raw_rhs, tail = tok_res
+                saw_ws2, next_env = _consume_shell_ws(tail)
+                if not saw_ws2 or not _is_valid_core_cmd(next_env):
+                    env_ok = False
+                    break
+                _rec(vname)
+                if vname.endswith("_CWD"):
+                    cwd_assign = (vname, _extract_assign_scalar(raw_rhs))
+                env_cur = next_env
+                continue
+            if opts_open and env_cur.startswith("-"):
+                opt_res = _consume_shell_token(env_cur, allow_empty=False)
+                if opt_res is None:
+                    env_ok = False
+                    break
+                opt_w, opt_t = opt_res
+                if opt_w == "--":
+                    opts_open = False
+                    saw_ws2, env_cur = _consume_shell_ws(opt_t)
+                    env_ok = saw_ws2 and _is_valid_core_cmd(env_cur)
+                    if not env_ok:
+                        break
+                    continue
+                if opt_w in ("-i", "--ignore-environment", "-"):
+                    _rec("-i")
+                    saw_ws2, env_cur = _consume_shell_ws(opt_t)
+                    env_ok = saw_ws2 and _is_valid_core_cmd(env_cur)
+                    if not env_ok:
+                        break
+                    continue
+                if opt_w in ("-u", "--unset", "-iu"):
+                    if opt_w == "-iu":
+                        _rec("-i")
+                    saw_ws2, after_u = _consume_shell_ws(opt_t)
+                    u_res = _consume_shell_token(after_u, allow_empty=False) if (saw_ws2 and _is_valid_core_cmd(after_u)) else None
+                    if u_res is None:
+                        env_ok = False
+                        break
+                    u_name = _extract_assign_scalar(u_res[0])
+                    saw_ws3, env_cur = _consume_shell_ws(u_res[1])
+                    if not u_name or not saw_ws3 or not _is_valid_core_cmd(env_cur):
+                        env_ok = False
+                        break
+                    _rec(f"-u {u_name}")
+                    continue
+                if (opt_w.startswith("-u") and len(opt_w) > 2) or (opt_w.startswith("-iu") and len(opt_w) > 3):
+                    if opt_w.startswith("-iu"):
+                        _rec("-i")
+                        u_name = _extract_assign_scalar(opt_w[3:])
+                    else:
+                        u_name = _extract_assign_scalar(opt_w[2:])
+                    saw_ws2, env_cur = _consume_shell_ws(opt_t)
+                    if not u_name or not saw_ws2 or not _is_valid_core_cmd(env_cur):
+                        env_ok = False
+                        break
+                    _rec(f"-u {u_name}")
+                    continue
+                if opt_w.startswith("--unset="):
+                    u_name = _extract_assign_scalar(opt_w[len("--unset=") :])
+                    saw_ws2, env_cur = _consume_shell_ws(opt_t)
+                    if not u_name or not saw_ws2 or not _is_valid_core_cmd(env_cur):
+                        env_ok = False
+                        break
+                    _rec(f"-u {u_name}")
+                    continue
+                env_ok = False
+                break
+            break
+        if env_ok and _is_valid_core_cmd(env_cur):
+            cur = env_cur
+            used_wrapper = True
+        else:
+            env_items, cur, cwd_assign = checkpoint
+            break
+
+    if (not env_items and not used_wrapper) or not _is_valid_core_cmd(cur):
+        return [], orig, None
+    return env_items, cur, cwd_assign
+
+
+def _split_leading_env_prefix(stmt: str) -> tuple[list[str], str]:
+    items, core_cmd, _ = _split_leading_env_prefix_details(stmt)
+    return items, core_cmd
+
+
+def _format_env_op_desc(core_desc: str, env_items: list[str]) -> str:
+    return f"{core_desc} (env: {', '.join(env_items)})" if env_items else core_desc
+
+
+def _unescape_bash_dq_python(code: str) -> str:
+    dollar = chr(36)
+    out: list[str] = []
+    i, n = 0, len(code)
+    while i < n:
+        if code[i] == "\\" and i + 1 < n and code[i + 1] in ('"', "\\", "`", dollar):
+            out.append(code[i + 1])
+            i += 2
+        else:
+            out.append(code[i])
+            i += 1
+    return "".join(out)
+
+
 def summarize_script_actions(
     script_text: str,
     work_dir: Path | None = None,
@@ -3772,7 +4044,25 @@ def summarize_script_actions(
                             return cand1
         return None
 
-    def _infer_op_dir(cmd_str: str) -> tuple[str, str]:
+    def _infer_op_dir(
+        cmd_str: str,
+        *,
+        cwd_assign: tuple[str, str] | None = None,
+        core_cmd: str | None = None,
+        env_items: list[str] | None = None,
+    ) -> tuple[str, str]:
+        if cwd_assign is not None:
+            cwd_var, raw_cwd = cwd_assign
+            expanded_cwd = _expand_sh_vars(raw_cwd, sh_vars)
+            target_cwd = ", ".join(expanded_cwd)
+            rem_items = [it for it in (env_items or []) if it != cwd_var]
+            rest_desc = _format_env_op_desc(core_cmd if core_cmd is not None else cmd_str, rem_items)
+            try:
+                exp0 = os.path.expanduser(expanded_cwd[0].replace(chr(36) + "HOME", home_str))
+                if (wdir / exp0).resolve() != wdir.resolve():
+                    return target_cwd, rest_desc
+            except Exception:
+                return target_cwd, rest_desc
         m_cwd_env = re.match(
             r'^([A-Za-z_][A-Za-z0-9_]*_CWD)=("[^"]+"|\'[^\']+\'|[^\s;|&#()]+)\s+(.+)$',
             cmd_str,
@@ -3825,9 +4115,16 @@ def summarize_script_actions(
         end_line: int = 0,
         *,
         include_step: bool = True,
+        cwd_assign: tuple[str, str] | None = None,
+        core_cmd: str | None = None,
+        env_items: list[str] | None = None,
     ) -> int | None:
         operations.append((tag, desc))
-        g_dir, short_desc = _infer_op_dir(desc) if tag in ("read", "write", "git", "exec") else (cur_group_dir, desc)
+        g_dir, short_desc = (
+            _infer_op_dir(desc, cwd_assign=cwd_assign, core_cmd=core_cmd, env_items=env_items)
+            if tag in ("read", "write", "git", "exec")
+            else (cur_group_dir, desc)
+        )
         _append_group_item(g_dir, tag, short_desc)
         if include_step:
             step_no: int | None = len(operation_steps) + 1
@@ -3861,7 +4158,10 @@ def summarize_script_actions(
     py_quote: str | None = None
     py_buf: list[str] = []
     py_start = 0
+    py_env_items: list[str] = []
     sh_eof: str | None = None
+    sh_env_items: list[str] = []
+    sh_cwd_assign: tuple[str, str] | None = None
 
     def _py_item_dir_and_rel(item: str) -> tuple[str, str, bool]:
         m_del = re.match(r"^([a-z_]+)\((.+)\)$", item)
@@ -3889,11 +4189,25 @@ def summarize_script_actions(
         rem = len(items) - max_shown
         return f"{shown} (+{rem} more, {len(items)} total)"
 
-    def _emit_py_op(buf_lines: list[str], start_line: int, end_line: int = 0, *, include_step: bool = True) -> None:
+    def _emit_py_op(
+        buf_lines: list[str],
+        start_line: int,
+        end_line: int = 0,
+        *,
+        include_step: bool = True,
+        env_items: list[str] | None = None,
+        dq_escaped: bool = False,
+    ) -> None:
         pw: list[str] = []
         pr: list[str] = []
         pe: list[str] = []
-        _analyze_python_ast("\n".join(buf_lines), pw, pr, pe, [], start_line)
+        py_src = "\n".join(buf_lines)
+        if dq_escaped and "\\\"" in py_src:
+            try:
+                ast.parse(py_src)
+            except SyntaxError:
+                py_src = _unescape_bash_dq_python(py_src)
+        _analyze_python_ast(py_src, pw, pr, pe, [], start_line)
         for x in pw:
             _add_unique(writes, x)
         for x in pr:
@@ -3915,8 +4229,10 @@ def summarize_script_actions(
         n_lines = len([ln for ln in buf_lines if ln.strip()]) or len(buf_lines) or 1
         total_paths = len(pw) + len(pr)
         if len(dir_buckets) > 1 or has_external or total_paths > 1:
-            head_desc = f"{n_lines} line{'s' if n_lines != 1 else ''}" + (
-                f" — calls: {', '.join(pe)}" if pe else ""
+            head_desc = _format_env_op_desc(
+                f"{n_lines} line{'s' if n_lines != 1 else ''}"
+                + (f" — calls: {', '.join(pe)}" if pe else ""),
+                env_items or [],
             )
             parent_step = add_op("python", head_desc, line=start_line, end_line=end_line, include_step=include_step)
             for g_dir, bucket in dir_buckets.items():
@@ -3946,7 +4262,11 @@ def summarize_script_actions(
             parts.append("reads: " + _format_py_items(pr))
         if pe:
             parts.append("calls: " + ", ".join(pe))
-        desc = f"{n_lines} line{'s' if n_lines != 1 else ''}" + (f" — {'; '.join(parts)}" if parts else "")
+        desc = _format_env_op_desc(
+            f"{n_lines} line{'s' if n_lines != 1 else ''}"
+            + (f" — {'; '.join(parts)}" if parts else ""),
+            env_items or [],
+        )
         add_op("python", desc, line=start_line, end_line=end_line, include_step=include_step)
     sh_cmd: str = ""
     sh_lines: int = 0
@@ -4007,29 +4327,40 @@ def summarize_script_actions(
                 except Exception:
                     _add_unique(cd_dirs, raw_target)
             return
+        env_items, core_cmd, cwd_assign = _split_leading_env_prefix_details(st)
+        op_desc = _format_env_op_desc(core_cmd, env_items)
         inc = not in_func
-        if re.match(r"^git\s+", st):
-            _add_unique(git_cmds, st)
-            add_op("git", st, line=line_no, end_line=end_no, include_step=inc)
+        op_kw = dict(
+            line=line_no,
+            end_line=end_no,
+            include_step=inc,
+            cwd_assign=cwd_assign,
+            core_cmd=core_cmd,
+            env_items=env_items,
+        )
+        if re.match(r"^git\s+", core_cmd):
+            _add_unique(git_cmds, op_desc)
+            add_op("git", op_desc, **op_kw)
             return
-        if re.match(r"^(?:rm|cp|mv|mkdir|chmod|touch)\s+", st):
-            _add_unique(writes, st)
-            add_op("write", st, line=line_no, end_line=end_no, include_step=inc)
+        if re.match(r"^(?:rm|cp|mv|mkdir|chmod|touch)\s+", core_cmd):
+            _add_unique(writes, op_desc)
+            add_op("write", op_desc, **op_kw)
             return
-        if re.match(r"^(?:cat|nl|grep|ls|head|tail|find|which|command\s+-v|wc|stat|file|sed\s+-n)\s+", st):
-            _add_unique(reads, st)
-            add_op("read", st, line=line_no, end_line=end_no, include_step=inc)
+        if re.match(r"^(?:cat|nl|grep|ls|head|tail|find|which|command\s+-v|wc|stat|file|sed\s+-n)\s+", core_cmd):
+            _add_unique(reads, op_desc)
+            add_op("read", op_desc, **op_kw)
             return
-        add_op("exec", st, line=line_no, end_line=end_no, include_step=inc)
-        _add_unique(exec_cmds, st)
+        add_op("exec", op_desc, **op_kw)
+        _add_unique(exec_cmds, op_desc)
 
     for idx, raw, end_idx in _iter_logical_lines(script_text):
         s = raw.strip()
         if py_eof is not None:
             if s == py_eof:
-                _emit_py_op(py_buf, py_start, idx, include_step=not py_in_func)
+                _emit_py_op(py_buf, py_start, idx, include_step=not py_in_func, env_items=py_env_items)
                 py_eof = None
                 py_buf = []
+                py_env_items = []
             else:
                 py_buf.append(raw)
             continue
@@ -4037,29 +4368,50 @@ def summarize_script_actions(
             if s == py_quote or (s.endswith(py_quote) and not s.endswith("\\" + py_quote)):
                 if s != py_quote:
                     py_buf.append(raw.rstrip()[:-1])
-                _emit_py_op(py_buf, py_start, idx, include_step=not py_in_func)
+                _emit_py_op(
+                    py_buf,
+                    py_start,
+                    idx,
+                    include_step=not py_in_func,
+                    env_items=py_env_items,
+                    dq_escaped=(py_quote == '"'),
+                )
                 py_quote = None
                 py_buf = []
+                py_env_items = []
             else:
                 py_buf.append(raw)
             continue
         if sh_eof is not None:
             if s == sh_eof:
                 line_lbl = f"{sh_lines} line{'s' if sh_lines != 1 else ''}"
+                base_sh_desc = f"{sh_cmd} ({line_lbl})"
+                sh_desc = _format_env_op_desc(base_sh_desc, sh_env_items)
+                sh_bucket = _format_env_op_desc(sh_cmd, sh_env_items)
                 m_redir = HEREDOC_REDIRECT_TARGET_RE.search(sh_cmd)
                 inc_sh = not sh_in_func
+                sh_kw = dict(
+                    line=sh_start,
+                    end_line=idx,
+                    include_step=inc_sh,
+                    cwd_assign=sh_cwd_assign,
+                    core_cmd=base_sh_desc,
+                    env_items=sh_env_items,
+                )
                 if m_redir:
                     target_f = m_redir.group(1).strip("'\"")
                     _add_unique(writes, target_f)
-                    add_op("write", f"{sh_cmd} ({line_lbl})", line=sh_start, end_line=idx, include_step=inc_sh)
+                    add_op("write", sh_desc, **sh_kw)
                 elif re.match(r"^git\s+", sh_cmd):
-                    _add_unique(git_cmds, sh_cmd)
-                    add_op("git", f"{sh_cmd} ({line_lbl})", line=sh_start, end_line=idx, include_step=inc_sh)
+                    _add_unique(git_cmds, sh_bucket)
+                    add_op("git", sh_desc, **sh_kw)
                 else:
-                    _add_unique(exec_cmds, sh_cmd)
-                    add_op("exec", f"{sh_cmd} ({line_lbl})", line=sh_start, end_line=idx, include_step=inc_sh)
+                    _add_unique(exec_cmds, sh_bucket)
+                    add_op("exec", sh_desc, **sh_kw)
                 sh_eof = None
                 sh_cmd = ""
+                sh_env_items = []
+                sh_cwd_assign = None
                 sh_lines = 0
                 sh_start = 0
             else:
@@ -4119,30 +4471,51 @@ def summarize_script_actions(
         if _FUNC_HEADER_RE.match(s_code):
             continue
 
-        m_py = PY_HEREDOC_START_RE.search(s)
+        line_env_items, line_core_cmd, line_cwd_assign = _split_leading_env_prefix_details(s)
+        m_py = PY_HEREDOC_START_RE.search(line_core_cmd)
         if m_py:
             py_blocks += 1
             py_eof = m_py.group(1)
             py_buf = []
             py_start = idx
             py_in_func = was_in_func or now_in_func
+            py_env_items = line_env_items
             continue
-        m_pyc = PY_DASH_C_START_RE.match(s)
-        if m_pyc:
+        m_pyc_head = _PY_DASH_C_HEAD_RE.match(line_core_cmd)
+        if m_pyc_head:
             py_blocks += 1
-            q_ch, rest = m_pyc.group(1), m_pyc.group(2)
+            q_ch = m_pyc_head.group(1)
+            q_pos = m_pyc_head.end(1) - 1
             py_in_func = was_in_func or now_in_func
-            if rest.endswith(q_ch) and not rest.endswith("\\" + q_ch):
-                _emit_py_op([rest[:-1]], idx, end_idx, include_step=not py_in_func)
+            if q_ch == "'":
+                close_q = line_core_cmd.find("'", q_pos + 1)
+                closed_code = line_core_cmd[q_pos + 1 : close_q] if close_q != -1 else None
             else:
+                q_stack = ['"']
+                end_q = _scan_quote_stack(line_core_cmd, q_pos + 1, q_stack, stop_when_empty=True)
+                closed_code = line_core_cmd[q_pos + 1 : end_q - 1] if not q_stack else None
+            if closed_code is not None:
+                _emit_py_op(
+                    closed_code.splitlines() or [""],
+                    idx,
+                    end_idx,
+                    include_step=not py_in_func,
+                    env_items=line_env_items,
+                    dq_escaped=(q_ch == '"'),
+                )
+            else:
+                rest = line_core_cmd[q_pos + 1 :]
                 py_quote = q_ch
                 py_buf = [rest] if rest.strip() else []
                 py_start = idx
+                py_env_items = line_env_items
             continue
-        m_sh = SHELL_HEREDOC_START_RE.search(s)
+        m_sh = SHELL_HEREDOC_START_RE.search(line_core_cmd)
         if m_sh:
             sh_eof = m_sh.group(1)
-            sh_cmd = s
+            sh_cmd = line_core_cmd
+            sh_env_items = line_env_items
+            sh_cwd_assign = line_cwd_assign
             sh_lines = 0
             sh_start = idx
             sh_in_func = was_in_func or now_in_func
