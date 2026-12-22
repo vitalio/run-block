@@ -136,6 +136,16 @@ class RunBlockTestCase(unittest.TestCase):
                 os.environ[k] = v
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    def _bounded_tmp_root(self, max_base_len: int) -> Path:
+        if len(str(self.tmp)) <= max_base_len:
+            return self.tmp
+        short_parent = Path("/tmp").resolve() if Path("/tmp").is_dir() else self.tmp.parent
+        if len(str(short_parent)) + 20 > max_base_len:
+            return self.tmp
+        root = Path(tempfile.mkdtemp(prefix="rb_short_", dir=str(short_parent))).resolve()
+        self.addCleanup(shutil.rmtree, root, True)
+        return root
+
     def _assert_ok(self, proc: subprocess.CompletedProcess[str], expected_rc: int = 0) -> None:
         self.assertEqual(
             proc.returncode,

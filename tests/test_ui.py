@@ -218,17 +218,14 @@ class TestUi(RunBlockTestCase):
 
                 # 3. PLAN with differing Workdir (highlighted) and no safety warnings (prompt uncolored),
                 #    including wrapped >70-column Workdir paths (both differing and matching cwd)
-                base_w_cols = len("Workdir: ") + len(str(self.tmp))
-                if base_w_cols + 1 + len("other_workdir") <= 120:
-                    pad_len = max(0, 96 - (base_w_cols + 1 + len("other_workdir")) - 1)
-                    other_dir = (
-                        self.tmp / ("long_segment_" * 8)[:pad_len] / "other_workdir"
-                        if pad_len > 0
-                        else self.tmp / "other_workdir"
-                    )
-                else:
-                    rem_len = max(1, 120 - base_w_cols - 1)
-                    other_dir = self.tmp / ("other_workdir"[:rem_len])
+                w_root = self._bounded_tmp_root(120 - len("Workdir: ") - 1 - len("other_workdir"))
+                min_w_cols = len("Workdir: ") + len(str(w_root)) + 1 + len("other_workdir")
+                pad_len = max(0, 96 - min_w_cols - 1)
+                other_dir = (
+                    w_root / ("long_segment_" * 8)[:pad_len] / "other_workdir"
+                    if pad_len > 0
+                    else w_root / "other_workdir"
+                )
                 other_dir.mkdir(parents=True)
                 self.assertGreaterEqual(len(f"Workdir: {other_dir}"), 70)
                 self.assertLessEqual(len(f"Workdir: {other_dir}"), 120)
@@ -245,6 +242,19 @@ class TestUi(RunBlockTestCase):
                     unwrapped_clean,
                     r"\x1b\[2mWorkdir:\x1b\[0m\s+\x1b\[1;33m" + re.escape(str(other_dir)) + r"\x1b\[0m",
                 )
+                plain_clean = [self.mod.ANSI_RE.sub("", ln) for ln in box_clean.splitlines()]
+                wc_idx = next(i for i, ln in enumerate(plain_clean) if ln.startswith("│ Workdir:"))
+                self.assertTrue(plain_clean[wc_idx + 1].startswith("│          "))
+                self.assertFalse(plain_clean[wc_idx + 1].endswith("…"))
+                self.assertFalse(plain_clean[wc_idx + 2].startswith("│          "))
+                pre_wrapped = [
+                    "Step:      s1/0",
+                    "Workdir:   /first/row",
+                    "           /second/row",
+                    "Component: Parser",
+                    "Role:      execute",
+                ]
+                self.assertEqual(self.mod._align_kv_lines(pre_wrapped), pre_wrapped)
                 with unittest.mock.patch.object(self.mod.os, "getcwd", return_value=str(other_dir)):
                     box_same_long, _, _ = self.mod.format_safety_box(
                         "s1/3b", [], default_yes=True, summary=sum_clean

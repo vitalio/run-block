@@ -138,6 +138,26 @@ class TestBundleView(RunBlockTestCase):
         self.assertIn("[token_budget]", r_start.stdout)
         self.assertNotIn(env_secret, r_start.stdout)
 
+        deep_root = self.tmp / ("d" * 100)
+        deep_proj = deep_root / "f47_proj"
+        deep_proj.mkdir(parents=True)
+        deep_sessions = deep_root / "f47_sessions"
+        r_deep = self._run(
+            [str(SCRIPT)],
+            input=bundle_warn,
+            capture_output=True,
+            text=True,
+            cwd=str(deep_proj),
+            env={**env_thresh, "RUN_BLOCK_DIR": str(deep_sessions), "RUN_BLOCK_CWD": str(deep_proj)},
+            check=False,
+        )
+        self.assertEqual(r_deep.returncode, 0, r_deep.stderr)
+        self.assertIn("[token_budget]", r_deep.stdout)
+        deep_rows = [self.mod.ANSI_RE.sub("", ln) for ln in r_deep.stdout.splitlines()]
+        b_idx = next(i for i, ln in enumerate(deep_rows) if ln.startswith("│ Bundle:"))
+        self.assertTrue(deep_rows[b_idx + 1].endswith("…"))
+        self.assertTrue(deep_rows[b_idx + 2].startswith("│ Stats:"))
+
         meta = self.mod.read_session_meta(sessions / "s1")
         plan_meta = meta.get("bundle_plan")
         self.assertIsInstance(plan_meta, dict)
