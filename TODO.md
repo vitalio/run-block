@@ -1,7 +1,7 @@
-### 🎯 [NEXT] B45: Show executed command first in Script summaries for inline env assignments and env wrappers
+### 🔎 [REVIEW] B45: Show executed command first in Script summaries for inline env assignments and env wrappers
 
 > - **Depends on:** `F137 -> B44`
-> - **Note:** changes requested: fix unquoted parameter expansion splitting, numeric FD redirection handling, and *_CWD / env -u edge cases in _split_leading_env_prefix
+> - **Note:** fixed unquoted parameter expansions, numeric FD redirections, *_CWD continuations/unsets, and env -u identifier validation
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/safety.py` (`_split_leading_env_prefix()`, `summarize_script_actions()`), `tests/test_safety.py`, `tests/test_ui.py`.
