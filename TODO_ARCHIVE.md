@@ -1,3 +1,17 @@
+### ✅ [DONE] B42: Close urllib.error.HTTPError in fetch_remote_script on --update HTTP failures
+
+> - **Note:** 2026-12-22, Verified lazy urllib.error import, HTTPError stream closure in fetch_remote_script(), and offline HTTP 4xx/5xx ResourceWarning regression tests in TestCli.
+
+- Bump: `PATCH`
+- Close `urllib.error.HTTPError` response streams in `fetch_remote_script()` (`src/cli.py:14-30`):
+  - Lazy-import `urllib.error` alongside `urllib.request` inside `fetch_remote_script()` (keeping `urllib.*` out of `src/header.py` so `TestCli.test_help_and_version`'s lazy-import check passes), catch `urllib.error.HTTPError` around `urllib.request.urlopen(req, timeout=15)`, and close the error stream via `try: exc.close() except Exception: pass` in a `finally:` block before re-raising (matching `_open_sse_request()` in `src/agent.py:1207-1208, 1217-1228`), so `cmd_check_update()` (`src/cli.py:33-45`) and `cmd_update()` (`src/cli.py:48-75`) never leak unclosed HTTP 4xx/5xx error streams or emit `ResourceWarning` on Python 3.14+/3.15.
+  - Add offline HTTP 4xx/5xx regression coverage in `TestCli` (`tests/test_cli.py`, mocking `urllib.request.urlopen` following `test_http_error_wrapped_in_agent_api_error` in `tests/test_agent.py:808-840` across both non-`None` error streams and `fp=None`) for both `--update --check` and `--update`, asserting exit code `1`, `stderr` failure diagnostics, an untouched target binary on failed `--update`, deterministic `exc.close()` cleanup, and zero `ResourceWarning` warnings after `gc.collect()`.
+- Acceptance criteria:
+  - Failed `--update --check` and `--update` HTTP responses return exit code `1` with diagnostics on `stderr`, leave the installed binary untouched, and close the `HTTPError` stream without `ResourceWarning`.
+  - `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -W error::ResourceWarning -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] B41: Fix macOS CI test failures (TMPDIR paths, Bash 3.2 cmdsub comments) and HTTPError cleanup
 
 > - **Note:** 2026-12-22, Verified macOS symlinked/long TMPDIR path bounding, START SESSION card clamping and KV continuation alignment, Bash 3.2 cmdsub comment compatibility, and HTTPError cleanup
@@ -465,18 +479,7 @@
 
 ---
 
-### ❌ [CANCELED] D12: Design mc-style fullscreen session catalog and session browser
-
-> - **Depends on:** `F127`, `F123`, `F129`
-> - **Note:** 2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract
-
-- Design an interactive Midnight Commander-style fullscreen session catalog (`run -i` / `run --list` interactive mode in `src/inspect_cmd.py`, `src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_layout.py`) for browsing active and archived (`F123`) sessions:
-  - Two-panel session browser layout: filterable/sortable session list table on the left (session ID, date, workdir, role, task/title, step count, status/completed badge, total tokens/size) and live session preview / step list on the right.
-  - Seamless drill-down: pressing `Enter` on any session opens its full-screen Card Ribbon (`Step 0`, `Step #: Input`, `Step #: Output`) to inspect history or resume/continue execution from any step, and returning from the session ribbon goes back to the session catalog.
-  - Management actions in the catalog: archive/unarchive, clean/delete with bottom-bar modal confirmation, search/filter (`/`), and sort by recency/size/project.
-
----
-
+- ❌ [CANCELED] D12: Design mc-style fullscreen session catalog and session browser — *2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract* · depends: `F127`, `F123`, `F129`
 - ❌ [CANCELED] B26: Clarify in agents/run.md and run-api.md that terminal blocks stay active after DONE — *2026-12-15, Consolidated into B31* · depends: `B23 -> B27 -> B24`
 - ❌ [CANCELED] B24: Detect Python 3.9 EOL syntax errors in --fix hint helper — *2026-12-15, Consolidated into B31* · depends: `B23 -> B27`
 - ❌ [CANCELED] B23: Replace remaining non-English text and language tags in code, tests, and archive — *2026-12-15, Consolidated into B32*
