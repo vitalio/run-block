@@ -161,17 +161,38 @@ def _align_kv_lines(lines: list[str]) -> list[str]:
             i += 1
             continue
         j = i
-        parsed: list[tuple[str, str]] = []
+        entries: list[tuple[str, str, list[str]]] = []
         while j < n:
             mj = _KV_LINE_RE.match(out[j])
             if not mj:
                 break
-            parsed.append((mj.group(1), mj.group(2).lstrip()))
+            k = mj.group(1)
+            v = mj.group(2).lstrip()
+            m_pfx = re.match(r"^[A-Za-z][A-Za-z0-9_-]*:\s+", out[j])
+            conts: list[str] = []
             j += 1
-        if len(parsed) >= 2:
-            key_w = max(len(k) for k, _ in parsed)
-            for idx, (k, v) in enumerate(parsed):
-                out[i + idx] = f"{k.ljust(key_w)} {v}"
+            if m_pfx and v:
+                indent = " " * len(m_pfx.group(0))
+                while (
+                    j < n
+                    and "\x1b[" not in out[j]
+                    and out[j].startswith(indent)
+                    and len(out[j]) > len(indent)
+                    and not out[j][len(indent)].isspace()
+                    and not _KV_LINE_RE.match(out[j])
+                ):
+                    conts.append(out[j][len(indent) :])
+                    j += 1
+            entries.append((k, v, conts))
+        if len(entries) >= 2:
+            key_w = max(len(k) for k, _, _ in entries)
+            cont_indent = " " * (key_w + 1)
+            rebuilt: list[str] = []
+            for k, v, conts in entries:
+                rebuilt.append(f"{k.ljust(key_w)} {v}")
+                for c_val in conts:
+                    rebuilt.append(f"{cont_indent}{c_val}")
+            out[i:j] = rebuilt
         i = j
     return out
 

@@ -1,6 +1,6 @@
-### 🎯 [NEXT] B41: Fix macOS CI test failures (TMPDIR paths, Bash 3.2 cmdsub comments) and HTTPError cleanup
+### 🔎 [REVIEW] B41: Fix macOS CI test failures (TMPDIR paths, Bash 3.2 cmdsub comments) and HTTPError cleanup
 
-> - **Note:** changes requested: 3 tests still fail when symlinked TMPDIR resolves to >= 84 chars (src/bundle.py, tests/test_bundle_view.py, tests/test_ui.py, tests/test_ui_prompt.py)
+> - **Note:** Clamp START SESSION card headers to card width, preserve KV alignment across wrapped continuation rows, and bound 2-row Workdir test paths on long symlinked TMPDIR
 
 - Bump: `PATCH`
 - Resolve all 9 `macos-latest` unit test failures plus the Python 3.15 `HTTPError` `ResourceWarning`:
