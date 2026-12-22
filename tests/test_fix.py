@@ -389,6 +389,63 @@ class TestFix(RunBlockTestCase):
                 self.assertEqual((calls[-1]["auto_start"], calls[-1]["auto_yes"]), (held, not held))
         self.mod._ALT_SCREEN.update(held=False, closer=None)
 
+    def test_validate_fix_ast_allowed_and_forbidden_constructs(self):
+        valid_snippets = (
+            "old = 'a'\nnew = 'b'\nassert text.count(old) == 1\ntext = text.replace(old, new, 1)\n",
+            "def _helper(s):\n    _tmp = s.strip()\n    return _tmp\ntext = _helper(text)\n",
+            "text = re.sub(r'\\s+', ' ', text)\nlines = [ln for ln in text.splitlines() if ln]\n",
+        )
+        for snippet in valid_snippets:
+            with self.subTest(valid=snippet[:24]):
+                self.assertEqual(self.mod.validate_fix_ast(snippet), (True, None))
+
+        ok_syn, err_syn = self.mod.validate_fix_ast("old = 'unterminated\n")
+        self.assertFalse(ok_syn)
+        self.assertIsNotNone(err_syn)
+        self.assertIn("SyntaxError:", err_syn or "")
+
+        rejected_cases = (
+            ("import os\n", "import statements are not allowed in --fix patches"),
+            ("from pathlib import Path\n", "import statements are not allowed in --fix patches"),
+            ("global x\n", "Global is not allowed in --fix patches"),
+            ("def outer():\n    x = 1\n    def inner():\n        nonlocal x\n", "Nonlocal is not allowed in --fix patches"),
+            ("class Patch:\n    pass\n", "ClassDef is not allowed in --fix patches"),
+            ("async def run_async():\n    return 1\n", "AsyncFunctionDef is not allowed in --fix patches"),
+            ("x = text._private\n", "access to private/dunder attribute '_private' is not allowed in --fix"),
+            ("x = text.__class__\n", "access to private/dunder attribute '__class__' is not allowed in --fix"),
+            ("obj._hidden = 1\n", "access to private/dunder attribute '_hidden' is not allowed in --fix"),
+            ("x = __builtins__\n", "access to dunder name '__builtins__' is not allowed in --fix"),
+            ("x = __import__\n", "access to dunder name '__import__' is not allowed in --fix"),
+            ("__dunder = 1\n", "access to dunder name '__dunder' is not allowed in --fix"),
+        )
+        for code, expected_err in rejected_cases:
+            with self.subTest(rejected=expected_err):
+                self.assertEqual(self.mod.validate_fix_ast(code), (False, expected_err))
+
+        self.assertGreaterEqual(len(self.mod.FORBIDDEN_FIX_CALLS), 15)
+        for fn_name in sorted(self.mod.FORBIDDEN_FIX_CALLS):
+            with self.subTest(forbidden_call=fn_name):
+                self.assertEqual(
+                    self.mod.validate_fix_ast(f"{fn_name}()\n"),
+                    (False, f"call to {fn_name}() is not allowed in --fix"),
+                )
+
+    def test_safe_fix_builtins_whitelist_and_isolation(self):
+        builtins_map = self.mod.SAFE_FIX_BUILTINS
+        forbidden = self.mod.FORBIDDEN_FIX_CALLS
+        self.assertTrue(set(builtins_map).isdisjoint(forbidden))
+        self.assertFalse(any(name.startswith("_") for name in builtins_map))
+        for required in ("AssertionError", "ValueError", "bool", "chr", "enumerate", "int", "len", "ord", "sorted", "str", "zip"):
+            self.assertIn(required, builtins_map)
+        for blocked in ("__import__", "breakpoint", "compile", "eval", "exec", "getattr", "globals", "input", "locals", "open", "setattr", "type", "vars"):
+            self.assertNotIn(blocked, builtins_map)
+
+        ns = {"__builtins__": dict(builtins_map), "text": "alpha\nbeta\n"}
+        exec(compile("lines = sorted(text.splitlines(), reverse=True)\ntext = '\\n'.join(lines) + '\\n'", "<fix>", "exec"), ns)
+        self.assertEqual(ns["text"], "beta\nalpha\n")
+        with self.assertRaises(NameError):
+            exec(compile("open('x')", "<fix>", "exec"), {"__builtins__": dict(builtins_map)})
+
 
 if __name__ == "__main__":
     unittest.main()
