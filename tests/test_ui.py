@@ -1594,6 +1594,41 @@ class TestStepCardSections(RunBlockTestCase):
         self.assertEqual(legacy_groups[0][3], [False, True, False, False])
 
 
+    def test_start_step_70col_preview_shows_commands_first_for_long_env_prefixes(self):
+        wdir = Path("/tmp/work")
+        long_root = "/tmp/isolated_xdg_sandbox_workspace_root_with_very_long_directory_prefix"
+        script_text = (
+            f'XDG_DATA_HOME="{long_root}/xdg_data_home" \\\n'
+            f'XDG_CACHE_HOME="{long_root}/xdg_cache_home" \\\n'
+            f'XDG_STATE_HOME="{long_root}/xdg_state_home" \\\n'
+            "  context ticket_agent.ticket=100101 >/dev/null\n"
+            f'XDG_DATA_HOME="{long_root}/xdg_data_home" \\\n'
+            f'XDG_CACHE_HOME="{long_root}/xdg_cache_home" \\\n'
+            f'XDG_STATE_HOME="{long_root}/xdg_state_home" \\\n'
+            "  context ticket_agent.ticket=200202 --tree >/dev/null\n"
+            "GIT_PAGER=cat git diff --stat\n"
+            "env -u ZON_DIR node --test\n"
+        )
+        summary = self.mod.summarize_script_actions(script_text, wdir)
+        with self._no_color():
+            box, _, _ = self.mod.format_safety_box(
+                "s1/1", [], default_yes=True, summary=summary, term_cols=70, term_rows=30
+            )
+        rows = box.splitlines()
+        for ln in rows:
+            self.assertLessEqual(self.mod.display_width(ln), 70, repr(ln))
+        self.assertNotIn("isolated_xdg_sandbox_workspace_root", box)
+        r1 = next(ln for ln in rows if "1. [exec]" in ln)
+        r2 = next(ln for ln in rows if "2. [exec]" in ln)
+        r3 = next(ln for ln in rows if "3. [git]" in ln)
+        r4 = next(ln for ln in rows if "4. [exec]" in ln)
+        self.assertNotEqual(r1, r2)
+        self.assertIn("context ticket_agent.ticket=100101 >/dev/null", r1)
+        self.assertIn("context ticket_agent.ticket=200202 --tree >/dev/null", r2)
+        self.assertIn("git diff --stat (env: GIT_PAGER)", r3)
+        self.assertIn("node --test (env: -u ZON_DIR)", r4)
+        self.assertIn("(env: XDG_DATA_HOME, XDG_CACHE_HOME, XDG_STATE_HOME)", box)
+
     def test_wrapped_tree_operations_preserve_continuation_trunks_and_colors(self):
         wdir = Path("/tmp/work")
         script_text = (
