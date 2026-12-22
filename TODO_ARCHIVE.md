@@ -1,3 +1,46 @@
+### ✅ [DONE] B45: Show executed command first in Script summaries for inline env assignments and env wrappers
+
+> - **Depends on:** `F137 -> B44`
+> - **Note:** 2026-12-22, verified quote-aware leading env/wrapper splitting, unquoted parameter expansions, numeric/named FD redirection guards, *_CWD continuations/unsets, env -u identifier validation, core-command summary tags, and 372 passing unit tests
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/safety.py` (`_split_leading_env_prefix()`, `summarize_script_actions()`), `tests/test_safety.py`, `tests/test_ui.py`.
+- Show the actual executed command up front when summarizing shell statements with leading inline environment overrides or `env` wrappers:
+  1. **Quote-aware leading env prefix & `env` wrapper parser (`src/safety.py`)**:
+     - Add `_split_leading_env_prefix(stmt)` (reusing `_ASSIGN_HEAD_RE` and `_consume_pure_assign_rhs()` / shell atom scanning) to split a shell command statement into `(env_items, core_cmd)` whenever one or more leading `NAME=VALUE` / `NAME+=VALUE` inline assignments and/or an `env` command wrapper (`env`, `-i`, `--ignore-environment`, `-u NAME`, `--unset=NAME`, `NAME=VALUE`, `--`) precede a non-empty executed command `core_cmd`.
+     - Keep standalone variable/array assignments with no trailing command (such as `tmp_dir="$(mktemp -d)"`) and `*_CWD=...` working-directory grouping in `_infer_op_dir()` intact.
+  2. **Command-first tag classification & compact `(env: ...)` suffix (`src/safety.py`)**:
+     - Classify operation tags (`git`, `write`, `read`, `python` heredoc / `python -c`, `exec`) in `summarize_script_actions()` against `core_cmd` so env-prefixed statements such as `GIT_PAGER=cat git diff`, `LC_ALL=C grep ...`, `PYTHONPATH=src python3 -c ...`, `env -u ZON_DIR node --test`, and multiline `XDG_DATA_HOME=... XDG_CACHE_HOME=... XDG_STATE_HOME=... context ...` receive accurate tags.
+     - Format human-facing operation descriptions (`operations`, `operation_groups`, `operation_steps`) with `core_cmd` first followed by a compact `(env: ...)` suffix listing variable names and `env` flags without long RHS values (e.g. `context ticket_agent.ticket=100101 >/dev/null (env: XDG_DATA_HOME, XDG_CACHE_HOME, XDG_STATE_HOME)` and `node --test (env: -u ZON_DIR)`).
+     - Keep `scan_script_risks()` scanning the full unstripped script and logical lines so risk rules on environment assignments (`LD_PRELOAD`, secrets, external paths) remain active.
+- Acceptance criteria:
+  - Single-line and `\`-continued statements with leading inline `NAME=VALUE` assignments or `env` wrappers place `core_cmd` first with a compact `(env: ...)` suffix in `summarize_script_actions()` and classify `[git]`, `[read]`, `[write]`, `[python]`, and `[exec]` from `core_cmd`.
+  - Standalone assignments (`tmp_dir="$(mktemp -d)"`), `*_CWD=...` directory grouping, and `scan_script_risks()` full-line risk detection remain unchanged.
+  - Covered by unit tests in `tests/test_safety.py` and `tests/test_ui.py` (verifying 70-column `START STEP` previews keep consecutive long `XDG_*=...` commands distinct and readable), and `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Review (`1eefc8f` — changes requested):
+  - **Delivered & verified:** Quote-aware `_split_leading_env_prefix()` / `_split_leading_env_prefix_details()` and `_format_env_op_desc()` in `src/safety.py`, core-command tag classification (`git`, `read`, `write`, `python` heredoc / `python -c`, `exec`) with compact `(env: ...)` suffixes in `summarize_script_actions()`, `*_CWD` directory grouping in `_infer_op_dir()`, full-line risk scanning in `scan_script_risks()`, and unit tests in `tests/test_safety.py` and `tests/test_ui.py` (`python3 build.py --check` and 371 unit tests passing).
+  - **To fix:**
+    1. **Unquoted parameter expansions in `src/safety.py` (`_consume_shell_token()`, `_split_leading_env_prefix()`)**: `_consume_shell_token(s, allow_empty=True)` short-circuits through `_consume_pure_assign_rhs(s)`, which does not recognize
+       `${...}`
+       atoms and stops at inner whitespace. As a result, valid unquoted parameter expansions with spaces such as
+       `FOO=${BAR:-default value} git status -sb`
+       split mid-atom into `(['FOO'], 'value} git status -sb')` (misclassifying `[git]` as `[exec] value} git status -sb (env: FOO)`), while unclosed
+       `FOO=${BAR git status -sb`
+       returns `(['FOO'], 'git status -sb')` instead of leaving the malformed statement unchanged `([], orig)`. Scan parameter-expansion atoms consistently so closed unquoted expansions preserve `core_cmd` and unclosed expansions return `([], orig)`.
+    2. **Standalone assignments with numeric FD redirections in `src/safety.py` (`_is_valid_core_cmd()`, `_split_leading_env_prefix_details()`)**: while `FOO=1 > out.txt` and `FOO=1 &>/dev/null` remain unchanged, bare numeric FD redirections without a command (`FOO=1 2>&1`, `FOO=1 2> err.txt`, `FOO=1 1>/dev/null`) pass `_is_valid_core_cmd()` because they start with a digit, returning `(['FOO'], '2>&1')` and summarizing `2>&1 (env: FOO)` as an executed command. Leave assignments followed only by numeric FD redirections unchanged (`([], orig)`), consistent with `FOO=1 > out.txt`.
+    3. **`*_CWD` continuation/unset handling and `env -u` identifier validation in `src/safety.py` (`_extract_assign_scalar()`, `_split_leading_env_prefix_details()`)**:
+       - Clear `cwd_assign` when a later `env` option in the same prefix clears the environment (`-i`, `--ignore-environment`, `-`, `-iu`) or unsets that `*_CWD` variable (`-u`, `--unset`, `--unset=`), so `OTHER_CWD=/path/to/repo env -u OTHER_CWD pytest -q` and `OTHER_CWD=/path/to/repo env -i pytest -q` do not group under `/path/to/repo`.
+       - Fold Bash backslash-newline line continuations outside single quotes in `_extract_assign_scalar()` so continued `*_CWD` values do not retain literal newline or backslash-newline sequences in `cwd_assign`.
+       - Validate `-u` / `--unset` targets against `_IDENT_RE` so flag-like or invalid operands (`env -u -i git status`, `env --unset=123bad git status`) roll back the `env` wrapper parse instead of recording `-u -i` or `-u 123bad`.
+    4. **Regression tests in `tests/test_safety.py` (`TestLeadingEnvPrefixSummaries`)**: cover unquoted
+       `${VAR:-default value}`
+       and unclosed
+       `${VAR`
+       inline assignments, standalone assignments with numeric FD redirections (`FOO=1 2>&1`, `FOO=1 2> err.txt`), `*_CWD` cleared by `env -u` / `env -i` and folded across backslash-newline continuations, and invalid `env -u` / `--unset` operands, with `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` passing.
+
+---
+
 ### ✅ [DONE] B44: Fix NOT RUN clipboard handoff, multiline box wrapping, and --fix backslash-anchor diagnostics
 
 > - **Depends on:** `F137`
@@ -432,25 +475,7 @@
 
 ---
 
-### ❌ [CANCELED] F103: Add proposed step state machine, safe autopilot, and supervisor-session CLI (run --step)
-
-> - **Depends on:** `F93`, `F101 -> F102 -> B20`, `L1 -> F104`, `B17`, `F128`, `B27 -> B31 -> B32 -> B33`
-> - **Note:** 2026-12-16, Superseded by standalone external terminal LLM agent client driving run over D9 --json contract
-
-- Bump: `MINOR`
-- Implement the step proposal state machine (`outcome: "proposed"`), `[<session>] DONE` model completion handling vs strict `awaiting_reply` handling, session continuation (`--continue`), safe autopilot, and supervisor-session CLI in `src/agent.py`, `src/runner.py`, `src/cli.py`, and `docs/adr/0001-built-in-api-agent-mode.md`:
-  - Normalize tool-call `run(script, fix_target?)` (`reply_transport="api_tool"`) and plain-text fallback replies (`reply_transport="text"`) via `extract_reply_block()` (stripping accidental fence/heredoc wrappers, passing the transport mode to step execution so `api_tool` steps only emit the API wrapper reminder if `script` was wrapped in fences/heredocs while plain-text fallback uses the text-block reminder from `F104`, and converting misplaced shell scripts in `fix_target` to sequential steps).
-  - When the model returns plain prose without a `run` tool call or runnable block:
-    - If the reply ends with the session completion marker `[<session>] DONE` (from `F128`), record the turn as model-completed (`set_session_completed(sdir, note=...)`), save the completion report, and inform the user that the model has finished its work in `<session>` without spawning a dummy bash step.
-    - Otherwise (no `run` block/tool call and no `[<session>] DONE` marker), record `outcome: "awaiting_reply"` rather than auto-closing the session via heuristics.
-  - Persist all valid candidate steps under `<session>/<step>/` (`block.sh` or `fix.py`, `plan.md` reasoning, and `meta.json` with `"outcome": "proposed"`, keeping declined `aborted` / `not-run` steps materialized on disk so filesystem artifacts stay 1:1 synchronized with `tool_use` / `tool_result` turns in `<session>/chat.json`).
-  - Add `run --continue [session]` (keeping `-c` exclusively for `--clipboard`) to resume an open API session directly from `<session>/chat.json` (opening `START STEP` if a step is `proposed`, sending pending `<step>/out` `tool_result` if completed but unsent, or prompting on `awaiting_reply` / completed state).
-  - Add `run --step <target_session> --propose | --approve [--propose] | --reject "<reason>" [--propose] | --reply "<message>" [--propose] | --autopilot` (and `--profile <name>` / `-P`, `--autopilot` CLI flags) allowing a supervisor session (`IN_RUN_BLOCK=1`, when `<target_session>` is a distinct worker session initialized outside `IN_RUN_BLOCK=1`) or external orchestrator to inspect, approve, reject, reply to, or autopilot a worker session (surfacing `awaiting_reply` distinctly from `[<session>] DONE` `completed`).
-  - Implement safe autopilot pausing automatically whenever `src/safety.py` reports risk findings, `RUN_BLOCK_APPROVE_CMD` prompts/rejects, the model enters `awaiting_reply`, the model reports `[<session>] DONE`, or `max_steps` / consecutive failure limits are reached.
-  - Add unit tests in `tests/test_agent.py` and `tests/test_runner.py` covering `proposed`, `[<session>] DONE` completion, and `awaiting_reply` lifecycle, 1:1 `chat.json` step materialization, `--continue`, supervisor `--step` commands, active-session guards, and safe autopilot pause triggers.
-
----
-
+- ❌ [CANCELED] F103: Add proposed step state machine, safe autopilot, and supervisor-session CLI (run --step) — *2026-12-16, Superseded by standalone external terminal LLM agent client driving run over D9 --json contract* · depends: `F93`, `F101 -> F102 -> B20`, `L1 -> F104`, `B17`, `F128`, `B27 -> B31 -> B32 -> B33`
 - ❌ [CANCELED] F134: Color-grade bold token counts in inline Stats rows, add fullscreen panel padding, and adopt muted green TUI palette — *2026-12-16, Superseded by standalone external fullscreen TUI client; built-in i(nfo) stays frozen as lightweight inspector* · depends: `F126`, `F131`, `B27 -> B31 -> B32 -> B33`
 - ❌ [CANCELED] F127: Add in-panel Prompt editor, external editor handoff with Orig log tab (including Result editing), and mc-style SGR mouse support — *2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract* · depends: `F126 -> F134`, `B27 -> B31 -> B32 -> B33 -> F134`
 - ❌ [CANCELED] F88: Integrate interactive TUI API agent loop, live awaiting_reply SSE streaming, and provider cache stats — *2026-12-16, Superseded by standalone external LLM agent and fullscreen TUI clients over D9 --json contract* · depends: `F103`, `F126 -> F127`
