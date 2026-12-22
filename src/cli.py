@@ -12,6 +12,7 @@ def version_tuple(v: str) -> tuple[int, ...]:
 
 
 def fetch_remote_script(url: str | None = None) -> str:
+    import urllib.error
     import urllib.request
 
     cfg_url, _ = get_setting("update_url")
@@ -22,8 +23,17 @@ def fetch_remote_script(url: str | None = None) -> str:
         target_url,
         headers={"User-Agent": f"run-block/{VERSION}", "Cache-Control": "no-cache", "Pragma": "no-cache"},
     )
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        data = resp.read().decode("utf-8")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        try:
+            raise
+        finally:
+            try:
+                exc.close()
+            except Exception:
+                pass
     if REPO_MARKER and REPO_MARKER not in data:
         raise ValueError("downloaded file does not contain expected repository marker")
     ast.parse(data)
