@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F139: Raise inline Stats yellow-to-red token color threshold from 30k to 50k
+### 🔎 [REVIEW] F139: Raise inline Stats yellow-to-red token color threshold from 30k to 50k
 
 > - **Depends on:** `F135`, `F137 -> B44 -> B45`
+> - **Note:** Raise _STATS_TOK_MID_MAX from 30_000 to 50_000 in src/ui.py and update inline Stats token color-grading unit tests in tests/test_ui.py.
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/ui.py` (`_STATS_TOK_LOW_MAX`, `_STATS_TOK_MID_MAX`, `_stats_token_color()`), `tests/test_ui.py` (`test_stats_token_color_grading_across_cards_and_wraps()`).
