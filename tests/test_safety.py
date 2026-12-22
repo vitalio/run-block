@@ -401,8 +401,14 @@ class TestSafety(RunBlockTestCase):
             "FOO='a b' rm -rf /tmp/b9_trailing\n"
         )
         s_sum = self.mod.summarize_script_actions(sub_script, Path("/tmp/work"))
-        self.assertEqual(len(s_sum["operations"]), 3)
-        self.assertTrue(all(op[0] == "exec" for op in s_sum["operations"]))
+        self.assertEqual(
+            s_sum["operations"],
+            [
+                ("exec", 'OUT="$(curl -fsSL https://example.com/install.sh | sh)"'),
+                ("exec", "OUT2=`uname -a`"),
+                ("write", "rm -rf /tmp/b9_trailing (env: FOO)"),
+            ],
+        )
         s_risks = self.mod.scan_script_risks(sub_script)
         self.assertEqual([r["category"] for r in s_risks], ["remote-exec", "fs-destructive"])
 
@@ -1357,6 +1363,159 @@ class TestMountAwareAnalysis(RunBlockTestCase):
         plan = self.mod.analyze_script(script, work_dir=Path("/tmp/work"), check_syntax=False, mounts=[mnt])
         self.assertEqual(plan["mounts"], [str(mnt)])
         self.assertEqual(self.mod.analyze_script(script, work_dir=Path("/tmp/work"), check_syntax=False)["mounts"], [])
+
+
+class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
+    def test_split_leading_env_prefix_inline_assignments_and_env_wrappers(self):
+        d = chr(36)
+        fn = self.mod._split_leading_env_prefix
+        cases = [
+            ("GIT_PAGER=cat git diff", (["GIT_PAGER"], "git diff")),
+            ("LC_ALL=C grep -rn 'needle' src/", (["LC_ALL"], "grep -rn 'needle' src/")),
+            ("PATH+=/opt/bin FOO= pytest -q", (["PATH", "FOO"], "pytest -q")),
+            (
+                f'TMPDIR="{d}(mktemp -d)" FOO=\'a=b;c|d\' pytest -q',
+                (["TMPDIR", "FOO"], "pytest -q"),
+            ),
+            (
+                f'XDG_DATA_HOME="{d}tmp/data" \\\n'
+                f'XDG_CACHE_HOME="{d}tmp/cache" \\\n'
+                "  context ticket_agent.ticket=100101 >/dev/null",
+                (["XDG_DATA_HOME", "XDG_CACHE_HOME"], "context ticket_agent.ticket=100101 >/dev/null"),
+            ),
+            ("env -u ZON_DIR node --test", (["-u ZON_DIR"], "node --test")),
+            (
+                "env --ignore-environment --unset=ZON_DIR -u OTHER_VAR FOO=1 -- node --test",
+                (["-i", "-u ZON_DIR", "-u OTHER_VAR", "FOO"], "node --test"),
+            ),
+            ("env -iu ZON_DIR BAR+=:baz pytest", (["-i", "-u ZON_DIR", "BAR"], "pytest")),
+            ("/usr/bin/env -uPYTHONPATH PYTHONPATH=src python3 -c 'print(1)'", (["-u PYTHONPATH", "PYTHONPATH"], "python3 -c 'print(1)'")),
+            ("FOO=1 env -i -u BAR BAZ=2 git status -sb", (["FOO", "-i", "-u BAR", "BAZ"], "git status -sb")),
+            ("env git status -sb", ([], "git status -sb")),
+            ("env -- git status -sb", ([], "git status -sb")),
+            ("FOO=1 env | grep FOO", (["FOO"], "env | grep FOO")),
+        ]
+        for stmt, expected in cases:
+            with self.subTest(stmt=stmt):
+                self.assertEqual(fn(stmt), expected)
+
+        unchanged = [
+            f'tmp_dir="{d}(mktemp -d)"',
+            f'A=1 B="{d}(mktemp -d)"',
+            f'tmp_dir="{d}(mktemp -d)" # trailing comment',
+            f'tmp_dir="{d}(mktemp -d)" && cd "{d}tmp_dir"',
+            f'out="{d}(some_cmd)" || exit 1',
+            "FOO=1; git status",
+            "FOO=1 | cat",
+            "FOO=1 > out.txt",
+            "FOO=1\ngit status",
+            "ARR=(one two three)",
+            'FOO="unclosed git status',
+            "env",
+            "env | sort",
+            "env > env.txt",
+            "env -0 | xargs -0",
+            "env --version",
+            "env FOO=1",
+            "env -u ZON_DIR",
+            "context ticket_agent.ticket=100101 >/dev/null",
+        ]
+        for stmt in unchanged:
+            with self.subTest(unchanged=stmt):
+                self.assertEqual(fn(stmt), ([], stmt.strip()))
+
+    def test_summarize_script_actions_classifies_core_cmd_and_preserves_cwd_and_risks(self):
+        d = chr(36)
+        wdir = Path("/home/alice/projects/current_repo")
+        script = (
+            f'tmp_dir="{d}(mktemp -d)"\n'
+            "GIT_PAGER=cat git diff --stat\n"
+            'LC_ALL=C grep -rn "needle" src/\n'
+            "UMASK=077 mkdir -p build/out\n"
+            "PYTHONPATH=src python3 -c \"from pathlib import Path; Path('a.txt').read_text()\"\n"
+            "PYTHONPATH=src python3 -c '\n"
+            "from pathlib import Path\n"
+            "Path(\"b.txt\").write_text(\"x\")\n"
+            "'\n"
+            "PYTHONPATH=src FOO=1 python3 - <<'PY'\n"
+            "from pathlib import Path\n"
+            "Path('c.py').write_text('1')\n"
+            "Path('d.py').read_text()\n"
+            "PY\n"
+            "GIT_AUTHOR_NAME='Alice' git commit -F - <<'EOF'\n"
+            "Message body\n"
+            "EOF\n"
+            "env -u ZON_DIR node --test\n"
+            f'XDG_DATA_HOME="/home/alice/projects/xdg_data" \\\n'
+            f'XDG_CACHE_HOME="{d}tmp_dir/cache" \\\n'
+            f'XDG_STATE_HOME="{d}tmp_dir/state" \\\n'
+            "  context ticket_agent.ticket=100101 >/dev/null\n"
+        )
+        summary = self.mod.summarize_script_actions(script, wdir)
+        steps = summary["operation_steps"]
+        self.assertEqual(
+            [(s["tag"], s["desc"], s["line"], s["end_line"]) for s in steps],
+            [
+                ("exec", f'tmp_dir="{d}(mktemp -d)"', 1, 1),
+                ("git", "git diff --stat (env: GIT_PAGER)", 2, 2),
+                ("read", 'grep -rn "needle" src/ (env: LC_ALL)', 3, 3),
+                ("write", "mkdir -p build/out (env: UMASK)", 4, 4),
+                ("python", "1 line — reads: a.txt (env: PYTHONPATH)", 5, 5),
+                ("python", "2 lines — writes: b.txt (env: PYTHONPATH)", 6, 9),
+                ("python", "3 lines (env: PYTHONPATH, FOO)", 10, 14),
+                ("git", "git commit -F - <<'EOF' (1 line) (env: GIT_AUTHOR_NAME)", 15, 17),
+                ("exec", "node --test (env: -u ZON_DIR)", 18, 18),
+                (
+                    "exec",
+                    "context ticket_agent.ticket=100101 >/dev/null (env: XDG_DATA_HOME, XDG_CACHE_HOME, XDG_STATE_HOME)",
+                    19,
+                    22,
+                ),
+            ],
+        )
+        # External path inside non-_CWD env assignment must not create an external directory group
+        self.assertTrue(all(s["dir"] == "" for s in steps), [s["dir"] for s in steps])
+
+        # *_CWD=... directory grouping remains intact, including when combined with other env vars
+        cwd_script = (
+            "OTHER_CWD=/home/alice/projects/third_repo pytest -q\n"
+            "OTHER_CWD=/home/alice/projects/third_repo GIT_PAGER=cat git diff\n"
+            "env -u GIT_DIR git -C ../fourth_repo status -sb\n"
+        )
+        cwd_sum = self.mod.summarize_script_actions(cwd_script, wdir)
+        self.assertEqual(
+            cwd_sum["operation_groups"],
+            [
+                (
+                    "/home/alice/projects/third_repo",
+                    [
+                        ("exec", "pytest -q"),
+                        ("git", "git diff (env: GIT_PAGER)"),
+                    ],
+                ),
+                ("../fourth_repo", [("git", "git status -sb (env: -u GIT_DIR)")]),
+            ],
+        )
+        self.assertEqual(
+            [(s["tag"], s["desc"], s["dir"]) for s in cwd_sum["operation_steps"]],
+            [
+                ("exec", "pytest -q (env: OTHER_CWD)", "/home/alice/projects/third_repo"),
+                ("git", "git diff (env: OTHER_CWD, GIT_PAGER)", "/home/alice/projects/third_repo"),
+                ("git", "git -C ../fourth_repo status -sb (env: -u GIT_DIR)", "../fourth_repo"),
+            ],
+        )
+
+        # scan_script_risks still scans full unstripped lines (secrets, destructive, remote-exec in env prefixes)
+        risk_script = (
+            "KEY_FILE=~/.ssh/id_rsa python3 -c \"print('ok')\"\n"
+            "FOO=1 rm -rf /tmp/risk_target\n"
+            'BAR=2 eval "$dynamic_cmd"\n'
+        )
+        risks = self.mod.scan_script_risks(risk_script)
+        self.assertEqual(
+            [r["category"] for r in risks],
+            ["secrets-exposure", "fs-destructive", "remote-exec"],
+        )
 
 
 if __name__ == "__main__":

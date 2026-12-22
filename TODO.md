@@ -1,6 +1,7 @@
-### 🎯 [NEXT] B45: Show executed command first in Script summaries for inline env assignments and env wrappers
+### 🔎 [REVIEW] B45: Show executed command first in Script summaries for inline env assignments and env wrappers
 
 > - **Depends on:** `F137 -> B44`
+> - **Note:** Added quote-aware leading inline env and env-wrapper splitting in summarize_script_actions() with core-command tag classification and compact (env: ...) suffixes.
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/safety.py` (`_split_leading_env_prefix()`, `summarize_script_actions()`), `tests/test_safety.py`, `tests/test_ui.py`.
