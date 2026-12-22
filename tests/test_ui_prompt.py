@@ -142,7 +142,7 @@ class TestUiPrompt(RunBlockTestCase):
         self.assertEqual(self.mod._resolve_session_dir("custom_sess/1", custom_step / "out"), custom_sdir)
 
         # 2. Interactive & direct END, NOT RUN, and SYNTAX ERROR render all exposed headers identically to PLAN
-        proj = self.tmp / "b10_proj"
+        proj = self._bounded_tmp_root(114 - 1 - len("b10_proj")) / "b10_proj"
         proj.mkdir()
         sessions = self.tmp / "b10_sessions"
         sessions.mkdir()

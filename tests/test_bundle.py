@@ -251,7 +251,7 @@ class TestBundle(RunBlockTestCase):
         self.assertIn("Skipped clipboard copy.", tty_w_esc.getvalue())
 
     def test_stdin_workdir_header_preference(self):
-        target = self.tmp / "piped_target"
+        target = self._bounded_tmp_root(118 - 1 - len("piped_target")) / "piped_target"
         target.mkdir()
         other_cwd = self.tmp / "other_cwd"
         other_cwd.mkdir()
