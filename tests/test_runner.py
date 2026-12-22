@@ -1005,6 +1005,114 @@ class TestRunner(RunBlockTestCase):
                 self.assertEqual(cleaned, expected)
                 self.assertLess(elapsed_ms, 50.0)
 
+    def test_non_interactive_not_run_and_syntax_error_clamp_long_paths(self):
+        deep_root = self.tmp
+        for seg in (
+            "workspace_alpha_segment_0123456789abcd",
+            "workspace_beta_segment_0123456789abcde",
+            "workspace_gamma_segment_0123456789abcd",
+            "workspace_delta_segment_0123456789abcd",
+            "workspace_omega_segment_0123456789abcd",
+        ):
+            deep_root = deep_root / seg
+        work_dir = deep_root / "repo_workdir"
+        base_dir = deep_root / "sessions_state_dir"
+        work_dir.mkdir(parents=True)
+        base_dir.mkdir(parents=True)
+        os.environ["RUN_BLOCK_DIR"] = str(base_dir)
+        os.environ["RUN_BLOCK_CWD"] = str(work_dir)
+
+        def _field_rows(card_rows: list[str], key: str) -> list[str]:
+            start = next(i for i, r in enumerate(card_rows) if r.startswith(f"│ {key}:"))
+            rows = [card_rows[start]]
+            idx = start + 1
+            while idx < len(card_rows) and card_rows[idx].startswith("│ ") and card_rows[idx][2:3] == " ":
+                rows.append(card_rows[idx])
+                idx += 1
+            return rows
+
+        for cols in (80, 48):
+            with self.subTest(cols=cols):
+                sess = f"s_clamp_{cols}"
+                sdir = base_dir / sess
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(self.mod.cmd_start(["--session", sess], stdin_text=""), 0)
+
+                term_sz = os.terminal_size((cols, 24))
+                max_card_w = self.mod.card_cols(cols)
+
+                buf_nr = io.StringIO()
+                with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=term_sz), \
+                     contextlib.redirect_stdout(buf_nr):
+                    rc_nr = self.mod.cmd_normal(f"{sess}/2", "echo skipped_step\n")
+                self.assertEqual(rc_nr, 2)
+                nr_rows = buf_nr.getvalue().strip().splitlines()
+                self.assertTrue(nr_rows[0].startswith("╭─ NOT RUN "))
+                self.assertTrue(nr_rows[-1].startswith("╰─"))
+                self.assertLessEqual(len(nr_rows), 24)
+                for row in nr_rows:
+                    self.assertLessEqual(self.mod.display_width(row), max_card_w)
+
+                nr_out = sdir / "2" / "out"
+                nr_reason = str(self.mod.read_step_meta(nr_out.parent).get("reason") or "")
+                clip_nr, _, _ = self.mod.format_clipboard_box(
+                    f"{sess}/2",
+                    nr_out,
+                    rc=rc_nr,
+                    stats=self.mod.stats_line(nr_out),
+                    title_kind="NOT RUN",
+                    extra_lines=[f"Reason: {nr_reason}", f"Output: {nr_out}"],
+                    sdir=sdir,
+                    term_cols=cols,
+                    term_rows=24,
+                )
+                clip_nr_rows = clip_nr.splitlines()
+                for key in ("Workdir", "Output"):
+                    f_rows = _field_rows(nr_rows, key)
+                    self.assertEqual(len(f_rows), 2)
+                    self.assertTrue(f_rows[1].endswith("…"))
+                    self.assertEqual(f_rows, _field_rows(clip_nr_rows, key))
+
+                buf_syn = io.StringIO()
+                with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=term_sz), \
+                     contextlib.redirect_stdout(buf_syn):
+                    rc_syn = self.mod.cmd_normal(f"{sess}/1", "echo ok\nif true; then\n")
+                self.assertNotEqual(rc_syn, 0)
+                syn_rows = buf_syn.getvalue().strip().splitlines()
+                self.assertTrue(syn_rows[0].startswith("╭─ SYNTAX ERROR "))
+                self.assertTrue(syn_rows[-1].startswith("╰─"))
+                self.assertLessEqual(len(syn_rows), 24)
+                for row in syn_rows:
+                    self.assertLessEqual(self.mod.display_width(row), max_card_w)
+
+                syn_step = sdir / "1"
+                syn_script = syn_step / "block.sh"
+                syn_out = syn_step / "out"
+                err_lines = syn_out.read_text(encoding="utf-8").splitlines()[2:-1]
+                clip_syn, _, _ = self.mod.format_clipboard_box(
+                    f"{sess}/1",
+                    syn_out,
+                    rc=rc_syn,
+                    stats=self.mod.stats_line(syn_out),
+                    title_kind="SYNTAX ERROR",
+                    extra_lines=[
+                        f"Exit: {rc_syn}",
+                        f"Script: {syn_script}",
+                        f"Output: {syn_out}",
+                        f"Error: {err_lines[0]}",
+                        *(f"  {eline}" for eline in err_lines[1:]),
+                    ],
+                    sdir=sdir,
+                    term_cols=cols,
+                    term_rows=24,
+                )
+                clip_syn_rows = clip_syn.splitlines()
+                for key in ("Workdir", "Script", "Output"):
+                    f_rows = _field_rows(syn_rows, key)
+                    self.assertEqual(len(f_rows), 2)
+                    self.assertTrue(f_rows[1].endswith("…"))
+                    self.assertEqual(f_rows, _field_rows(clip_syn_rows, key))
+
 
 class TestRunnerSandboxMounts(RunBlockTestCase):
     def test_run_script_passes_session_mounts_to_sandbox_and_plan(self):

@@ -238,7 +238,14 @@ def not_run_exit(
         offer_clipboard_copy(label, err_target, rc=rc, title_kind="NOT RUN", extra_lines=body_lines, sdir=sdir)
     else:
         full_body = build_box_body_lines(
-            err_target, rc=rc, stats=stats_line(err_target), extra_lines=body_lines, label=label, sdir=sdir
+            err_target,
+            rc=rc,
+            stats=stats_line(err_target),
+            extra_lines=body_lines,
+            label=label,
+            sdir=sdir,
+            title_kind="NOT RUN",
+            max_width=max(24, card_cols() - 2),
         )
         sys.stdout.write(format_info_box("NOT RUN", full_body) + "\n")
         sys.stdout.flush()
@@ -863,7 +870,14 @@ def _validate_step_script_syntax(
         offer_clipboard_copy(label, out_path, rc=chk.returncode, title_kind="SYNTAX ERROR", extra_lines=box_lines, sdir=sdir)
     else:
         full_body = build_box_body_lines(
-            out_path, rc=chk.returncode, stats=stats_line(out_path), extra_lines=box_lines, label=label, sdir=sdir
+            out_path,
+            rc=chk.returncode,
+            stats=stats_line(out_path),
+            extra_lines=box_lines,
+            label=label,
+            sdir=sdir,
+            title_kind="SYNTAX ERROR",
+            max_width=max(24, card_cols() - 2),
         )
         sys.stdout.write(format_info_box("SYNTAX ERROR", full_body) + "\n")
         sys.stdout.flush()
