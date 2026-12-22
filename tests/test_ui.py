@@ -95,6 +95,18 @@ class TestUi(RunBlockTestCase):
         self.assertTrue(lines[0].startswith("╭─ END STEP ────"))
         self.assertEqual(lines[-2], "│ -> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:")
         self.assertEqual(lines[-1], "╰" + "─" * (self.mod.RULE_COLS - 1))
+        self.assertEqual(self.mod._clipboard_prompt_line("NOT RUN"), "-> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:")
+        self.assertEqual(
+            self.mod._clipboard_prompt_line("NOT RUN", allow_repair=True),
+            "-> Copy to clipboard? [Y/n/p(rompt)/r(epair)] · i(nfo):",
+        )
+        with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((84, 24))):
+            rep_box, _, rep_off = self.mod.format_clipboard_box(
+                "s2/1_1", f, rc=2, stats=s, title_kind="NOT RUN", allow_repair=True
+            )
+        rep_prompt = "│ -> Copy to clipboard? [Y/n/p(rompt)/r(epair)] · i(nfo):"
+        self.assertEqual(rep_box.splitlines()[-2], rep_prompt)
+        self.assertEqual(rep_off, self.mod.display_width(rep_prompt))
         self.assertEqual(self.mod.resolve_clipboard_target(Path("/tmp/fallback.txt"), f"Bundle: {f}\n"), f)
 
         with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))):
@@ -601,6 +613,61 @@ class TestUi(RunBlockTestCase):
         for cont in pr_wrapped[1:]:
             self.assertTrue(cont.startswith("   ") and not cont.startswith("    "), repr(cont))
             self.assertLessEqual(self.mod.display_width(cont), 44)
+
+        # Embedded newlines in _wrap_box_line and _render_block must always split into separate
+        # rows with left borders and accurate display-width wrapping (never zero-width '\n' tokens).
+        self.assertEqual(self.mod._wrap_box_line("first\nsecond", 40), ["first", "second"])
+        self.assertEqual(self.mod._wrap_box_line("first\r\n\r\nthird", 40), ["first", "", "third"])
+        self.assertEqual(
+            self.mod._wrap_box_line("• item one\nitem two", 40, hang=(2, "  ")),
+            ["• item one", "  item two"],
+        )
+        multi_wrapped = self.mod._wrap_box_line(
+            "alpha one two three four\nbeta five six seven eight",
+            16,
+        )
+        self.assertGreaterEqual(len(multi_wrapped), 4)
+        for row in multi_wrapped:
+            self.assertNotIn("\n", row)
+            self.assertNotIn("\r", row)
+            self.assertLessEqual(self.mod.display_width(row), 16)
+
+        sgr_multi = self.mod._wrap_box_line("\x1b[31mred_one\nred_two\x1b[0m", 40)
+        self.assertEqual(len(sgr_multi), 2)
+        self.assertTrue(all("\n" not in r for r in sgr_multi))
+        self.assertIn("\x1b[31mred_one\x1b[0m", sgr_multi[0])
+        self.assertTrue(sgr_multi[1].startswith("\x1b[31mred_two"))
+
+        rendered_multi, _, multi_off = self.mod._render_block(
+            "NOT RUN",
+            [
+                "Reason: missing anchor\n  Hint: check raw string literals",
+                "- old_line_one\n- old_line_two",
+                "+ win_line_one\n+ win_line_two",
+                "Output: /tmp/s1/1_1/out",
+            ],
+            prompt_line="Repair available for s1/1_1\n-> Copy to clipboard? [Y/n/p(rompt)/r(epair)] · i(nfo):",
+            term_cols=70,
+            term_rows=30,
+        )
+        _assert_box_fits(rendered_multi, 70, "multiline_render_block")
+        plain_multi_rows = [self.mod.ANSI_RE.sub("", r) for r in rendered_multi.splitlines()]
+        for expected_row in (
+            "│ Reason: missing anchor",
+            "│   Hint: check raw string literals",
+            "│ - old_line_one",
+            "│ - old_line_two",
+            "│ + win_line_one",
+            "│ + win_line_two",
+            "│ Output: /tmp/s1/1_1/out",
+            "│ Repair available for s1/1_1",
+            "│ -> Copy to clipboard? [Y/n/p(rompt)/r(epair)] · i(nfo):",
+        ):
+            self.assertIn(expected_row, plain_multi_rows)
+        self.assertEqual(
+            multi_off,
+            self.mod.display_width("│ -> Copy to clipboard? [Y/n/p(rompt)/r(epair)] · i(nfo):"),
+        )
 
         # 2. _extract_last_error_line clamps to two rows of the narrow box instead of a 60-col floor
         narrow_step = self.tmp / "s58_err" / "1"

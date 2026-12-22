@@ -191,7 +191,7 @@ lowercase `[y/n]` and require an explicit `y` or `n`.
 | `START STEP` (warning) | `[y/n] · i(nfo):` | `Enter` is ignored when safety warnings or approval prompts exist; requires explicit `y`, `n`/`Esc`, or `i` |
 | `START STEP` (conflict) | `[C(opy)/a(ppend)/o(verwrite)/n] · i(nfo):` | Shown when the step already exists (`Conflict: <step> already exists; a(ppend) -> <next>`) or the previous step has not run (only `a(ppend)/n`); `Enter`/`c` copies the existing `<step>/out` (plus `<step>/prompt.md`) to the clipboard without running the block (offered only when `out` exists), `a` runs the block as the next free step at the session end, `o` replaces the existing step in place, `n`/`Esc` cancels; `i(nfo)` shows the existing `Output` next to the candidate `Script`; without a TTY the block is `NOT RUN` |
 | `END STEP` | `[Y/n/p(rompt)/i(nfo)]:` | Shows `Output` as a per-operation breakdown mirroring `START STEP` `Script` (`N. [<tag>] <stats> · <duration>`, `(failed)` on the failing operation) instead of the raw output tail; copy `<step>/out` (plus `<step>/prompt.md` when present) to the clipboard, create or re-edit the step prompt in `$EDITOR` with `p(rompt)` (shown as a `Prompt (<stats>):` section; per-section `(<stats>)` appear only when both sections are present), or open `i(nfo)` |
-| `SYNTAX ERROR` / `NOT RUN` | `[Y/n/p(rompt)/i(nfo)]:` | Copy formatted `[<session>/<step>]` result to clipboard, append a trailing `p(rompt)` note to `out`, or open `i(nfo)` |
+| `SYNTAX ERROR` / `NOT RUN` | `[Y/n/p(rompt)/i(nfo)]:` (or `[Y/n/p(rompt)/r(epair)] · i(nfo):`) | Copy formatted `[<session>/<step>]` result to clipboard, append a trailing `p(rompt)` note to `out`, replace an unambiguous non-backslash-collapsed `--fix` anchor with `r(epair)`, or open `i(nfo)` |
 | `END SESSION` | *(summary card)* | Displays session completion note, step counts (ok/failed/`--fix`/renumbered), and total duration |
 | `SESSION COMPLETED` | `[y/N/i(nfo)]:` | Shown before running a block on a completed session (default `No`); `y` (or `-y`/`--yes`) clears completion and reopens |
 | `CLEAN SESSIONS` | `[y/N]:` | Confirm archiving (or permanently deleting with `--purge`) target sessions during interactive `run --clean` |
@@ -206,6 +206,7 @@ lowercase `[y/n]` and require an explicit `y` or `n`.
 | `c` (`C(opy)`) | `START STEP` conflict: copy the existing step `out` (plus `prompt.md`) to the clipboard without running the block (default on `Enter`) |
 | `a` (`a(ppend)`) | `START STEP` conflict: run the block as the next free `<session>/<step>` at the session end and record a renumber notice in `out` |
 | `o` (`o(verwrite)`) | `START STEP` conflict: clear the existing step artifacts and run the block in its place |
+| `r` (`r(epair)`) | `--fix` `NOT RUN` (when an unambiguous non-backslash-collapsed match exists): replace the missing anchor with the closest match and re-run the patch |
 | `[` / `]`, `{` / `}`, `b` | `START STEP` / `END STEP`: open the previous, next, first, or latest step of the session, or the session bundle `<session>/0`, in `i(nfo)`; `q` → `y` returns to the card |
 | `i` (`i(nfo)`) | Open the fullscreen card ribbon (a 1-2 line Session Panel above the `Step 0`, `Step #: Input`, and `Step #: Output` cards); the alternate screen stays up across copies, pastes, in-place runs, and conflict decisions until `q` → `y` |
 
@@ -375,15 +376,18 @@ run --show s1/0 --part 2
   code context.
 - **`--fix` failure hints & fuzzy-anchor repair**: When a `--fix` patch fails,
   `NOT RUN` appends `Hint:` lines diagnosing the root cause: closest matching
-  line and similarity score for a missing anchor, trailing-newline mismatches,
-  ambiguous anchors (`actual: N == 1`), discarded `text.replace(...)` /
-  `re.sub(...)` return values, anchors located in a repository file instead of
-  the target step script, or a shell script passed where a Python patch was
-  expected (advising to run it as the next `<session>/<step>`). In an
-  interactive TTY, a single missing anchor with `similarity >= 0.85` and a clear
-  margin over the runner-up can be replaced on confirmation and re-run
-  immediately; non-interactive `-y` / `--headless` runs never apply fuzzy
-  matches. Pasted payloads stop at the first closing terminator, strip nested
+  line and similarity score for a missing anchor, collapsed backslashes from
+  non-raw Python string literals (advising `r'...'` / `r'''...'''` for both
+  `old` and `new`), trailing-newline mismatches, ambiguous anchors
+  (`actual: N == 1`), discarded `text.replace(...)` / `re.sub(...)` return
+  values, anchors located in a repository file instead of the target step
+  script, or a shell script passed where a Python patch was expected (advising
+  to run it as the next `<session>/<step>`). In an interactive `clipboard=prompt`
+  TTY, a single missing anchor with `similarity >= 0.85`, a clear margin over
+  the runner-up, and no backslash-unescaping mismatch adds `r(epair)` to the
+  `NOT RUN` clipboard prompt (`Enter`/`y` copies `out` by default; `r` replaces
+  the anchor and re-runs); `-y`, `--headless`, and `clipboard=auto` never offer
+  fuzzy repair. Pasted payloads stop at the first closing terminator, strip nested
   wrappers and fence debris, and recover a missing terminator before a closing
   fence.
 
