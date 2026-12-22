@@ -1,3 +1,25 @@
+### ✅ [DONE] F139: Raise inline Stats yellow-to-red token color threshold from 30k to 50k
+
+> - **Depends on:** `F135`, `F137 -> B44 -> B45`
+> - **Note:** 2026-12-22, Verified 50k yellow-to-red inline Stats token color threshold (_STATS_TOK_MID_MAX = 50_000), preserved LARGE_OUTPUT_WARN_BYTES, Parts, bright=True, and NO_COLOR/non-TTY invariants, and passed 372 unit tests and build check.
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/ui.py` (`_STATS_TOK_LOW_MAX`, `_STATS_TOK_MID_MAX`, `_stats_token_color()`), `tests/test_ui.py` (`test_stats_token_color_grading_across_cards_and_wraps()`).
+- Raise the inline card `Stats:` yellow-to-red token threshold `_STATS_TOK_MID_MAX` in `src/ui.py` from `30_000` to `50_000` while keeping `_STATS_TOK_LOW_MAX = 10_000`:
+  1. **Token color-grading bands (`src/ui.py`)**:
+     - Keep `parsed_hi <= 10_000` (`<= 10.0k`) bold green (`_STATS_TOK_LOW_COLOR = "\x1b[1;32m"`).
+     - Expand bold yellow (`_STATS_TOK_MID_COLOR = "\x1b[1;33m"`) to `10_000 < parsed_hi <= 50_000` (`10.1k .. 50.0k`).
+     - Render bold red (`_STATS_TOK_HIGH_COLOR = "\x1b[1;31m"`) for `parsed_hi > 50_000` (`>= 50.1k`).
+     - Keep `LARGE_OUTPUT_WARN_BYTES = 100_000` (outbound clipboard copy warnings/confirmations), `Parts` table fragment highlight thresholds (`HEAVY_ACCENT_TOK = 3000`, `HEAVY_WARN_TOK = 10000` in `src/bundle_view.py`), fullscreen `bright=True` `_colorize_kv_line()` / `_colorize_kv_lines()` invariance, and `NO_COLOR` / non-TTY plain-text output unchanged.
+  2. **Unit tests (`tests/test_ui.py`)**:
+     - Update `test_stats_token_color_grading_across_cards_and_wraps()` for the `50_000` (`50.0k` / `50.1k`) yellow-to-red cutoff across single-value and range spans, exact `_phase_stats_line()` byte-length rounding boundaries around `10.0k`/`10.1k` and `50.0k`/`50.1k`, wrapped continuation splits (`mid_range`), `NOT RUN` red-tier fixture (`> 50.0k` tokens), and `> 100_000`-byte `END STEP` outputs (verifying `100_001`-byte and `120_000`-byte outputs grade yellow while `> 50.0k`-token outputs grade red, including narrow 40-column wraps).
+- Acceptance criteria:
+  - Inline card `Stats:` token spans across `START SESSION`, `START STEP`, `END STEP`, `SYNTAX ERROR`, and `NOT RUN` render bold green for `parsed_hi <= 10_000` (`<= 10.0k`), bold yellow for `10_000 < parsed_hi <= 50_000` (`10.1k..50.0k`), and bold red for `parsed_hi > 50_000` (`>= 50.1k`), including when wrapped across continuation lines.
+  - `LARGE_OUTPUT_WARN_BYTES = 100_000`, `Parts` table thresholds, fullscreen `bright=True` rendering, and `NO_COLOR` / non-TTY plain-text output remain unchanged.
+  - Updated unit tests in `tests/test_ui.py` cover all three threshold bands, exact rounding boundaries, wrapped token spans, and `> 100_000`-byte `END STEP` yellow and red outputs, and `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] B45: Show executed command first in Script summaries for inline env assignments and env wrappers
 
 > - **Depends on:** `F137 -> B44`
@@ -449,32 +471,7 @@
 
 ---
 
-### ✅ [DONE] B27: Recover run blocks prefixed by inline prose/backtick without matching inline or nested examples
-
-> - **Note:** 2026-12-17, verified: two-pass end-of-reply inline block fallback, Pass 1 column-0/DONE precedence, and removal of prose/shell quote lexer
-
-- Bump: `PATCH`
-- Simplify `B27` in `src/reply.py` and `tests/test_reply.py` to a clean, two-pass end-of-reply fallback for inline-prefixed `run` blocks, removing the ~1550-line multi-language prose/shell quote-and-apostrophe lexer introduced in `aad81f1..74bd450` so standard column-0 blocks never run prose heuristics:
-  - **Pass 1 — Standard column-0 blocks and standalone `DONE` marker take strict precedence**:
-    - Scan `lines` first using only standard column-0 headers (`_match_standard_reply_cmd_header()`, keeping `_STD_RUN_CMD_PREFIX` so single-word prose prefixes like `Now run ...` or `Never run ...` do not match as column-0 headers while interpreter/path wrappers like `python3 run ...`, `bash run ...`, `sh run ...`, `env run ...`, and `./run ...` continue to match).
-    - Skip `#` comment lines and non-`RUN_*` inner shell heredocs (`<<'PY'`, `<<'EOF'`, etc. via `_find_inner_heredoc_close()`) when locating outer `RUN_BLOCK` / `RUN_FIX` terminators (`_find_outer_heredoc_end_detailed()`), split-fence terminators (`_reassemble_split_payload_with_meta()`, filtering outer terminator checks to `(delim,)` when `delim in ("RUN_BLOCK", "RUN_FIX")`), and `next_hdr_idx` / closing fences in `extract_reply_block()`, keeping standard column-0 nested block tracking intact without quote/apostrophe lexing.
-    - If Pass 1 finds at least one non-empty standard column-0 block, or if `extract_done_marker()` matches a standalone `[<session>] DONE` line at the end of the reply, skip inline-prefix recovery altogether (still counting any hallucinated inline-prefixed block *after* a chosen column-0 block in `ignored_trailing_blocks` / `ignored_trailing_refs`).
-  - **Pass 2 — Strict end-of-reply inline-prefixed fallback (only when Pass 1 finds no standard block and no `DONE` marker)**:
-    - Match candidate inline-prefixed headers (`_match_inline_reply_cmd_header()`) on non-`#`-comment lines ending with balanced heredoc delimiter quoting (`HEREDOC_RUN_TAIL_RE`) and valid `run <session>/<step>` / `run --fix <session>/<target>` tokens, rejecting single-line closed backtick spans (e.g. `` `run s1/1 <<'RUN_BLOCK'` ``) and single-line quoted command mentions (e.g. `'run s141/1 <<RUN_BLOCK'`, `"run s141/1 <<RUN_BLOCK"`, or an unclosed quote before `run` paired with a quoted heredoc delimiter such as `Avoid 'inline run s141/1 <<'RUN_BLOCK'`, treating simple ASCII word-internal contractions `(?<=[A-Za-z])'(?=[A-Za-z])` as apostrophes on that header line).
-    - Require an explicit matching closing terminator line for `delim` (`RUN_BLOCK` / `RUN_FIX`, optionally with a trailing inline backtick or glued closing Markdown fence) at the end of the reply (only blank lines and/or a closing Markdown fence line may follow that terminator, so mid-reply prose mentions followed by explanatory paragraphs are never executed).
-    - Pair that end-of-reply terminator with the **last** matching inline-prefixed header for `delim` above it (outside `#` comments and non-`RUN_*` inner shell heredocs `<<'PY'` / `<<'EOF'`), so any earlier unterminated inline mention in preceding prose remains part of `reasoning` rather than swallowing the final block.
-    - Move leading prose before `run` (stripped of any trailing opener backtick, inline opening fence token, or unmatched enclosing opening fence line via `_clean_reply_reasoning()`) into `reasoning`, strip any trailing inline backtick or glued fence from the terminator, and mark `repaired=True` so `format_protocol_reminder_lines()` emits the column-0 triple-backtick reminder.
-  - **Remove obsolete quote/apostrophe/compound-shell lexer & prune brittle lexer tests**:
-    - Delete `_has_valid_angle_placeholders()`, `_is_apostrophe_post_boundary()`, `_is_backtick_span_possessive()`, `_is_prose_apostrophe()`, `_scan_inline_prefix_quotes_and_code_spans()`, `_has_unclosed_quote_span()`, `_is_prose_quote_open_boundary()`, `_is_fenced_run_open()`, `_make_posix_line_balancer()`, `_posix_line_quotes_balanced()`, `_is_unclosed_shell_triple_quote()`, `_line_prefix_has_quoted_delim_or_header()`, `_record_multiline_quote_close()`, `_compute_shell_quote_closes()`, `_is_quoted_literal_terminator()`, `_inline_hdr_has_direct_terminator()`, `_strip_shell_line_comment()`, `_classify_shell_compound_step()`, `_shell_compound_straddles()`, `_inline_header_swallows_later_block()`, and `_infer_headerless_payload_delim()` from `src/reply.py`.
-    - Replace the sprawling quote-lexer regression methods in `tests/test_reply.py` with focused unit tests covering the simplified two-pass contract.
-- Acceptance criteria:
-  - Standard column-0 `run` blocks (including multiline single-quoted shell arguments, `python3 -c '''...'''` scripts, and `<<'PY'` inner heredocs) and replies ending with `[<session>] DONE` take precedence over any inline `run` mentions in preceding prose and execute without prose/quote-lexer heuristics or mid-script truncation.
-  - When no standard column-0 block or `DONE` marker is present, an end-of-reply inline-prefixed `run <session>/<step> <<'RUN_BLOCK'` or `run --fix <session>/<target> <<'RUN_FIX'` block closed by `RUN_BLOCK` / `RUN_FIX` (optionally with trailing backtick or closing fence) is recovered with `repaired=True`, clean `reasoning` (without leaked opening fence tokens), and the column-0 formatting reminder.
-  - Single-line closed backtick examples, quoted inline prose mentions, and mid-reply inline mentions without an end-of-reply terminator are rejected (`ok=False`).
-  - `src/reply.py` drops the ~1550-line prose/shell quote lexer, and `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
----
-
+- ✅ [DONE] B27: Recover run blocks prefixed by inline prose/backtick without matching inline or nested examples — *2026-12-17, verified: two-pass end-of-reply inline block fallback, Pass 1 column-0/DONE precedence, and removal of prose/shell quote lexer*
 - ❌ [CANCELED] F103: Add proposed step state machine, safe autopilot, and supervisor-session CLI (run --step) — *2026-12-16, Superseded by standalone external terminal LLM agent client driving run over D9 --json contract* · depends: `F93`, `F101 -> F102 -> B20`, `L1 -> F104`, `B17`, `F128`, `B27 -> B31 -> B32 -> B33`
 - ❌ [CANCELED] F134: Color-grade bold token counts in inline Stats rows, add fullscreen panel padding, and adopt muted green TUI palette — *2026-12-16, Superseded by standalone external fullscreen TUI client; built-in i(nfo) stays frozen as lightweight inspector* · depends: `F126`, `F131`, `B27 -> B31 -> B32 -> B33`
 - ❌ [CANCELED] F127: Add in-panel Prompt editor, external editor handoff with Orig log tab (including Result editing), and mc-style SGR mouse support — *2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract* · depends: `F126 -> F134`, `B27 -> B31 -> B32 -> B33 -> F134`

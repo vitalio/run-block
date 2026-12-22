@@ -1,25 +1,3 @@
-### 🔎 [REVIEW] F139: Raise inline Stats yellow-to-red token color threshold from 30k to 50k
-
-> - **Depends on:** `F135`, `F137 -> B44 -> B45`
-> - **Note:** Raise _STATS_TOK_MID_MAX from 30_000 to 50_000 in src/ui.py and update inline Stats token color-grading unit tests in tests/test_ui.py.
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/ui.py` (`_STATS_TOK_LOW_MAX`, `_STATS_TOK_MID_MAX`, `_stats_token_color()`), `tests/test_ui.py` (`test_stats_token_color_grading_across_cards_and_wraps()`).
-- Raise the inline card `Stats:` yellow-to-red token threshold `_STATS_TOK_MID_MAX` in `src/ui.py` from `30_000` to `50_000` while keeping `_STATS_TOK_LOW_MAX = 10_000`:
-  1. **Token color-grading bands (`src/ui.py`)**:
-     - Keep `parsed_hi <= 10_000` (`<= 10.0k`) bold green (`_STATS_TOK_LOW_COLOR = "\x1b[1;32m"`).
-     - Expand bold yellow (`_STATS_TOK_MID_COLOR = "\x1b[1;33m"`) to `10_000 < parsed_hi <= 50_000` (`10.1k .. 50.0k`).
-     - Render bold red (`_STATS_TOK_HIGH_COLOR = "\x1b[1;31m"`) for `parsed_hi > 50_000` (`>= 50.1k`).
-     - Keep `LARGE_OUTPUT_WARN_BYTES = 100_000` (outbound clipboard copy warnings/confirmations), `Parts` table fragment highlight thresholds (`HEAVY_ACCENT_TOK = 3000`, `HEAVY_WARN_TOK = 10000` in `src/bundle_view.py`), fullscreen `bright=True` `_colorize_kv_line()` / `_colorize_kv_lines()` invariance, and `NO_COLOR` / non-TTY plain-text output unchanged.
-  2. **Unit tests (`tests/test_ui.py`)**:
-     - Update `test_stats_token_color_grading_across_cards_and_wraps()` for the `50_000` (`50.0k` / `50.1k`) yellow-to-red cutoff across single-value and range spans, exact `_phase_stats_line()` byte-length rounding boundaries around `10.0k`/`10.1k` and `50.0k`/`50.1k`, wrapped continuation splits (`mid_range`), `NOT RUN` red-tier fixture (`> 50.0k` tokens), and `> 100_000`-byte `END STEP` outputs (verifying `100_001`-byte and `120_000`-byte outputs grade yellow while `> 50.0k`-token outputs grade red, including narrow 40-column wraps).
-- Acceptance criteria:
-  - Inline card `Stats:` token spans across `START SESSION`, `START STEP`, `END STEP`, `SYNTAX ERROR`, and `NOT RUN` render bold green for `parsed_hi <= 10_000` (`<= 10.0k`), bold yellow for `10_000 < parsed_hi <= 50_000` (`10.1k..50.0k`), and bold red for `parsed_hi > 50_000` (`>= 50.1k`), including when wrapped across continuation lines.
-  - `LARGE_OUTPUT_WARN_BYTES = 100_000`, `Parts` table thresholds, fullscreen `bright=True` rendering, and `NO_COLOR` / non-TTY plain-text output remain unchanged.
-  - Updated unit tests in `tests/test_ui.py` cover all three threshold bands, exact rounding boundaries, wrapped token spans, and `> 100_000`-byte `END STEP` yellow and red outputs, and `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F136: Extract shell lexer and unify compound/quote state machines in safety.py
 
 > - **Depends on:** `B38`, `F135 -> F137 -> B44 -> B45 -> F139`
