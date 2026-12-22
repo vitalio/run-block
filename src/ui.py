@@ -114,7 +114,11 @@ _BUNDLE_TAG_COLORS = {
     "body": "\x1b[1;32m",
 }
 _ANSI_RESET = "\x1b[0m"
-_BOLD_STYLE = "\x1b[1m"
+_STATS_TOK_LOW_MAX = 10_000
+_STATS_TOK_MID_MAX = 30_000
+_STATS_TOK_LOW_COLOR = "\x1b[1;32m"
+_STATS_TOK_MID_COLOR = "\x1b[1;33m"
+_STATS_TOK_HIGH_COLOR = "\x1b[1;31m"
 LARGE_OUTPUT_WARN_BYTES = 100_000
 
 
@@ -215,6 +219,58 @@ def _is_same_cwd_parts(val: str, cont_vals: list[str] | None = None) -> bool:
     return _is_same_cwd(" ".join([val, *cont_vals]))
 
 
+_STATS_TOK_NUM_PAT = r"\d(?:\n?\d)*(?:\n?\.\n?\d(?:\n?\d)*)?(?:\n?[kKmM])?"
+_STATS_TOK_SPAN_RE = re.compile(
+    rf"(?<![A-Za-z0-9_])~\n?(?P<lo>{_STATS_TOK_NUM_PAT})"
+    rf"(?:\n?[–-]\n?(?P<hi>{_STATS_TOK_NUM_PAT}))?"
+    rf"[ \n]+t\n?o\n?k\n?e\n?n\n?s(?![A-Za-z0-9_])"
+)
+
+
+def _parse_stats_tok_estimate(raw_label: str) -> int:
+    clean = raw_label.replace("\n", "")
+    suffix = clean[-1] if clean and clean[-1] in "kKmM" else ""
+    num_str = clean[:-1] if suffix else clean
+    mult = 1_000 if suffix in ("k", "K") else (1_000_000 if suffix in ("m", "M") else 1)
+    if mult == 1 and "." not in num_str:
+        return int(num_str)
+    return round(float(num_str) * mult)
+
+
+def _stats_token_color(parsed_hi: int) -> str:
+    if parsed_hi <= _STATS_TOK_LOW_MAX:
+        return _STATS_TOK_LOW_COLOR
+    if parsed_hi <= _STATS_TOK_MID_MAX:
+        return _STATS_TOK_MID_COLOR
+    return _STATS_TOK_HIGH_COLOR
+
+
+def _colorize_stats_segments(segments: list[str]) -> list[str]:
+    if not segments:
+        return []
+    joined = "\n".join(segments)
+    m = _STATS_TOK_SPAN_RE.search(joined)
+    if not m:
+        return list(segments)
+    hi_label = m.group("hi") or m.group("lo")
+    tok_sgr = _stats_token_color(_parse_stats_tok_estimate(hi_label))
+    span_start, span_end = m.span()
+    styled: list[str] = []
+    seg_start = 0
+    for seg in segments:
+        seg_end = seg_start + len(seg)
+        ov_start = max(span_start, seg_start) - seg_start
+        ov_end = min(span_end, seg_end) - seg_start
+        if ov_start < ov_end:
+            styled.append(
+                f"{seg[:ov_start]}{tok_sgr}{seg[ov_start:ov_end]}{_ANSI_RESET}{seg[ov_end:]}"
+            )
+        else:
+            styled.append(seg)
+        seg_start = seg_end + 1
+    return styled
+
+
 def _kv_line_colors(
     key: str, spaces: str, val: str, *, bright: bool = False, cont_vals: list[str] | None = None
 ) -> tuple[str, str]:
@@ -242,6 +298,9 @@ def _kv_line_colors(
         return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_WARN_COLOR}{val}{_ANSI_RESET}", _WARN_COLOR
     if key in ("Fix:", "Output:"):
         return f"{_KEY_COLOR}{key}{spaces}{val}{_ANSI_RESET}", _KEY_COLOR
+    if key == "Stats:":
+        styled_val = _colorize_stats_segments([val, *(cont_vals or [])])[0]
+        return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{styled_val}", ""
     return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{val}", ""
 
 
@@ -284,8 +343,12 @@ def _colorize_kv_lines(lines: list[str], *, bright: bool = False) -> list[str]:
             key, spaces, val, bright=bright, cont_vals=cont_vals
         )
         out.append(colored_head)
-        for c_val in cont_vals:
-            out.append(f"{indent}{val_sgr}{c_val}{_ANSI_RESET}" if val_sgr else f"{indent}{c_val}")
+        if not bright and key == "Stats:" and cont_vals:
+            for styled_cont in _colorize_stats_segments([val, *cont_vals])[1:]:
+                out.append(f"{indent}{styled_cont}")
+        else:
+            for c_val in cont_vals:
+                out.append(f"{indent}{val_sgr}{c_val}{_ANSI_RESET}" if val_sgr else f"{indent}{c_val}")
         i = j
     return out
 
@@ -1326,24 +1389,6 @@ def _format_output_operation_lines(
     return _colorize_operation_lines(lines)
 
 
-def _bold_stats_header_lines(lines: list[str]) -> list[str]:
-    out = list(lines)
-    for idx, line in enumerate(out):
-        if not line.startswith("Stats:"):
-            continue
-        out[idx] = f"{_BOLD_STYLE}{line}{_ANSI_RESET}"
-        j = idx + 1
-        while j < len(out) and out[j].startswith(" "):
-            stripped = out[j].lstrip(" ")
-            if not stripped:
-                break
-            indent = out[j][: len(out[j]) - len(stripped)]
-            out[j] = f"{indent}{_BOLD_STYLE}{stripped}{_ANSI_RESET}"
-            j += 1
-        break
-    return out
-
-
 def _build_end_step_lines(
     out_path: Path,
     err_src: Path,
@@ -1364,8 +1409,6 @@ def _build_end_step_lines(
         label=label, sdir=sdir, max_width=width, include_session_headers=True, align=True,
         extra=[*([stats_ln] if stats_ln else []), *_step_failure_lines(err_src, rc, label, sdir, width)],
     )
-    if stats_ln and len(out_bytes) > LARGE_OUTPUT_WARN_BYTES and _use_color():
-        lines = _bold_stats_header_lines(lines)
     has_prompt = bool(prompt_bytes.strip())
     lines.extend(["", _key_text(_section_label("Output", out_bytes, show_stats=has_prompt))])
     lines.extend(_format_output_operation_lines(out_path, op_timings, failed_step, width))

@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F135: Color-grade bold token counts in inline card Stats rows
+### 🔎 [REVIEW] F135: Color-grade bold token counts in inline card Stats rows
 
 > - **Depends on:** `F131`, `B40`, `B41`, `B42 -> B43`
+> - **Note:** Color-graded bold token spans in inline card Stats: rows across thresholds and wraps; removed whole-row large-output bolding
 
 - Bump: `MINOR`
 - Update inline card `Stats:` token styling in `src/ui.py` (`_kv_line_colors()`, `_colorize_kv_line()`, `_colorize_kv_lines()`, `_build_end_step_lines()`) while keeping fullscreen `bright=True` header callers (`src/ui_info.py`, `src/ui_viewers.py`, `src/ui_sections.py`) unchanged:

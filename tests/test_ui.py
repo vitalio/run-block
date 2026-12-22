@@ -317,7 +317,7 @@ class TestUi(RunBlockTestCase):
                 self.assertIn("\x1b[2mError:\x1b[0m \x1b[1;91mboom\x1b[0m", end_box)
                 self.assertIn("\x1b[2mFix: run --fix s1/1 (0/2 failed attempts)\x1b[0m", end_box)
                 self.assertIn("\x1b[2mOutput: /tmp/s1/1/out\x1b[0m", end_box)
-                self.assertIn("\x1b[2mStats:\x1b[0m 1 line · 5 B · ~2 tokens", end_box)
+                self.assertIn("\x1b[2mStats:\x1b[0m 1 line · 5 B · \x1b[1;32m~2 tokens\x1b[0m", end_box)
 
                 syn_box = self.mod.format_info_box(
                     "SYNTAX ERROR",
@@ -332,7 +332,7 @@ class TestUi(RunBlockTestCase):
                 self.assertIn("\x1b[2mExit:\x1b[0m   \x1b[1;31m2\x1b[0m", syn_box)
                 self.assertIn("\x1b[2mError:\x1b[0m  \x1b[1;91munexpected EOF\x1b[0m", syn_box)
                 self.assertIn("\x1b[2mOutput: /tmp/s1/2/out\x1b[0m", syn_box)
-                self.assertIn("\x1b[2mStats:\x1b[0m  1 line · 15 B · ~4 tokens", syn_box)
+                self.assertIn("\x1b[2mStats:\x1b[0m  1 line · 15 B · \x1b[1;32m~4 tokens\x1b[0m", syn_box)
 
                 not_run_box = self.mod.format_info_box(
                     "NOT RUN",
@@ -346,7 +346,7 @@ class TestUi(RunBlockTestCase):
                 )
                 self.assertIn("\x1b[2mError:\x1b[0m  \x1b[1;91mfile not found\x1b[0m", not_run_box)
                 self.assertIn("\x1b[2mOutput: /tmp/s1/3/out\x1b[0m", not_run_box)
-                self.assertIn("\x1b[2mStats:\x1b[0m  1 line · 20 B · ~5 tokens", not_run_box)
+                self.assertIn("\x1b[2mStats:\x1b[0m  1 line · 20 B · \x1b[1;32m~5 tokens\x1b[0m", not_run_box)
         finally:
             if saved_no_color is None:
                 os.environ.pop("NO_COLOR", None)
@@ -994,109 +994,245 @@ class TestStepCardSections(RunBlockTestCase):
         self.assertEqual(stats_line, f"{key_col}Stats:{reset} 3 lines · 54 chars")
         self.assertTrue(out_line.endswith(f"/tmp/out{reset}"))
 
-    def test_end_step_stats_line_bold_only_when_output_exceeds_threshold(self):
+    def test_stats_token_color_grading_across_cards_and_wraps(self):
         self.assertEqual(self.mod.LARGE_OUTPUT_WARN_BYTES, 100_000)
-        sdir = self.tmp / "s_bold"
+        self.assertFalse(hasattr(self.mod, "_BOLD_STYLE"))
+        self.assertFalse(hasattr(self.mod, "_bold_stats_header_lines"))
+
+        key_col, reset = self.mod._KEY_COLOR, self.mod._ANSI_RESET
+        green, yellow, red = "\x1b[1;32m", "\x1b[1;33m", "\x1b[1;31m"
+
+        # 1. Single-value and range thresholds, plus raw _phase_stats_line() rounding boundaries
+        threshold_cases = [
+            ("~0 tokens", green),
+            ("~2 tokens", green),
+            ("~999 tokens", green),
+            ("~10000 tokens", green),
+            ("~10.0k tokens", green),
+            ("~450–515 tokens", green),
+            ("~8.8k–10.0k tokens", green),
+            ("~10001 tokens", yellow),
+            ("~10.1k tokens", yellow),
+            ("~30000 tokens", yellow),
+            ("~30.0k tokens", yellow),
+            ("~9.5k–10.1k tokens", yellow),
+            ("~25.0k–28.6k tokens", yellow),
+            ("~26.2k–30.0k tokens", yellow),
+            ("~30001 tokens", red),
+            ("~30.1k tokens", red),
+            ("~1.0M tokens", red),
+            ("~28.0k–30.1k tokens", red),
+            ("~30.0k–34.3k tokens", red),
+            ("~875.0k–1.0M tokens", red),
+        ]
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=True):
+            for span, expected_sgr in threshold_cases:
+                with self.subTest(span=span):
+                    raw = f"Stats: 12.0k chars · {span} · 1.5s (edited)"
+                    colored = self.mod._colorize_kv_line(raw)
+                    self.assertEqual(
+                        colored,
+                        f"{key_col}Stats:{reset} 12.0k chars · {expected_sgr}{span}{reset} · 1.5s (edited)",
+                    )
+                    self.assertEqual(self.mod._colorize_kv_line(raw, bright=True), raw)
+
+            for raw_len, expected_hi, expected_sgr in (
+                (35_171, "10.0k", green),
+                (35_172, "10.1k", yellow),
+                (105_171, "30.0k", yellow),
+                (105_172, "30.1k", red),
+            ):
+                with self.subTest(raw_len=raw_len):
+                    stats_ln = self.mod._phase_stats_line(b"x" * raw_len, "1.2s", False)
+                    assert stats_ln is not None
+                    self.assertIn(f"–{expected_hi} tokens", stats_ln)
+                    colored_ln = self.mod._colorize_kv_line(stats_ln)
+                    self.assertIn(expected_sgr, colored_ln)
+                    self.assertTrue(colored_ln.endswith(f"tokens{reset} · 1.2s"))
+
+            for no_tok in ("Stats: 2.4s", "Stats: (edited)"):
+                with self.subTest(no_tok=no_tok):
+                    val_part = no_tok.split(": ", 1)[1]
+                    self.assertEqual(
+                        self.mod._colorize_kv_line(no_tok),
+                        f"{key_col}Stats:{reset} {val_part}",
+                    )
+
+            # 2. Pre-wrapped continuation lines in _colorize_kv_lines (all split positions + bright=True)
+            split_cases = [
+                (
+                    "before_span",
+                    ["Stats:   100.0k chars ·", "         ~25.0k–28.6k tokens · 1.5s"],
+                    [
+                        f"{key_col}Stats:{reset}   100.0k chars ·",
+                        f"         {yellow}~25.0k–28.6k tokens{reset} · 1.5s",
+                    ],
+                ),
+                (
+                    "between_range_and_tokens",
+                    ["Stats:   100.0k chars · ~25.0k–28.6k", "         tokens · 1.5s"],
+                    [
+                        f"{key_col}Stats:{reset}   100.0k chars · {yellow}~25.0k–28.6k{reset}",
+                        f"         {yellow}tokens{reset} · 1.5s",
+                    ],
+                ),
+                (
+                    "mid_range",
+                    ["Stats:   120.0k chars · ~30.0k–", "         34.3k tokens · 1.5s"],
+                    [
+                        f"{key_col}Stats:{reset}   120.0k chars · {red}~30.0k–{reset}",
+                        f"         {red}34.3k tokens{reset} · 1.5s",
+                    ],
+                ),
+                (
+                    "after_tokens",
+                    ["Stats:   40 chars · ~10–12 tokens", "         · 1.5s (edited)"],
+                    [
+                        f"{key_col}Stats:{reset}   40 chars · {green}~10–12 tokens{reset}",
+                        "         · 1.5s (edited)",
+                    ],
+                ),
+            ]
+            for case_name, raw_lines, expected_lines in split_cases:
+                with self.subTest(split=case_name):
+                    self.assertEqual(self.mod._colorize_kv_lines(raw_lines), expected_lines)
+                    self.assertEqual(self.mod._colorize_kv_lines(raw_lines, bright=True), raw_lines)
+
+        # 3. All 5 inline card kinds, > 100_000-byte END STEP output, narrow wraps, NO_COLOR, and non-TTY
+        sdir = self.tmp / "s_grade"
         step_dir = sdir / "1"
         step_dir.mkdir(parents=True)
+        b0 = sdir / "0"
+        b0.write_text(
+            "===== Rules =====\nrule text\n"
+            "===== Session =====\nSession: s_grade\nNext-Block: s_grade/1\n"
+            "===== Prompt =====\ndo task\n",
+            encoding="utf-8",
+        )
+        scr = step_dir / "block.sh"
+        scr.write_text("echo ok\n", encoding="utf-8")
+        summary = self.mod.summarize_script_actions("echo ok\n")
         out = step_dir / "out"
         self.mod.write_step_meta(step_dir, duration_ms=1500, exit_code=0)
+
         tty_stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
         tty_stream.isatty = lambda: True  # type: ignore[method-assign]
-        key_col, reset = self.mod._KEY_COLOR, self.mod._ANSI_RESET
+        non_tty_stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        non_tty_stream.isatty = lambda: False  # type: ignore[method-assign]
 
-        # 1. Output <= 100_000 (exact boundary 100_000): Stats: key is dim, value is normal (not bold)
-        out.write_bytes(b"x" * self.mod.LARGE_OUTPUT_WARN_BYTES)
         saved_nc = os.environ.pop("NO_COLOR", None)
         try:
             with unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream):
-                clip_le, _, _ = self.mod.format_clipboard_box(
-                    "s_bold/1", out, rc=0, sdir=sdir, term_cols=80, term_rows=24
+                start_sess_box, _, _ = self.mod.format_clipboard_box(
+                    "s_grade/0", b0, stats=self.mod.stats_line(b0),
+                    title_kind="START SESSION", edited=True, sdir=sdir, term_cols=80, term_rows=24,
                 )
-                body_le = self.mod.build_box_body_lines(
-                    out, rc=0, label="s_bold/1", sdir=sdir, title_kind="END STEP", max_width=68
+                start_step_box, _, _ = self.mod.format_safety_box(
+                    "s_grade/1", [], default_yes=True, summary=summary,
+                    script_path=scr, edited=True, term_cols=80, term_rows=24,
                 )
-                info_le = self.mod.format_info_box("END STEP", body_le)
-            for name, card in (("clipboard_le", clip_le), ("info_le", info_le)):
-                with self.subTest(case=name):
-                    self.assertIn(f"{key_col}Stats:{reset}", card)
-                    self.assertNotIn("\x1b[1mStats:", card)
+                syn_body = self.mod.build_box_body_lines(
+                    out, rc=2, stats="48.0k chars · ~12.0k–13.8k tokens",
+                    extra_lines=["Exit: 2", f"Output: {out}", "Error: bad syntax"],
+                    label="s_grade/1", sdir=sdir,
+                )
+                syn_box = self.mod.format_info_box("SYNTAX ERROR", syn_body)
+                nr_body = self.mod.build_box_body_lines(
+                    out, rc=2, stats="140.0k chars · ~35.0k–40.0k tokens",
+                    extra_lines=["Reason: blocked", f"Output: {out}"],
+                    label="s_grade/1", sdir=sdir,
+                )
+                nr_box = self.mod.format_info_box("NOT RUN", nr_body)
 
-            # 2. Output > 100_000 (100_001 bytes): entire Stats: row (key + value) is bold in wide cards
-            out.write_bytes(b"x" * (self.mod.LARGE_OUTPUT_WARN_BYTES + 1))
-            with unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream):
-                clip_gt, _, _ = self.mod.format_clipboard_box(
-                    "s_bold/1", out, rc=0, sdir=sdir, term_cols=80, term_rows=24
-                )
-                body_gt = self.mod.build_box_body_lines(
-                    out, rc=0, label="s_bold/1", sdir=sdir, title_kind="END STEP", max_width=68
-                )
-                info_gt = self.mod.format_info_box("END STEP", body_gt)
-            for name, card in (("clipboard_gt", clip_gt), ("info_gt", info_gt)):
-                with self.subTest(case=name):
-                    stats_rows = [
-                        ln for ln in card.splitlines()
-                        if "Stats:" in self.mod.ANSI_RE.sub("", ln)
-                    ]
-                    self.assertEqual(len(stats_rows), 1)
-                    self.assertRegex(
-                        stats_rows[0],
-                        r"\x1b\[1mStats:\s+100\.0k chars · ~25\.0k–28\.6k tokens · 1\.5s\x1b\[0m$",
-                    )
-                    self.assertNotIn(f"{key_col}Stats:{reset}", card)
+                for card_name, card, exp_col, tail_txt in (
+                    ("START SESSION", start_sess_box, green, " (2 parts) (edited)"),
+                    ("START STEP", start_step_box, green, " (edited)"),
+                    ("SYNTAX ERROR", syn_box, yellow, " · 1.5s"),
+                    ("NOT RUN", nr_box, red, " · 1.5s"),
+                ):
+                    with self.subTest(card=card_name):
+                        s_row = next(
+                            ln for ln in card.splitlines()
+                            if "Stats:" in self.mod.ANSI_RE.sub("", ln)
+                        )
+                        self.assertIn(f"{key_col}Stats:{reset}", s_row)
+                        self.assertNotIn("\x1b[1mStats:", s_row)
+                        self.assertIn(exp_col, s_row)
+                        self.assertEqual(s_row.split("tokens", 1)[1], f"{reset}{tail_txt}")
 
-            # 3. Wrapped Stats: row on narrow terminal carries bold across continuation lines
-            with (
-                unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream),
-                unittest.mock.patch.object(
-                    self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((40, 24))
-                ),
-            ):
-                clip_wrap, _, _ = self.mod.format_clipboard_box(
-                    "s_bold/1", out, rc=0, sdir=sdir, term_cols=40, term_rows=24
-                )
-                info_wrap_from_wide = self.mod.format_info_box("END STEP", body_gt)
-                body_narrow = self.mod.build_box_body_lines(
-                    out, rc=0, label="s_bold/1", sdir=sdir, title_kind="END STEP", max_width=38
-                )
-                info_wrap_from_narrow = self.mod.format_info_box("END STEP", body_narrow)
-            for name, card in (
-                ("clipboard_wrap", clip_wrap),
-                ("info_wrap_from_wide", info_wrap_from_wide),
-                ("info_wrap_from_narrow", info_wrap_from_narrow),
-            ):
-                with self.subTest(case=name):
-                    rows = card.splitlines()
-                    idx = next(
-                        i for i, ln in enumerate(rows)
-                        if self.mod.ANSI_RE.sub("", ln).startswith("│ Stats:")
+                # > 100_000-byte END STEP outputs: 100_001 B (~28.6k -> yellow) and 120_000 B (~34.3k -> red)
+                for n_bytes, chars_lbl, range_lbl, exp_col in (
+                    (self.mod.LARGE_OUTPUT_WARN_BYTES + 1, "100.0k chars", "~25.0k–28.6k", yellow),
+                    (120_000, "120.0k chars", "~30.0k–34.3k", red),
+                ):
+                    out.write_bytes(b"x" * n_bytes)
+                    clip_gt, _, _ = self.mod.format_clipboard_box(
+                        "s_grade/1", out, rc=0, sdir=sdir, term_cols=80, term_rows=24,
                     )
-                    self.assertRegex(rows[idx], r"\x1b\[1mStats:\s+100\.0k chars · ~25\.0k–28\.6k\x1b\[0m$")
-                    self.assertRegex(rows[idx + 1], r"\s+\x1b\[1mtokens · 1\.5s\x1b\[0m$")
-                    unwrapped = re.sub(
-                        r"\x1b\[0m\n(?:\x1b\[[0-9;]*m)*[│|](?:\x1b\[0m)?\s{2,}\x1b\[1m",
-                        " ",
-                        "\n".join(rows[idx : idx + 2]),
+                    body_wide = self.mod.build_box_body_lines(
+                        out, rc=0, label="s_grade/1", sdir=sdir, title_kind="END STEP", max_width=68,
                     )
-                    self.assertRegex(
-                        unwrapped,
-                        r"\x1b\[1mStats:\s+100\.0k chars · ~25\.0k–28\.6k tokens · 1\.5s\x1b\[0m",
-                    )
+                    info_gt = self.mod.format_info_box("END STEP", body_wide)
+                    for variant, card in (("clip", clip_gt), ("info", info_gt)):
+                        with self.subTest(bytes=n_bytes, variant=variant):
+                            s_row = next(
+                                ln for ln in card.splitlines()
+                                if "Stats:" in self.mod.ANSI_RE.sub("", ln)
+                            )
+                            self.assertIn(f"{key_col}Stats:{reset}", s_row)
+                            self.assertNotIn("\x1b[1mStats:", s_row)
+                            self.assertIn(
+                                f"{chars_lbl} · {exp_col}{range_lbl} tokens{reset} · 1.5s",
+                                s_row,
+                            )
 
-            # 4. NO_COLOR=1 disables all ANSI codes even when output > 100_000
+                    # Narrow card (40 cols -> content width 38) splits between range and "tokens"
+                    with unittest.mock.patch.object(
+                        self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((40, 24))
+                    ):
+                        clip_wrap, _, _ = self.mod.format_clipboard_box(
+                            "s_grade/1", out, rc=0, sdir=sdir, term_cols=40, term_rows=24,
+                        )
+                        info_wrap_wide = self.mod.format_info_box("END STEP", body_wide)
+                        body_narrow = self.mod.build_box_body_lines(
+                            out, rc=0, label="s_grade/1", sdir=sdir, title_kind="END STEP", max_width=38,
+                        )
+                        info_wrap_narrow = self.mod.format_info_box("END STEP", body_narrow)
+                    for wname, wcard in (
+                        ("clip_wrap", clip_wrap),
+                        ("info_wrap_wide", info_wrap_wide),
+                        ("info_wrap_narrow", info_wrap_narrow),
+                    ):
+                        with self.subTest(bytes=n_bytes, wrap=wname):
+                            rows = wcard.splitlines()
+                            idx = next(
+                                i for i, ln in enumerate(rows)
+                                if self.mod.ANSI_RE.sub("", ln).startswith("│ Stats:")
+                            )
+                            self.assertIn(f"{key_col}Stats:{reset}", rows[idx])
+                            self.assertTrue(
+                                rows[idx].endswith(f"{chars_lbl} · {exp_col}{range_lbl}{reset}")
+                            )
+                            self.assertTrue(
+                                rows[idx + 1].endswith(f"         {exp_col}tokens{reset} · 1.5s")
+                            )
+
+            # Non-TTY without NO_COLOR emits zero ANSI sequences
+            with unittest.mock.patch.object(self.mod.sys, "stdout", non_tty_stream):
+                plain_non_tty, _, _ = self.mod.format_clipboard_box(
+                    "s_grade/1", out, rc=0, sdir=sdir, term_cols=40, term_rows=24,
+                )
+            self.assertEqual(plain_non_tty.count("\x1b["), 0)
+            self.assertEqual(plain_non_tty.count("│ Stats:"), 1)
+
+            # NO_COLOR=1 on TTY emits zero ANSI sequences
             os.environ["NO_COLOR"] = "1"
             with unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream):
-                clip_nc, _, _ = self.mod.format_clipboard_box(
-                    "s_bold/1", out, rc=0, sdir=sdir, term_cols=40, term_rows=24
+                plain_nc, _, _ = self.mod.format_clipboard_box(
+                    "s_grade/1", out, rc=0, sdir=sdir, term_cols=40, term_rows=24,
                 )
-                body_nc = self.mod.build_box_body_lines(
-                    out, rc=0, label="s_bold/1", sdir=sdir, title_kind="END STEP", max_width=38
-                )
-                info_nc = self.mod.format_info_box("END STEP", body_nc)
-            for name, card in (("clipboard_nc", clip_nc), ("info_nc", info_nc)):
-                with self.subTest(case=name):
-                    self.assertNotIn("\x1b[", card)
-                    self.assertIn("│ Stats:", card)
+            self.assertEqual(plain_nc.count("\x1b["), 0)
+            self.assertEqual(plain_nc.count("│ Stats:"), 1)
         finally:
             if saved_nc is None:
                 os.environ.pop("NO_COLOR", None)
