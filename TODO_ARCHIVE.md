@@ -1,3 +1,23 @@
+### ✅ [DONE] F137: Extract secret scanning, OS sandbox builder, and --fix AST validator from safety.py
+
+> - **Depends on:** `B38`, `F135`
+> - **Note:** 2026-12-22, verified b6a17f1: secret scanning, scrub_child_env, and OS sandbox builder extracted into src/sandbox.py; --fix AST validation and SAFE_FIX_BUILTINS moved into src/fix.py; 366 tests pass
+
+- Bump: `PATCH`
+- Extract secret/credential scanning, child environment scrubbing, and OS sandbox command construction from `src/safety.py` into `src/sandbox.py` (placed immediately after `session_meta.py` and before `safety.py` in `MODULE_ORDER` in `build.py`):
+  - Move `CREDENTIAL_PATH_PATTERN`, `CREDENTIAL_PATH_RE`, `SECRET_ENV_RE`, `CONTENT_SECRET_RULES`, `_SECRET_ASSIGN_RE`, `_SECRET_PLACEHOLDER_RE`, `scan_content_secrets()`, `scrub_child_env()`, `detect_sandbox_backend()`, `_sandbox_protected_subpaths()`, and `build_sandbox_exec()` into `src/sandbox.py`, keeping `CREDENTIAL_PATH_PATTERN` as the single source of truth shared with `RISK_RULES` (`"secrets-exposure"`) in `src/safety.py`.
+- Relocate `--fix` Python AST validation and safe execution builtins from `src/safety.py` into `src/fix.py`:
+  - Move `SAFE_FIX_BUILTINS`, `FORBIDDEN_FIX_CALLS`, and `validate_fix_ast()` into `src/fix.py` alongside `cmd_fix()`, preserving all top-level attributes on the assembled `./run` script.
+- Split unit tests along the extracted module boundaries:
+  - Add `tests/test_sandbox.py` covering `scan_content_secrets()`, `scrub_child_env()`, `detect_sandbox_backend()`, and `build_sandbox_exec()` (`bwrap` and `sandbox-exec` mount/mask ordering, moving `TestSandboxMounts` and sandbox/env-scrubbing assertions out of `tests/test_safety.py`).
+  - Add direct unit tests for `validate_fix_ast()` and `SAFE_FIX_BUILTINS` in `tests/test_fix.py` (forbidding imports, `global`/`nonlocal`/class/`async def` statements, `_`/dunder attributes, dunder names, and `FORBIDDEN_FIX_CALLS`).
+- Acceptance criteria:
+  - `src/sandbox.py` owns secret scanning, `scrub_child_env()`, and OS sandbox construction (`MODULE_ORDER`: `session_meta.py -> sandbox.py -> safety.py`), and `src/fix.py` owns `SAFE_FIX_BUILTINS`, `FORBIDDEN_FIX_CALLS`, and `validate_fix_ast()`, with zero duplicate definitions across `src/`.
+  - All top-level symbols on assembled `./run` and all CLI, sandbox, `--fix`, and secret-scanning behaviors remain backward-compatible.
+  - `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F135: Color-grade bold token counts in inline card Stats rows
 
 > - **Depends on:** `F131`, `B40`, `B41`, `B42 -> B43`
@@ -444,35 +464,7 @@
 
 ---
 
-### ❌ [CANCELED] F127: Add in-panel Prompt editor, external editor handoff with Orig log tab (including Result editing), and mc-style SGR mouse support
-
-> - **Depends on:** `F126 -> F134`, `B27 -> B31 -> B32 -> B33 -> F134`
-> - **Note:** 2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract
-
-- Bump: `MINOR`
-- Enhance the multi-card fullscreen TUI (`src/ui_ribbon.py`, `src/ui_editor.py`, `src/ui_artifacts.py`, `src/ui_sections.py`, `src/ui_layout.py`, `src/ui_pager.py`, `docs/adr/0002-inline-editor-and-editor-handoff.md`, `docs/adr/0004-two-card-tui-layout.md`) with direct in-panel `Prompt` editing, universal external editor handoff (`e`) with original artifact comparison, and `mc`-style SGR mouse support (cursor-targeted wheel scrolling and in-panel drag text selection):
-  - **Direct in-panel `p(rompt)` editing with strict modal key isolation**:
-    - Focusing `p(rompt)` in `Step 0` or `Step #: Output` enters text-editing mode with the text cursor directly inside the `Prompt` panel in place (across normal, `f` full-card, and `F` full-screen modes) without switching to a separate screen.
-    - While editing inside `p(rompt)`, disable all single-key navigation and panel hotkeys (`1..K`, `Tab`, `[`/`]`, `f`/`F`, `L`, `b`/`r`/`s`/`l`/`a`, `q`) so all printable keys and cursor movement keys operate exclusively on the prompt text buffer; only `Esc` (auto-save `<step>/prompt.md` or `<session>/0` prompt section and return focus to `a(ctions)` in navigation mode) and `Ctrl+E` (hand off to external `$EDITOR`) act as control shortcuts, shown in the bottom bar while `Prompt` is focused.
-  - **External editor (`e`) for all panels (Read-Write with `Orig` tab vs Read-Only temp file)**:
-    - Pressing `e` in navigation mode (or `Ctrl+E` inside `Prompt`) opens the focused panel's content in the external editor via `_ExternalEditorScreen`:
-      - **Editable panels (`Prompt`, `Script`, `Result` `<step>/out`, `Bundle` `<session>/0`)**: create the `*.orig` backup (`block.orig.sh`, `fix.orig.py`, `out.orig`, `0.orig`) before the first mutation so users can edit scripts or trim oversized `<step>/out` results before copying/sending to the model. When an artifact differs from its `*.orig` backup, mark `(edited)` in the card/panel header, refresh part tables and token/byte metrics, and expose an `Orig` tab in `l(og)` to inspect the original unmodified content.
-      - **Read-only panels (`Reasoning`, `Log` part slices)**: stage content to a temporary read-only file (`0400`) so external editor saves do not mutate session artifacts.
-  - **SGR mouse tracking (`?1002h` + `?1006h`), cursor-targeted wheel scrolling, & panel-scoped drag text selection**:
-    - Enable button-event SGR mouse tracking (`\033[?1002h\033[?1006h` alongside `?1007h` fallback) in the fullscreen TUI and disable/restore it cleanly in `_ExternalEditorScreen` (`Shift+mouse` remains available for terminal-level fallback).
-    - **Cursor-targeted mouse wheel scrolling**: route mouse wheel up/down events at `(col, row)` strictly to scroll the panel directly under the mouse cursor, regardless of which card or panel currently holds keyboard focus.
-    - **Panel-scoped mouse drag text selection**:
-      - Pressing and dragging the left mouse button inside any content panel (`Reasoning`, `Bundle`, `Script`, `Result`, `Log`, `Prompt`) selects text strictly clamped to that panel's content rectangle `(x_min..x_max, y_min..y_max)` (never spanning across card borders `│` or adjacent side-by-side cards/panels), auto-scrolling the panel when dragging at its top or bottom edge and highlighting the selected lines/columns in the panel.
-      - Releasing the left mouse button at the end of a drag automatically copies the clean selected text from that panel (stripped of ANSI codes and box borders) to the system clipboard (with OSC 52 fallback) and shows an ephemeral toast notification (`✓ Copied selection (<N> chars)`) on the right side of the `Bottom Bar`; a single click or `Esc` clears the active selection highlight.
-    - **Click actions (press + release without drag)**:
-      - Activate the clicked card and focus the clicked panel (or expand/collapse a panel header in `f` mode).
-      - Select a clicked row in `bundle`/`script`/`result` (switching `l(og)` to `Part`), click tab labels in the `l(og)` header (`Term`/`Script`/`Bundle`, `Part`, `Raw`, `Orig`) to switch `l(og)` tabs directly, or position the text cursor inside `Prompt`.
-      - Click pill buttons in `a(ctions)` to trigger the action directly (opening the modal bottom-bar confirmation for `Execute script`, `Send to model`, `Stop execution`, or `>100KB` copy/send).
-      - Click the `[ Yes ]` / `[ No ]` confirmation buttons directly inside the modal `Bottom Bar` to confirm or cancel the pending action with the mouse.
-- Add unit tests in `tests/test_ui_ribbon.py`, `tests/test_ui_editor.py`, `tests/test_ui_artifacts.py`, `tests/test_ui_sections.py`, and `tests/test_ui.py`.
-
----
-
+- ❌ [CANCELED] F127: Add in-panel Prompt editor, external editor handoff with Orig log tab (including Result editing), and mc-style SGR mouse support — *2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract* · depends: `F126 -> F134`, `B27 -> B31 -> B32 -> B33 -> F134`
 - ❌ [CANCELED] F88: Integrate interactive TUI API agent loop, live awaiting_reply SSE streaming, and provider cache stats — *2026-12-16, Superseded by standalone external LLM agent and fullscreen TUI clients over D9 --json contract* · depends: `F103`, `F126 -> F127`
 - ❌ [CANCELED] F129: Add embeddable session Terminal card (t) to fullscreen TUI ribbon — *2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract* · depends: `F126 -> F127`
 - ❌ [CANCELED] D12: Design mc-style fullscreen session catalog and session browser — *2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract* · depends: `F127`, `F123`, `F129`
