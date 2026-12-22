@@ -1,30 +1,3 @@
-### 🔎 [REVIEW] B41: Fix macOS CI test failures (TMPDIR paths, Bash 3.2 cmdsub comments) and HTTPError cleanup
-
-> - **Note:** Clamp START SESSION card headers to card width, preserve KV alignment across wrapped continuation rows, and bound 2-row Workdir test paths on long symlinked TMPDIR
-
-- Bump: `PATCH`
-- Resolve all 9 `macos-latest` unit test failures plus the Python 3.15 `HTTPError` `ResourceWarning`:
-  1. **Canonical resolved `self.tmp` (`tests/helpers.py`)**: resolve `self.tmp = Path(tempfile.mkdtemp(prefix="rb_test_")).resolve()` in `RunBlockTestCase.setUp()` (`tests/helpers.py:106`) so `self.tmp` matches canonical `.resolve()` paths produced by `format_start_bundle()` (`src/bundle.py:30`) and `analyze_script()` on macOS (`/var` -> `/private/var`), fixing `test_headerless_body_fragments_and_session_loader_fallbacks_ignore_embedded_session_decoys` (`tests/test_bundle_plan.py:534`) and `test_info_plan_section_disambiguates_function_bodies_and_python_subitems` (`tests/test_ui_info.py:500`).
-  2. **Wrapped inline closing status & clamped 80-col fullscreen toast assertions (`tests/test_bundle.py`, `tests/test_runner.py`, `tests/test_ui_prompt.py`)**: `_format_closing_status()` (`src/ui_prompt.py:208-213`) wraps `✓ Copied <path>[ + prompt.md] to clipboard.` across multiple `│ ...` rows at `card_cols(cols) - 2` (`68` columns), and `footer_line()` (`src/ui_layout.py:434-440`) clamps fullscreen toasts via `layout_fit()` to terminal `width` (`80` columns in `test_ui_prompt.py:464`). Update the assertions in `tests/test_bundle.py:239`, `tests/test_runner.py:140`, and `tests/test_ui_prompt.py:473, 932, 936, 1058` so inline card status checks unwrap `│ `-prefixed continuation rows and the `80`-column fullscreen toast check accounts for `layout_fit()` truncation on long `TMPDIR` paths.
-  3. **2-row `Workdir:` wrapping vs `> 2`-row truncation in `START STEP` (`tests/test_ui.py`)**: in `test_visual_hierarchy_border_colors_and_block_plan_highlights` (`tests/test_ui.py:221-249`), size `other_dir` relative to `len(str(self.tmp))` so `"Workdir: <path>"` spans strictly 2 wrapped card rows (`70..120` display columns regardless of `TMPDIR` length) without hitting the `len(parts) > 2` `…` truncation in `_build_session_kv_lines()` (`src/ui.py`), and add a separate assertion covering `> 2`-row `Workdir:` truncation with `…`.
-  4. **macOS `/bin/bash` 3.2 command-substitution `#` comment compatibility (`tests/test_safety.py`)**: in `test_double_quoted_cmdsub_case_backticks_and_comments` (`tests/test_safety.py:1189-1238`), macOS `/bin/bash` 3.2.57 fails `bash -n` with `syntax error near unexpected token ')'` when a `#` comment inside double-quoted command substitution contains unbalanced `)` and `"`. Keep the pure-Python quote/logical-line/summarizer/instrumentation assertions testing `)` and `"` inside command-substitution `#` comments unconditionally, while using a Bash-3.2-compatible script (or gating the Bash-4+-only comment syntax execution check on `BASH_VERSINFO[0] >= 4`) when invoking host `bash -n` (`check_script_syntax()`) and `bash -c`.
-  5. **Close `urllib.error.HTTPError` wrapper (`src/agent.py`, `tests/test_agent.py`)**: close `exc` (`exc.close()` in a `finally:` block) after reading `exc.fp` in `src/agent.py:1217-1229` to eliminate `ResourceWarning: Implicitly cleaning up <HTTPError 401: 'Unauthorized'>` on Python 3.15, and assert zero `ResourceWarning` warnings in `test_http_error_wrapped_in_agent_api_error` (`tests/test_agent.py`).
-- Acceptance criteria:
-  - `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -W error::ResourceWarning -m unittest discover -s tests` pass cleanly, including when `TMPDIR` points to a 70+-character symlinked directory path.
-
-- Review (6c81178 — changes requested):
-  - Delivered & verified:
-    - Canonical `self.tmp = Path(tempfile.mkdtemp(prefix="rb_test_")).resolve()` in `RunBlockTestCase.setUp()` (`tests/helpers.py:106`) and wrapped inline closing status helper `RunBlockTestCase._assert_inline_status()` (`tests/helpers.py:146-164`).
-    - Wrapped inline closing status and `layout_fit()`-clamped fullscreen toast assertions in `tests/test_bundle.py:239`, `tests/test_runner.py:140`, `tests/test_ui_dialogue.py:158-160`, and `tests/test_ui_prompt.py:473-475, 937, 1059`, plus `> 2`-row `Workdir:` `…` truncation coverage in `tests/test_ui.py:262-273`.
-    - Bash 3.2 command-substitution `#` comment compatibility in `test_double_quoted_cmdsub_case_backticks_and_comments` (`tests/test_safety.py:1226-1276`) while keeping pure-Python quote, logical-line, summarizer, and instrumentation assertions on unbalanced `)` and `"` comments unconditional.
-    - `exc.close()` cleanup in `_open_sse_request()` (`src/agent.py:1224-1228`) and `ResourceWarning`-free verification for both non-empty and `None` error streams in `test_http_error_wrapped_in_agent_api_error` (`tests/test_agent.py:808-840`).
-  - To fix:
-    1. **`tests/test_ui.py` (`TestUi.test_visual_hierarchy_border_colors_and_block_plan_highlights`, lines `221-234`)**: `other_dir` is constructed under `self.tmp` in both branches, so when resolved `TMPDIR` is `>= 93` chars (`len(str(self.tmp)) >= 110`), `rem_len = max(1, 120 - base_w_cols - 1)` clamps to `1` and `len(f"Workdir: {other_dir}")` is `>= 121` (failing `self.assertLessEqual(..., 120)` at line `234` and hitting `…` truncation at `len(str(self.tmp)) >= 117`), violating Item 3's `70..120` display-column invariant regardless of `TMPDIR` length. Anchor or bound `other_dir` (with cleanup if outside `self.tmp`) so `f"Workdir: {other_dir}"` stays strictly within `70..120` display columns and 2 wrapped card rows across arbitrary `TMPDIR` lengths (`93..140+` chars).
-    2. **`src/bundle.py` (`render_start_session_card`, lines `313-316`) & `tests/test_bundle_view.py` (`TestBundleView.test_bundle_diagnostics_details_view_and_cli`, lines `120-138`)**: unlike `format_clipboard_box()` (`src/ui.py:1497`), `render_start_session_card()` calls `build_box_body_lines(...)` without `max_width=max(24, card_cols() - 2)`, leaving `Bundle: <sessions>/s1/0` unclamped by `format_session_header_lines()` (`src/ui.py:1429-1431, 1836-1850`). When resolved `TMPDIR` is `>= 84` chars, `Bundle:` wraps onto a 3rd row in `format_info_box()`, pushing the 6th warning `[token_budget]` off the default 24-row inline card height budget (`│   ... +2 more`) and failing `self.assertIn("[token_budget]", r_start.stdout)` at `tests/test_bundle_view.py:138`. Pass consistent card width clamping in `render_start_session_card()` so `START SESSION` clamps header/extra rows to 2 lines like `format_clipboard_box()` and `test_bundle_diagnostics_details_view_and_cli` passes on `84..140+`-char symlinked `TMPDIR` paths.
-    3. **`tests/test_ui_prompt.py` (`TestUiPrompt.test_end_not_run_syntax_error_headers_with_step_meta`, lines `150, 176-245`)**: `proj = self.tmp / "b10_proj"` aligned alongside 11-column `Component: ` has a 2-row inline card capacity of `2 * (68 - 11) = 114` path columns; when resolved `TMPDIR` is `>= 89` chars (`len(str(proj)) >= 115`), `format_session_header_lines()` (`src/ui.py:1845-1849`) truncates row 2 of `Workdir:` with `…`, failing `self.assertRegex(_unwrap_card(...), workdir_re)` at lines `187, 204, 213, 229, 245`. Bound the test `proj` path or match the 2-row clamped `Workdir:` rendering so all 5 card checks pass on `89..140+`-char symlinked `TMPDIR` paths, and verify `TMPDIR=<100+-char symlink> python3 -W error::ResourceWarning -m unittest discover -s tests` passes all 355 tests cleanly.
-
----
-
 ### 🎯 [NEXT] F135: Color-grade bold token counts in inline card Stats rows
 
 > - **Depends on:** `F131`, `B40`, `B41`
@@ -108,6 +81,20 @@
 - Explore recording explicit `parent_step` / `parent_hash` metadata for every step, `--fix` patch (`s1/1_1`), and `--retry` run in `<session>/<step>/meta.json` (`src/runner.py`) so on-disk session history forms an unambiguous DAG rather than relying solely on lexical step names, while keeping the built-in `run -i` ribbon frozen at its lightweight inspection scope and LLM conversation history decoupled per `D9`:
   - Support two distinct runner-level branching points in `<session>/<step>/meta.json` and candidate step materialization (`D9`): pre-execution branching (`parent_step = k - 1`: replacing, editing, or patching an unexecuted/proposed step against the post-`k-1` workspace state) and post-execution branching (`parent_step = k`: allocating a new branch step from a completed step `k` or after reverting to step `k`'s workspace snapshot).
   - Define how branch lineage (`parent_step`, `parent_hash`, active head vs sibling branches) is exposed in `run --list --json` and `run --show --json` (`D9`) for external drivers and TUI frontends (and rendered read-only in `--list` / `--show`), and how it is verified in `tests/test_runner.py` and `tests/test_cli.py`.
+
+---
+
+### ⚪ [NEW] B42: Close urllib.error.HTTPError in fetch_remote_script on --update HTTP failures
+
+- Problem & evidence: `fetch_remote_script()` (`src/cli.py:25`) calls `with urllib.request.urlopen(req, timeout=15) as resp:`, which raises `urllib.error.HTTPError` before entering the context manager on HTTP 4xx/5xx responses; `cmd_check_update()` (`src/cli.py:37`) and `cmd_update()` (`src/cli.py:53`) catch `Exception` without calling `exc.close()`.
+- Impact: Failed HTTP update checks leak the underlying error response stream until garbage collection (emitting `ResourceWarning` on Python 3.14+/3.15), and `tests/test_cli.py` has no HTTP error regression test for `--update`.
+
+---
+
+### ⚪ [NEW] B43: Clamp non-interactive NOT RUN and SYNTAX ERROR card headers to card width
+
+- Problem & evidence: When clipboard prompting is inactive, `src/runner.py:240-242` (`NOT RUN`) and `src/runner.py:865-867` (`SYNTAX ERROR`) invoke `build_box_body_lines(...)` without `max_width=max(24, card_cols() - 2)`, unlike `format_clipboard_box()` (`src/ui.py:1518`), `_build_end_step_lines()` (`src/ui.py:1359`), and `render_start_session_card()` (`src/bundle.py:321`).
+- Impact: Long `Workdir:` or `Output:` paths in non-interactive `NOT RUN` and `SYNTAX ERROR` cards wrap across 3+ rows instead of clamping to 2 rows with `…`, consuming extra lines from the 24-row inline card height budget.
 
 ---
 
