@@ -2414,10 +2414,14 @@ RISK_RULES: list[tuple[str, str, re.Pattern[str]]] = [
         "remote-exec",
         "piping remote content into a shell or eval",
         re.compile(
-            r"(?:\b(?:curl|wget)\b[^\n]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|python3?)\b"
-            r"|(?:^|[;|&(`{])\s*(?:!\s+|(?:if|elif|then|do|else|while|until|sudo|env|command|time)\s+)*"
-            r"(?:[A-Za-z_][A-Za-z0-9_]*=(?:\"(?:\\.|[^\"\\])*\"|'[^']*'|[^\s;|&()]*)\s+)*eval\s+"
-            r"|\bbase64\s+(?:-d|--decode)\b[^\n]*\|\s*(?:sh|bash|zsh|python3?)\b)"
+            r"(?:\b(?:curl|wget)\b[^\n]*\|\s*"
+            r"(?:(?:sudo|/usr/bin/env|env|command|time)(?:\s+-[uC]\s+[A-Za-z_][A-Za-z0-9_./-]*|\s+--?[A-Za-z0-9_=-]+)*\s+"
+            r"|[A-Za-z_][A-Za-z0-9_]*\+?=(?:\"(?:\\.|[^\"\\])*\"|'[^']*'|[^\s;|&()]*)\s+)*(?:sh|bash|zsh|python3?)\b"
+            r"|(?:^|[;|&(`{])\s*(?:!\s+|(?:if|elif|then|do|else|while|until|sudo|/usr/bin/env|env|command|time)\s+)*"
+            r"(?:[A-Za-z_][A-Za-z0-9_]*\+?=(?:\"(?:\\.|[^\"\\])*\"|'[^']*'|[^\s;|&()]*)\s+)*eval\s+"
+            r"|\bbase64\s+(?:-d|--decode)\b[^\n]*\|\s*"
+            r"(?:(?:sudo|/usr/bin/env|env|command|time)(?:\s+-[uC]\s+[A-Za-z_][A-Za-z0-9_./-]*|\s+--?[A-Za-z0-9_=-]+)*\s+"
+            r"|[A-Za-z_][A-Za-z0-9_]*\+?=(?:\"(?:\\.|[^\"\\])*\"|'[^']*'|[^\s;|&()]*)\s+)*(?:sh|bash|zsh|python3?)\b)"
         ),
     ),
     (
@@ -3342,30 +3346,180 @@ def _advance_quote_state(
     return tuple(stack)
 
 
-def _detect_heredoc_eof(line: str) -> str | None:
+def _find_unquoted_heredoc(
+    line: str,
+    initial_state: str | tuple[str, ...] | None = None,
+) -> tuple[str, bool, str] | None:
+    """Finds the first unquoted heredoc operator outside literal quotes.
+
+    Returns (eof_token, is_python_heredoc, unquoted_text_up_to_heredoc) or None.
+    Heredocs inside $(...) or backticks are still detected.
+    """
     s = line.strip()
     if not s or s.startswith("#"):
         return None
-    m_py = PY_HEREDOC_START_RE.search(s)
-    if m_py:
-        return m_py.group(1)
-    m_sh = SHELL_HEREDOC_START_RE.search(s)
-    if m_sh:
-        return m_sh.group(1)
+    dollar = chr(36)
+    ansi_sq = dollar + "'"
+    cmd_sub = dollar + "("
+    arith_sub = dollar + "(("
+    param_sub = dollar + "{"
+    if initial_state is None:
+        stack: list[str] = []
+    elif isinstance(initial_state, tuple):
+        stack = list(initial_state)
+    else:
+        stack = [initial_state]
+
+    hd_op_re = re.compile(r"""<<-?\s*(?:'([A-Za-z0-9_]+)'|"([A-Za-z0-9_]+)"|\\?([A-Za-z0-9_]+))""")
+    n = len(line)
+    i = 0
+    unquoted_spans: list[tuple[int, int]] = []
+    span_start: int | None = None
+
+    def _in_cmd_context() -> bool:
+        if not stack:
+            return True
+        top = stack[-1]
+        return (
+            top in (cmd_sub, "(", "case:body", "`")
+            or top.startswith((cmd_sub + ":", "(:", "case:body:"))
+        )
+
+    while i < n:
+        in_cmd = _in_cmd_context()
+        ch = line[i]
+        if in_cmd:
+            if span_start is None:
+                span_start = i
+            top = stack[-1] if stack else None
+            if top != "`" and ch == "#" and (i == 0 or line[i - 1].isspace() or line[i - 1] in ";|&()"):
+                unquoted_spans.append((span_start, i))
+                span_start = None
+                break
+            if ch == "<" and i + 1 < n and line[i + 1] == "<" and not (i + 2 < n and line[i + 2] == "<"):
+                m_hd = hd_op_re.match(line, i)
+                if m_hd:
+                    eof_tok = m_hd.group(1) or m_hd.group(2) or m_hd.group(3) or ""
+                    if eof_tok:
+                        unquoted_spans.append((span_start, m_hd.end()))
+                        cmd_text = " ".join(line[a:b] for a, b in unquoted_spans)
+                        last_clause = re.split(r"[;|&(\n]", cmd_text)[-1]
+                        is_py = bool(
+                            PY_HEREDOC_START_RE.search(last_clause)
+                            and not re.search(r"(?:^|\s)-[ubEiOqsSvdbPtx]*c(?:\s|$)", last_clause)
+                        )
+                        return eof_tok, is_py, last_clause
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if top == "`" and ch == "`":
+                unquoted_spans.append((span_start, i))
+                span_start = None
+                stack.pop()
+                i += 1
+                continue
+            if ch == dollar and i + 1 < n and line[i + 1] == "'":
+                unquoted_spans.append((span_start, i))
+                span_start = None
+                stack.append(ansi_sq)
+                i += 2
+                continue
+            if ch in ("'", '"') or (top != "`" and ch == "`"):
+                unquoted_spans.append((span_start, i))
+                span_start = None
+                stack.append(ch)
+                i += 1
+                continue
+            if ch == dollar and i + 2 < n and line[i + 1 : i + 3] == "((":
+                unquoted_spans.append((span_start, i))
+                span_start = None
+                stack.append(arith_sub + ":0")
+                i += 3
+                continue
+            if ch == dollar and i + 1 < n and line[i + 1] == "(":
+                stack.append(cmd_sub + ":cmd")
+                i += 2
+                continue
+            if ch == dollar and i + 1 < n and line[i + 1] == "{":
+                unquoted_spans.append((span_start, i))
+                span_start = None
+                stack.append(param_sub + ":0")
+                i += 2
+                continue
+            if top and (top in (cmd_sub, "(") or top.startswith((cmd_sub + ":", "(:", "case:body"))) and ch == ")":
+                stack.pop()
+                i += 1
+                continue
+            i += 1
+            continue
+
+        top = stack[-1]
+        if top == "'":
+            if ch == "'":
+                stack.pop()
+            i += 1
+            continue
+        if top == ansi_sq:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == "'":
+                stack.pop()
+            i += 1
+            continue
+        if top == '"':
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                stack.pop()
+                i += 1
+                continue
+            if ch == "`":
+                stack.append("`")
+                i += 1
+                continue
+            if ch == dollar and i + 2 < n and line[i + 1 : i + 3] == "((":
+                stack.append(arith_sub + ":0")
+                i += 3
+                continue
+            if ch == dollar and i + 1 < n and line[i + 1] == "(":
+                stack.append(cmd_sub + ":cmd")
+                i += 2
+                continue
+            if ch == dollar and i + 1 < n and line[i + 1] == "{":
+                stack.append(param_sub + ":0")
+                i += 2
+                continue
+            i += 1
+            continue
+        nxt = _scan_quote_stack(line, i, stack, stop_when_empty=False)
+        if nxt <= i:
+            i += 1
+        else:
+            break
     return None
 
 
+def _detect_heredoc_eof(
+    line: str,
+    initial_state: str | tuple[str, ...] | None = None,
+) -> str | None:
+    found = _find_unquoted_heredoc(line, initial_state)
+    return found[0] if found is not None else None
+
+
 def _iter_logical_lines(script_text: str) -> list[tuple[int, str, int]]:
-    """Joins shell line continuations and multiline quoted strings outside heredocs and python -c blocks.
+    """Joins shell line continuations and multiline quoted strings outside heredocs.
 
     Each item is (start_line, text, end_line) with 1-based inclusive physical line numbers."""
     out: list[tuple[int, str, int]] = []
     eof_token: str | None = None
     pending_eof: str | None = None
     heredoc_in_quote = False
-    py_quote: str | None = None
     quote_state: str | tuple[str, ...] | None = None
     cont_parts: list[str] = []
+    cont_had_trailing_ws = False
     cont_start: int = 0
 
     for idx, raw in enumerate(script_text.splitlines(), start=1):
@@ -3380,13 +3534,8 @@ def _iter_logical_lines(script_text: str) -> list[tuple[int, str, int]]:
                 if s == eof_token:
                     eof_token = None
             continue
-        if py_quote is not None:
-            out.append((idx, raw, idx))
-            if s == py_quote or (s.endswith(py_quote) and not s.endswith("\\" + py_quote)):
-                py_quote = None
-            continue
 
-        line_eof = _detect_heredoc_eof(raw)
+        line_eof = _detect_heredoc_eof(raw, quote_state)
         if line_eof is not None and pending_eof is None:
             pending_eof = line_eof
 
@@ -3401,49 +3550,53 @@ def _iter_logical_lines(script_text: str) -> list[tuple[int, str, int]]:
                     heredoc_in_quote = True
                 continue
             if _has_trailing_continuation(raw):
-                piece = raw.rstrip()[:-1].rstrip()
+                before_bs = raw.rstrip()[:-1]
+                cont_had_trailing_ws = bool(before_bs and before_bs[-1].isspace())
+                piece = before_bs.rstrip()
                 if piece:
-                    cont_parts.append(piece + " ")
+                    cont_parts.append(piece)
                 continue
             cont_parts.append(raw.rstrip("\r\n"))
             logical = "".join(cont_parts)
             logical_idx = cont_start
             cont_parts = []
+            cont_had_trailing_ws = False
         elif cont_parts:
+            has_leading_ws = bool(raw and raw[0] in (" ", "\t"))
+            sep = " " if (cont_parts and (cont_had_trailing_ws or has_leading_ws)) else ""
             q_after = _advance_quote_state(raw, None)
             if q_after is not None:
                 quote_state = q_after
                 if pending_eof is not None:
                     cleaned_hd = SHELL_HEREDOC_START_RE.sub("", raw.strip())
                     if cleaned_hd:
-                        cont_parts.append(cleaned_hd + "\n")
+                        cont_parts.append(sep + cleaned_hd + "\n")
                     if not _has_trailing_continuation(raw):
                         eof_token = pending_eof
                         pending_eof = None
                         heredoc_in_quote = True
                 else:
-                    cont_parts.append(raw.lstrip() + "\n")
+                    cont_parts.append(sep + raw.lstrip() + "\n")
+                cont_had_trailing_ws = False
                 continue
             if _has_trailing_continuation(raw):
-                piece = raw.rstrip()[:-1].strip()
+                before_bs = raw.rstrip()[:-1]
+                next_trailing_ws = bool(before_bs and before_bs[-1].isspace())
+                piece = before_bs.strip()
                 if piece:
-                    cont_parts.append(piece + " ")
+                    cont_parts.append(sep + piece)
+                    cont_had_trailing_ws = next_trailing_ws
+                elif has_leading_ws or next_trailing_ws:
+                    cont_had_trailing_ws = True
                 continue
             if s:
-                cont_parts.append(s)
+                cont_parts.append(sep + s)
             logical = "".join(cont_parts).rstrip()
             logical_idx = cont_start
             cont_parts = []
+            cont_had_trailing_ws = False
         else:
             if s and not s.startswith("#"):
-                m_pyc_early = PY_DASH_C_START_RE.match(s)
-                if m_pyc_early:
-                    q_ch, rest = m_pyc_early.group(1), m_pyc_early.group(2)
-                    out.append((idx, raw, idx))
-                    if not (rest.endswith(q_ch) and not rest.endswith("\\" + q_ch)):
-                        py_quote = q_ch
-                    pending_eof = None
-                    continue
                 q_after = _advance_quote_state(raw, None)
                 if q_after is not None:
                     quote_state = q_after
@@ -3456,12 +3609,14 @@ def _iter_logical_lines(script_text: str) -> list[tuple[int, str, int]]:
                             pending_eof = None
                             heredoc_in_quote = True
                     else:
-                        cont_parts = [raw.rstrip() + "\n"]
+                        cont_parts = [raw.rstrip("\r\n") + "\n"]
                     continue
             if _has_trailing_continuation(raw):
                 cont_start = idx
-                first_piece = raw.rstrip()[:-1].rstrip()
-                cont_parts = [first_piece + " "] if first_piece else []
+                before_bs = raw.rstrip()[:-1]
+                cont_had_trailing_ws = bool(before_bs and before_bs[-1].isspace())
+                first_piece = before_bs.rstrip()
+                cont_parts = [first_piece] if first_piece else []
                 continue
             logical = raw
             logical_idx = idx
@@ -3476,24 +3631,13 @@ def _iter_logical_lines(script_text: str) -> list[tuple[int, str, int]]:
             pending_eof = None
             heredoc_in_quote = False
             continue
-        m_py = PY_HEREDOC_START_RE.search(ls)
-        if m_py:
-            eof_token = m_py.group(1)
-            continue
-        m_pyc = PY_DASH_C_START_RE.match(ls)
-        if m_pyc:
-            q_ch, rest = m_pyc.group(1), m_pyc.group(2)
-            if not (rest.endswith(q_ch) and not rest.endswith("\\" + q_ch)):
-                py_quote = q_ch
-            continue
-        m_sh = SHELL_HEREDOC_START_RE.search(ls)
-        if m_sh:
-            eof_token = m_sh.group(1)
+        hd_found = _find_unquoted_heredoc(ls)
+        if hd_found is not None:
+            eof_token = hd_found[0]
 
     if cont_parts:
         out.append((cont_start, "".join(cont_parts).rstrip(), len(script_text.splitlines())))
     return out
-
 
 def _extract_py_path_expr(node: ast.AST, var_map: dict[str, list[str]]) -> list[str]:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -5403,12 +5547,606 @@ def instrument_script_for_progress(
 
 
 
+_PY_EXEC_NAME_RE = re.compile(r"^(?:[^\s;|&()<>]*/)?python(?:3(?:\.[0-9]+)?)?$")
+_PY_SHORT_FLAGS_RE = re.compile(r"^-[ubEiOqsSvdbPtx0-9]+$")
+_PY_SHORT_DASH_C_RE = re.compile(r"^-[ubEiOqsSvdbPtx]*c$")
+_PY_ATTACHED_DASH_C_RE = re.compile(r"^-(?:[ubEiOqsSvdbPtx]*)c(.+)$", re.DOTALL)
+_REDIR_OP_RE = re.compile(
+    r"^(?:[0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?(?:&>>|&>|<<<|<<-|<<|>>|<&|>&|<>|>\|[<>]?|[<>])"
+)
+
+
+def _decode_ansi_c_sq(body: str) -> str:
+    out: list[str] = []
+    i, n = 0, len(body)
+    esc_map = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", "'": "'", '"': '"'}
+    while i < n:
+        if body[i] == "\\" and i + 1 < n:
+            nxt = body[i + 1]
+            if nxt in esc_map:
+                out.append(esc_map[nxt])
+                i += 2
+                continue
+        out.append(body[i])
+        i += 1
+    return "".join(out)
+
+
+def _decode_py_dash_c_token(raw_tok: str) -> tuple[str, str, list[str], bool]:
+    """Decodes a shell word argument to python -c.
+
+    Returns (decoded_py_code, fallback_ast_code, embedded_cmd_subs, is_pure_single_quoted).
+    """
+    dollar = chr(36)
+    py_parts: list[str] = []
+    ast_parts: list[str] = []
+    cmd_subs: list[str] = []
+    has_shell_exp = False
+    pure_sq = len(raw_tok) >= 2 and raw_tok[0] == "'" and raw_tok.find("'", 1) == len(raw_tok) - 1
+    i, n = 0, len(raw_tok)
+
+    while i < n:
+        ch = raw_tok[i]
+        if ch == "'":
+            j = raw_tok.find("'", i + 1)
+            seg = raw_tok[i + 1 :] if j == -1 else raw_tok[i + 1 : j]
+            py_parts.append(seg)
+            ast_parts.append(seg)
+            i = n if j == -1 else j + 1
+            continue
+        if ch == dollar and i + 1 < n and raw_tok[i + 1] == "'":
+            q_stack = [dollar + "'"]
+            j = _scan_quote_stack(raw_tok, i + 2, q_stack, stop_when_empty=True)
+            body = raw_tok[i + 2 : j - 1] if not q_stack else raw_tok[i + 2 :]
+            dec = _decode_ansi_c_sq(body)
+            py_parts.append(dec)
+            ast_parts.append(dec)
+            i = j
+            continue
+        if ch == '"':
+            i += 1
+            while i < n:
+                c2 = raw_tok[i]
+                if c2 == '"':
+                    i += 1
+                    break
+                if c2 == "\\" and i + 1 < n:
+                    nxt = raw_tok[i + 1]
+                    if nxt == "\n":
+                        i += 2
+                        continue
+                    if nxt == "\r" and i + 2 < n and raw_tok[i + 2] == "\n":
+                        i += 3
+                        continue
+                    if nxt in ('"', "\\", "`", dollar):
+                        py_parts.append(nxt)
+                        ast_parts.append(nxt)
+                        i += 2
+                        continue
+                    py_parts.append(raw_tok[i : i + 2])
+                    ast_parts.append(raw_tok[i : i + 2])
+                    i += 2
+                    continue
+                if c2 == "`":
+                    end_bt = _skip_shell_atom(raw_tok, i)
+                    sub_body = raw_tok[i + 1 : end_bt - 1] if end_bt <= n and raw_tok[end_bt - 1] == "`" else raw_tok[i + 1 :]
+                    cmd_subs.append(_unescape_bash_dq_python(sub_body))
+                    has_shell_exp = True
+                    nl_pad = "\n" * raw_tok[i:end_bt].count("\n")
+                    py_parts.append(raw_tok[i:end_bt])
+                    ast_parts.append('"_sh_"' + nl_pad)
+                    i = end_bt
+                    continue
+                if c2 == dollar and i + 1 < n:
+                    nxt2 = raw_tok[i + 1]
+                    if nxt2 == "(" and not (i + 2 < n and raw_tok[i + 2] == "("):
+                        end_cs = _skip_shell_atom(raw_tok, i)
+                        sub_body = raw_tok[i + 2 : end_cs - 1] if end_cs <= n and raw_tok[end_cs - 1] == ")" else raw_tok[i + 2 :]
+                        cmd_subs.append(sub_body)
+                        has_shell_exp = True
+                        nl_pad = "\n" * raw_tok[i:end_cs].count("\n")
+                        py_parts.append(raw_tok[i:end_cs])
+                        ast_parts.append('"_sh_"' + nl_pad)
+                        i = end_cs
+                        continue
+                    if nxt2 in ("{", "("):
+                        end_ex = _skip_shell_atom(raw_tok, i)
+                        has_shell_exp = True
+                        nl_pad = "\n" * raw_tok[i:end_ex].count("\n")
+                        py_parts.append(raw_tok[i:end_ex])
+                        ast_parts.append('"_sh_"' + nl_pad)
+                        i = end_ex
+                        continue
+                    m_var = re.match(r"[A-Za-z_][A-Za-z0-9_]*|[0-9@#?*!$-]", raw_tok[i + 1 :])
+                    if m_var:
+                        end_v = i + 1 + len(m_var.group(0))
+                        has_shell_exp = True
+                        py_parts.append(raw_tok[i:end_v])
+                        ast_parts.append('"_sh_"')
+                        i = end_v
+                        continue
+                py_parts.append(c2)
+                ast_parts.append(c2)
+                i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            if raw_tok[i + 1] == "\n":
+                i += 2
+                continue
+            if raw_tok[i + 1 : i + 3] == "\r\n":
+                i += 3
+                continue
+            py_parts.append(raw_tok[i + 1])
+            ast_parts.append(raw_tok[i + 1])
+            i += 2
+            continue
+        if ch == "`":
+            end_bt = _skip_shell_atom(raw_tok, i)
+            sub_body = raw_tok[i + 1 : end_bt - 1] if end_bt <= n and raw_tok[end_bt - 1] == "`" else raw_tok[i + 1 :]
+            cmd_subs.append(sub_body)
+            has_shell_exp = True
+            nl_pad = "\n" * raw_tok[i:end_bt].count("\n")
+            py_parts.append(raw_tok[i:end_bt])
+            ast_parts.append('"_sh_"' + nl_pad)
+            i = end_bt
+            continue
+        if ch == dollar and i + 1 < n:
+            nxt_u = raw_tok[i + 1]
+            if nxt_u == "(" and not (i + 2 < n and raw_tok[i + 2] == "("):
+                end_cs = _skip_shell_atom(raw_tok, i)
+                sub_body = raw_tok[i + 2 : end_cs - 1] if end_cs <= n and raw_tok[end_cs - 1] == ")" else raw_tok[i + 2 :]
+                cmd_subs.append(sub_body)
+                has_shell_exp = True
+                nl_pad = "\n" * raw_tok[i:end_cs].count("\n")
+                py_parts.append(raw_tok[i:end_cs])
+                ast_parts.append('"_sh_"' + nl_pad)
+                i = end_cs
+                continue
+            if nxt_u in ("{", "("):
+                end_ex = _skip_shell_atom(raw_tok, i)
+                has_shell_exp = True
+                nl_pad = "\n" * raw_tok[i:end_ex].count("\n")
+                py_parts.append(raw_tok[i:end_ex])
+                ast_parts.append('"_sh_"' + nl_pad)
+                i = end_ex
+                continue
+            m_var2 = re.match(r"[A-Za-z_][A-Za-z0-9_]*|[0-9@#?*!$-]", raw_tok[i + 1 :])
+            if m_var2:
+                end_v2 = i + 1 + len(m_var2.group(0))
+                has_shell_exp = True
+                py_parts.append(raw_tok[i:end_v2])
+                ast_parts.append('"_sh_"')
+                i = end_v2
+                continue
+        py_parts.append(ch)
+        ast_parts.append(ch)
+        i += 1
+
+    py_code = "".join(py_parts)
+    fallback_code = "".join(ast_parts) if has_shell_exp else py_code
+    return py_code, fallback_code, cmd_subs, pure_sq
+
+
+def _scan_embedded_cmd_subs_in_token(
+    s: str,
+    start: int,
+    end: int,
+) -> tuple[list[tuple[int, str]], list[tuple[int, int, str]]]:
+    """Finds python -c invocations inside $(...) or `...` within s[start:end]."""
+    dollar = chr(36)
+    ansi_sq = dollar + "'"
+    found: list[tuple[int, str]] = []
+    edits: list[tuple[int, int, str]] = []
+    i = start
+    in_dq = False
+    while i < end:
+        ch = s[i]
+        if not in_dq and ch == "'":
+            j = s.find("'", i + 1)
+            i = end if (j == -1 or j >= end) else j + 1
+            continue
+        if not in_dq and ch == dollar and i + 1 < end and s[i + 1] == "'":
+            q_st = [ansi_sq]
+            j = _scan_quote_stack(s, i + 2, q_st, stop_when_empty=True)
+            i = min(end, j)
+            continue
+        if ch == "\\" and i + 1 < end:
+            i += 2
+            continue
+        if ch == '"':
+            in_dq = not in_dq
+            i += 1
+            continue
+        if ch == "`":
+            end_bt = min(end, _skip_shell_atom(s, i))
+            inner_s = i + 1
+            inner_e = end_bt - 1 if (end_bt > inner_s and s[end_bt - 1] == "`") else end_bt
+            bt_src = _unescape_bash_dq_python(s[inner_s:inner_e]) if in_dq else s[inner_s:inner_e]
+            sub_inv, sub_masked = _extract_py_dash_c_from_shell(bt_src)
+            for off, code in sub_inv:
+                found.append((inner_s + off, code))
+            if sub_masked != s[inner_s:inner_e]:
+                edits.append((inner_s, inner_e, sub_masked))
+            i = end_bt
+            continue
+        if ch == dollar and i + 1 < end and s[i + 1] == "(" and not (i + 2 < end and s[i + 2] == "("):
+            end_cs = min(end, _skip_shell_atom(s, i))
+            inner_s = i + 2
+            inner_e = end_cs - 1 if (end_cs > inner_s and s[end_cs - 1] == ")") else end_cs
+            sub_inv, sub_masked = _extract_py_dash_c_from_shell(s[inner_s:inner_e])
+            for off, code in sub_inv:
+                found.append((inner_s + off, code))
+            if sub_masked != s[inner_s:inner_e]:
+                edits.append((inner_s, inner_e, sub_masked))
+            i = end_cs
+            continue
+        i += 1
+    return found, edits
+
+
+def _extract_py_dash_c_from_shell(line: str) -> tuple[list[tuple[int, str]], str]:
+    """Extracts all python/python3 -c code blocks across env prefixes, wrappers, chains, and subshells.
+
+    Returns ([(char_offset, parseable_py_code), ...], masked_shell_line).
+    """
+    dollar = chr(36)
+    invocations: list[tuple[int, str]] = []
+    edits: list[tuple[int, int, str]] = []
+    n = len(line)
+    i = 0
+    cmd_pos = True
+    env_mode = False
+    env_opts_open = True
+
+    def _skip_inline_ws(pos: int) -> int:
+        while pos < n:
+            if line[pos] in (" ", "\t", "\r"):
+                pos += 1
+            elif line[pos] == "\\" and pos + 1 < n and line[pos + 1] == "\n":
+                pos += 2
+            elif line[pos] == "\\" and pos + 2 < n and line[pos + 1 : pos + 3] == "\r\n":
+                pos += 3
+            else:
+                break
+        return pos
+
+    def _next_token_at(pos: int) -> tuple[int, int] | None:
+        p = _skip_inline_ws(pos)
+        res = _consume_shell_token(line[p:], allow_empty=False)
+        if res is None:
+            return None
+        tok_s = res[0]
+        return p, p + len(tok_s)
+
+    def _consume_redirection_at(pos: int) -> int | None:
+        if pos + 1 < n and line[pos] in "<>" and line[pos + 1] == "(":
+            return None
+        m_r = _REDIR_OP_RE.match(line[pos:])
+        if not m_r:
+            return None
+        after_op = _skip_inline_ws(pos + len(m_r.group(0)))
+        t_span = _next_token_at(after_op)
+        if t_span is None:
+            return after_op
+        sub_f, sub_e = _scan_embedded_cmd_subs_in_token(line, t_span[0], t_span[1])
+        invocations.extend(sub_f)
+        edits.extend(sub_e)
+        return t_span[1]
+
+    def _handle_dash_c_code_span(c_start: int, c_end: int) -> None:
+        raw_arg = line[c_start:c_end]
+        py_code, fallback_code, cmd_subs, pure_sq = _decode_py_dash_c_token(raw_arg)
+        chosen: str | None = None
+        for cand in (py_code, fallback_code):
+            try:
+                ast.parse(cand)
+                chosen = cand
+                break
+            except SyntaxError:
+                continue
+        masked_subs: list[str] = []
+        for sub_s in cmd_subs:
+            sub_inv, sub_m = _extract_py_dash_c_from_shell(sub_s)
+            for _off, sub_code in sub_inv:
+                invocations.append((c_start, sub_code))
+            masked_subs.append(f"{dollar}({sub_m})")
+        if chosen is not None:
+            invocations.append((c_start, chosen))
+            replacement = "''" if pure_sq else ('"' + " ".join(masked_subs) + '"')
+            edits.append((c_start, c_end, replacement))
+
+    while i < n:
+        i = _skip_inline_ws(i)
+        if i >= n:
+            break
+        ch = line[i]
+        if ch == "\n":
+            cmd_pos = True
+            env_mode = False
+            i += 1
+            continue
+        if ch == "#" and (i == 0 or line[i - 1].isspace() or line[i - 1] in ";|&()"):
+            nl = line.find("\n", i + 1)
+            if nl == -1:
+                break
+            i = nl + 1
+            cmd_pos = True
+            env_mode = False
+            continue
+        if line.startswith((";;&", ";;", ";&"), i):
+            i += 3 if line.startswith(";;&", i) else 2
+            cmd_pos = True
+            env_mode = False
+            continue
+        if ch in "<>" and i + 1 < n and line[i + 1] == "(":
+            i += 2
+            cmd_pos = True
+            env_mode = False
+            continue
+        redir_end = _consume_redirection_at(i)
+        if redir_end is not None:
+            i = redir_end
+            continue
+        if ch in (";", "|", "&"):
+            i += 2 if line.startswith(("||", "&&", "|&"), i) else 1
+            cmd_pos = True
+            env_mode = False
+            continue
+        if line.startswith("((", i):
+            q_st = ["((:0"]
+            end_ar = _scan_quote_stack(line, i + 2, q_st, stop_when_empty=True)
+            sub_f, sub_e = _scan_embedded_cmd_subs_in_token(line, i + 2, end_ar)
+            invocations.extend(sub_f)
+            edits.extend(sub_e)
+            i = max(i + 2, end_ar)
+            cmd_pos = False
+            env_mode = False
+            continue
+        if ch in ("(", ")"):
+            i += 1
+            cmd_pos = True
+            env_mode = False
+            continue
+        if ch == "{" and cmd_pos and (i + 1 >= n or line[i + 1].isspace() or line[i + 1] == "#"):
+            i += 1
+            cmd_pos = True
+            env_mode = False
+            continue
+        if ch == "}" and cmd_pos and (i + 1 >= n or line[i + 1].isspace() or line[i + 1] in ";|&)<>#"):
+            i += 1
+            cmd_pos = True
+            env_mode = False
+            continue
+        if ch == "!" and cmd_pos and (i + 1 >= n or line[i + 1].isspace()):
+            i += 1
+            continue
+
+        t_span = _next_token_at(i)
+        if t_span is None:
+            i += 1
+            cmd_pos = False
+            env_mode = False
+            continue
+        t_start, t_end = t_span
+        tok_raw = line[t_start:t_end]
+        sub_f, sub_e = _scan_embedded_cmd_subs_in_token(line, t_start, t_end)
+        invocations.extend(sub_f)
+        edits.extend(sub_e)
+        i = t_end
+
+        if not cmd_pos:
+            continue
+
+        if _ASSIGN_HEAD_RE.match(tok_raw):
+            if tok_raw.endswith("=") and i < n and line[i] == "(":
+                arr_st = ["arr:cmd:0"]
+                end_arr, _, _ = _scan_bash_compound_tokens(line, i + 1, arr_st, stop_when_empty=True)
+                sub_f2, sub_e2 = _scan_embedded_cmd_subs_in_token(line, i + 1, end_arr)
+                invocations.extend(sub_f2)
+                edits.extend(sub_e2)
+                i = max(i + 1, end_arr)
+            continue
+
+        if env_mode:
+            tok_val = _extract_assign_scalar(tok_raw)
+            if env_opts_open and tok_val.startswith("-"):
+                if tok_val == "--":
+                    env_opts_open = False
+                    continue
+                if tok_val in ("-", "-i", "--ignore-environment", "-0", "--null", "-v", "--debug"):
+                    continue
+                if tok_val in ("-u", "--unset", "-iu", "-C", "--chdir") or (
+                    re.fullmatch(r"-[iv0]*[uC]", tok_val) is not None
+                ):
+                    arg_sp = _next_token_at(i)
+                    if arg_sp is not None:
+                        sf, se = _scan_embedded_cmd_subs_in_token(line, arg_sp[0], arg_sp[1])
+                        invocations.extend(sf)
+                        edits.extend(se)
+                        i = arg_sp[1]
+                    continue
+                if (
+                    tok_val.startswith(("--unset=", "--chdir="))
+                    or re.fullmatch(r"-[iv0]*[uC].+", tok_val) is not None
+                    or re.fullmatch(r"-[iv0]+", tok_val) is not None
+                ):
+                    continue
+                cmd_pos = False
+                env_mode = False
+                continue
+            env_mode = False
+
+        tok_scalar = _extract_assign_scalar(tok_raw)
+
+        if not env_mode and tok_scalar in ("if", "then", "elif", "else", "while", "until", "do", "time", "nohup"):
+            continue
+        if tok_scalar in ("fi", "done", "esac"):
+            continue
+        if tok_scalar in ("for", "select"):
+            cmd_pos = False
+            continue
+        if tok_scalar == "case":
+            w_sp = _next_token_at(i)
+            if w_sp is not None:
+                sf, se = _scan_embedded_cmd_subs_in_token(line, w_sp[0], w_sp[1])
+                invocations.extend(sf)
+                edits.extend(se)
+                i = w_sp[1]
+                in_sp = _next_token_at(i)
+                if in_sp is not None and _extract_assign_scalar(line[in_sp[0] : in_sp[1]]) == "in":
+                    i = in_sp[1]
+            cmd_pos = False
+            continue
+        if tok_scalar == "function":
+            fn_sp = _next_token_at(i)
+            if fn_sp is not None and line[fn_sp[0] : fn_sp[1]] != "{":
+                i = fn_sp[1]
+            p_ws = _skip_inline_ws(i)
+            if p_ws + 1 < n and line[p_ws] == "(" and _skip_inline_ws(p_ws + 1) < n and line[_skip_inline_ws(p_ws + 1)] == ")":
+                i = _skip_inline_ws(p_ws + 1) + 1
+            continue
+        p_after_name = _skip_inline_ws(i)
+        if p_after_name < n and line[p_after_name] == "(":
+            p_close = _skip_inline_ws(p_after_name + 1)
+            if p_close < n and line[p_close] == ")" and _IDENT_RE.match(tok_raw.replace("-", "_").replace(".", "_")):
+                i = p_close + 1
+                continue
+
+        if tok_scalar in ("command", "exec"):
+            is_cmd_builtin = tok_scalar == "command"
+            keep_wrapping = True
+            while True:
+                p_look = _skip_inline_ws(i)
+                r_end = _consume_redirection_at(p_look)
+                if r_end is not None:
+                    i = r_end
+                    continue
+                fl_sp = _next_token_at(p_look)
+                if fl_sp is None:
+                    break
+                fl_val = _extract_assign_scalar(line[fl_sp[0] : fl_sp[1]])
+                if not fl_val.startswith("-"):
+                    break
+                sf, se = _scan_embedded_cmd_subs_in_token(line, fl_sp[0], fl_sp[1])
+                invocations.extend(sf)
+                edits.extend(se)
+                i = fl_sp[1]
+                if fl_val == "--":
+                    break
+                if is_cmd_builtin and ("v" in fl_val[1:] or "V" in fl_val[1:]):
+                    keep_wrapping = False
+                    break
+                if not is_cmd_builtin and fl_val == "-a":
+                    a_sp = _next_token_at(i)
+                    if a_sp is not None:
+                        sf2, se2 = _scan_embedded_cmd_subs_in_token(line, a_sp[0], a_sp[1])
+                        invocations.extend(sf2)
+                        edits.extend(se2)
+                        i = a_sp[1]
+            cmd_pos = keep_wrapping
+            continue
+
+        if tok_scalar in ("env", "/usr/bin/env") or tok_scalar.endswith("/bin/env"):
+            env_mode = True
+            env_opts_open = True
+            continue
+
+        if _PY_EXEC_NAME_RE.match(tok_scalar):
+            cmd_pos = False
+            while True:
+                p_arg = _skip_inline_ws(i)
+                if p_arg >= n or line[p_arg] in ";|&()\n#":
+                    break
+                r_end2 = _consume_redirection_at(p_arg)
+                if r_end2 is not None:
+                    i = r_end2
+                    continue
+                a_sp = _next_token_at(p_arg)
+                if a_sp is None:
+                    break
+                a_start, a_end = a_sp
+                a_raw = line[a_start:a_end]
+                a_val = _extract_assign_scalar(a_raw)
+                i = a_end
+
+                if _PY_SHORT_DASH_C_RE.match(a_val):
+                    sf, se = _scan_embedded_cmd_subs_in_token(line, a_start, a_end)
+                    invocations.extend(sf)
+                    edits.extend(se)
+                    while True:
+                        p_code = _skip_inline_ws(i)
+                        r_end3 = _consume_redirection_at(p_code)
+                        if r_end3 is not None:
+                            i = r_end3
+                            continue
+                        c_sp = _next_token_at(p_code)
+                        if c_sp is not None:
+                            i = c_sp[1]
+                            _handle_dash_c_code_span(c_sp[0], c_sp[1])
+                        break
+                    break
+
+                m_att = _PY_ATTACHED_DASH_C_RE.match(a_raw)
+                if m_att:
+                    _handle_dash_c_code_span(a_start + m_att.start(1), a_end)
+                    break
+
+                sf, se = _scan_embedded_cmd_subs_in_token(line, a_start, a_end)
+                invocations.extend(sf)
+                edits.extend(se)
+                if a_val in ("-W", "-X", "--check-hash-based-pycs"):
+                    opt_arg = _next_token_at(i)
+                    if opt_arg is not None:
+                        sf2, se2 = _scan_embedded_cmd_subs_in_token(line, opt_arg[0], opt_arg[1])
+                        invocations.extend(sf2)
+                        edits.extend(se2)
+                        i = opt_arg[1]
+                    continue
+                if a_val.startswith(("-W", "-X", "--check-hash-based-pycs=")) or _PY_SHORT_FLAGS_RE.match(a_val):
+                    continue
+                break
+            continue
+
+        cmd_pos = False
+
+    if not edits:
+        return invocations, line
+    edits_sorted = sorted(edits, key=lambda x: (x[0], x[1]))
+    masked_parts: list[str] = []
+    cursor = 0
+    for e_start, e_end, repl in edits_sorted:
+        if e_start < cursor:
+            continue
+        masked_parts.append(line[cursor:e_start])
+        masked_parts.append(repl)
+        cursor = e_end
+    masked_parts.append(line[cursor:])
+    return invocations, "".join(masked_parts)
+
+
+def _parse_standalone_cd_target(st_code: str) -> str | None:
+    if not re.match(r"^cd(?=\s)", st_code):
+        return None
+    rest = st_code[2:].lstrip()
+    if rest.startswith("--") and (len(rest) == 2 or rest[2].isspace()):
+        rest = rest[2:].lstrip()
+    elif re.match(r"^-[LP]+(?=\s)", rest):
+        tok_f = _consume_shell_token(rest, allow_empty=False)
+        if tok_f is None:
+            return None
+        rest = tok_f[1].lstrip()
+    tok_d = _consume_shell_token(rest, allow_empty=False)
+    if tok_d is None or tok_d[1].strip():
+        return None
+    return tok_d[0]
+
+
 def scan_script_risks(script_text: str) -> list[dict[str, object]]:
     active_rules = get_active_risk_rules()
     active_cats = {cat for cat, _, _ in active_rules}
+    git_dest_pat = next((pat for cat, _, pat in active_rules if cat == "git-destructive"), None)
     findings: list[dict[str, object]] = []
     py_eof_token: str | None = None
-    py_quote_token: str | None = None
     py_buf: list[str] = []
     py_start = 0
     sh_eof_token: str | None = None
@@ -5430,22 +6168,6 @@ def scan_script_risks(script_text: str) -> list[dict[str, object]]:
                             pf = {**pf, "snippet": f"{pf['snippet']}  (in {cur_cd_dir})"}
                         findings.append(pf)
                 py_eof_token = None
-                py_buf = []
-            else:
-                py_buf.append(raw_line)
-            continue
-        if py_quote_token is not None:
-            if stripped == py_quote_token or (stripped.endswith(py_quote_token) and not stripped.endswith("\\" + py_quote_token)):
-                if stripped != py_quote_token:
-                    py_buf.append(raw_line.rstrip()[:-1])
-                py_f2: list[dict[str, object]] = []
-                _analyze_python_ast("\n".join(py_buf), [], [], [], py_f2, py_start)
-                for pf in py_f2:
-                    if str(pf.get("category")) in active_cats:
-                        if cur_cd_dir:
-                            pf = {**pf, "snippet": f"{pf['snippet']}  (in {cur_cd_dir})"}
-                        findings.append(pf)
-                py_quote_token = None
                 py_buf = []
             else:
                 py_buf.append(raw_line)
@@ -5512,48 +6234,37 @@ def scan_script_risks(script_text: str) -> list[dict[str, object]]:
                             "snippet": clean_snip,
                         }
                     )
-                    break
             continue
-        m_cd = re.match(r"^cd\s+(.+)$", stripped)
-        if m_cd:
-            cur_cd_dir = ", ".join(_expand_sh_vars(m_cd.group(1), sh_vars))
+        cd_target = _parse_standalone_cd_target(st_code)
+        if cd_target is not None:
+            cur_cd_dir = ", ".join(_expand_sh_vars(cd_target, sh_vars))
             continue
-        m_py = PY_HEREDOC_START_RE.search(stripped)
-        if m_py:
-            py_eof_token = m_py.group(1)
+
+        hd_info = _find_unquoted_heredoc(stripped) if sh_eof_token is None else None
+        if hd_info is not None and hd_info[1]:
+            py_eof_token = hd_info[0]
             py_buf = []
             py_start = idx
-            continue
-        m_pyc = PY_DASH_C_START_RE.match(stripped)
-        if m_pyc:
-            q_ch, rest = m_pyc.group(1), m_pyc.group(2)
-            if rest.endswith(q_ch) and not rest.endswith("\\" + q_ch):
-                py_f_inline: list[dict[str, object]] = []
-                _analyze_python_ast(rest[:-1], [], [], [], py_f_inline, idx)
-                for pf in py_f_inline:
-                    if str(pf.get("category")) in active_cats:
-                        if cur_cd_dir:
-                            pf = {**pf, "snippet": f"{pf['snippet']}  (in {cur_cd_dir})"}
-                        findings.append(pf)
-            else:
-                py_quote_token = q_ch
-                py_buf = [rest] if rest.strip() else []
-                py_start = idx
-            continue
-        if sh_eof_token is None:
-            m_sh = SHELL_HEREDOC_START_RE.search(stripped)
-            if m_sh:
-                sh_eof_token = m_sh.group(1)
-                sh_scan_body = bool(re.search(r"\b(?:sh|bash|zsh|sudo|eval)\b", stripped))
-        cmd_view = _strip_single_quoted_literals(stripped)
+        elif hd_info is not None:
+            sh_eof_token = hd_info[0]
+            sh_scan_body = bool(re.search(r"\b(?:sh|bash|zsh|sudo|eval)\b", hd_info[2]))
+
+        py_invocations, masked_raw = _extract_py_dash_c_from_shell(raw_line)
+        masked_stripped = masked_raw.strip()
+        cmd_view = _strip_single_quoted_literals(masked_stripped)
         has_sq_shell_exec = bool(_SHELL_EXEC_CMD_RE.search(cmd_view))
+        matched_shell_cats: set[str] = set()
         for category, desc, pat in active_rules:
-            target_line = (
-                stripped
-                if (has_sq_shell_exec or category in ("unicode-spoof", "secrets-exposure"))
-                else cmd_view
-            )
+            if category in ("unicode-spoof", "secrets-exposure"):
+                target_line = stripped
+            elif has_sq_shell_exec:
+                target_line = masked_stripped
+            else:
+                target_line = cmd_view
+            if category == "git-push" and "git-destructive" in matched_shell_cats and git_dest_pat is not None:
+                target_line = git_dest_pat.sub("", target_line)
             if pat.search(target_line):
+                matched_shell_cats.add(category)
                 clean_snip = re.sub(r"\s+", " ", stripped).replace("│", "|")
                 if cur_cd_dir and "-C " not in clean_snip:
                     clean_snip = f"{clean_snip}  (in {cur_cd_dir})"
@@ -5565,7 +6276,18 @@ def scan_script_risks(script_text: str) -> list[dict[str, object]]:
                         "snippet": clean_snip,
                     }
                 )
-                break
+
+        for code_off, py_src in py_invocations:
+            line_off = idx - 1 + raw_line[:code_off].count("\n")
+            py_f_inline: list[dict[str, object]] = []
+            _analyze_python_ast(py_src, [], [], [], py_f_inline, line_off)
+            for pf in py_f_inline:
+                if str(pf.get("category")) in active_cats:
+                    p_line = min(_end_idx, max(idx, int(pf.get("line") or idx)))
+                    snip = str(pf["snippet"])
+                    if cur_cd_dir:
+                        snip = f"{snip}  (in {cur_cd_dir})"
+                    findings.append({**pf, "line": p_line, "snippet": snip})
     deduped: list[dict[str, object]] = []
     seen_pairs: set[tuple[str, str]] = set()
     for f in findings:
@@ -5574,7 +6296,6 @@ def scan_script_risks(script_text: str) -> list[dict[str, object]]:
             seen_pairs.add(pair)
             deduped.append(f)
     return deduped
-
 
 def check_script_syntax(script_text: str, work_dir: Path | None = None) -> tuple[bool, str | None, int]:
     wdir = work_dir if work_dir is not None else get_work_dir()

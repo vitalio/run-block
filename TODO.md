@@ -1,6 +1,7 @@
-### 🎯 [NEXT] B46: Scan Python AST risks on env-prefixed and env-wrapped python -c commands
+### 🔎 [REVIEW] B46: Scan Python AST risks on env-prefixed and env-wrapped python -c commands
 
 > - **Depends on:** `F139`
+> - **Note:** Extended scan_script_risks() to run Python AST analysis and surrounding shell risk rules across env-prefixed, env-wrapped, and chained python/python3 -c invocations without swallowing trailing lines or duplicating double-quoted AST findings.
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/safety.py` (`scan_script_risks()`), `tests/test_safety.py`.
