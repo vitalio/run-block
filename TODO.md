@@ -1,27 +1,3 @@
-### 🔎 [REVIEW] B44: Fix NOT RUN clipboard handoff, multiline box wrapping, and --fix backslash-anchor diagnostics
-
-> - **Depends on:** `F137`
-> - **Note:** Unified NOT RUN clipboard handoff with optional r(epair), split embedded newlines in inline box rendering and anchor previews, and added --fix backslash-collapse guard and raw-string hints.
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/ui.py` (`_render_block()`, `_wrap_box_line()`, `_clipboard_prompt_line()`, `format_clipboard_box()`), `src/fix.py` (`_propose_anchor_repair()`, `_is_backslash_escape_mismatch()`, `_fix_anchor_hints()`, `cmd_fix()`), `src/ui_prompt.py` (`read_clipboard_key()`, `offer_clipboard_copy()`), `src/reply.py` (`cmd_run_reply()`), `tests/test_ui.py`, `tests/test_fix.py`, `tests/test_reply.py`.
-- Fix three bugs in `NOT RUN` and `--fix` interactive anchor handling:
-  1. **Multiline string splitting in inline boxes & anchor diff previews (`src/ui.py`, `src/fix.py`)**:
-     - Split embedded `\n` across `content_lines` and `prompt_line` in `_render_block()` (and guard `_wrap_box_line()` so `\n` is never kept as a zero-width whitespace token inside a single wrapped row), ensuring every rendered line carries the left `│ ` border and accurate display-width wrapping.
-     - Format multiline anchor diff previews line-by-line (`- <line>` for each line of `old` and `+ <line>` for each line of `window`) instead of embedding raw `\n` inside single strings.
-  2. **Backslash-unescaping mismatch guard & raw-string hints (`src/fix.py`)**:
-     - Detect when a missing `--fix` anchor `old` differs from the target script or closest match `window` due to collapsed backslashes (`\\` -> `\`, e.g. non-raw `'...\\/...'` in `RUN_FIX` patching a script containing literal `\\/`): suppress anchor auto-repair so `cmd_fix()` never patches `old` alone while leaving `new` with unescaped single backslashes, and emit an explicit `Hint:` in `_fix_anchor_hints()` to use raw Python string literals (`r'...'` / `r'''...'''`) for both `old` and `new` in `RUN_FIX`.
-  3. **Unified single-card `NOT RUN` clipboard handoff (`src/fix.py`, `src/ui_prompt.py`, `src/ui.py`, `src/reply.py`)**:
-     - Replace the standalone `prompt_yes_no_box('NOT RUN', ...)` repair prompt (which defaulted `Enter` to `N -> ✗ Canceled by user.` and exited `2` without calling `offer_clipboard_copy()`) with the standard `NOT RUN` clipboard flow: persist `<step>/out`, `<step>/fix.py`, and `meta.json` (`outcome: 'not-run'`) and call `offer_clipboard_copy()` so `clipboard=auto` copies immediately and interactive `clipboard=prompt` copies `<step>/out` on `Enter`/`y` by default while exposing an optional `r(epair)` key (`[Y/n/p(rompt)/r(epair)] · i(nfo):`) when an unambiguous, non-backslash-collapsed closest match exists (selecting `r` cleans up the `not-run` artifacts and re-runs `cmd_fix` with the repaired anchor).
-     - In `cmd_run_reply()`, when `_reassemble_split_payload_with_meta()` returns `split_err` (such as an unclosed `RUN_BLOCK` or `RUN_FIX` heredoc) and a target session can be resolved, route the error through `not_run_exit()` on the target/next step instead of printing only to `stderr`, persisting and offering clipboard copy on the first `run -rc` invocation.
-- Acceptance criteria:
-  - `_render_block()` and `_wrap_box_line()` never emit unprefixed continuation lines when input strings contain `\n`, and multiline anchor previews prefix every line with `- ` / `+ ` inside the left border.
-  - Backslash-collapsed `--fix` anchors (`\/` vs `\\/`) never offer `old`-only auto-repair and emit a dedicated raw-string (`r'...'` / `r'''...'''`) hint in `<step>/out`.
-  - Every `NOT RUN` outcome in `cmd_fix()` and resolvable-session `cmd_run_reply()` passes through `offer_clipboard_copy()` (`clipboard=auto` copies immediately; `clipboard=prompt` copies on `Enter`/`y` and supports `r(epair)` when safe).
-  - Covered by unit tests in `tests/test_ui.py`, `tests/test_fix.py`, and `tests/test_reply.py`, and `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] B45: Show executed command first in Script summaries for inline env assignments and env wrappers
 
 > - **Depends on:** `F137 -> B44`
