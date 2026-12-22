@@ -188,6 +188,10 @@ def not_run_exit(
     fix_target: str | None = None,
     outcome: str | None = "not-run",
     reasoning: str | None = None,
+    *,
+    allow_repair: bool = False,
+    repair_lines: list[str] | None = None,
+    on_repair=None,
 ) -> int:
     step_dir = _step_dir(sdir, step_name)
     step_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -225,8 +229,12 @@ def not_run_exit(
         m_stop = stop_pat.match(dline.strip())
         if m_stop:
             body_lines.append(f"Guard: {m_stop.group(1).strip()}")
+        elif repair_lines and dline.strip().startswith("Hint: closest match at line "):
+            continue
         else:
             body_lines.append(f"  {dline}")
+    if repair_lines:
+        body_lines.extend(repair_lines)
     body_lines.append(f"Output: {err_target}")
     can_prompt_clip = (
         not in_run_block()
@@ -234,8 +242,17 @@ def not_run_exit(
         and clipboard_mode() == "prompt"
         and clipboard_command(err_target) is not None
     )
+    clip_action: str | None = None
     if can_prompt_clip:
-        offer_clipboard_copy(label, err_target, rc=rc, title_kind="NOT RUN", extra_lines=body_lines, sdir=sdir)
+        clip_action = offer_clipboard_copy(
+            label,
+            err_target,
+            rc=rc,
+            title_kind="NOT RUN",
+            extra_lines=body_lines,
+            sdir=sdir,
+            allow_repair=allow_repair,
+        )
     else:
         full_body = build_box_body_lines(
             err_target,
@@ -250,7 +267,17 @@ def not_run_exit(
         sys.stdout.write(format_info_box("NOT RUN", full_body) + "\n")
         sys.stdout.flush()
         if not in_run_block():
-            offer_clipboard_copy(label, err_target, rc=rc, title_kind="NOT RUN", extra_lines=body_lines, sdir=sdir)
+            clip_action = offer_clipboard_copy(
+                label,
+                err_target,
+                rc=rc,
+                title_kind="NOT RUN",
+                extra_lines=body_lines,
+                sdir=sdir,
+                allow_repair=allow_repair,
+            )
+    if allow_repair and clip_action == "repair" and callable(on_repair):
+        return int(on_repair())
     return rc
 
 

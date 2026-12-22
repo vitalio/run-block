@@ -120,38 +120,110 @@ class TestFix(RunBlockTestCase):
             def isatty(self):
                 return True
 
+        class _KeepOpenStringIO(io.StringIO):
+            def close(self) -> None:
+                pass
+
+        # 1. read_clipboard_key supports r(epair) only when allow_repair=True (both line and raw TTY modes)
+        self.assertEqual(self.mod.read_clipboard_key(io.StringIO("r\n"), allow_repair=True), "repair")
+        self.assertEqual(self.mod.read_clipboard_key(io.StringIO("repair\n"), allow_repair=True), "repair")
+        self.assertEqual(self.mod.read_clipboard_key(io.StringIO("r\n"), allow_repair=False), "copy")
+        if self.mod.HAS_PTY and self.mod.termios is not None and self.mod.tty is not None:
+            class _FakeRawTty:
+                def fileno(self) -> int:
+                    return 42
+
+            raw_seq = iter([b"r", b"n"])
+            with unittest.mock.patch.object(self.mod, "flush_tty_input"), \
+                 unittest.mock.patch.object(self.mod.termios, "tcgetattr", return_value=[]), \
+                 unittest.mock.patch.object(self.mod.termios, "tcsetattr"), \
+                 unittest.mock.patch.object(self.mod.tty, "setraw"), \
+                 unittest.mock.patch.object(self.mod.os, "read", side_effect=lambda _fd, _n: next(raw_seq)):
+                self.assertEqual(self.mod.read_clipboard_key(_FakeRawTty(), allow_repair=False), "skip")
+            with unittest.mock.patch.object(self.mod, "flush_tty_input"), \
+                 unittest.mock.patch.object(self.mod.termios, "tcgetattr", return_value=[]), \
+                 unittest.mock.patch.object(self.mod.termios, "tcsetattr"), \
+                 unittest.mock.patch.object(self.mod.tty, "setraw"), \
+                 unittest.mock.patch.object(self.mod.os, "read", return_value=b"R"):
+                self.assertEqual(self.mod.read_clipboard_key(_FakeRawTty(), allow_repair=True), "repair")
+
+        dq3 = '"' * 3
         script = "echo alpha one\necho beta two\n"
         fix = "old = 'echo beta twp\\n'\nnew = 'echo gamma\\n'\nassert text.count(old) == 1\ntext = text.replace(old, new, 1)\n"
+        multiline_fix = (
+            "old = 'echo alpha one\\necho beta twp\\n'\n"
+            "new = 'echo alpha one\\necho gamma\\n'\n"
+            "assert text.count(old) == 1\n"
+            "text = text.replace(old, new, 1)\n"
+        )
+
+        def drive_prompt_fix(session: str, patch_code: str, keys: str, *, run_fn=None):
+            tty_w = _KeepOpenStringIO()
+            tty_r = io.StringIO(keys)
+            out_tty = _Tty()
+            copied_paths: list[Path] = []
+            artifact_snapshot: dict[str, object] = {}
+
+            def record_copy(_cmd, target_p, *_extra):
+                step_d = Path(target_p).parent
+                artifact_snapshot["out_exists"] = (step_d / "out").is_file()
+                artifact_snapshot["fix_exists"] = (step_d / "fix.py").is_file()
+                artifact_snapshot["outcome"] = self.mod.read_step_meta(step_d).get("outcome")
+                copied_paths.append(Path(target_p))
+                return True
+
+            stack = contextlib.ExitStack()
+            stack.enter_context(contextlib.redirect_stdout(out_tty))
+            stack.enter_context(unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"))
+            stack.enter_context(
+                unittest.mock.patch.object(self.mod, "clipboard_command", side_effect=lambda p: (["pbcopy"], f"pbcopy < {p}"))
+            )
+            stack.enter_context(unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, tty_r)))
+            stack.enter_context(unittest.mock.patch.object(self.mod, "copy_file_to_clipboard", side_effect=record_copy))
+            stack.enter_context(
+                unittest.mock.patch.object(self.mod, "prompt_yes_no_box", side_effect=AssertionError("prompt_yes_no_box must not run"))
+            )
+            stack.enter_context(
+                unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 28)))
+            )
+            if run_fn is not None:
+                stack.enter_context(unittest.mock.patch.object(self.mod, "run_script", side_effect=run_fn))
+            with stack:
+                rc_val = self.mod.cmd_fix(f"{session}/1", patch_code)
+            return rc_val, tty_w.getvalue(), out_tty.getvalue(), copied_paths, artifact_snapshot
+
+        # 2. Selecting r(epair) cleans up not-run artifacts and re-runs cmd_fix with the repaired anchor
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.mod.cmd_normal("s1/1", script, auto_yes=True), 0)
             self.assertEqual(self.mod.cmd_normal("s2/1", script, auto_yes=True), 0)
         seen: list[str] = []
 
-        def fake_run(label, script_path, *a, **kw):
+        def fake_run(_label, script_path, *_a, **_kw):
             seen.append(Path(script_path).read_text(encoding="utf-8"))
             return 0
 
-        with contextlib.redirect_stdout(_Tty()), \
-                unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-                unittest.mock.patch.object(self.mod, "prompt_yes_no_box", return_value=True) as box, \
-                unittest.mock.patch.object(self.mod, "run_script", side_effect=fake_run):
-            rc = self.mod.cmd_fix("s1/1", fix)
+        rc, tty_rep, _, copied_rep, _ = drive_prompt_fix("s1", fix, "r\n", run_fn=fake_run)
         self.assertEqual(rc, 0)
-        self.assertEqual(box.call_count, 1)
+        self.assertEqual(copied_rep, [])
         self.assertEqual(seen, ["echo alpha one\necho gamma\n"])
+        self.assertIn("[Y/n/p(rompt)/r(epair)] · i(nfo):", tty_rep)
+        self.assertIn("✓ Replaced anchor in s1/1_1; re-running ...", tty_rep)
 
+        # auto_yes=True (-y) never offers interactive fuzzy repair
         with contextlib.redirect_stdout(io.StringIO()), \
-                unittest.mock.patch.object(self.mod, "prompt_yes_no_box", return_value=True) as box2:
+                unittest.mock.patch.object(self.mod, "offer_clipboard_copy") as mock_auto_yes_clip:
             rc2 = self.mod.cmd_fix("s2/1", fix, auto_yes=True)
         self.assertEqual(rc2, 2)
-        box2.assert_not_called()
+        self.assertEqual(mock_auto_yes_clip.call_count, 1)
+        self.assertFalse(mock_auto_yes_clip.call_args.kwargs.get("allow_repair"))
 
-        # Double quotes, triple quotes, and direct literal forms in _propose_anchor_repair
+        # Double quotes, triple quotes, direct literal forms, and multiline anchors
         for q_idx, q_fix in enumerate(
             (
                 'old = "echo beta twp\\n"\nnew = "echo gamma\\n"\nassert old in text\ntext = text.replace(old, new, 1)\n',
-                'old = """echo beta twp\n"""\nnew = """echo gamma\n"""\nassert text.count(old) == 1\ntext = text.replace(old, new, 1)\n',
+                f"old = {dq3}echo beta twp\n{dq3}\nnew = {dq3}echo gamma\n{dq3}\nassert text.count(old) == 1\ntext = text.replace(old, new, 1)\n",
                 'assert "echo beta twp\\n" in text\ntext = text.replace("echo beta twp\\n", "echo gamma\\n", 1)\n',
+                multiline_fix,
             ),
             start=3,
         ):
@@ -164,39 +236,131 @@ class TestFix(RunBlockTestCase):
                 _dest.append(Path(sp).read_text(encoding="utf-8"))
                 return 0
 
-            with contextlib.redirect_stdout(_Tty()), \
-                    unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-                    unittest.mock.patch.object(self.mod, "prompt_yes_no_box", return_value=True) as q_box, \
-                    unittest.mock.patch.object(self.mod, "run_script", side_effect=fake_q_run):
-                self.assertEqual(self.mod.cmd_fix(f"{q_sess}/1", q_fix), 0)
-            self.assertEqual(q_box.call_count, 1)
+            rc_q, tty_q, _, _, _ = drive_prompt_fix(q_sess, q_fix, "r\n", run_fn=fake_q_run)
+            self.assertEqual(rc_q, 0)
             self.assertEqual(q_seen, ["echo alpha one\necho gamma\n"])
+            if q_fix == multiline_fix:
+                plain_q = [
+                    self.mod.ANSI_RE.sub("", seg.rsplit("\r", 1)[-1])
+                    for seg in tty_q.splitlines()
+                    if seg.strip()
+                ]
+                for diff_row in (
+                    "│ - echo alpha one",
+                    "│ - echo beta twp",
+                    "│ + echo alpha one",
+                    "│ + echo beta two",
+                ):
+                    self.assertIn(diff_row, plain_q)
 
-        # Declining anchor repair must NOT display a second NOT RUN box or offer_clipboard_copy,
-        # and <step>/out and <step>/fix.py must already exist when prompt_yes_no_box runs.
+        # 3. Default Enter copies <step>/out on the single NOT RUN card while persisting out, fix.py, and meta.json
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_normal("s_copy/1", script, auto_yes=True), 0)
+        rc_cp, tty_cp, out_cp, copied_cp, snap_cp = drive_prompt_fix("s_copy", multiline_fix, "\n")
+        self.assertEqual(rc_cp, 2)
+        self.assertEqual(out_cp, "")
+        self.assertEqual(copied_cp, [self.tmp / "s_copy" / "1_1" / "out"])
+        self.assertEqual(
+            snap_cp,
+            {"out_exists": True, "fix_exists": True, "outcome": "not-run"},
+        )
+        self.assertEqual(tty_cp.count("╭─ NOT RUN "), 1)
+
+        # 4. Pressing n skips clipboard copy without rendering a second NOT RUN card
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.mod.cmd_normal("s_dec/1", script, auto_yes=True), 0)
-        artifact_state: dict[str, bool] = {}
-
-        def check_artifacts_on_decline(*_a, **kw):
-            op = kw.get("out_path")
-            sp = kw.get("script_path")
-            artifact_state["out_exists"] = bool(op and Path(op).is_file())
-            artifact_state["fix_exists"] = bool(sp and Path(sp).is_file())
-            return False
-
-        tty_dec = _Tty()
-        with contextlib.redirect_stdout(tty_dec), \
-                unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-                unittest.mock.patch.object(self.mod, "prompt_yes_no_box", side_effect=check_artifacts_on_decline) as dec_box, \
-                unittest.mock.patch.object(self.mod, "offer_clipboard_copy") as dec_clip:
-            rc_dec = self.mod.cmd_fix("s_dec/1", fix)
+        rc_dec, tty_dec, out_dec, copied_dec, _ = drive_prompt_fix("s_dec", fix, "n\n")
         self.assertEqual(rc_dec, 2)
-        self.assertEqual(dec_box.call_count, 1)
-        dec_clip.assert_not_called()
-        self.assertEqual(tty_dec.getvalue(), "")
-        self.assertTrue(artifact_state.get("out_exists"))
-        self.assertTrue(artifact_state.get("fix_exists"))
+        self.assertEqual(out_dec, "")
+        self.assertEqual(copied_dec, [])
+        self.assertEqual(tty_dec.count("╭─ NOT RUN "), 1)
+        self.assertIn("Skipped clipboard copy.", tty_dec)
+        self.assertTrue((self.tmp / "s_dec" / "1_1" / "out").is_file())
+        self.assertTrue((self.tmp / "s_dec" / "1_1" / "fix.py").is_file())
+        self.assertEqual(self.mod.read_step_meta(self.tmp / "s_dec" / "1_1").get("outcome"), "not-run")
+
+        # 5. clipboard=auto copies <step>/out immediately and exits 2 without applying fuzzy repair
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_normal("s_auto/1", script, auto_yes=True), 0)
+        auto_stdout = io.StringIO()
+        with contextlib.redirect_stdout(auto_stdout), \
+                unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="auto"), \
+                unittest.mock.patch.object(self.mod, "clipboard_command", side_effect=lambda p: (["pbcopy"], f"pbcopy < {p}")), \
+                unittest.mock.patch.object(self.mod, "copy_file_to_clipboard", return_value=True) as mock_auto_cp, \
+                unittest.mock.patch.object(self.mod, "run_script", side_effect=AssertionError("auto clipboard must not auto-repair")):
+            rc_auto = self.mod.cmd_fix("s_auto/1", fix)
+        self.assertEqual(rc_auto, 2)
+        self.assertEqual(mock_auto_cp.call_count, 1)
+        self.assertEqual(mock_auto_cp.call_args.args[1], self.tmp / "s_auto" / "1_1" / "out")
+        self.assertIn("╭─ NOT RUN ", auto_stdout.getvalue())
+        self.assertIn("✓ Copied ", auto_stdout.getvalue())
+
+    def test_fix_backslash_escape_mismatch_guard_and_raw_string_hint(self):
+        class _Tty(io.StringIO):
+            def isatty(self):
+                return True
+
+        class _KeepOpenStringIO(io.StringIO):
+            def close(self) -> None:
+                pass
+
+        sq3 = "'" * 3
+        fn = self.mod._is_backslash_escape_mismatch
+        # True cases: collapsed double backslashes, multiline, mixed slashes and newline, control escape, quote escape
+        self.assertTrue(fn(r'sed "s/a\/b/c\/d/"', r'sed "s/a\\/b/c\\/d/"' + "\n"))
+        self.assertTrue(
+            fn(
+                r"url = 'https:\/\/example\.com'" + "\n" + r"path = '\/api\/v1'" + "\n",
+                r"url = 'https:\\/\\/example\\.com'" + "\n" + r"path = '\\/api\\/v1'" + "\n",
+            )
+        )
+        self.assertTrue(
+            fn(
+                r'echo "a\/b" && printf "ok\n"',
+                r'echo "a\\/b" && printf "ok\n"' + "\n",
+            )
+        )
+        self.assertTrue(fn("grep '\x08word\x08' notes.txt", r"grep '\bword\b' notes.txt" + "\n"))
+        self.assertTrue(fn("echo 'quoted'", r"echo \'quoted\'" + "\n"))
+
+        # False cases: present anchor, plain typo without backslash collapse, equal-backslash line continuation
+        self.assertFalse(fn(r'sed "s/a\\/b/c\\/d/"', r'sed "s/a\\/b/c\\/d/"' + "\n"))
+        self.assertFalse(fn("echo beta twp\n", "echo alpha one\necho beta two\n"))
+        self.assertFalse(fn("echo alpha \\\n  beta twp\n", "echo alpha \\\n  beta two\n"))
+
+        # _propose_anchor_repair suppresses repair on collapsed backslashes and cmd_fix emits raw-string hint
+        target_script = r'sed "s/https:\\/\\/old\\.example\\/v1/https:\\/\\/new\\.example\\/v1/"' + "\n"
+        non_raw_fix = (
+            r"old = 'sed " + '"s/https:\\\\/\\\\/old\\\\.example\\\\/v1/https:\\\\/\\\\/new\\\\.example\\\\/v1/"\'\n'
+            r"new = 'sed " + '"s/https:\\\\/\\\\/old\\\\.example\\\\/v2/https:\\\\/\\\\/new\\\\.example\\\\/v2/"\'\n'
+            "assert text.count(old) == 1\n"
+            "text = text.replace(old, new, 1)\n"
+        )
+        ns = {"__builtins__": dict(self.mod.SAFE_FIX_BUILTINS), "text": target_script, "re": self.mod.re}
+        self.assertIsNone(self.mod._propose_anchor_repair(non_raw_fix, target_script, ns))
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_normal("s_bs/1", target_script, auto_yes=True), 0)
+
+        tty_w = _KeepOpenStringIO()
+        tty_r = io.StringIO("\n")
+        with contextlib.redirect_stdout(_Tty()), \
+                unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
+                unittest.mock.patch.object(self.mod, "clipboard_command", side_effect=lambda p: (["pbcopy"], f"pbcopy < {p}")), \
+                unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, tty_r)), \
+                unittest.mock.patch.object(self.mod, "copy_file_to_clipboard", return_value=True) as mock_bs_cp, \
+                unittest.mock.patch.object(self.mod, "run_script", side_effect=AssertionError("backslash mismatch must not repair")), \
+                unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 28))):
+            rc_bs = self.mod.cmd_fix("s_bs/1", non_raw_fix)
+
+        self.assertEqual(rc_bs, 2)
+        self.assertEqual(mock_bs_cp.call_count, 1)
+        self.assertNotIn("r(epair)", tty_w.getvalue())
+        self.assertIn("[Y/n/p(rompt)/i(nfo)]:", tty_w.getvalue())
+        self.assertFalse((self.tmp / "s_bs" / "1_1" / "block.sh").exists())
+        out_bs = (self.tmp / "s_bs" / "1_1" / "out").read_text(encoding="utf-8")
+        self.assertIn(f"r'...' / r{sq3}...{sq3}", out_bs)
+        self.assertIn("for both old and new in RUN_FIX", out_bs)
 
     def test_fix_anchor_found_in_referenced_repo_file(self):
         with tempfile.TemporaryDirectory() as td:

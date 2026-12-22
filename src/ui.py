@@ -738,6 +738,22 @@ def _split_ansi_prefix(line: str, visible_count: int) -> tuple[str, str, str]:
 
 
 def _wrap_box_line(line: str, max_width: int, *, hang: tuple[int, str] | None = None) -> list[str]:
+    if "\n" in line or "\r" in line:
+        sublines = carry_sgr_lines(line.splitlines() or [""])
+        if max_width <= 0:
+            return [_expand_tabs(s) for s in sublines]
+        out_multi: list[str] = []
+        for idx_s, s in enumerate(sublines):
+            if hang is None:
+                out_multi.extend(_wrap_box_line(s, max_width))
+            elif idx_s == 0:
+                out_multi.extend(_wrap_box_line(s, max_width, hang=hang))
+            elif s:
+                cont_plain = ANSI_RE.sub("", hang[1])
+                out_multi.extend(_wrap_box_line(hang[1] + s, max_width, hang=(len(cont_plain), hang[1])))
+            else:
+                out_multi.append("")
+        return out_multi
     line = _expand_tabs(line)
     if max_width <= 0 or display_width(line) <= max_width:
         return [line]
@@ -1013,7 +1029,13 @@ def _render_block(
         rows_limit = max(6, rows_limit - 1)
     width = rule_cols(term_cols)
     max_content_w = max(1, cols - 2)
-    expanded_content = [_expand_tabs(ln) for ln in content_lines]
+    split_content: list[str] = []
+    for ln in content_lines:
+        if "\n" in ln or "\r" in ln:
+            split_content.extend(carry_sgr_lines(ln.splitlines() or [""]))
+        else:
+            split_content.append(ln)
+    expanded_content = [_expand_tabs(ln) for ln in split_content]
     aligned_lines = (
         expanded_content if clean_title in STEP_CARD_TITLES else _align_kv_lines(expanded_content)
     )
@@ -1030,10 +1052,16 @@ def _render_block(
     cursor_col_offset = 0
     prompt_rows: list[str] = []
     if prompt_line is not None:
-        for wprompt in _wrap_box_line(_expand_tabs(prompt_line), max_content_w):
-            prefixed_prompt = _prefix_block_line(wprompt, border_color=border_color)
-            prompt_rows.append(prefixed_prompt)
-            cursor_col_offset = display_width(prefixed_prompt)
+        prompt_parts = (
+            carry_sgr_lines(prompt_line.splitlines() or [""])
+            if ("\n" in prompt_line or "\r" in prompt_line)
+            else [prompt_line]
+        )
+        for ppart in prompt_parts:
+            for wprompt in _wrap_box_line(_expand_tabs(ppart), max_content_w):
+                prefixed_prompt = _prefix_block_line(wprompt, border_color=border_color)
+                prompt_rows.append(prefixed_prompt)
+                cursor_col_offset = display_width(prefixed_prompt)
     footer_rows = (1 + (1 if body_rows else 0) + len(prompt_rows)) if prompt_line is not None else 1
     max_body_rows = max(1, rows_limit - 1 - footer_rows)
     if len(body_rows) > max_body_rows:
@@ -1516,8 +1544,10 @@ def build_box_body_lines(
     return base_lines
 
 
-def _clipboard_prompt_line(title_kind: str) -> str:
+def _clipboard_prompt_line(title_kind: str, *, allow_repair: bool = False) -> str:
     _ = title_kind
+    if allow_repair:
+        return "-> Copy to clipboard? [Y/n/p(rompt)/r(epair)] · i(nfo):"
     return "-> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:"
 
 
@@ -1537,6 +1567,8 @@ def format_clipboard_box(
     sdir: Path | None = None,
     term_cols: int | None = None,
     term_rows: int | None = None,
+    *,
+    allow_repair: bool = False,
 ) -> tuple[str, int, int]:
     if term_cols is None or term_rows is None:
         det_cols, det_rows = _term_size()
@@ -1560,7 +1592,7 @@ def format_clipboard_box(
         bundle_details=bundle_details,
         max_width=max(24, card_cols(term_cols) - 2),
     )
-    prompt_line = _clipboard_prompt_line(title_kind)
+    prompt_line = _clipboard_prompt_line(title_kind, allow_repair=allow_repair)
     return _render_block(
         title_kind,
         body_lines,
@@ -1895,7 +1927,12 @@ def format_session_header_lines(
         exposed_indices.add(len(lines))
         lines.append(f"{raw_k}: {val}")
 
-    lines.extend(ln for ln in (extra or []) if ln)
+    for ln in (extra or []):
+        if ln:
+            if "\n" in ln or "\r" in ln:
+                lines.extend(carry_sgr_lines(ln.splitlines()))
+            else:
+                lines.append(ln)
     aligned = _align_kv_lines(lines) if align else list(lines)
     eff_width = max_width if max_width is not None else clamp_width
     if eff_width is None:

@@ -107,12 +107,14 @@ class _SigwinchWatcher:
         self._cleanup()
 
 
-def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
-    """Wait for a single key: returns 'copy', 'skip', 'prompt', 'info', or a history key."""
+def read_clipboard_key(tty_r, *, flush: bool = True, allow_repair: bool = False) -> str:
+    """Wait for a single key: returns 'copy', 'skip', 'prompt', 'repair', 'info', or a history key."""
     if flush:
         flush_tty_input(tty_r)
-    if not HAS_PTY or termios is None or tty is None:
-        ans = tty_r.readline().strip().lower()
+
+    def _parse_line_ans(ans: str) -> str:
+        if allow_repair and ans in ("r", "repair"):
+            return "repair"
         if ans in ("i", "info", "inspect", "d", "details"):
             return "info"
         if ans in ("p", "prompt"):
@@ -120,24 +122,22 @@ def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
         if ans in HISTORY_KEYS:
             return HISTORY_KEYS[ans]
         return "skip" if ans in ("n", "no", "q", "quit", "esc", "\x1b") else "copy"
+
+    if not HAS_PTY or termios is None or tty is None:
+        return _parse_line_ans(tty_r.readline().strip().lower())
     try:
         fd = tty_r.fileno()
         old_attrs = termios.tcgetattr(fd)
     except Exception:
-        ans = tty_r.readline().strip().lower()
-        if ans in ("i", "info", "inspect", "d", "details"):
-            return "info"
-        if ans in ("p", "prompt"):
-            return "prompt"
-        if ans in HISTORY_KEYS:
-            return HISTORY_KEYS[ans]
-        return "skip" if ans in ("n", "no", "q", "quit", "esc", "\x1b") else "copy"
+        return _parse_line_ans(tty_r.readline().strip().lower())
     try:
         tty.setraw(fd, termios.TCSANOW)
         while True:
             ch = os.read(fd, 1)
             if not ch:
                 return "skip"
+            if allow_repair and ch in (b"r", b"R"):
+                return "repair"
             if ch in (b"i", b"I", b"d", b"D"):
                 return "info"
             if ch in (b"p", b"P"):
@@ -1059,12 +1059,14 @@ def offer_clipboard_copy(
     op_timings: list[dict[str, object]] | None = None,
     failed_step: int | None = None,
     sdir: Path | None = None,
-) -> None:
+    *,
+    allow_repair: bool = False,
+) -> str | None:
     if in_run_block():
-        return
+        return None
     mode = clipboard_mode()
     if mode == "never":
-        return
+        return None
     is_start_bundle = title_kind.strip() == "START SESSION"
     is_end_box = title_kind.strip() == "END STEP"
     edit_target = out_path
@@ -1078,20 +1080,21 @@ def offer_clipboard_copy(
             copy_target = edit_target
     clip = clipboard_command(copy_target)
     if clip is None:
-        return
+        return None
     cmd, cmd_str = clip
     if mode == "auto":
         auto_extra = _step_prompt_extra(edit_target) if is_end_box else ()
-        if copy_file_to_clipboard(cmd, copy_target, *auto_extra):
+        copied_auto = copy_file_to_clipboard(cmd, copy_target, *auto_extra)
+        if copied_auto:
             sys.stdout.write(_copied_status(copy_target, auto_extra) + "\n")
         else:
             sys.stdout.write(f"[{label}] clipboard: {cmd_str}\n")
         sys.stdout.flush()
-        return
+        return "copy" if copied_auto else None
     if not sys.stdout.isatty():
         sys.stdout.write(f"[{label}] clipboard: {cmd_str}\n")
         sys.stdout.flush()
-        return
+        return None
     orig_path = _orig_file_backup_path(edit_target)
     is_edited = _is_file_edited(edit_target, orig_path)
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, edit_target)
@@ -1113,6 +1116,7 @@ def offer_clipboard_copy(
         sdir=sdir,
         term_cols=prev_cols,
         term_rows=max(6, prev_rows - 1),
+        allow_repair=allow_repair,
     )
     _, border_col = _block_colors(title_kind, has_exit=(rc is not None and rc != 0))
     bottom = _format_bottom_rule(rule_width, border_color=border_col)
@@ -1160,6 +1164,7 @@ def offer_clipboard_copy(
                     sdir=sdir,
                     term_cols=new_cols,
                     term_rows=max(6, new_rows - 1),
+                    allow_repair=allow_repair,
                 )
                 bottom = _format_bottom_rule(rule_width, border_color=border_col)
                 move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
@@ -1168,10 +1173,11 @@ def offer_clipboard_copy(
 
             was_completed = is_session_completed(resolved_sdir)
             completed_in_tui = False
+            chosen_action: str | None = None
             first_read = True
             while True:
                 if box_shown:
-                    action = read_clipboard_key(tty_r, flush=first_read)
+                    action = read_clipboard_key(tty_r, flush=first_read, allow_repair=allow_repair)
                     first_read = False
                 else:
                     action = "info"
@@ -1198,6 +1204,7 @@ def offer_clipboard_copy(
                     )
                     if info_state.get("action") == "paste":
                         status_line = apply_dialogue_exit(info_state)
+                        chosen_action = "paste"
                         break
                     if resolved_sdir is not None and not was_completed and is_session_completed(resolved_sdir):
                         alt_screen_release(tty_w)
@@ -1223,14 +1230,20 @@ def offer_clipboard_copy(
                             _on_clip_edit(edit_target)
                     _redraw_box()
                     continue
+                if action == "repair" and allow_repair:
+                    status_line = f"✓ Replaced anchor in {label}; re-running ..."
+                    chosen_action = "repair"
+                    break
                 if action == "copy":
                     copy_extra = _step_prompt_extra(edit_target) if is_end_box else ()
                     if copy_file_to_clipboard(cmd, copy_target, *copy_extra):
                         status_line = _copied_status(copy_target, copy_extra)
+                        chosen_action = "copy"
                     else:
                         status_line = f"✗ Clipboard copy failed; run: {cmd_str}"
                 else:
                     status_line = "Skipped clipboard copy."
+                    chosen_action = "skip"
                 break
             main_screen_write(
                 tty_w, _format_closing_status(status_line, bottom, border_color=border_col)
@@ -1238,6 +1251,8 @@ def offer_clipboard_copy(
             if completed_in_tui and resolved_sdir is not None:
                 render_end_session_card(resolved_sdir)
                 maybe_auto_archive_session(resolved_sdir)
+            return chosen_action
     except OSError:
         sys.stdout.write(f"[{label}] clipboard: {cmd_str}\n")
         sys.stdout.flush()
+        return None

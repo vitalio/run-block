@@ -5956,6 +5956,22 @@ def _split_ansi_prefix(line: str, visible_count: int) -> tuple[str, str, str]:
 
 
 def _wrap_box_line(line: str, max_width: int, *, hang: tuple[int, str] | None = None) -> list[str]:
+    if "\n" in line or "\r" in line:
+        sublines = carry_sgr_lines(line.splitlines() or [""])
+        if max_width <= 0:
+            return [_expand_tabs(s) for s in sublines]
+        out_multi: list[str] = []
+        for idx_s, s in enumerate(sublines):
+            if hang is None:
+                out_multi.extend(_wrap_box_line(s, max_width))
+            elif idx_s == 0:
+                out_multi.extend(_wrap_box_line(s, max_width, hang=hang))
+            elif s:
+                cont_plain = ANSI_RE.sub("", hang[1])
+                out_multi.extend(_wrap_box_line(hang[1] + s, max_width, hang=(len(cont_plain), hang[1])))
+            else:
+                out_multi.append("")
+        return out_multi
     line = _expand_tabs(line)
     if max_width <= 0 or display_width(line) <= max_width:
         return [line]
@@ -6231,7 +6247,13 @@ def _render_block(
         rows_limit = max(6, rows_limit - 1)
     width = rule_cols(term_cols)
     max_content_w = max(1, cols - 2)
-    expanded_content = [_expand_tabs(ln) for ln in content_lines]
+    split_content: list[str] = []
+    for ln in content_lines:
+        if "\n" in ln or "\r" in ln:
+            split_content.extend(carry_sgr_lines(ln.splitlines() or [""]))
+        else:
+            split_content.append(ln)
+    expanded_content = [_expand_tabs(ln) for ln in split_content]
     aligned_lines = (
         expanded_content if clean_title in STEP_CARD_TITLES else _align_kv_lines(expanded_content)
     )
@@ -6248,10 +6270,16 @@ def _render_block(
     cursor_col_offset = 0
     prompt_rows: list[str] = []
     if prompt_line is not None:
-        for wprompt in _wrap_box_line(_expand_tabs(prompt_line), max_content_w):
-            prefixed_prompt = _prefix_block_line(wprompt, border_color=border_color)
-            prompt_rows.append(prefixed_prompt)
-            cursor_col_offset = display_width(prefixed_prompt)
+        prompt_parts = (
+            carry_sgr_lines(prompt_line.splitlines() or [""])
+            if ("\n" in prompt_line or "\r" in prompt_line)
+            else [prompt_line]
+        )
+        for ppart in prompt_parts:
+            for wprompt in _wrap_box_line(_expand_tabs(ppart), max_content_w):
+                prefixed_prompt = _prefix_block_line(wprompt, border_color=border_color)
+                prompt_rows.append(prefixed_prompt)
+                cursor_col_offset = display_width(prefixed_prompt)
     footer_rows = (1 + (1 if body_rows else 0) + len(prompt_rows)) if prompt_line is not None else 1
     max_body_rows = max(1, rows_limit - 1 - footer_rows)
     if len(body_rows) > max_body_rows:
@@ -6734,8 +6762,10 @@ def build_box_body_lines(
     return base_lines
 
 
-def _clipboard_prompt_line(title_kind: str) -> str:
+def _clipboard_prompt_line(title_kind: str, *, allow_repair: bool = False) -> str:
     _ = title_kind
+    if allow_repair:
+        return "-> Copy to clipboard? [Y/n/p(rompt)/r(epair)] · i(nfo):"
     return "-> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:"
 
 
@@ -6755,6 +6785,8 @@ def format_clipboard_box(
     sdir: Path | None = None,
     term_cols: int | None = None,
     term_rows: int | None = None,
+    *,
+    allow_repair: bool = False,
 ) -> tuple[str, int, int]:
     if term_cols is None or term_rows is None:
         det_cols, det_rows = _term_size()
@@ -6778,7 +6810,7 @@ def format_clipboard_box(
         bundle_details=bundle_details,
         max_width=max(24, card_cols(term_cols) - 2),
     )
-    prompt_line = _clipboard_prompt_line(title_kind)
+    prompt_line = _clipboard_prompt_line(title_kind, allow_repair=allow_repair)
     return _render_block(
         title_kind,
         body_lines,
@@ -7113,7 +7145,12 @@ def format_session_header_lines(
         exposed_indices.add(len(lines))
         lines.append(f"{raw_k}: {val}")
 
-    lines.extend(ln for ln in (extra or []) if ln)
+    for ln in (extra or []):
+        if ln:
+            if "\n" in ln or "\r" in ln:
+                lines.extend(carry_sgr_lines(ln.splitlines()))
+            else:
+                lines.append(ln)
     aligned = _align_kv_lines(lines) if align else list(lines)
     eff_width = max_width if max_width is not None else clamp_width
     if eff_width is None:
@@ -13208,12 +13245,14 @@ class _SigwinchWatcher:
         self._cleanup()
 
 
-def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
-    """Wait for a single key: returns 'copy', 'skip', 'prompt', 'info', or a history key."""
+def read_clipboard_key(tty_r, *, flush: bool = True, allow_repair: bool = False) -> str:
+    """Wait for a single key: returns 'copy', 'skip', 'prompt', 'repair', 'info', or a history key."""
     if flush:
         flush_tty_input(tty_r)
-    if not HAS_PTY or termios is None or tty is None:
-        ans = tty_r.readline().strip().lower()
+
+    def _parse_line_ans(ans: str) -> str:
+        if allow_repair and ans in ("r", "repair"):
+            return "repair"
         if ans in ("i", "info", "inspect", "d", "details"):
             return "info"
         if ans in ("p", "prompt"):
@@ -13221,24 +13260,22 @@ def read_clipboard_key(tty_r, *, flush: bool = True) -> str:
         if ans in HISTORY_KEYS:
             return HISTORY_KEYS[ans]
         return "skip" if ans in ("n", "no", "q", "quit", "esc", "\x1b") else "copy"
+
+    if not HAS_PTY or termios is None or tty is None:
+        return _parse_line_ans(tty_r.readline().strip().lower())
     try:
         fd = tty_r.fileno()
         old_attrs = termios.tcgetattr(fd)
     except Exception:
-        ans = tty_r.readline().strip().lower()
-        if ans in ("i", "info", "inspect", "d", "details"):
-            return "info"
-        if ans in ("p", "prompt"):
-            return "prompt"
-        if ans in HISTORY_KEYS:
-            return HISTORY_KEYS[ans]
-        return "skip" if ans in ("n", "no", "q", "quit", "esc", "\x1b") else "copy"
+        return _parse_line_ans(tty_r.readline().strip().lower())
     try:
         tty.setraw(fd, termios.TCSANOW)
         while True:
             ch = os.read(fd, 1)
             if not ch:
                 return "skip"
+            if allow_repair and ch in (b"r", b"R"):
+                return "repair"
             if ch in (b"i", b"I", b"d", b"D"):
                 return "info"
             if ch in (b"p", b"P"):
@@ -14160,12 +14197,14 @@ def offer_clipboard_copy(
     op_timings: list[dict[str, object]] | None = None,
     failed_step: int | None = None,
     sdir: Path | None = None,
-) -> None:
+    *,
+    allow_repair: bool = False,
+) -> str | None:
     if in_run_block():
-        return
+        return None
     mode = clipboard_mode()
     if mode == "never":
-        return
+        return None
     is_start_bundle = title_kind.strip() == "START SESSION"
     is_end_box = title_kind.strip() == "END STEP"
     edit_target = out_path
@@ -14179,20 +14218,21 @@ def offer_clipboard_copy(
             copy_target = edit_target
     clip = clipboard_command(copy_target)
     if clip is None:
-        return
+        return None
     cmd, cmd_str = clip
     if mode == "auto":
         auto_extra = _step_prompt_extra(edit_target) if is_end_box else ()
-        if copy_file_to_clipboard(cmd, copy_target, *auto_extra):
+        copied_auto = copy_file_to_clipboard(cmd, copy_target, *auto_extra)
+        if copied_auto:
             sys.stdout.write(_copied_status(copy_target, auto_extra) + "\n")
         else:
             sys.stdout.write(f"[{label}] clipboard: {cmd_str}\n")
         sys.stdout.flush()
-        return
+        return "copy" if copied_auto else None
     if not sys.stdout.isatty():
         sys.stdout.write(f"[{label}] clipboard: {cmd_str}\n")
         sys.stdout.flush()
-        return
+        return None
     orig_path = _orig_file_backup_path(edit_target)
     is_edited = _is_file_edited(edit_target, orig_path)
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, edit_target)
@@ -14214,6 +14254,7 @@ def offer_clipboard_copy(
         sdir=sdir,
         term_cols=prev_cols,
         term_rows=max(6, prev_rows - 1),
+        allow_repair=allow_repair,
     )
     _, border_col = _block_colors(title_kind, has_exit=(rc is not None and rc != 0))
     bottom = _format_bottom_rule(rule_width, border_color=border_col)
@@ -14261,6 +14302,7 @@ def offer_clipboard_copy(
                     sdir=sdir,
                     term_cols=new_cols,
                     term_rows=max(6, new_rows - 1),
+                    allow_repair=allow_repair,
                 )
                 bottom = _format_bottom_rule(rule_width, border_color=border_col)
                 move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
@@ -14269,10 +14311,11 @@ def offer_clipboard_copy(
 
             was_completed = is_session_completed(resolved_sdir)
             completed_in_tui = False
+            chosen_action: str | None = None
             first_read = True
             while True:
                 if box_shown:
-                    action = read_clipboard_key(tty_r, flush=first_read)
+                    action = read_clipboard_key(tty_r, flush=first_read, allow_repair=allow_repair)
                     first_read = False
                 else:
                     action = "info"
@@ -14299,6 +14342,7 @@ def offer_clipboard_copy(
                     )
                     if info_state.get("action") == "paste":
                         status_line = apply_dialogue_exit(info_state)
+                        chosen_action = "paste"
                         break
                     if resolved_sdir is not None and not was_completed and is_session_completed(resolved_sdir):
                         alt_screen_release(tty_w)
@@ -14324,14 +14368,20 @@ def offer_clipboard_copy(
                             _on_clip_edit(edit_target)
                     _redraw_box()
                     continue
+                if action == "repair" and allow_repair:
+                    status_line = f"✓ Replaced anchor in {label}; re-running ..."
+                    chosen_action = "repair"
+                    break
                 if action == "copy":
                     copy_extra = _step_prompt_extra(edit_target) if is_end_box else ()
                     if copy_file_to_clipboard(cmd, copy_target, *copy_extra):
                         status_line = _copied_status(copy_target, copy_extra)
+                        chosen_action = "copy"
                     else:
                         status_line = f"✗ Clipboard copy failed; run: {cmd_str}"
                 else:
                     status_line = "Skipped clipboard copy."
+                    chosen_action = "skip"
                 break
             main_screen_write(
                 tty_w, _format_closing_status(status_line, bottom, border_color=border_col)
@@ -14339,9 +14389,11 @@ def offer_clipboard_copy(
             if completed_in_tui and resolved_sdir is not None:
                 render_end_session_card(resolved_sdir)
                 maybe_auto_archive_session(resolved_sdir)
+            return chosen_action
     except OSError:
         sys.stdout.write(f"[{label}] clipboard: {cmd_str}\n")
         sys.stdout.flush()
+        return None
 
 
 BUNDLE_BOUNDARY_HEADER = "bundle-boundary"
@@ -16874,6 +16926,10 @@ def not_run_exit(
     fix_target: str | None = None,
     outcome: str | None = "not-run",
     reasoning: str | None = None,
+    *,
+    allow_repair: bool = False,
+    repair_lines: list[str] | None = None,
+    on_repair=None,
 ) -> int:
     step_dir = _step_dir(sdir, step_name)
     step_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -16911,8 +16967,12 @@ def not_run_exit(
         m_stop = stop_pat.match(dline.strip())
         if m_stop:
             body_lines.append(f"Guard: {m_stop.group(1).strip()}")
+        elif repair_lines and dline.strip().startswith("Hint: closest match at line "):
+            continue
         else:
             body_lines.append(f"  {dline}")
+    if repair_lines:
+        body_lines.extend(repair_lines)
     body_lines.append(f"Output: {err_target}")
     can_prompt_clip = (
         not in_run_block()
@@ -16920,8 +16980,17 @@ def not_run_exit(
         and clipboard_mode() == "prompt"
         and clipboard_command(err_target) is not None
     )
+    clip_action: str | None = None
     if can_prompt_clip:
-        offer_clipboard_copy(label, err_target, rc=rc, title_kind="NOT RUN", extra_lines=body_lines, sdir=sdir)
+        clip_action = offer_clipboard_copy(
+            label,
+            err_target,
+            rc=rc,
+            title_kind="NOT RUN",
+            extra_lines=body_lines,
+            sdir=sdir,
+            allow_repair=allow_repair,
+        )
     else:
         full_body = build_box_body_lines(
             err_target,
@@ -16936,7 +17005,17 @@ def not_run_exit(
         sys.stdout.write(format_info_box("NOT RUN", full_body) + "\n")
         sys.stdout.flush()
         if not in_run_block():
-            offer_clipboard_copy(label, err_target, rc=rc, title_kind="NOT RUN", extra_lines=body_lines, sdir=sdir)
+            clip_action = offer_clipboard_copy(
+                label,
+                err_target,
+                rc=rc,
+                title_kind="NOT RUN",
+                extra_lines=body_lines,
+                sdir=sdir,
+                allow_repair=allow_repair,
+            )
+    if allow_repair and clip_action == "repair" and callable(on_repair):
+        return int(on_repair())
     return rc
 
 
@@ -20321,8 +20400,70 @@ def cmd_run_reply(
         delim=reply_delim,
     )
     if split_err:
-        sys.stderr.write(f"{prog}: {split_err}\n")
-        return 2
+        extracted_sess = str(extracted["session"]) if extracted.get("session") else None
+        raw_step = str(extracted["step"]) if extracted.get("step") else None
+        err_kind = kind
+        first_raw_line = next((ln for ln in raw_payload.splitlines() if ln.strip()), "")
+        if SPLIT_HEADER_RE.match(first_raw_line):
+            if re.search(r"(?:^|\s)--fix(?:\s|$)", first_raw_line):
+                err_kind = "fix"
+            m_ref = re.search(r"(?:^|\s)([A-Za-z0-9._-]+)/(\d+(?:_\d+)?)(?=\s|<<|$)", first_raw_line)
+            if m_ref:
+                if not extracted_sess:
+                    extracted_sess = m_ref.group(1)
+                if not raw_step:
+                    raw_step = m_ref.group(2)
+        try:
+            session = _resolve_reply_session(session_arg, extracted_sess)
+        except SystemExit:
+            sys.stderr.write(f"{prog}: {split_err}\n")
+            return 2
+        base = ensure_base()
+        restore_archived_session(base, session)
+        sdir = base / session
+        sdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        ensure_session_bundle(sdir, sandbox_mode=sandbox_override)
+        reasoning = str(extracted.get("reasoning") or "").strip() or None
+        headless = os.environ.get("RUN_BLOCK_HEADLESS") == "1"
+        session_overridden = bool(extracted_sess and extracted_sess != session)
+        fix_target: str | None = None
+        if err_kind == "fix":
+            if raw_step and not session_overridden:
+                target_step = raw_step
+            else:
+                target_step = raw_step if raw_step else _resolve_latest_fix_target(sdir)
+                base_target = target_step.split("_", 1)[0]
+                if not _find_fix_chain_scripts(sdir, base_target):
+                    target_step = _resolve_latest_fix_target(sdir)
+            fix_target = f"{session}/{target_step}"
+            step_name = next_fix_step(target_step)
+        else:
+            if raw_step and raw_step.isdigit() and int(raw_step) >= 1 and not session_overridden:
+                step_name = raw_step
+            else:
+                step_name = str(next_free_step(sdir, min_step=1))
+        label = f"{session}/{step_name}"
+        step_dir = _step_dir(sdir, step_name)
+        if (step_dir / "aborted").exists():
+            _reset_step_artifacts(step_dir)
+            if err_kind == "fix":
+                (step_dir / "fix.py").unlink(missing_ok=True)
+                _find_step_script(sdir, step_name).unlink(missing_ok=True)
+        out_path = step_dir / "out"
+        if not out_path.exists() and not _find_step_script(sdir, step_name).exists():
+            step_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _persist_step_reasoning(step_dir, reasoning)
+            _persist_step_reply_raw(step_dir, reply_text)
+        return not_run_exit(
+            label,
+            sdir,
+            step_name,
+            out_path,
+            f"[{label}] NOT RUN: {split_err}",
+            headless=headless,
+            fix_target=fix_target,
+            reasoning=reasoning,
+        )
     if not payload.strip():
         sys.stderr.write(f"{prog}: extracted block is empty\n")
         return 2
@@ -20543,53 +20684,96 @@ def _replace_anchor_literal_in_fix(fix_code: str, old: str, new_old: str) -> str
     return None
 
 
+_FIX_CTRL_ESCAPES: dict[str, str] = {
+    "\x07": r"\a",
+    "\x08": r"\b",
+    "\x09": r"\t",
+    "\x0b": r"\v",
+    "\x0c": r"\f",
+    "\x0d": r"\r",
+}
+
+
+def _is_backslash_escape_mismatch(old: str, text: str, window: str | None = None) -> bool:
+    """Return True when missing anchor `old` differs from `text`/`window` due to non-raw Python backslash unescaping."""
+    if not old or old in text:
+        return False
+    if "\\" in old and old.replace("\\", "\\\\") in text:
+        return True
+    reesc_full = "".join(_FIX_CTRL_ESCAPES.get(ch, ch) for ch in old)
+    if reesc_full != old and (reesc_full in text or reesc_full.replace("\\", "\\\\") in text):
+        return True
+    old_s = old.strip("\n")
+    if "\n" in old_s:
+        inline_nl = old_s.replace("\n", r"\n")
+        if inline_nl in text or inline_nl.replace("\\", "\\\\") in text:
+            return True
+    if window is None:
+        close = _closest_anchor(old, text)
+        if close is not None and close[0] >= 0.5:
+            window = close[3]
+    if not window:
+        return False
+    win_s = window.strip("\n")
+    if old_s == win_s or "\\" not in win_s:
+        return False
+    reesc_s = "".join(_FIX_CTRL_ESCAPES.get(ch, ch) for ch in old_s)
+    if reesc_s != old_s and reesc_s == win_s:
+        return True
+    if win_s.count("\\") > reesc_s.count("\\"):
+        if re.sub(r"\\+", r"\\", reesc_s) == re.sub(r"\\+", r"\\", win_s):
+            return True
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, reesc_s, win_s).get_opcodes():
+            if tag == "insert" and set(win_s[j1:j2]) == {"\\"}:
+                if (
+                    (i1 > 0 and reesc_s[i1 - 1] == "\\")
+                    or (i1 < len(reesc_s) and reesc_s[i1] == "\\")
+                    or (j2 < len(win_s) and win_s[j2] in ("'", '"'))
+                ):
+                    return True
+            elif (
+                tag == "replace"
+                and win_s[j1:j2].startswith("\\")
+                and not reesc_s[i1:i2].startswith("\\")
+                and i1 > 0
+                and reesc_s[i1 - 1] == "\\"
+            ):
+                return True
+    return False
+
+
 def _propose_anchor_repair(
     fix_code: str,
     text: str,
     ns: dict[str, object],
-    label: str,
-    sdir: Path,
-    *,
-    out_path: Path | None = None,
-    fix_path: Path | None = None,
-) -> tuple[str | None, bool]:
-    """Offer to swap a single missing anchor for its unambiguous closest match; return (new_fix_code, prompted)."""
+) -> tuple[str, list[str]] | None:
+    """Build (patched_fix_code, diff_preview_lines) for a single unambiguous missing anchor when safe."""
     missing = [v for v in _fix_anchor_values(fix_code, ns) if text.count(v) == 0]
     if len(missing) != 1:
-        return None, False
+        return None
     old = missing[0]
     close = _closest_anchor(old, text)
     if close is None:
-        return None, False
+        return None
     score, line_no, runner_up, window = close
     if score < REPAIR_MIN_SCORE or score - runner_up < REPAIR_MIN_MARGIN:
-        return None, False
+        return None
+    if _is_backslash_escape_mismatch(old, text, window):
+        return None
     new_old = window + ("\n" if old.endswith("\n") else "")
     if new_old == old:
-        return None, False
+        return None
     patched = _replace_anchor_literal_in_fix(fix_code, old, new_old)
     if patched is None or patched == fix_code:
-        return None, False
-    lines = [
+        return None
+    old_lines = old.strip("\n").splitlines() or [old.strip("\n")]
+    win_lines = window.strip("\n").splitlines() or [window.strip("\n")]
+    preview_lines = [
         f"Anchor not found; closest match at line {line_no} (similarity {score:.2f}):",
-        f"- {old.strip()}",
-        f"+ {window.strip()}",
+        *(f"- {ln}" for ln in old_lines),
+        *(f"+ {ln}" for ln in win_lines),
     ]
-    if out_path is not None:
-        lines.append(f"Output: {out_path}")
-    choice = prompt_yes_no_box(
-        "NOT RUN",
-        lines,
-        "Replace anchor with closest match?",
-        default_yes=False,
-        script_path=fix_path,
-        out_path=out_path,
-        label=label,
-        sdir=sdir,
-    )
-    if choice is not True:
-        return None, True
-    return patched, True
+    return patched, preview_lines
 
 
 def _anchor_in_referenced_file(old: str, script_text: str, work_dir: Path | None) -> str | None:
@@ -20633,12 +20817,18 @@ def _fix_anchor_hints(
             )
             continue
         close = _closest_anchor(old, text)
+        bs_mismatch = _is_backslash_escape_mismatch(old, text, close[3] if close is not None else None)
         if close is not None and close[0] >= 0.5:
             hints.append(
                 f"Hint: closest match at line {close[1]} (similarity {close[0]:.2f}): "
                 f"{_short_repr(close[3].strip(), 60)}"
             )
-        else:
+        if bs_mismatch:
+            hints.append(
+                "Hint: anchor has collapsed backslashes (\\\\ -> \\); "
+                "use raw Python string literals (r'...' / r'''...''') for both old and new in RUN_FIX"
+            )
+        elif close is None or close[0] < 0.5:
             hints.append(
                 f"Hint: anchor {_short_repr(old, 40)} not found in the target script; "
                 f"if the text lives elsewhere, emit a fresh {next_seq_ref} block instead of --fix"
@@ -21022,7 +21212,13 @@ def cmd_fix(
         msg = f"[{label}] NOT RUN: {reason}"
         if reach_limit:
             msg += f"\n{stop_directive}"
-        return not_run_exit(label, sdir, new_step, out_path, msg, headless=headless, fix_target=target_ref)
+        if not out_path.exists() and not existing_script.exists() and not fix_path.exists():
+            new_step_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _persist_step_reasoning(new_step_dir, reasoning)
+            _persist_step_reply_raw(new_step_dir, reply_raw)
+        return not_run_exit(
+            label, sdir, new_step, out_path, msg, headless=headless, fix_target=target_ref, reasoning=reasoning
+        )
 
     if not fix_code.strip():
         return _fail_not_run("empty fix on stdin")
@@ -21095,34 +21291,27 @@ def cmd_fix(
         hints = _fix_anchor_hints(fix_code, primary_text, primary_ns, next_seq_ref, get_work_dir(sdir))
         if hints:
             reason += "\n" + "\n".join(hints)
-        if _repair and not auto_yes and not headless and sys.stdout.isatty() and not no_clipboard():
-            msg = f"[{label}] NOT RUN: {reason}"
-            if reach_limit:
-                msg += f"\n{stop_directive}"
-            line = msg if msg.endswith("\n") else msg + "\n"
-            detail_lines = reason.splitlines() or [reason]
+        if not out_path.exists():
             new_step_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             _persist_step_reasoning(new_step_dir, reasoning)
             _persist_step_reply_raw(new_step_dir, reply_raw)
             write_private(fix_path, fix_code, overwrite=True)
-            write_private(out_path, line, overwrite=True)
-            write_step_meta(
-                new_step_dir,
-                duration_ms=0,
-                exit_code=2,
-                outcome="not-run",
-                reason=detail_lines[0],
-                fix_target=target_ref,
-                reasoning=reasoning,
-            )
-            repaired, prompted = _propose_anchor_repair(
-                fix_code, primary_text, primary_ns, label, sdir, out_path=out_path, fix_path=fix_path
-            )
-            if repaired is not None:
+        proposal = (
+            _propose_anchor_repair(fix_code, primary_text, primary_ns)
+            if (_repair and not auto_yes)
+            else None
+        )
+        msg = f"[{label}] NOT RUN: {reason}"
+        if reach_limit:
+            msg += f"\n{stop_directive}"
+        if proposal is not None:
+            repaired_code, repair_preview = proposal
+
+            def _run_repaired() -> int:
                 shutil.rmtree(new_step_dir, ignore_errors=True)
                 return cmd_fix(
                     ref,
-                    repaired,
+                    repaired_code,
                     auto_yes=auto_yes,
                     sandbox_override=sandbox_override,
                     _repair=False,
@@ -21133,9 +21322,30 @@ def cmd_fix(
                     reply_raw=reply_raw,
                     protocol_violations=merged_violations,
                 )
-            if prompted:
-                return 2
-        return _fail_not_run(reason)
+
+            return not_run_exit(
+                label,
+                sdir,
+                new_step,
+                out_path,
+                msg,
+                headless=headless,
+                fix_target=target_ref,
+                reasoning=reasoning,
+                allow_repair=True,
+                repair_lines=repair_preview,
+                on_repair=_run_repaired,
+            )
+        return not_run_exit(
+            label,
+            sdir,
+            new_step,
+            out_path,
+            msg,
+            headless=headless,
+            fix_target=target_ref,
+            reasoning=reasoning,
+        )
 
     protocol_notes, recorded_violations = format_protocol_reminder_lines(
         label,

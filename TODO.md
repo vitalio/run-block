@@ -1,6 +1,7 @@
-### 🎯 [NEXT] B44: Fix NOT RUN clipboard handoff, multiline box wrapping, and --fix backslash-anchor diagnostics
+### 🔎 [REVIEW] B44: Fix NOT RUN clipboard handoff, multiline box wrapping, and --fix backslash-anchor diagnostics
 
 > - **Depends on:** `F137`
+> - **Note:** Unified NOT RUN clipboard handoff with optional r(epair), split embedded newlines in inline box rendering and anchor previews, and added --fix backslash-collapse guard and raw-string hints.
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/ui.py` (`_render_block()`, `_wrap_box_line()`, `_clipboard_prompt_line()`, `format_clipboard_box()`), `src/fix.py` (`_propose_anchor_repair()`, `_is_backslash_escape_mismatch()`, `_fix_anchor_hints()`, `cmd_fix()`), `src/ui_prompt.py` (`read_clipboard_key()`, `offer_clipboard_copy()`), `src/reply.py` (`cmd_run_reply()`), `tests/test_ui.py`, `tests/test_fix.py`, `tests/test_reply.py`.
