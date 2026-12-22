@@ -1,18 +1,3 @@
-### 🔎 [REVIEW] B43: Clamp non-interactive NOT RUN and SYNTAX ERROR card headers to card width
-
-> - **Depends on:** `B42`
-> - **Note:** Clamped non-interactive NOT RUN and SYNTAX ERROR inline card headers via card_cols() max_width and added TestRunner path/height regression tests.
-
-- Bump: `PATCH`
-- Clamp non-interactive `NOT RUN` and `SYNTAX ERROR` inline card headers in `src/runner.py`:
-  - Pass `title_kind="NOT RUN"` / `title_kind="SYNTAX ERROR"` and `max_width=max(24, card_cols() - 2)` to `build_box_body_lines(...)` in the non-interactive `NOT RUN` (`src/runner.py:240-242`) and `SYNTAX ERROR` (`src/runner.py:865-867`) branches, matching `format_clipboard_box()` (`src/ui.py:1505-1520`) and `render_start_session_card()` (`src/bundle.py:313-322`) so `format_session_header_lines()` clamps `Workdir:`, `Script:`, and `Output:` rows to at most 2 wrapped card rows ending with `…`.
-  - Add regression tests in `TestRunner` (`tests/test_runner.py`) verifying that non-interactive `NOT RUN` and `SYNTAX ERROR` cards clamp >2-row `Workdir:` and `Output:` / `Script:` paths to 2 rows with `…` within `card_cols()` and stay within the 24-row inline card height budget.
-- Acceptance criteria:
-  - Non-interactive `NOT RUN` and `SYNTAX ERROR` cards clamp long header and detail paths to 2 wrapped rows with `…`, matching interactive `format_clipboard_box()` card rendering.
-  - `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F135: Color-grade bold token counts in inline card Stats rows
 
 > - **Depends on:** `F131`, `B40`, `B41`, `B42 -> B43`
