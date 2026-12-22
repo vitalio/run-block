@@ -1,4 +1,6 @@
-### 🎯 [NEXT] B42: Close urllib.error.HTTPError in fetch_remote_script on --update HTTP failures
+### 🔎 [REVIEW] B42: Close urllib.error.HTTPError in fetch_remote_script on --update HTTP failures
+
+> - **Note:** Closed urllib.error.HTTPError streams in fetch_remote_script() before re-raising and added offline HTTP 4xx/5xx regression coverage in TestCli.
 
 - Bump: `PATCH`
 - Close `urllib.error.HTTPError` response streams in `fetch_remote_script()` (`src/cli.py:14-30`):
