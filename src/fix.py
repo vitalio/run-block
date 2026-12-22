@@ -139,53 +139,96 @@ def _replace_anchor_literal_in_fix(fix_code: str, old: str, new_old: str) -> str
     return None
 
 
+_FIX_CTRL_ESCAPES: dict[str, str] = {
+    "\x07": r"\a",
+    "\x08": r"\b",
+    "\x09": r"\t",
+    "\x0b": r"\v",
+    "\x0c": r"\f",
+    "\x0d": r"\r",
+}
+
+
+def _is_backslash_escape_mismatch(old: str, text: str, window: str | None = None) -> bool:
+    """Return True when missing anchor `old` differs from `text`/`window` due to non-raw Python backslash unescaping."""
+    if not old or old in text:
+        return False
+    if "\\" in old and old.replace("\\", "\\\\") in text:
+        return True
+    reesc_full = "".join(_FIX_CTRL_ESCAPES.get(ch, ch) for ch in old)
+    if reesc_full != old and (reesc_full in text or reesc_full.replace("\\", "\\\\") in text):
+        return True
+    old_s = old.strip("\n")
+    if "\n" in old_s:
+        inline_nl = old_s.replace("\n", r"\n")
+        if inline_nl in text or inline_nl.replace("\\", "\\\\") in text:
+            return True
+    if window is None:
+        close = _closest_anchor(old, text)
+        if close is not None and close[0] >= 0.5:
+            window = close[3]
+    if not window:
+        return False
+    win_s = window.strip("\n")
+    if old_s == win_s or "\\" not in win_s:
+        return False
+    reesc_s = "".join(_FIX_CTRL_ESCAPES.get(ch, ch) for ch in old_s)
+    if reesc_s != old_s and reesc_s == win_s:
+        return True
+    if win_s.count("\\") > reesc_s.count("\\"):
+        if re.sub(r"\\+", r"\\", reesc_s) == re.sub(r"\\+", r"\\", win_s):
+            return True
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, reesc_s, win_s).get_opcodes():
+            if tag == "insert" and set(win_s[j1:j2]) == {"\\"}:
+                if (
+                    (i1 > 0 and reesc_s[i1 - 1] == "\\")
+                    or (i1 < len(reesc_s) and reesc_s[i1] == "\\")
+                    or (j2 < len(win_s) and win_s[j2] in ("'", '"'))
+                ):
+                    return True
+            elif (
+                tag == "replace"
+                and win_s[j1:j2].startswith("\\")
+                and not reesc_s[i1:i2].startswith("\\")
+                and i1 > 0
+                and reesc_s[i1 - 1] == "\\"
+            ):
+                return True
+    return False
+
+
 def _propose_anchor_repair(
     fix_code: str,
     text: str,
     ns: dict[str, object],
-    label: str,
-    sdir: Path,
-    *,
-    out_path: Path | None = None,
-    fix_path: Path | None = None,
-) -> tuple[str | None, bool]:
-    """Offer to swap a single missing anchor for its unambiguous closest match; return (new_fix_code, prompted)."""
+) -> tuple[str, list[str]] | None:
+    """Build (patched_fix_code, diff_preview_lines) for a single unambiguous missing anchor when safe."""
     missing = [v for v in _fix_anchor_values(fix_code, ns) if text.count(v) == 0]
     if len(missing) != 1:
-        return None, False
+        return None
     old = missing[0]
     close = _closest_anchor(old, text)
     if close is None:
-        return None, False
+        return None
     score, line_no, runner_up, window = close
     if score < REPAIR_MIN_SCORE or score - runner_up < REPAIR_MIN_MARGIN:
-        return None, False
+        return None
+    if _is_backslash_escape_mismatch(old, text, window):
+        return None
     new_old = window + ("\n" if old.endswith("\n") else "")
     if new_old == old:
-        return None, False
+        return None
     patched = _replace_anchor_literal_in_fix(fix_code, old, new_old)
     if patched is None or patched == fix_code:
-        return None, False
-    lines = [
+        return None
+    old_lines = old.strip("\n").splitlines() or [old.strip("\n")]
+    win_lines = window.strip("\n").splitlines() or [window.strip("\n")]
+    preview_lines = [
         f"Anchor not found; closest match at line {line_no} (similarity {score:.2f}):",
-        f"- {old.strip()}",
-        f"+ {window.strip()}",
+        *(f"- {ln}" for ln in old_lines),
+        *(f"+ {ln}" for ln in win_lines),
     ]
-    if out_path is not None:
-        lines.append(f"Output: {out_path}")
-    choice = prompt_yes_no_box(
-        "NOT RUN",
-        lines,
-        "Replace anchor with closest match?",
-        default_yes=False,
-        script_path=fix_path,
-        out_path=out_path,
-        label=label,
-        sdir=sdir,
-    )
-    if choice is not True:
-        return None, True
-    return patched, True
+    return patched, preview_lines
 
 
 def _anchor_in_referenced_file(old: str, script_text: str, work_dir: Path | None) -> str | None:
@@ -229,12 +272,18 @@ def _fix_anchor_hints(
             )
             continue
         close = _closest_anchor(old, text)
+        bs_mismatch = _is_backslash_escape_mismatch(old, text, close[3] if close is not None else None)
         if close is not None and close[0] >= 0.5:
             hints.append(
                 f"Hint: closest match at line {close[1]} (similarity {close[0]:.2f}): "
                 f"{_short_repr(close[3].strip(), 60)}"
             )
-        else:
+        if bs_mismatch:
+            hints.append(
+                "Hint: anchor has collapsed backslashes (\\\\ -> \\); "
+                "use raw Python string literals (r'...' / r'''...''') for both old and new in RUN_FIX"
+            )
+        elif close is None or close[0] < 0.5:
             hints.append(
                 f"Hint: anchor {_short_repr(old, 40)} not found in the target script; "
                 f"if the text lives elsewhere, emit a fresh {next_seq_ref} block instead of --fix"
@@ -618,7 +667,13 @@ def cmd_fix(
         msg = f"[{label}] NOT RUN: {reason}"
         if reach_limit:
             msg += f"\n{stop_directive}"
-        return not_run_exit(label, sdir, new_step, out_path, msg, headless=headless, fix_target=target_ref)
+        if not out_path.exists() and not existing_script.exists() and not fix_path.exists():
+            new_step_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _persist_step_reasoning(new_step_dir, reasoning)
+            _persist_step_reply_raw(new_step_dir, reply_raw)
+        return not_run_exit(
+            label, sdir, new_step, out_path, msg, headless=headless, fix_target=target_ref, reasoning=reasoning
+        )
 
     if not fix_code.strip():
         return _fail_not_run("empty fix on stdin")
@@ -691,34 +746,27 @@ def cmd_fix(
         hints = _fix_anchor_hints(fix_code, primary_text, primary_ns, next_seq_ref, get_work_dir(sdir))
         if hints:
             reason += "\n" + "\n".join(hints)
-        if _repair and not auto_yes and not headless and sys.stdout.isatty() and not no_clipboard():
-            msg = f"[{label}] NOT RUN: {reason}"
-            if reach_limit:
-                msg += f"\n{stop_directive}"
-            line = msg if msg.endswith("\n") else msg + "\n"
-            detail_lines = reason.splitlines() or [reason]
+        if not out_path.exists():
             new_step_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             _persist_step_reasoning(new_step_dir, reasoning)
             _persist_step_reply_raw(new_step_dir, reply_raw)
             write_private(fix_path, fix_code, overwrite=True)
-            write_private(out_path, line, overwrite=True)
-            write_step_meta(
-                new_step_dir,
-                duration_ms=0,
-                exit_code=2,
-                outcome="not-run",
-                reason=detail_lines[0],
-                fix_target=target_ref,
-                reasoning=reasoning,
-            )
-            repaired, prompted = _propose_anchor_repair(
-                fix_code, primary_text, primary_ns, label, sdir, out_path=out_path, fix_path=fix_path
-            )
-            if repaired is not None:
+        proposal = (
+            _propose_anchor_repair(fix_code, primary_text, primary_ns)
+            if (_repair and not auto_yes)
+            else None
+        )
+        msg = f"[{label}] NOT RUN: {reason}"
+        if reach_limit:
+            msg += f"\n{stop_directive}"
+        if proposal is not None:
+            repaired_code, repair_preview = proposal
+
+            def _run_repaired() -> int:
                 shutil.rmtree(new_step_dir, ignore_errors=True)
                 return cmd_fix(
                     ref,
-                    repaired,
+                    repaired_code,
                     auto_yes=auto_yes,
                     sandbox_override=sandbox_override,
                     _repair=False,
@@ -729,9 +777,30 @@ def cmd_fix(
                     reply_raw=reply_raw,
                     protocol_violations=merged_violations,
                 )
-            if prompted:
-                return 2
-        return _fail_not_run(reason)
+
+            return not_run_exit(
+                label,
+                sdir,
+                new_step,
+                out_path,
+                msg,
+                headless=headless,
+                fix_target=target_ref,
+                reasoning=reasoning,
+                allow_repair=True,
+                repair_lines=repair_preview,
+                on_repair=_run_repaired,
+            )
+        return not_run_exit(
+            label,
+            sdir,
+            new_step,
+            out_path,
+            msg,
+            headless=headless,
+            fix_target=target_ref,
+            reasoning=reasoning,
+        )
 
     protocol_notes, recorded_violations = format_protocol_reminder_lines(
         label,

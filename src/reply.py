@@ -419,8 +419,70 @@ def cmd_run_reply(
         delim=reply_delim,
     )
     if split_err:
-        sys.stderr.write(f"{prog}: {split_err}\n")
-        return 2
+        extracted_sess = str(extracted["session"]) if extracted.get("session") else None
+        raw_step = str(extracted["step"]) if extracted.get("step") else None
+        err_kind = kind
+        first_raw_line = next((ln for ln in raw_payload.splitlines() if ln.strip()), "")
+        if SPLIT_HEADER_RE.match(first_raw_line):
+            if re.search(r"(?:^|\s)--fix(?:\s|$)", first_raw_line):
+                err_kind = "fix"
+            m_ref = re.search(r"(?:^|\s)([A-Za-z0-9._-]+)/(\d+(?:_\d+)?)(?=\s|<<|$)", first_raw_line)
+            if m_ref:
+                if not extracted_sess:
+                    extracted_sess = m_ref.group(1)
+                if not raw_step:
+                    raw_step = m_ref.group(2)
+        try:
+            session = _resolve_reply_session(session_arg, extracted_sess)
+        except SystemExit:
+            sys.stderr.write(f"{prog}: {split_err}\n")
+            return 2
+        base = ensure_base()
+        restore_archived_session(base, session)
+        sdir = base / session
+        sdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        ensure_session_bundle(sdir, sandbox_mode=sandbox_override)
+        reasoning = str(extracted.get("reasoning") or "").strip() or None
+        headless = os.environ.get("RUN_BLOCK_HEADLESS") == "1"
+        session_overridden = bool(extracted_sess and extracted_sess != session)
+        fix_target: str | None = None
+        if err_kind == "fix":
+            if raw_step and not session_overridden:
+                target_step = raw_step
+            else:
+                target_step = raw_step if raw_step else _resolve_latest_fix_target(sdir)
+                base_target = target_step.split("_", 1)[0]
+                if not _find_fix_chain_scripts(sdir, base_target):
+                    target_step = _resolve_latest_fix_target(sdir)
+            fix_target = f"{session}/{target_step}"
+            step_name = next_fix_step(target_step)
+        else:
+            if raw_step and raw_step.isdigit() and int(raw_step) >= 1 and not session_overridden:
+                step_name = raw_step
+            else:
+                step_name = str(next_free_step(sdir, min_step=1))
+        label = f"{session}/{step_name}"
+        step_dir = _step_dir(sdir, step_name)
+        if (step_dir / "aborted").exists():
+            _reset_step_artifacts(step_dir)
+            if err_kind == "fix":
+                (step_dir / "fix.py").unlink(missing_ok=True)
+                _find_step_script(sdir, step_name).unlink(missing_ok=True)
+        out_path = step_dir / "out"
+        if not out_path.exists() and not _find_step_script(sdir, step_name).exists():
+            step_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _persist_step_reasoning(step_dir, reasoning)
+            _persist_step_reply_raw(step_dir, reply_text)
+        return not_run_exit(
+            label,
+            sdir,
+            step_name,
+            out_path,
+            f"[{label}] NOT RUN: {split_err}",
+            headless=headless,
+            fix_target=fix_target,
+            reasoning=reasoning,
+        )
     if not payload.strip():
         sys.stderr.write(f"{prog}: extracted block is empty\n")
         return 2

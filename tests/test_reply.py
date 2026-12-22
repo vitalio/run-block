@@ -671,6 +671,99 @@ class TestRunReplyDispatch(RunBlockTestCase):
         self.assertIn("✓ Model finished work in s1 (no further actions planned)", out_buf.getvalue())
         self.assertIn("All checks passed and changes are committed.", out_buf.getvalue())
 
+    def test_run_reply_routes_split_payload_errors_through_not_run_clipboard_flow(self):
+        rb = "RUN_" + "BLOCK"
+        rf = "RUN_" + "FIX"
+
+        class _Tty(io.StringIO):
+            def isatty(self):
+                return True
+
+        class _KeepOpenStringIO(io.StringIO):
+            def close(self) -> None:
+                pass
+
+        # 1. Fallback to stderr when no session exists and none can be resolved from reply or CLI
+        unresolvable_fix = f"Attempting fix.\n\nrun --fix <<'{rf}'\nrun --fix --foo <<'{rf}'\nold = 'a'\n"
+        err_unres = io.StringIO()
+        out_unres = io.StringIO()
+        with contextlib.redirect_stdout(out_unres), contextlib.redirect_stderr(err_unres):
+            rc_unres = self.mod.cmd_run_reply(None, unresolvable_fix, auto_yes=True)
+        self.assertEqual(rc_unres, 2)
+        self.assertIn(f"unclosed {rf} heredoc", err_unres.getvalue())
+        self.assertEqual([p.name for p in self.tmp.iterdir() if p.is_dir()], [])
+
+        # 2. Resolvable session routes unclosed RUN_BLOCK on first `run -rc` through not_run_exit + offer_clipboard_copy
+        self.mod.start_session("s1")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_normal("s1/1", "echo step1_ok\n", auto_yes=True), 0)
+
+        unclosed_block_reply = (
+            "Inspecting state before step 2.\n\n"
+            f"run s1/2 <<'{rb}'\n"
+            f"run --foo s1/2 <<'{rb}'\n"
+            "echo truncated_mid_heredoc\n"
+        )
+        out_auto = io.StringIO()
+        err_auto = io.StringIO()
+        with contextlib.redirect_stdout(out_auto), contextlib.redirect_stderr(err_auto), \
+                unittest.mock.patch.object(self.mod, "clipboard_read_command", return_value=["wl-paste", "--no-newline"]), \
+                unittest.mock.patch.object(self.mod, "read_clipboard_text", return_value=unclosed_block_reply), \
+                unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="auto"), \
+                unittest.mock.patch.object(self.mod, "clipboard_command", side_effect=lambda p: (["pbcopy"], f"pbcopy < {p}")), \
+                unittest.mock.patch.object(self.mod, "copy_file_to_clipboard", return_value=True) as mock_auto_cp:
+            rc_blk = self.mod.cmd_run_reply(None, None, from_clipboard=True)
+        self.assertEqual(rc_blk, 2)
+        self.assertEqual(err_auto.getvalue(), "")
+        step2_out = self.tmp / "s1" / "2" / "out"
+        self.assertTrue(step2_out.is_file())
+        self.assertIn(f"[s1/2] NOT RUN: unclosed {rb} heredoc", step2_out.read_text(encoding="utf-8"))
+        self.assertEqual(mock_auto_cp.call_count, 1)
+        self.assertEqual(mock_auto_cp.call_args.args[1], step2_out)
+        meta2 = self.mod.read_step_meta(self.tmp / "s1" / "2")
+        self.assertEqual(meta2.get("outcome"), "not-run")
+        self.assertEqual(meta2.get("reasoning"), "Inspecting state before step 2.")
+        self.assertEqual(
+            (self.tmp / "s1" / "2" / self.mod.STEP_REPLY_RAW_FILE).read_text(encoding="utf-8"),
+            unclosed_block_reply,
+        )
+
+        # 3. Unclosed RUN_FIX on `run -rc` with interactive clipboard=prompt copies s1/1_1/out on Enter
+        unclosed_fix_reply = (
+            "Applying targeted patch to step 1.\n\n"
+            f"run --fix s1/1 <<'{rf}'\n"
+            f"run --fix --foo s1/1 <<'{rf}'\n"
+            "old = 'step1_ok'\n"
+        )
+        tty_w = _KeepOpenStringIO()
+        tty_r = io.StringIO("\n")
+        err_fix = io.StringIO()
+        with contextlib.redirect_stdout(_Tty()), contextlib.redirect_stderr(err_fix), \
+                unittest.mock.patch.object(self.mod, "clipboard_read_command", return_value=["wl-paste", "--no-newline"]), \
+                unittest.mock.patch.object(self.mod, "read_clipboard_text", return_value=unclosed_fix_reply), \
+                unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
+                unittest.mock.patch.object(self.mod, "clipboard_command", side_effect=lambda p: (["pbcopy"], f"pbcopy < {p}")), \
+                unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, tty_r)), \
+                unittest.mock.patch.object(self.mod, "copy_file_to_clipboard", return_value=True) as mock_fix_cp, \
+                unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))):
+            rc_fix = self.mod.cmd_run_reply(None, None, from_clipboard=True)
+        self.assertEqual(rc_fix, 2)
+        self.assertEqual(err_fix.getvalue(), "")
+        fix_out = self.tmp / "s1" / "1_1" / "out"
+        self.assertTrue(fix_out.is_file())
+        self.assertIn(f"[s1/1_1] NOT RUN: unclosed {rf} heredoc", fix_out.read_text(encoding="utf-8"))
+        self.assertEqual(mock_fix_cp.call_count, 1)
+        self.assertEqual(mock_fix_cp.call_args.args[1], fix_out)
+        self.assertIn("╭─ NOT RUN ", tty_w.getvalue())
+        meta_fix = self.mod.read_step_meta(self.tmp / "s1" / "1_1")
+        self.assertEqual(meta_fix.get("outcome"), "not-run")
+        self.assertEqual(meta_fix.get("fix_target"), "s1/1")
+        self.assertEqual(meta_fix.get("reasoning"), "Applying targeted patch to step 1.")
+        self.assertEqual(
+            (self.tmp / "s1" / "1_1" / self.mod.STEP_REPLY_RAW_FILE).read_text(encoding="utf-8"),
+            unclosed_fix_reply,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
