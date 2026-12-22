@@ -1,6 +1,22 @@
+### 🎯 [NEXT] B46: Scan Python AST risks on env-prefixed and env-wrapped python -c commands
+
+> - **Depends on:** `F139`
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/safety.py` (`scan_script_risks()`), `tests/test_safety.py`.
+- Extend `scan_script_risks()` so Python AST analysis (`_analyze_python_ast()`) and shell `RISK_RULES` both apply to env-prefixed, `env`-wrapped, and chained `python -c` / `python3 -c` commands:
+  - Detect `python -c` / `python3 -c` invocations preceded by inline environment assignments (`NAME=VALUE`, `NAME+=VALUE`, including `\`-continued prefixes), `env` / `/usr/bin/env` wrappers, or chained shell operators (`;`, `&&`, `||`, `|`, subshells/groups), across single-line and multiline `'...'` and `"..."` arguments (including `\"`-escaped code and commands followed by trailing redirections or arguments).
+  - Keep shell `RISK_RULES` active on the surrounding statement (env-prefix secrets such as `KEY_FILE=~/.ssh/id_rsa`, embedded double-quoted command substitutions, and trailing redirections/pipes) without duplicating findings already reported by `_analyze_python_ast()` on double-quoted `-c "..."` code.
+- Acceptance criteria:
+  - `scan_script_risks()` flags Python AST risks (`fs-destructive`, `remote-exec`, `net-write`) on bare, env-prefixed, `env`-wrapped, and chained `python -c` / `python3 -c` commands across single-line and multiline `'...'` / `"..."` forms without swallowing subsequent lines when trailing redirections or arguments follow the closing quote.
+  - Surrounding shell risks and Python AST risks on the same statement are both reported, with no duplicate findings on double-quoted `-c "..."` bodies.
+  - Covered by unit tests in `tests/test_safety.py`, and `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### 🎯 [NEXT] F136: Extract shell lexer and unify compound/quote state machines in safety.py
 
-> - **Depends on:** `B38`, `F135 -> F137 -> B44 -> B45 -> F139`
+> - **Depends on:** `B38`, `F135 -> F137 -> B44 -> B45 -> F139 -> B46`
 
 - Bump: `PATCH`
 - Extract Bash lexing, logical-line folding, pure variable/array assignment parsing, and progress marker instrumentation from `src/safety.py` into `src/shell_lex.py` (placed between `sandbox.py` and `safety.py` in `MODULE_ORDER` in `build.py`), unifying the parallel shell state machines:
@@ -51,7 +67,7 @@
 
 ### 🎯 [NEXT] D9: Design machine-readable --json runner contract and extract built-in LLM API client
 
-> - **Depends on:** `F79`, `F83`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36 -> F106`, `F137 -> B44 -> B45 -> F139 -> F136 -> F138`
+> - **Depends on:** `F79`, `F83`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36 -> F106`, `F137 -> B44 -> B45 -> F139 -> B46 -> F136 -> F138`
 
 - Author an ADR under `docs/adr/` (superseding the in-process LLM transport and model-invoked `--done` sections of `docs/adr/0001-built-in-api-agent-mode.md`) scoping `run` strictly as a zero-dependency single-file session ledger, static risk scanner (`src/safety.py`, `src/shell_lex.py`), OS sandbox executor (`bwrap` / `sandbox-exec` in `src/sandbox.py`), clipboard handler, and lightweight `i(nfo)` bundle/step inspector, while delegating LLM API loops and rich fullscreen TUI frontends to external tools over a machine-readable CLI and filesystem contract.
 - Define the `--json` / NDJSON CLI contract across `src/cli.py`, `src/runner.py`, `src/bundle.py`, `src/session_meta.py`, `src/fix.py`, `src/sandbox.py`, `src/safety.py`, and `src/inspect_cmd.py`:
@@ -102,14 +118,6 @@
 - Explore recording explicit `parent_step` / `parent_hash` metadata for every step, `--fix` patch (`s1/1_1`), and `--retry` run in `<session>/<step>/meta.json` (`src/runner.py`) so on-disk session history forms an unambiguous DAG rather than relying solely on lexical step names, while keeping the built-in `run -i` ribbon frozen at its lightweight inspection scope and LLM conversation history decoupled per `D9`:
   - Support two distinct runner-level branching points in `<session>/<step>/meta.json` and candidate step materialization (`D9`): pre-execution branching (`parent_step = k - 1`: replacing, editing, or patching an unexecuted/proposed step against the post-`k-1` workspace state) and post-execution branching (`parent_step = k`: allocating a new branch step from a completed step `k` or after reverting to step `k`'s workspace snapshot).
   - Define how branch lineage (`parent_step`, `parent_hash`, active head vs sibling branches) is exposed in `run --list --json` and `run --show --json` (`D9`) for external drivers and TUI frontends (and rendered read-only in `--list` / `--show`), and how it is verified in `tests/test_runner.py` and `tests/test_cli.py`.
-
----
-
-### ⚪ [NEW] B46: Scan Python AST risks on env-prefixed and env-wrapped python -c commands
-
-- Affected files/symbols: `src/safety.py` (`scan_script_risks()`), `tests/test_safety.py`.
-- Problem & evidence: `scan_script_risks()` only runs `_analyze_python_ast()` on `python -c` / `python3 -c` lines when `PY_DASH_C_START_RE.match(stripped)` matches at the start of the line (`src/safety.py:3061`), and otherwise strips single-quoted literals via `_strip_single_quoted_literals(stripped)` (`src/safety.py:3082`) before matching shell `RISK_RULES`. When `python3 -c '...'` is preceded by an inline environment assignment or `env` wrapper (such as `PYTHONPATH=src python3 -c 'import shutil; shutil.rmtree("/tmp/x")'` or `env -u FOO python3 -c 'import subprocess; subprocess.run("sudo id", shell=True)'`), `PY_DASH_C_START_RE` does not match and `_strip_single_quoted_literals()` erases the single-quoted Python code, returning `[]` findings where bare `python3 -c '...'` flags `fs-destructive` / `privilege-system`.
-- Impact: Destructive or privileged Python AST calls inside single-quoted env-prefixed or `env`-wrapped `python3 -c` invocations bypass `scan_script_risks()` pre-execution warnings while `summarize_script_actions()` classifies the same commands as `[python]`. Both full-line shell risk rules on the prefix (e.g. `KEY_FILE=~/.ssh/id_rsa python3 -c ...`) and `_analyze_python_ast()` on the `python -c` code body must remain active.
 
 ---
 
