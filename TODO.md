@@ -1,7 +1,7 @@
-### 🔎 [REVIEW] B45: Show executed command first in Script summaries for inline env assignments and env wrappers
+### 🎯 [NEXT] B45: Show executed command first in Script summaries for inline env assignments and env wrappers
 
 > - **Depends on:** `F137 -> B44`
-> - **Note:** Added quote-aware leading inline env and env-wrapper splitting in summarize_script_actions() with core-command tag classification and compact (env: ...) suffixes.
+> - **Note:** changes requested: fix unquoted parameter expansion splitting, numeric FD redirection handling, and *_CWD / env -u edge cases in _split_leading_env_prefix
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/safety.py` (`_split_leading_env_prefix()`, `summarize_script_actions()`), `tests/test_safety.py`, `tests/test_ui.py`.
@@ -17,6 +17,27 @@
   - Single-line and `\`-continued statements with leading inline `NAME=VALUE` assignments or `env` wrappers place `core_cmd` first with a compact `(env: ...)` suffix in `summarize_script_actions()` and classify `[git]`, `[read]`, `[write]`, `[python]`, and `[exec]` from `core_cmd`.
   - Standalone assignments (`tmp_dir="$(mktemp -d)"`), `*_CWD=...` directory grouping, and `scan_script_risks()` full-line risk detection remain unchanged.
   - Covered by unit tests in `tests/test_safety.py` and `tests/test_ui.py` (verifying 70-column `START STEP` previews keep consecutive long `XDG_*=...` commands distinct and readable), and `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Review (`1eefc8f` — changes requested):
+  - **Delivered & verified:** Quote-aware `_split_leading_env_prefix()` / `_split_leading_env_prefix_details()` and `_format_env_op_desc()` in `src/safety.py`, core-command tag classification (`git`, `read`, `write`, `python` heredoc / `python -c`, `exec`) with compact `(env: ...)` suffixes in `summarize_script_actions()`, `*_CWD` directory grouping in `_infer_op_dir()`, full-line risk scanning in `scan_script_risks()`, and unit tests in `tests/test_safety.py` and `tests/test_ui.py` (`python3 build.py --check` and 371 unit tests passing).
+  - **To fix:**
+    1. **Unquoted parameter expansions in `src/safety.py` (`_consume_shell_token()`, `_split_leading_env_prefix()`)**: `_consume_shell_token(s, allow_empty=True)` short-circuits through `_consume_pure_assign_rhs(s)`, which does not recognize
+       `${...}`
+       atoms and stops at inner whitespace. As a result, valid unquoted parameter expansions with spaces such as
+       `FOO=${BAR:-default value} git status -sb`
+       split mid-atom into `(['FOO'], 'value} git status -sb')` (misclassifying `[git]` as `[exec] value} git status -sb (env: FOO)`), while unclosed
+       `FOO=${BAR git status -sb`
+       returns `(['FOO'], 'git status -sb')` instead of leaving the malformed statement unchanged `([], orig)`. Scan parameter-expansion atoms consistently so closed unquoted expansions preserve `core_cmd` and unclosed expansions return `([], orig)`.
+    2. **Standalone assignments with numeric FD redirections in `src/safety.py` (`_is_valid_core_cmd()`, `_split_leading_env_prefix_details()`)**: while `FOO=1 > out.txt` and `FOO=1 &>/dev/null` remain unchanged, bare numeric FD redirections without a command (`FOO=1 2>&1`, `FOO=1 2> err.txt`, `FOO=1 1>/dev/null`) pass `_is_valid_core_cmd()` because they start with a digit, returning `(['FOO'], '2>&1')` and summarizing `2>&1 (env: FOO)` as an executed command. Leave assignments followed only by numeric FD redirections unchanged (`([], orig)`), consistent with `FOO=1 > out.txt`.
+    3. **`*_CWD` continuation/unset handling and `env -u` identifier validation in `src/safety.py` (`_extract_assign_scalar()`, `_split_leading_env_prefix_details()`)**:
+       - Clear `cwd_assign` when a later `env` option in the same prefix clears the environment (`-i`, `--ignore-environment`, `-`, `-iu`) or unsets that `*_CWD` variable (`-u`, `--unset`, `--unset=`), so `OTHER_CWD=/path/to/repo env -u OTHER_CWD pytest -q` and `OTHER_CWD=/path/to/repo env -i pytest -q` do not group under `/path/to/repo`.
+       - Fold Bash backslash-newline line continuations outside single quotes in `_extract_assign_scalar()` so continued `*_CWD` values do not retain literal newline or backslash-newline sequences in `cwd_assign`.
+       - Validate `-u` / `--unset` targets against `_IDENT_RE` so flag-like or invalid operands (`env -u -i git status`, `env --unset=123bad git status`) roll back the `env` wrapper parse instead of recording `-u -i` or `-u 123bad`.
+    4. **Regression tests in `tests/test_safety.py` (`TestLeadingEnvPrefixSummaries`)**: cover unquoted
+       `${VAR:-default value}`
+       and unclosed
+       `${VAR`
+       inline assignments, standalone assignments with numeric FD redirections (`FOO=1 2>&1`, `FOO=1 2> err.txt`), `*_CWD` cleared by `env -u` / `env -i` and folded across backslash-newline continuations, and invalid `env -u` / `--unset` operands, with `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` passing.
 
 ---
 
@@ -145,6 +166,14 @@
 - Explore recording explicit `parent_step` / `parent_hash` metadata for every step, `--fix` patch (`s1/1_1`), and `--retry` run in `<session>/<step>/meta.json` (`src/runner.py`) so on-disk session history forms an unambiguous DAG rather than relying solely on lexical step names, while keeping the built-in `run -i` ribbon frozen at its lightweight inspection scope and LLM conversation history decoupled per `D9`:
   - Support two distinct runner-level branching points in `<session>/<step>/meta.json` and candidate step materialization (`D9`): pre-execution branching (`parent_step = k - 1`: replacing, editing, or patching an unexecuted/proposed step against the post-`k-1` workspace state) and post-execution branching (`parent_step = k`: allocating a new branch step from a completed step `k` or after reverting to step `k`'s workspace snapshot).
   - Define how branch lineage (`parent_step`, `parent_hash`, active head vs sibling branches) is exposed in `run --list --json` and `run --show --json` (`D9`) for external drivers and TUI frontends (and rendered read-only in `--list` / `--show`), and how it is verified in `tests/test_runner.py` and `tests/test_cli.py`.
+
+---
+
+### ⚪ [NEW] B46: Scan Python AST risks on env-prefixed and env-wrapped python -c commands
+
+- Affected files/symbols: `src/safety.py` (`scan_script_risks()`), `tests/test_safety.py`.
+- Problem & evidence: `scan_script_risks()` only runs `_analyze_python_ast()` on `python -c` / `python3 -c` lines when `PY_DASH_C_START_RE.match(stripped)` matches at the start of the line (`src/safety.py:3061`), and otherwise strips single-quoted literals via `_strip_single_quoted_literals(stripped)` (`src/safety.py:3082`) before matching shell `RISK_RULES`. When `python3 -c '...'` is preceded by an inline environment assignment or `env` wrapper (such as `PYTHONPATH=src python3 -c 'import shutil; shutil.rmtree("/tmp/x")'` or `env -u FOO python3 -c 'import subprocess; subprocess.run("sudo id", shell=True)'`), `PY_DASH_C_START_RE` does not match and `_strip_single_quoted_literals()` erases the single-quoted Python code, returning `[]` findings where bare `python3 -c '...'` flags `fs-destructive` / `privilege-system`.
+- Impact: Destructive or privileged Python AST calls inside single-quoted env-prefixed or `env`-wrapped `python3 -c` invocations bypass `scan_script_risks()` pre-execution warnings while `summarize_script_actions()` classifies the same commands as `[python]`. Both full-line shell risk rules on the prefix (e.g. `KEY_FILE=~/.ssh/id_rsa python3 -c ...`) and `_analyze_python_ast()` on the `python -c` code body must remain active.
 
 ---
 
