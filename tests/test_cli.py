@@ -3,6 +3,7 @@
 
 import ast
 import contextlib
+import gc
 import io
 import json
 import os
@@ -13,6 +14,8 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+import urllib.error
+import warnings
 from pathlib import Path
 
 try:
@@ -43,7 +46,7 @@ class TestCli(RunBlockTestCase):
         ver_file = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
         self.assertEqual(rv.stdout.strip(), f"run {ver_file}")
 
-        # Verify urllib.request and tiktoken are not loaded during normal CLI startup and token counting
+        # Verify urllib.* and tiktoken are not loaded during normal CLI startup and token counting
         lazy_check = "\n".join([
             "import contextlib, importlib.machinery, importlib.util, io, sys",
             f"loader = importlib.machinery.SourceFileLoader('rb', {str(SCRIPT)!r})",
@@ -56,6 +59,7 @@ class TestCli(RunBlockTestCase):
             "with contextlib.redirect_stdout(buf):",
             "    mod.main(['--version'])",
             "assert 'urllib.request' not in sys.modules, 'urllib.request loaded eagerly'",
+            "assert 'urllib.error' not in sys.modules, 'urllib.error loaded eagerly'",
             "assert 'tiktoken' not in sys.modules, 'tiktoken loaded'",
         ])
         r_lazy = subprocess.run([sys.executable, "-c", lazy_check], capture_output=True, text=True, check=False)
@@ -408,6 +412,80 @@ class TestCli(RunBlockTestCase):
         r_up = self._run([str(installed), "--update"], capture_output=True, text=True, env=env, check=False)
         self.assertEqual(r_up.returncode, 0)
         self.assertIn(f"updated {cur_v} -> 9.9.9", r_up.stdout)
+
+    def test_self_update_http_errors_close_streams(self):
+        class _TrackedErrorStream(io.BytesIO):
+            def __init__(self, payload: bytes) -> None:
+                super().__init__(payload)
+                self.close_calls = 0
+
+            def close(self) -> None:
+                self.close_calls += 1
+                super().close()
+
+        bin_dir = self.tmp / "up_err_bin"
+        bin_dir.mkdir()
+        installed = bin_dir / "my_block"
+        shutil.copy2(SCRIPT, installed)
+        orig_bytes = installed.read_bytes()
+        url = "https://example.invalid/run"
+        env = {**os.environ, "RUN_BLOCK_UPDATE_URL": url}
+
+        opened_fps: list[_TrackedErrorStream] = []
+        commands = (
+            (["--update", "--check"], "failed to check for updates"),
+            (["--update"], "update failed"),
+        )
+        http_cases = (
+            (404, "Not Found", b"not found"),
+            (403, "Forbidden", None),
+            (500, "Internal Server Error", b"server error"),
+            (502, "Bad Gateway", None),
+        )
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", ResourceWarning)
+            for cmd_args, err_prefix in commands:
+                for code, reason, body in http_cases:
+                    with self.subTest(cmd=cmd_args, code=code, has_fp=body is not None):
+                        stream = _TrackedErrorStream(body) if body is not None else None
+                        if stream is not None:
+                            opened_fps.append(stream)
+
+                        def failing_urlopen(req, timeout=15, _code=code, _reason=reason, _fp=stream):
+                            self.assertEqual(timeout, 15)
+                            raise urllib.error.HTTPError(req.full_url, _code, _reason, {}, _fp)
+
+                        with unittest.mock.patch("urllib.request.urlopen", side_effect=failing_urlopen):
+                            r = self._run([str(installed), *cmd_args], env=env)
+                        self.assertEqual(r.returncode, 1)
+                        self.assertEqual(r.stdout, "")
+                        self.assertIn(f"my_block: {err_prefix}: HTTP Error {code}: {reason}", r.stderr)
+                        if stream is not None:
+                            self.assertTrue(stream.closed)
+                            self.assertGreaterEqual(stream.close_calls, 1)
+                        self.assertEqual(installed.read_bytes(), orig_bytes)
+                        self.assertEqual(list(bin_dir.iterdir()), [installed])
+
+            direct_fp = _TrackedErrorStream(b"service unavailable")
+            opened_fps.append(direct_fp)
+
+            def direct_failing_urlopen(req, timeout=15):
+                raise urllib.error.HTTPError(req.full_url, 503, "Service Unavailable", {}, direct_fp)
+
+            with unittest.mock.patch("urllib.request.urlopen", side_effect=direct_failing_urlopen):
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    self.mod.fetch_remote_script(url)
+                self.assertEqual(ctx.exception.code, 503)
+                del ctx
+            self.assertTrue(direct_fp.closed)
+            self.assertGreaterEqual(direct_fp.close_calls, 1)
+            gc.collect()
+
+        self.assertEqual(len(opened_fps), 5)
+        self.assertTrue(all(fp.closed for fp in opened_fps))
+        res_warnings = [w for w in caught if issubclass(w.category, ResourceWarning)]
+        self.assertEqual(res_warnings, [])
 
     def test_install_sh_fresh_and_conflict(self):
         bin_dir = self.tmp / "bin"
