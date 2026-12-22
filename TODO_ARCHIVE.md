@@ -1,3 +1,27 @@
+### ✅ [DONE] B44: Fix NOT RUN clipboard handoff, multiline box wrapping, and --fix backslash-anchor diagnostics
+
+> - **Depends on:** `F137`
+> - **Note:** 2026-12-22, verified a3f30c1: single-card NOT RUN clipboard handoff with optional r(epair) in cmd_fix and resolvable-session cmd_run_reply split_err routing, embedded newline splitting across inline box rendering and line-by-line anchor previews, and --fix backslash-collapse guard with raw-string hints
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/ui.py` (`_render_block()`, `_wrap_box_line()`, `_clipboard_prompt_line()`, `format_clipboard_box()`), `src/fix.py` (`_propose_anchor_repair()`, `_is_backslash_escape_mismatch()`, `_fix_anchor_hints()`, `cmd_fix()`), `src/ui_prompt.py` (`read_clipboard_key()`, `offer_clipboard_copy()`), `src/reply.py` (`cmd_run_reply()`), `tests/test_ui.py`, `tests/test_fix.py`, `tests/test_reply.py`.
+- Fix three bugs in `NOT RUN` and `--fix` interactive anchor handling:
+  1. **Multiline string splitting in inline boxes & anchor diff previews (`src/ui.py`, `src/fix.py`)**:
+     - Split embedded `\n` across `content_lines` and `prompt_line` in `_render_block()` (and guard `_wrap_box_line()` so `\n` is never kept as a zero-width whitespace token inside a single wrapped row), ensuring every rendered line carries the left `│ ` border and accurate display-width wrapping.
+     - Format multiline anchor diff previews line-by-line (`- <line>` for each line of `old` and `+ <line>` for each line of `window`) instead of embedding raw `\n` inside single strings.
+  2. **Backslash-unescaping mismatch guard & raw-string hints (`src/fix.py`)**:
+     - Detect when a missing `--fix` anchor `old` differs from the target script or closest match `window` due to collapsed backslashes (`\\` -> `\`, e.g. non-raw `'...\\/...'` in `RUN_FIX` patching a script containing literal `\\/`): suppress anchor auto-repair so `cmd_fix()` never patches `old` alone while leaving `new` with unescaped single backslashes, and emit an explicit `Hint:` in `_fix_anchor_hints()` to use raw Python string literals (`r'...'` / `r'''...'''`) for both `old` and `new` in `RUN_FIX`.
+  3. **Unified single-card `NOT RUN` clipboard handoff (`src/fix.py`, `src/ui_prompt.py`, `src/ui.py`, `src/reply.py`)**:
+     - Replace the standalone `prompt_yes_no_box('NOT RUN', ...)` repair prompt (which defaulted `Enter` to `N -> ✗ Canceled by user.` and exited `2` without calling `offer_clipboard_copy()`) with the standard `NOT RUN` clipboard flow: persist `<step>/out`, `<step>/fix.py`, and `meta.json` (`outcome: 'not-run'`) and call `offer_clipboard_copy()` so `clipboard=auto` copies immediately and interactive `clipboard=prompt` copies `<step>/out` on `Enter`/`y` by default while exposing an optional `r(epair)` key (`[Y/n/p(rompt)/r(epair)] · i(nfo):`) when an unambiguous, non-backslash-collapsed closest match exists (selecting `r` cleans up the `not-run` artifacts and re-runs `cmd_fix` with the repaired anchor).
+     - In `cmd_run_reply()`, when `_reassemble_split_payload_with_meta()` returns `split_err` (such as an unclosed `RUN_BLOCK` or `RUN_FIX` heredoc) and a target session can be resolved, route the error through `not_run_exit()` on the target/next step instead of printing only to `stderr`, persisting and offering clipboard copy on the first `run -rc` invocation.
+- Acceptance criteria:
+  - `_render_block()` and `_wrap_box_line()` never emit unprefixed continuation lines when input strings contain `\n`, and multiline anchor previews prefix every line with `- ` / `+ ` inside the left border.
+  - Backslash-collapsed `--fix` anchors (`\/` vs `\\/`) never offer `old`-only auto-repair and emit a dedicated raw-string (`r'...'` / `r'''...'''`) hint in `<step>/out`.
+  - Every `NOT RUN` outcome in `cmd_fix()` and resolvable-session `cmd_run_reply()` passes through `offer_clipboard_copy()` (`clipboard=auto` copies immediately; `clipboard=prompt` copies on `Enter`/`y` and supports `r(epair)` when safe).
+  - Covered by unit tests in `tests/test_ui.py`, `tests/test_fix.py`, and `tests/test_reply.py`, and `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F137: Extract secret scanning, OS sandbox builder, and --fix AST validator from safety.py
 
 > - **Depends on:** `B38`, `F135`
@@ -427,43 +451,7 @@
 
 ---
 
-### ❌ [CANCELED] F134: Color-grade bold token counts in inline Stats rows, add fullscreen panel padding, and adopt muted green TUI palette
-
-> - **Depends on:** `F126`, `F131`, `B27 -> B31 -> B32 -> B33`
-> - **Note:** 2026-12-16, Superseded by standalone external fullscreen TUI client; built-in i(nfo) stays frozen as lightweight inspector
-
-- Bump: `MINOR`
-- Update inline card `Stats:` token styling (`src/ui.py`), fullscreen TUI panel vertical content padding and active header badge styling (`src/ui_layout.py`, `src/ui_ribbon.py`, `src/ui_sections.py`, `src/ui_pager.py`, `docs/adr/0004-two-card-tui-layout.md`), and the fullscreen TUI color palette (`src/ui_layout.py`, `src/ui_sections.py`):
-  - **Inline card `Stats:` bold color-graded token span (`src/ui.py`)**:
-    - Keep the `Stats:` header key dim/gray (`_KEY_COLOR = "\x1b[2m"`) and render all non-token segments of the `Stats:` value (`<N> chars`, `<duration>`, `(<N> parts)`, `(edited)`, and ` · ` separators) in normal unbolded default foreground text across all inline cards (`START SESSION`, `START STEP`, `END STEP`, `END SESSION`, `SYNTAX ERROR`, `NOT RUN`).
-    - Remove whole-row bolding of `Stats:` above `LARGE_OUTPUT_WARN_BYTES` (`_bold_stats_header_lines()` from `F131`), keeping `LARGE_OUTPUT_WARN_BYTES = 100_000` solely for outbound large-output copy/send warnings and confirmations.
-    - Render only the token span (`~<lo>–<hi> tokens` or `~<n> tokens`) always bold and color-graded by the upper token estimate (`hi`):
-      - `<= 10_000` tokens: bold green (`\x1b[1;32m`);
-      - `10_001 .. 30_000` tokens: bold yellow (`\x1b[1;33m`);
-      - `> 30_000` tokens: bold red (`\x1b[1;31m`).
-    - Handle wrapped `Stats:` continuation lines (`_colorize_kv_lines()` and `_wrap_box_line()`) when `~... tokens` wraps across lines on narrow cards (`MAX_CARD_COLS = 70` or narrower terminals) so bold+color SGR applies strictly to the token span without bleeding into surrounding fields or dropping across wraps.
-  - **Fullscreen TUI vertical content padding inside panels & distinct header badge fill (`src/ui_layout.py`, `src/ui_ribbon.py`, `src/ui_sections.py`, `src/ui_pager.py`, `docs/adr/0004-two-card-tui-layout.md`)**:
-    - Add `1` blank top padding row and `1` blank bottom padding row inside every non-collapsed card panel (`height > 0`: `Bundle`, `Reasoning`, `Script`, `Result`, `Log`, `Prompt`, `Actions`) in `render_card()` / `_card_section()` / `ribbon_panel_rows()` so panel content and `a(ctions)` pill buttons do not stick directly to horizontal divider rules (`╭─ ... ─╮`, `├─ ... ─┤`) or the card bottom border (`╰───╯`):
-      - Keep collapsed panels (`height == 0`) at `0` body rows (single divider rule only).
-      - Include the `+2` vertical padding rows in each non-collapsed panel's wanted row budget (including `Actions`: `len(actions) + 2`), degrading padding gracefully when terminal height squeezes a panel below `3` rows (`height == 2`: `1` top padding row + `1` content row; `height == 1`: `1` content row with `0` padding) so content is never hidden before padding collapses.
-      - Size `state.heights[name]`, scroll clamping (`_follow_row`), and the right-aligned scroll range indicator (`1-N/M` in `_card_section`) strictly to visible content rows (`content_h`, excluding blank padding rows).
-      - Maintain matching `1`-row top and bottom content padding in `F` full-screen panel zoom (`render_panel` / `_compose_pager_frame`) and `box_rows()`.
-    - Keep the active panel title in `_card_rule()` (`├─ a(ctions) ───┤`) highlighted with a background fill badge, using a dedicated `"header"` badge fill in `THEME_PALETTE` distinct from the focused selected button fill (`bg="accent"` in `action_pill_rows()`): deeper muted forest-green fill (`bg="header"`, bold light `fg="text"`) on the active panel header badge versus lighter sage-accent fill (`bg="accent"`, bold `fg="dark"`) on the selected interactive action button.
-  - **Muted sage/forest green fullscreen TUI palette (`src/ui_layout.py`, `src/ui_sections.py`)**:
-    - Replace the neon `#00d75f` `(0, 215, 95)` (`ansi 92`) accent and cold blue-slate `muted`/`text` tones in `THEME_PALETTE` with an eye-friendly, desaturated sage/forest green theme across TrueColor (`24`-bit), `256`-color, and `16`-color terminals:
-      - `accent`: muted sage green (around `(120, 173, 133)` / `#78ad85`, `256`-color `108`, `16`-color `32` instead of bright neon `92`);
-      - `header` (active panel title badge background) and calmer active frame borders so full-height card frames and active panel badges remain comfortable on the eyes without neon glare;
-      - `muted` (warm sage-gray around `(98, 112, 102)`) and `text` (soft warm off-white around `(204, 212, 206)`);
-      - Harmonized muted semantic colors for `ok` (soft sage green), `warn` (warm sand/amber), and `err` (muted terracotta/coral), plus accurate dark `256`-color indices (`234..238` / dark sage) for `dark`, `pill`, `row`, `header`, and `footer` surfaces instead of quantizing dark RGB surfaces to mid-gray `59` (`#5f5f5f`);
-      - Replace legacy bright cyan `_BORDER_COLOR` (`\x1b[96m`) in `section_rule()` and `_column_sep()` (`src/ui_sections.py`) with `THEME_PALETTE` `accent` / `muted` styling so `F`-zoomed views share the same muted green palette.
-- Acceptance criteria:
-  - Inline card `Stats:` rows across all card kinds keep `Stats:` dim gray, non-token fields normal default text (even when output exceeds `100 KB`), and the `~... tokens` span always bold with green (`<= 10k`), yellow (`10k..30k`), and red (`> 30k`) grading (including across wrapped lines).
-  - Non-collapsed fullscreen card panels (including `a(ctions)`) and `F`-zoomed panels render `1` top and `1` bottom blank padding row around content (degrading cleanly below `3` rows, keeping collapsed panels at `0` rows, and preserving exact scroll/range math).
-  - Active panel headers keep a filled background badge (`header`) visually distinct from the focused selected button fill (`accent`), and the fullscreen TUI uses a cohesive muted sage/forest green palette across TrueColor, `256`-color, and `16`-color modes without legacy cyan dividers.
-  - Unit tests in `tests/test_ui.py`, `tests/test_ui_layout.py`, `tests/test_ui_ribbon.py`, and `tests/test_ui_sections.py` and `docs/adr/0004-two-card-tui-layout.md` are updated and pass cleanly with `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests`.
-
----
-
+- ❌ [CANCELED] F134: Color-grade bold token counts in inline Stats rows, add fullscreen panel padding, and adopt muted green TUI palette — *2026-12-16, Superseded by standalone external fullscreen TUI client; built-in i(nfo) stays frozen as lightweight inspector* · depends: `F126`, `F131`, `B27 -> B31 -> B32 -> B33`
 - ❌ [CANCELED] F127: Add in-panel Prompt editor, external editor handoff with Orig log tab (including Result editing), and mc-style SGR mouse support — *2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract* · depends: `F126 -> F134`, `B27 -> B31 -> B32 -> B33 -> F134`
 - ❌ [CANCELED] F88: Integrate interactive TUI API agent loop, live awaiting_reply SSE streaming, and provider cache stats — *2026-12-16, Superseded by standalone external LLM agent and fullscreen TUI clients over D9 --json contract* · depends: `F103`, `F126 -> F127`
 - ❌ [CANCELED] F129: Add embeddable session Terminal card (t) to fullscreen TUI ribbon — *2026-12-16, Superseded by standalone external fullscreen TUI client over D9 --json contract* · depends: `F126 -> F127`
