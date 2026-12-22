@@ -1,23 +1,3 @@
-### 🔎 [REVIEW] F137: Extract secret scanning, OS sandbox builder, and --fix AST validator from safety.py
-
-> - **Depends on:** `B38`, `F135`
-> - **Note:** Extract secret scanning, child env scrubbing, and OS sandbox builder into src/sandbox.py, relocate --fix AST validation into src/fix.py, and split unit tests into tests/test_sandbox.py and tests/test_fix.py
-
-- Bump: `PATCH`
-- Extract secret/credential scanning, child environment scrubbing, and OS sandbox command construction from `src/safety.py` into `src/sandbox.py` (placed immediately after `session_meta.py` and before `safety.py` in `MODULE_ORDER` in `build.py`):
-  - Move `CREDENTIAL_PATH_PATTERN`, `CREDENTIAL_PATH_RE`, `SECRET_ENV_RE`, `CONTENT_SECRET_RULES`, `_SECRET_ASSIGN_RE`, `_SECRET_PLACEHOLDER_RE`, `scan_content_secrets()`, `scrub_child_env()`, `detect_sandbox_backend()`, `_sandbox_protected_subpaths()`, and `build_sandbox_exec()` into `src/sandbox.py`, keeping `CREDENTIAL_PATH_PATTERN` as the single source of truth shared with `RISK_RULES` (`"secrets-exposure"`) in `src/safety.py`.
-- Relocate `--fix` Python AST validation and safe execution builtins from `src/safety.py` into `src/fix.py`:
-  - Move `SAFE_FIX_BUILTINS`, `FORBIDDEN_FIX_CALLS`, and `validate_fix_ast()` into `src/fix.py` alongside `cmd_fix()`, preserving all top-level attributes on the assembled `./run` script.
-- Split unit tests along the extracted module boundaries:
-  - Add `tests/test_sandbox.py` covering `scan_content_secrets()`, `scrub_child_env()`, `detect_sandbox_backend()`, and `build_sandbox_exec()` (`bwrap` and `sandbox-exec` mount/mask ordering, moving `TestSandboxMounts` and sandbox/env-scrubbing assertions out of `tests/test_safety.py`).
-  - Add direct unit tests for `validate_fix_ast()` and `SAFE_FIX_BUILTINS` in `tests/test_fix.py` (forbidding imports, `global`/`nonlocal`/class/`async def` statements, `_`/dunder attributes, dunder names, and `FORBIDDEN_FIX_CALLS`).
-- Acceptance criteria:
-  - `src/sandbox.py` owns secret scanning, `scrub_child_env()`, and OS sandbox construction (`MODULE_ORDER`: `session_meta.py -> sandbox.py -> safety.py`), and `src/fix.py` owns `SAFE_FIX_BUILTINS`, `FORBIDDEN_FIX_CALLS`, and `validate_fix_ast()`, with zero duplicate definitions across `src/`.
-  - All top-level symbols on assembled `./run` and all CLI, sandbox, `--fix`, and secret-scanning behaviors remain backward-compatible.
-  - `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F136: Extract shell lexer and unify compound/quote state machines in safety.py
 
 > - **Depends on:** `B38`, `F135 -> F137`
