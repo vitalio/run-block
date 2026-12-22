@@ -3707,11 +3707,6 @@ def _consume_shell_token(s: str, *, allow_empty: bool = False) -> tuple[str, str
         return ("", s) if allow_empty else None
     if s[0] in ";|&()<>\r\n" or (not allow_empty and s[0] == "#"):
         return None
-    if allow_empty:
-        pure = _consume_pure_assign_rhs(s)
-        if pure is not None:
-            tail = pure[1]
-            return s[: len(s) - len(tail)], tail
     dollar = chr(36)
     n, i = len(s), 0
     while i < n:
@@ -3739,31 +3734,33 @@ def _consume_shell_token(s: str, *, allow_empty: bool = False) -> tuple[str, str
                 return None
             i = j + 1
             continue
-        if ch == '"':
-            q_stack = ['"']
+        if ch in ('"', "`"):
+            q_stack = [ch]
             j = _scan_quote_stack(s, i + 1, q_stack, stop_when_empty=True)
             if q_stack:
                 return None
             i = j
             continue
-        if ch == "`":
-            j = _skip_shell_atom(s, i)
-            if j < i + 2 or j > n or s[j - 1] != "`":
-                return None
-            i = j
-            continue
         if ch == dollar and i + 1 < n and s[i + 1] in ("'", "{", "("):
             nxt = s[i + 1]
-            if nxt in ("'", "{"):
-                end_ch = "'" if nxt == "'" else "}"
-                j = _skip_shell_atom(s, i)
-                if j < i + 3 or j > n or s[j - 1] != end_ch:
+            if nxt == "'":
+                q_stack = [dollar + "'"]
+                j = _scan_quote_stack(s, i + 2, q_stack, stop_when_empty=True)
+                if q_stack:
+                    return None
+                i = j
+                continue
+            if nxt == "{":
+                q_stack = [dollar + "{:0"]
+                j = _scan_quote_stack(s, i + 2, q_stack, stop_when_empty=True)
+                if q_stack or j <= i + 3:
                     return None
                 i = j
                 continue
             if i + 2 < n and s[i + 2] == "(":
-                j = _skip_shell_atom(s, i)
-                if j < i + 5 or j > n or s[j - 2 : j] != "))":
+                q_stack = [dollar + "((:0"]
+                j = _scan_quote_stack(s, i + 3, q_stack, stop_when_empty=True)
+                if q_stack:
                     return None
                 i = j
                 continue
@@ -3779,23 +3776,101 @@ def _consume_shell_token(s: str, *, allow_empty: bool = False) -> tuple[str, str
     return s[:i], s[i:]
 
 
+def _fold_bash_line_continuations(s: str) -> str:
+    if "\\\n" not in s and "\\\r\n" not in s:
+        return s
+    dollar = chr(36)
+    out: list[str] = []
+    in_sq = False
+    in_ansi_sq = False
+    in_dq = False
+    i, n = 0, len(s)
+    while i < n:
+        ch = s[i]
+        if in_sq:
+            if ch == "'":
+                in_sq = False
+            out.append(ch)
+            i += 1
+            continue
+        if in_ansi_sq:
+            if ch == "\\" and i + 1 < n:
+                out.append(s[i : i + 2])
+                i += 2
+                continue
+            if ch == "'":
+                in_ansi_sq = False
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "\\":
+            if i + 1 < n and s[i + 1] == "\n":
+                i += 2
+                continue
+            if i + 2 < n and s[i + 1 : i + 3] == "\r\n":
+                i += 3
+                continue
+            if i + 1 < n:
+                out.append(s[i : i + 2])
+                i += 2
+                continue
+        if in_dq:
+            if ch == '"':
+                in_dq = False
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "'":
+            in_sq = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == dollar and i + 1 < n and s[i + 1] == "'":
+            in_ansi_sq = True
+            out.append(s[i : i + 2])
+            i += 2
+            continue
+        if ch == '"':
+            in_dq = True
+            out.append(ch)
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _extract_assign_scalar(raw_token: str) -> str:
     if not raw_token:
         return ""
-    pure = _consume_pure_assign_rhs(raw_token)
-    if pure is not None and pure[0] and not pure[1]:
+    folded = _fold_bash_line_continuations(raw_token)
+    if not folded:
+        return ""
+    pure = _consume_pure_assign_rhs(folded)
+    if pure is not None and len(pure[0]) == 1 and not pure[1]:
         return pure[0][0]
     try:
-        parts = shlex.split(raw_token)
-        if parts:
+        parts = shlex.split(folded)
+        if len(parts) == 1:
             return parts[0]
     except ValueError:
         pass
-    return raw_token.strip().strip("'\"")
+    clean = folded.strip()
+    if len(clean) >= 2 and clean[0] == clean[-1] and clean[0] in ("'", '"'):
+        return clean[1:-1]
+    return clean
+
+
+_LEADING_FD_REDIR_RE = re.compile(
+    r"^(?:\\\r?\n)*(?:[0-9]+(?:\\\r?\n)+)*[0-9]+(?:\\\r?\n)*[<>]"
+    r"|^\{[A-Za-z_][A-Za-z0-9_]*\}[<>]"
+)
 
 
 def _is_valid_core_cmd(cand: str) -> bool:
-    return bool(cand) and cand[0] != "#" and cand[0] not in ";|&()<>\r\n"
+    if not cand or cand[0] == "#" or cand[0] in ";|&()<>\r\n":
+        return False
+    return _LEADING_FD_REDIR_RE.match(cand) is None
 
 
 def _split_leading_env_prefix_details(stmt: str) -> tuple[list[str], str, tuple[str, str] | None]:
@@ -3803,7 +3878,7 @@ def _split_leading_env_prefix_details(stmt: str) -> tuple[list[str], str, tuple[
     if not orig or orig.startswith("#"):
         return [], orig, None
     env_items: list[str] = []
-    cwd_assign: tuple[str, str] | None = None
+    cwd_assigns: dict[str, str] = {}
     used_wrapper = False
     cur = orig
 
@@ -3811,12 +3886,21 @@ def _split_leading_env_prefix_details(stmt: str) -> tuple[list[str], str, tuple[
         if item and item not in env_items:
             env_items.append(item)
 
+    def _rec_cwd(vname: str, op: str, raw_rhs: str) -> None:
+        if vname.endswith("_CWD"):
+            val = _extract_assign_scalar(raw_rhs)
+            if op == "+=" and vname in cwd_assigns:
+                val = cwd_assigns.pop(vname) + val
+            else:
+                cwd_assigns.pop(vname, None)
+            cwd_assigns[vname] = val
+
     while _is_valid_core_cmd(cur):
         while _is_valid_core_cmd(cur):
             m_asgn = _ASSIGN_HEAD_RE.match(cur)
             if not m_asgn:
                 break
-            vname, rhs = m_asgn.group(1), m_asgn.group(3)
+            vname, op, rhs = m_asgn.group(1), m_asgn.group(2), m_asgn.group(3)
             tok_res = _consume_shell_token(rhs, allow_empty=True)
             if tok_res is None:
                 return [], orig, None
@@ -3825,14 +3909,13 @@ def _split_leading_env_prefix_details(stmt: str) -> tuple[list[str], str, tuple[
             if not saw_ws or not _is_valid_core_cmd(next_cur):
                 return [], orig, None
             _rec(vname)
-            if vname.endswith("_CWD"):
-                cwd_assign = (vname, _extract_assign_scalar(raw_rhs))
+            _rec_cwd(vname, op, raw_rhs)
             cur = next_cur
 
         w_res = _consume_shell_token(cur, allow_empty=False)
         if w_res is None or w_res[0] not in ("env", "/usr/bin/env"):
             break
-        checkpoint = (list(env_items), cur, cwd_assign)
+        checkpoint = (list(env_items), cur, dict(cwd_assigns))
         saw_ws, env_cur = _consume_shell_ws(w_res[1])
         if not saw_ws or not _is_valid_core_cmd(env_cur):
             break
@@ -3843,7 +3926,7 @@ def _split_leading_env_prefix_details(stmt: str) -> tuple[list[str], str, tuple[
                 break
             m_asgn = _ASSIGN_HEAD_RE.match(env_cur)
             if m_asgn:
-                vname, rhs = m_asgn.group(1), m_asgn.group(3)
+                vname, op, rhs = m_asgn.group(1), m_asgn.group(2), m_asgn.group(3)
                 tok_res = _consume_shell_token(rhs, allow_empty=True)
                 if tok_res is None:
                     env_ok = False
@@ -3854,8 +3937,7 @@ def _split_leading_env_prefix_details(stmt: str) -> tuple[list[str], str, tuple[
                     env_ok = False
                     break
                 _rec(vname)
-                if vname.endswith("_CWD"):
-                    cwd_assign = (vname, _extract_assign_scalar(raw_rhs))
+                _rec_cwd(vname, op, raw_rhs)
                 env_cur = next_env
                 continue
             if opts_open and env_cur.startswith("-"):
@@ -3872,45 +3954,54 @@ def _split_leading_env_prefix_details(stmt: str) -> tuple[list[str], str, tuple[
                         break
                     continue
                 if opt_w in ("-i", "--ignore-environment", "-"):
-                    _rec("-i")
                     saw_ws2, env_cur = _consume_shell_ws(opt_t)
                     env_ok = saw_ws2 and _is_valid_core_cmd(env_cur)
                     if not env_ok:
                         break
+                    _rec("-i")
+                    cwd_assigns.clear()
                     continue
                 if opt_w in ("-u", "--unset", "-iu"):
-                    if opt_w == "-iu":
-                        _rec("-i")
                     saw_ws2, after_u = _consume_shell_ws(opt_t)
-                    u_res = _consume_shell_token(after_u, allow_empty=False) if (saw_ws2 and _is_valid_core_cmd(after_u)) else None
+                    u_res = (
+                        _consume_shell_token(after_u, allow_empty=False)
+                        if (saw_ws2 and _is_valid_core_cmd(after_u))
+                        else None
+                    )
                     if u_res is None:
                         env_ok = False
                         break
                     u_name = _extract_assign_scalar(u_res[0])
                     saw_ws3, env_cur = _consume_shell_ws(u_res[1])
-                    if not u_name or not saw_ws3 or not _is_valid_core_cmd(env_cur):
+                    if not _IDENT_RE.fullmatch(u_name) or not saw_ws3 or not _is_valid_core_cmd(env_cur):
                         env_ok = False
                         break
+                    if opt_w == "-iu":
+                        _rec("-i")
+                        cwd_assigns.clear()
+                    cwd_assigns.pop(u_name, None)
                     _rec(f"-u {u_name}")
                     continue
                 if (opt_w.startswith("-u") and len(opt_w) > 2) or (opt_w.startswith("-iu") and len(opt_w) > 3):
-                    if opt_w.startswith("-iu"):
-                        _rec("-i")
-                        u_name = _extract_assign_scalar(opt_w[3:])
-                    else:
-                        u_name = _extract_assign_scalar(opt_w[2:])
+                    is_iu = opt_w.startswith("-iu")
+                    u_name = _extract_assign_scalar(opt_w[3:] if is_iu else opt_w[2:])
                     saw_ws2, env_cur = _consume_shell_ws(opt_t)
-                    if not u_name or not saw_ws2 or not _is_valid_core_cmd(env_cur):
+                    if not _IDENT_RE.fullmatch(u_name) or not saw_ws2 or not _is_valid_core_cmd(env_cur):
                         env_ok = False
                         break
+                    if is_iu:
+                        _rec("-i")
+                        cwd_assigns.clear()
+                    cwd_assigns.pop(u_name, None)
                     _rec(f"-u {u_name}")
                     continue
                 if opt_w.startswith("--unset="):
                     u_name = _extract_assign_scalar(opt_w[len("--unset=") :])
                     saw_ws2, env_cur = _consume_shell_ws(opt_t)
-                    if not u_name or not saw_ws2 or not _is_valid_core_cmd(env_cur):
+                    if not _IDENT_RE.fullmatch(u_name) or not saw_ws2 or not _is_valid_core_cmd(env_cur):
                         env_ok = False
                         break
+                    cwd_assigns.pop(u_name, None)
                     _rec(f"-u {u_name}")
                     continue
                 env_ok = False
@@ -3920,11 +4011,12 @@ def _split_leading_env_prefix_details(stmt: str) -> tuple[list[str], str, tuple[
             cur = env_cur
             used_wrapper = True
         else:
-            env_items, cur, cwd_assign = checkpoint
+            env_items, cur, cwd_assigns = checkpoint
             break
 
     if (not env_items and not used_wrapper) or not _is_valid_core_cmd(cur):
         return [], orig, None
+    cwd_assign = next(reversed(cwd_assigns.items()), None)
     return env_items, cur, cwd_assign
 
 
@@ -4063,11 +4155,15 @@ def summarize_script_actions(
                     return target_cwd, rest_desc
             except Exception:
                 return target_cwd, rest_desc
-        m_cwd_env = re.match(
-            r'^([A-Za-z_][A-Za-z0-9_]*_CWD)=("[^"]+"|\'[^\']+\'|[^\s;|&#()]+)\s+(.+)$',
-            cmd_str,
+        m_cwd_env = (
+            re.match(
+                r'^([A-Za-z_][A-Za-z0-9_]*_CWD)=("[^"]+"|\'[^\']+\'|[^\s;|&#()]+)\s+(.+)$',
+                cmd_str,
+            )
+            if core_cmd is None
+            else None
         )
-        if m_cwd_env:
+        if m_cwd_env and _is_valid_core_cmd(m_cwd_env.group(3)):
             raw_cwd = m_cwd_env.group(2).strip("'\"")
             rest_cmd = m_cwd_env.group(3)
             expanded_cwd = _expand_sh_vars(raw_cwd, sh_vars)

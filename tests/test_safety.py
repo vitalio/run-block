@@ -1394,6 +1394,11 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
             ("env git status -sb", ([], "git status -sb")),
             ("env -- git status -sb", ([], "git status -sb")),
             ("FOO=1 env | grep FOO", (["FOO"], "env | grep FOO")),
+            (f"FOO={d}{{BAR:-default value}} git status -sb", (["FOO"], "git status -sb")),
+            (f"FOO={d}{{BAR:-{d}{{BAZ:-two words}}}} pytest -q", (["FOO"], "pytest -q")),
+            (f"FOO=pre/{d}{{BAR:-mid val}}/post ls -la", (["FOO"], "ls -la")),
+            ("FOO=1 7z x archive.7z", (["FOO"], "7z x archive.7z")),
+            ("FOO=1 env -u -i git status", (["FOO"], "env -u -i git status")),
         ]
         for stmt, expected in cases:
             with self.subTest(stmt=stmt):
@@ -1419,6 +1424,21 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
             "env FOO=1",
             "env -u ZON_DIR",
             "context ticket_agent.ticket=100101 >/dev/null",
+            f"FOO={d}{{BAR git status -sb",
+            f'FOO={d}{{BAR:-"unclosed}} git status -sb',
+            f"FOO={d}{{}} git status -sb",
+            f"env FOO={d}{{BAR git status -sb",
+            "FOO=1 2>&1",
+            "FOO=1 2> err.txt",
+            "FOO=1 1>/dev/null",
+            "FOO=1 1>/dev/null 2>&1",
+            "FOO=1 {fd}>out.txt",
+            "env FOO=1 2>&1",
+            "env -u -i git status",
+            "env -iu -i git status",
+            "env --unset=123bad git status",
+            "env --unset= git status",
+            "env -u123bad git status",
         ]
         for stmt in unchanged:
             with self.subTest(unchanged=stmt):
@@ -1516,6 +1536,60 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
             [r["category"] for r in risks],
             ["secrets-exposure", "fs-destructive", "remote-exec"],
         )
+
+    def test_param_expansions_fd_redirections_cwd_continuations_and_env_unset_edges(self):
+        d = chr(36)
+        wdir = Path("/home/alice/projects/current_repo")
+        script = (
+            f"FOO={d}{{BAR:-default value}} git status -sb\n"
+            f"FOO={d}{{BAR git status -sb\n"
+            "FOO=1 2>&1\n"
+            "FOO=1 2> err.txt\n"
+            "env -u -i git status\n"
+            "env --unset=123bad git status\n"
+            "OTHER_CWD=/home/alice/projects/third_repo env -u OTHER_CWD pytest -q\n"
+            "OTHER_CWD=/home/alice/projects/third_repo env --unset=OTHER_CWD pytest -q\n"
+            "OTHER_CWD=/home/alice/projects/third_repo env -i pytest -q\n"
+            "OTHER_CWD=/home/alice/projects/old_repo env -i OTHER_CWD=/home/alice/projects/third_repo pytest -q\n"
+            'OTHER_CWD="/home/alice/\\\nprojects/third_repo" git diff --stat\n'
+        )
+        summary = self.mod.summarize_script_actions(script, wdir)
+        self.assertEqual(
+            [(s["tag"], s["desc"], s["dir"]) for s in summary["operation_steps"]],
+            [
+                ("git", "git status -sb (env: FOO)", ""),
+                ("exec", f"FOO={d}{{BAR git status -sb", ""),
+                ("exec", "FOO=1 2>&1", ""),
+                ("exec", "FOO=1 2> err.txt", ""),
+                ("exec", "env -u -i git status", ""),
+                ("exec", "env --unset=123bad git status", ""),
+                ("exec", "pytest -q (env: OTHER_CWD, -u OTHER_CWD)", ""),
+                ("exec", "pytest -q (env: OTHER_CWD, -u OTHER_CWD)", ""),
+                ("exec", "pytest -q (env: OTHER_CWD, -i)", ""),
+                ("exec", "pytest -q (env: OTHER_CWD, -i)", "/home/alice/projects/third_repo"),
+                ("git", "git diff --stat (env: OTHER_CWD)", "/home/alice/projects/third_repo"),
+            ],
+        )
+
+        # Unquoted and double-quoted backslash-newline continuations fold outside single quotes
+        self.assertEqual(
+            self.mod._split_leading_env_prefix_details(
+                "OTHER_CWD=/home/alice/\\\nprojects/third_repo pytest -q"
+            ),
+            (["OTHER_CWD"], "pytest -q", ("OTHER_CWD", "/home/alice/projects/third_repo")),
+        )
+        self.assertEqual(
+            self.mod._extract_assign_scalar('"/home/alice/\\\r\nprojects/third_repo"'),
+            "/home/alice/projects/third_repo",
+        )
+        self.assertEqual(
+            self.mod._extract_assign_scalar("'/home/alice/\\\nprojects/third_repo'"),
+            "/home/alice/\\\nprojects/third_repo",
+        )
+        redir_only = self.mod.summarize_script_actions(
+            "OTHER_CWD=/home/alice/projects/third_repo 2>&1\n", wdir
+        )
+        self.assertNotEqual(redir_only["operation_groups"][0][1][0][1], "2>&1")
 
 
 if __name__ == "__main__":
