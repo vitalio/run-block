@@ -410,6 +410,92 @@ def _reset_fix_step(step_dir: Path, fix_path: Path, script_path: Path) -> None:
     script_path.unlink(missing_ok=True)
 
 
+SAFE_FIX_BUILTINS: dict[str, object] = {
+    "AssertionError": AssertionError,
+    "Exception": Exception,
+    "IndexError": IndexError,
+    "KeyError": KeyError,
+    "RuntimeError": RuntimeError,
+    "TypeError": TypeError,
+    "ValueError": ValueError,
+    "False": False,
+    "None": None,
+    "True": True,
+    "abs": abs,
+    "all": all,
+    "any": any,
+    "bool": bool,
+    "chr": chr,
+    "dict": dict,
+    "enumerate": enumerate,
+    "filter": filter,
+    "float": float,
+    "int": int,
+    "isinstance": isinstance,
+    "len": len,
+    "list": list,
+    "map": map,
+    "max": max,
+    "min": min,
+    "ord": ord,
+    "print": print,
+    "range": range,
+    "repr": repr,
+    "reversed": reversed,
+    "round": round,
+    "set": set,
+    "slice": slice,
+    "sorted": sorted,
+    "str": str,
+    "sum": sum,
+    "tuple": tuple,
+    "zip": zip,
+}
+
+FORBIDDEN_FIX_CALLS: set[str] = {
+    "__import__",
+    "breakpoint",
+    "compile",
+    "delattr",
+    "dir",
+    "eval",
+    "exec",
+    "exit",
+    "getattr",
+    "globals",
+    "hasattr",
+    "input",
+    "locals",
+    "memoryview",
+    "open",
+    "quit",
+    "setattr",
+    "type",
+    "vars",
+}
+
+
+def validate_fix_ast(fix_code: str) -> tuple[bool, str | None]:
+    """Validates that a --fix snippet only performs safe in-memory text/regex transformations."""
+    try:
+        tree = ast.parse(fix_code)
+    except SyntaxError as exc:
+        return False, f"SyntaxError: {exc}"
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            return False, "import statements are not allowed in --fix patches"
+        if isinstance(node, (ast.Global, ast.Nonlocal, ast.ClassDef, ast.AsyncFunctionDef)):
+            return False, f"{type(node).__name__} is not allowed in --fix patches"
+        if isinstance(node, ast.Attribute) and node.attr.startswith("_"):
+            return False, f"access to private/dunder attribute {node.attr!r} is not allowed in --fix"
+        if isinstance(node, ast.Name) and node.id.startswith("__"):
+            return False, f"access to dunder name {node.id!r} is not allowed in --fix"
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id in FORBIDDEN_FIX_CALLS:
+                return False, f"call to {node.func.id}() is not allowed in --fix"
+    return True, None
+
+
 def cmd_fix(
     ref: str,
     fix_code: str,

@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F137: Extract secret scanning, OS sandbox builder, and --fix AST validator from safety.py
+### 🔎 [REVIEW] F137: Extract secret scanning, OS sandbox builder, and --fix AST validator from safety.py
 
 > - **Depends on:** `B38`, `F135`
+> - **Note:** Extract secret scanning, child env scrubbing, and OS sandbox builder into src/sandbox.py, relocate --fix AST validation into src/fix.py, and split unit tests into tests/test_sandbox.py and tests/test_fix.py
 
 - Bump: `PATCH`
 - Extract secret/credential scanning, child environment scrubbing, and OS sandbox command construction from `src/safety.py` into `src/sandbox.py` (placed immediately after `session_meta.py` and before `safety.py` in `MODULE_ORDER` in `build.py`):
