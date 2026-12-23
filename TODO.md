@@ -1,7 +1,7 @@
-### 🎯 [NEXT] B46: Scan Python AST risks on env-prefixed and env-wrapped python -c commands
+### 🔎 [REVIEW] B46: Scan Python AST risks on env-prefixed and env-wrapped python -c commands
 
 > - **Depends on:** `F139`
-> - **Note:** changes requested: stop outer-dq inheritance at cmdsub/subshell barriers and eliminate O(2^N) rescanning in _is_subshell_cmd_sub
+> - **Note:** Scoped outer-dq stack inheritance to stop at cmdsub/compound barriers and eliminated O(2^N) nested $(( rescanning via memoized span classification and slice-free token scanning.
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/safety.py` (`scan_script_risks()`), `tests/test_safety.py`.
