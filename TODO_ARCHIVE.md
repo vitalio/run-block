@@ -1,3 +1,19 @@
+### ✅ [DONE] B47: Reject unknown options and duplicate scope/artifact flags in run --show
+
+> - **Note:** 2026-12-24, verified 147e27d: unknown dash-prefixed options and duplicate --script/--out/--system/--user flags in run --show exit 1 with the --show usage error; regression tests, build.py --check, install parity, and 382 unit tests pass
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`).
+- Problem: In `--show` argument parsing, unknown `-*` options (e.g., `run --show --bogus --system`, `run --show -x`) fall through into `show_rest` as a session name and fail with `bundle --bogus/0 not found` instead of a usage error, and duplicate `--script`, `--out`, `--system`, or `--user` flags (e.g., `run --show s1 --system --system`) exit `0` because `len(set(only_flags)) > 1` checks only distinct flag names.
+- Evidence: Observed in read-only CLI checks during `F142` review (`--show --bogus --system` exited `1` with `run: bundle --bogus/0 not found (...)`; `--show bnd --system --system` exited `0`).
+- Impact: Typos or repeated flags in `--show` invocations produce misleading filesystem errors or silently succeed instead of matching the explicit usage rejection of `--part`, `--info`, and `--run`.
+- Acceptance criteria:
+  - Unknown `-*` flags (`startswith("-")`) passed to `run --show` exit non-zero with the `--show` usage error.
+  - Repeated `--script`, `--out`, `--system`, or `--user` flags exit non-zero with the `--show` usage error.
+  - Regression unit tests in `tests/test_cli.py` / `tests/test_inspect_cmd.py` cover both cases.
+
+---
+
 ### ✅ [DONE] F140: Expand inline cards to full terminal width by default with optional MAX_CARD_COLS cap
 
 > - **Depends on:** `F139`
@@ -502,40 +518,7 @@
 
 ---
 
-### ✅ [DONE] F123: Add session archiving to run --clean (with --purge for deletion) and auto-archiving on session completion
-
-> - **Depends on:** `F126`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34`
-> - **Note:** 2026-12-18, Verified session archiving in --clean/--purge, auto_archive on completion and fullscreen TUI exit, in-memory --list [--archive] and --sandbox inspection, and transparent archive restoration (9b41248)
-
-- Bump: `MINOR`
-- Scope: session archiving, `--clean` / `--purge`, and auto-archive on completion (`src/inspect_cmd.py`, `src/session_meta.py`, `src/config.py`, `src/cli.py`, `src/header.py`, `README.md`).
-- **Archive-by-default in `run --clean` with explicit `--purge` for deletion**:
-  - Update `run --clean [--keep N | --older-than DAYS | --max-size MB | --all] [--purge] [--yes] [session...]` so that by default it packs target session directories (including `<step>/reply.raw` and `<session>/chat.json`) into `<base_dir>/archive/<session>.tar.gz` and removes the unpacked directory from active `<base_dir>/`, while `--purge` permanently deletes target sessions (and/or matching archives).
-- **Auto-archiving on session completion (`--done` and fullscreen TUI completion)**:
-  - Automatically archive completed sessions upon `run --done` (or fullscreen TUI session completion), controlled by `auto_archive` / `RUN_BLOCK_AUTO_ARCHIVE`.
-- **Archive listing & transparent restoration**:
-  - Surface archived sessions in `run --list` (or `run --list --archive`) and transparently unpack/read archived sessions when accessed via `run -i <session>`, `run --show <session>`, or `run --retry <session>`.
-- Add unit tests in `tests/test_inspect_cmd.py` and `tests/test_cli.py`.
-
-- Review (49c4522 — changes requested):
-  - Delivered & verified:
-    - Atomic `<base_dir>/archive/<session>.tar.gz` packing (`0700`/`0600`, symlink-skipping, `.pending-*` filtering, `reply.raw` and `chat.json` preservation, archive mtime preservation) and safe staged restoration rejecting path traversal, foreign roots, and non-regular/non-dir tar members in `src/session_meta.py`.
-    - Archive-by-default `run --clean` (`--keep`, `--older-than`, `--max-size`, `--all`, `--yes`, named sessions), permanent active/archive deletion with `--clean --purge` (cleaning up empty `archive/`), and nested `IN_RUN_BLOCK=1` exit-2 guard on `--clean`.
-    - `auto_archive` / `RUN_BLOCK_AUTO_ARCHIVE` setting (including `.run-block.json` project allowlist), auto-archiving after `run --done`, `[<session>] DONE` replies (`run -r`), deferred nested `--done`, `run -i` completion, and `END STEP` `i(nfo)` completion, plus in-memory `run --list [--archive]` inspection and transparent restoration across `-i`, `--show`, `--retry`, `--fix`, `--bundle-plan`, `-r`, and step execution (`python3 build.py --check`, `bash -n install.sh`, and 324 unit tests pass).
-  - To fix:
-    1. `src/ui_dialogue.py` (`_paste_from_clipboard()`), `src/ui_prompt.py` (`confirm_execution()`, `_in_place_status()`), and `src/runner.py` (`run_script()`): fix fullscreen TUI `[<session>] DONE` completion when entered from `START STEP`:
-       - In `_paste_from_clipboard()` (`src/ui_dialogue.py:204-213`), pasting a `[<session>] DONE` reply unconditionally overwrites `view.reopen` with `{"title_kind": "START STEP", "label": done_label, ..., "rc": None}`. When a user opens `i(nfo)` on `START STEP` (`confirm_execution()` at `src/ui_prompt.py:573-616`), skips the step via `Copy prompt only` (`_skip_with_prompt()` -> `_enter_end_step(..., kind="NOT RUN")` at `src/ui_dialogue.py:229-237`), pastes `[<session>] DONE`, and exits TUI (`q` -> `y`), `info_state["reopen"]["title_kind"]` is `"START STEP"` instead of `"NOT RUN"`, so `confirm_execution()` (`src/ui_prompt.py:614-616`) returns `(True, note)` instead of `(False, PROMPT_ONLY_SKIP)`. Back in `run_script()` (`src/runner.py:1347-1430`), `in_place` is empty, the `if not approved and abort_reason in (PROMPT_ONLY_SKIP, PASTE_HANDOFF):` completion/auto-archive branch (`src/runner.py:1367-1371`) is bypassed, `run_script()` executes the skipped `block.sh` shell process on the completed session, and then crashes with `FileExistsError` in `_StepExecution.finish()` -> `write_private(self.out_path, ...)` because `record_prompt_only_skip()` already wrote `<step>/out`, leaving `END SESSION` unrendered and the session unarchived.
-       - When a step executes in place (`START STEP` -> `i(nfo)` -> `Execute script` -> `Paste from clipboard` `[<session>] DONE` -> `q` -> `y`), overwriting `view.reopen` drops `rc` to `None`, so `_in_place_status()` (`src/ui_prompt.py:855-864`) renders `✗ Executed <session>/<step> in place (exit None).` on the closing status line even when the step exited `0` and the session completed.
-       - In `run_script()` (`src/runner.py:1356, 1368`), capture `was_completed = is_session_completed(sdir)` before `confirm_execution()` (matching `cmd_info_view()` at `src/inspect_cmd.py:589, 609` and `offer_clipboard_copy()` at `src/ui_prompt.py:1123, 1156`) so `END SESSION` and `maybe_auto_archive_session(sdir)` only run when the session transitions to completed during that interaction. Add regression tests in `tests/test_inspect_cmd.py` covering both `START STEP` -> `i(nfo)` -> `Copy prompt only` -> `[<session>] DONE` and `START STEP` -> `i(nfo)` -> `Execute script` -> `[<session>] DONE`.
-    2. `src/inspect_cmd.py` (`cmd_sandbox()`): handle archived sessions in `<base_dir>/archive/<session>.tar.gz` instead of corrupting active sessions or shadowing archives:
-       - `cmd_sandbox()` (`src/inspect_cmd.py:756-803`) checks only `(ensure_base() / a).is_dir()` (`src/inspect_cmd.py:765`) and never inspects or unpacks `session_archive_path(base, session)`. Because `auto_archive` is enabled by default, running `run --sandbox <archived_session>` (e.g. `run --sandbox s2` to inspect `s2`'s sandbox mode) fails `(ensure_base() / "s2").is_dir()`, treats `"s2"` as `mode_arg`, resolves `_find_latest_session_dir()` to another active session `s3` (or starts a new session when none is active), and overwrites that session's `0` header with `Sandbox: s2`.
-       - Running `run --sandbox nonet s2` on an archived `s\d+` session skips `restore_archived_session(base, "s2")` and calls `sdir.mkdir(...)` + `set_session_bundle_header(sdir, "Sandbox", ...)` (`src/inspect_cmd.py:798-800`), creating a stub `<base_dir>/s2/0` directory that permanently shadows `<base_dir>/archive/s2.tar.gz` (hiding all archived steps, `meta.json`, `chat.json`, and bundle contents of `s2`), while `run --sandbox nonet <archived_custom_name>` fails with a usage error. Recognize archived session names in `cmd_sandbox()` (reading or unpacking on inspection/update consistently without creating shadowing stub directories, and validating `mode_arg` tokens so unknown session names are never written as `Sandbox: <name>` into another session) and add unit tests in `tests/test_cli.py` or `tests/test_inspect_cmd.py`.
-    3. `src/cli.py` (`main()`, `_dispatch_cli()`), `src/inspect_cmd.py` (`_warn_if_state_oversized()`), and `src/session_meta.py` (`restore_archived_session()`): unify `--clean` CLI dispatch and clean up archive maintenance edge cases:
-       - Remove the duplicate `--clean` dispatch split between `main()` (`src/cli.py:396-403`) and `_dispatch_cli()` (`src/cli.py:518-524`), and reject `--sandbox` overrides passed with `--clean` (`run --sandbox strict --clean ...` currently strips `--sandbox strict` in `main()` and silently exits `0` in `_dispatch_cli()`, whereas `run --clean --sandbox strict ...` fails with usage error).
-       - Update `_warn_if_state_oversized()` (`src/inspect_cmd.py:836-840`) so its remediation hint reflects `--clean --purge` (since `run --clean` without `--purge` only packs active sessions into `<base_dir>/archive/` and prints `Nothing to clean` when archived sessions alone exceed `max_state_mb`), and ensure `restore_archived_session()` (`src/session_meta.py:228-231`) removes `stage_root` in `finally:` (or `except BaseException:`) so interrupted unpacks never leave `.restore-<session>-*` directories behind.
-
----
-
+- ✅ [DONE] F123: Add session archiving to run --clean (with --purge for deletion) and auto-archiving on session completion — *2026-12-18, Verified session archiving in --clean/--purge, auto_archive on completion and fullscreen TUI exit, in-memory --list [--archive] and --sandbox inspection, and transparent archive restoration (9b41248)* · depends: `F126`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34`
 - ✅ [DONE] B33: Align test suite with Python rules: safe_repr override, postponed annotations, in-process CLI checks, and mirrored test files — *2026-12-18, Verified safe_repr short=True override, postponed annotations in src/header.py and tests, in-process CLI and build.py checks, unused import cleanup, and 27 mirrored test modules (320 tests passing)* · depends: `B27 -> B31 -> B32 -> B37 -> B35`
 - ✅ [DONE] B34: Mark generated single-file run executable as -diff in .gitattributes — *2026-12-18, 2243d22: verified .gitattributes run -diff rule and isolated git diff/log/show unit tests* · depends: `B27 -> B31 -> B32 -> B37 -> B35 -> B33`
 - ✅ [DONE] B35: Split src/reply.py and tests/test_reply.py into modular block parser and reply dispatch layers — *2026-12-18, 2924d69: verified AST split of src/reply_parse.py and src/reply.py with mirrored test_reply_parse.py and test_reply.py suites* · depends: `B27 -> B31 -> B32 -> B37`

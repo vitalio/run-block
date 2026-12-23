@@ -1,19 +1,3 @@
-### 🔎 [REVIEW] B47: Reject unknown options and duplicate scope/artifact flags in run --show
-
-> - **Note:** Rejected unknown dash-prefixed options and duplicate --script/--out/--system/--user flags in run --show with the usage error; added regression tests in tests/test_cli.py, rebuilt run, and reinstalled locally. Verified: build.py --check and 382 unit tests OK.
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`).
-- Problem: In `--show` argument parsing, unknown `-*` options (e.g., `run --show --bogus --system`, `run --show -x`) fall through into `show_rest` as a session name and fail with `bundle --bogus/0 not found` instead of a usage error, and duplicate `--script`, `--out`, `--system`, or `--user` flags (e.g., `run --show s1 --system --system`) exit `0` because `len(set(only_flags)) > 1` checks only distinct flag names.
-- Evidence: Observed in read-only CLI checks during `F142` review (`--show --bogus --system` exited `1` with `run: bundle --bogus/0 not found (...)`; `--show bnd --system --system` exited `0`).
-- Impact: Typos or repeated flags in `--show` invocations produce misleading filesystem errors or silently succeed instead of matching the explicit usage rejection of `--part`, `--info`, and `--run`.
-- Acceptance criteria:
-  - Unknown `-*` flags (`startswith("-")`) passed to `run --show` exit non-zero with the `--show` usage error.
-  - Repeated `--script`, `--out`, `--system`, or `--user` flags exit non-zero with the `--show` usage error.
-  - Regression unit tests in `tests/test_cli.py` / `tests/test_inspect_cmd.py` cover both cases.
-
----
-
 ### 🎯 [NEXT] D9: Design machine-readable --json runner contract and extract built-in LLM API client
 
 > - **Depends on:** `F79`, `F83`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36 -> F106`, `F137 -> B44 -> B45 -> F139 -> F136 -> F141`, `F139 -> F140`, `F142`
@@ -68,6 +52,24 @@
 - Explore recording explicit `parent_step` / `parent_hash` metadata for every step, `--fix` patch (`s1/1_1`), and `--retry` run in `<session>/<step>/meta.json` (`src/runner.py`) so on-disk session history forms an unambiguous DAG rather than relying solely on lexical step names, while keeping the built-in `run -i` ribbon frozen at its lightweight inspection scope and LLM conversation history decoupled per `D9`:
   - Support two distinct runner-level branching points in `<session>/<step>/meta.json` and candidate step materialization (`D9`): pre-execution branching (`parent_step = k - 1`: replacing, editing, or patching an unexecuted/proposed step against the post-`k-1` workspace state) and post-execution branching (`parent_step = k`: allocating a new branch step from a completed step `k` or after reverting to step `k`'s workspace snapshot).
   - Define how branch lineage (`parent_step`, `parent_hash`, active head vs sibling branches) is exposed in `run --list --json` and `run --show --json` (`D9`) for external drivers and TUI frontends (and rendered read-only in `--list` / `--show`), and how it is verified in `tests/test_runner.py` and `tests/test_cli.py`.
+
+---
+
+### ⚪ [NEW] B48: Reject unknown options in run --retry and run --fix
+
+- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`).
+- Problem: Unlike `--info`, `--done`, `--list`, `--bundle-plan`, and `--show`, `--retry` and `--fix` do not reject unknown dash-prefixed tokens before parsing session or block references.
+- Evidence: Observed during `B47` review: `run --retry -x` and `run --retry --bogus` exit `1` with `run: no saved blocks found in ...`, and `run --fix -x` / `run --fix --bogus` exit `1` with `run: invalid block reference '-x'; expected <session>/<step> ...`, instead of printing their usage errors.
+- Impact: Option typos produce misleading filesystem or reference errors rather than clear usage diagnostics.
+
+---
+
+### ⚪ [NEW] B49: Reject inapplicable execution flags on read-only inspection commands
+
+- Affected files/symbols: `src/cli.py` (`main()`, `_dispatch_cli()`).
+- Problem: `main()` pre-strips `-y`, `--yes`, `--headless`, and `--sandbox [MODE]` before dispatching subcommands, so read-only commands (`--show`, `--list`, `--info`) silently ignore them instead of rejecting them (unlike `--clean`, which rejects `--sandbox`).
+- Evidence: Observed during `B47` review: `run --show s1 -y`, `run --show s1 --headless`, `run --show s1 --sandbox off`, `run --show s1 --sandbox=nonet`, `run --show --sandbox off s1`, and `run --list -y` exit `0` while silently ignoring those flags; `run --show -y` drops `-y` and fails with `no saved blocks found` instead of a usage error.
+- Impact: Misplaced execution flags or typos on inspection commands either succeed silently or fail with misleading errors.
 
 ---
 
