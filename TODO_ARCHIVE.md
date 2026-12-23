@@ -1,3 +1,36 @@
+### ✅ [DONE] F141: Simplify shell_lex.py and fail-closed python -c risk scanning
+
+> - **Depends on:** `F136`
+> - **Note:** 2026-12-24, Verified remote-exec -c revert, AGENTS.md advisory boundaries, valid Bash 3.2 fail-closed fixtures (51/51 pass bash -n), negative echo/grep checks, build check, and 380 passing tests
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/safety.py` (`RISK_RULES`), `tests/test_safety.py`, `AGENTS.md`.
+- Context (already delivered and verified in `4374d20` and `43d5aa5`):
+  - Removed the 14 legacy lexer/extractor symbols (`_extract_py_dash_c_from_shell()`, `_scan_embedded_cmd_subs_in_token()`, `_PY_EXEC_NAME_RE`, `_PY_SHORT_FLAGS_RE`, `_PY_SHORT_DASH_C_RE`, `_PY_ATTACHED_DASH_C_RE`, `_DP_CACHE`, `_populate_dp_run()`, `_scan_double_paren()`, `_is_subshell_double_paren()`, `_normalize_legacy_frame()`, `_decode_clean_shell_literal()`, `_unquote_dynamic_dash_c_token()`, `_iter_shell_cmd_subs()`), keeping `src/shell_lex.py` + `src/safety.py` at `3,064L` (below the pre-`B46` `3,315L` baseline).
+  - Coarsened `_SHELL_EXEC_CMD_RE` (`src/safety.py:125-130`) to match `python` / `python3` / `python3.x` followed by `-<flags>c` without option/redirection grammar or trailing `\b` (catching quoted `-W`/`-X`/redirection args and attached redirections including `&>/dev/null`).
+  - Excluded bare AST-scanned `python`/`python3 -c` stubs from unmasking unrelated trailing single-quoted segments (`src/safety.py:1232-1246`), while keeping trailing active commands and chained wrapped `python3 -c` calls detected.
+  - Stopped `__RB_STEP__` markers after unclosed parameter expansions (`unclosed_param`) in `src/shell_lex.py:770-776` and `src/shell_lex.py:1617-1618`.
+  - Preserved `summarize_script_actions()`, `_split_leading_env_prefix_details()`, heredoc AST analysis, `< 50 ms` deep-nesting scaling, and passing checks (`bash -n install.sh`, `python3 build.py --check`, `380` unit tests on Bash 3.2.57 / Python 3.9.6).
+- Remaining work (explicit advisory-scanner boundary; no Bash grammar or backslash-escape emulation):
+  1. **Revert `RISK_RULES` `remote-exec` attached-`-c` widening (`src/safety.py:57`):**
+     - Restore `\b(?:eval|exec|__import__)\s*\(` (replacing `(?:\b|(?:^|[\s\\])-[{_PY_NONARG_FLAG_CHARS}]*c)`), so unrelated commands such as `echo -ceval('1')` and `grep -ceval(1) file.txt` stop triggering `remote-exec` while quoted forms (`python3 -c'eval(1)'`, `env FOO=1 python3 -BIRc'eval("1+1")'`) keep matching via `\b`.
+  2. **Record explicit static-scanner boundary (`AGENTS.md`):**
+     - In `Cross-File Invariants` (`Shell lexing & static risk triage vs OS sandbox`), state explicitly that `scan_script_risks()` does not guarantee detection of backslash-escaped Python code outside quotes (such as `python3 -cimport\ os\;os.remove\('/tmp/x'\)` or `python3 -ceval\('1+1'\)`) or quoted executable names (such as `'python3' -c '...'`), because runtime isolation is enforced by `src/sandbox.py`.
+  3. **Fix invalid Bash fixtures and add negative regression checks (`tests/test_safety.py:1199-1206`):**
+     - Remove or replace the 4 invalid Bash syntax test entries (`attached_dunder_import`, `attached_bc_dunder_import`, `attached_eval`, `attached_exec`, which fail `bash -n -c` with exit `2`).
+     - Keep valid Bash 3.2 quoted/env/chained attached-flag fail-closed tests (and verify every added or edited shell fixture passes `bash -n -c`).
+     - Add negative checks verifying `echo -ceval('1')` and `grep -ceval(1) file.txt` return `[]`, while quoted forms such as `python3 -c'eval(1)'` and `env FOO=1 python3 -BIRc'eval("1+1")'` remain detected.
+- Out of scope (accepted advisory-scanner limitations; do not reopen `F141` for these):
+  - Backslash-escaped Python calls outside quotes (e.g. `os.remove\(`, `eval\(`), quoted executable names (`'python3' -c`, `"python3" -c`), non-command-position mentions (`echo python3 -c 'rm -rf /tmp/x'`), and non-`-c` script flags (`python3 -m unittest -c '...'`, `python3 tool.py -c '...'`).
+  - Pre-existing `_split_leading_env_prefix()` cleanup (tracked in `F143`) and `#` comments containing single-quoted risk text.
+- Acceptance criteria:
+  - `src/safety.py:57` uses `\b(?:eval|exec|__import__)\s*\(`; `echo -ceval('1')` and `grep -ceval(1) file.txt` return `[]`, and `python3 -c'eval(1)'` / `env FOO=1 python3 -BIRc'eval("1+1")'` remain flagged as `remote-exec`.
+  - `AGENTS.md` documents the backslash-escaped out-of-quote Python and quoted-executable exclusions under `Shell lexing & static risk triage vs OS sandbox`.
+  - All added or modified shell fixtures in `tests/test_safety.py` pass `bash -n -c` (exit `0`).
+  - `src/shell_lex.py` unclosed `${...}` marker-stop behavior and bare-tail masking stay intact, and `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -m unittest discover -s tests` pass on Bash 3.2+.
+
+---
+
 ### ✅ [DONE] F142: Add --system and --user bundle split output to run --show
 
 > - **Note:** 2026-12-24, verified: split_bundle_by_scope() extracted to src/bundle_plan.py with default Bash-rule preservation and no EMBEDDED_RULE_API ref, split_bundle_for_api() delegates cleanly, run --show [<session>[/0]] --system|--user outputs raw scope text for active/archived sessions with help and README docs, build check and 380 tests pass (892d72b)
@@ -499,19 +532,7 @@
 
 ---
 
-### ✅ [DONE] B34: Mark generated single-file run executable as -diff in .gitattributes
-
-> - **Depends on:** `B27 -> B31 -> B32 -> B37 -> B35 -> B33`
-> - **Note:** 2026-12-18, 2243d22: verified .gitattributes run -diff rule and isolated git diff/log/show unit tests
-
-- Bump: `PATCH`
-- Add `.gitattributes` at the repository root marking the generated standalone executable `run -diff` so `git diff`, `git show`, and `git log -p` omit duplicated multi-thousand-line text patches from the built artifact while preserving `--stat` summaries and explicit `git diff --text` inspection.
-- Acceptance criteria:
-  - `.gitattributes` marks `run -diff` so default `git log -p -1 -- run` omits the generated text patch while `git diff --text` remains available.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
----
-
+- ✅ [DONE] B34: Mark generated single-file run executable as -diff in .gitattributes — *2026-12-18, 2243d22: verified .gitattributes run -diff rule and isolated git diff/log/show unit tests* · depends: `B27 -> B31 -> B32 -> B37 -> B35 -> B33`
 - ✅ [DONE] B35: Split src/reply.py and tests/test_reply.py into modular block parser and reply dispatch layers — *2026-12-18, 2924d69: verified AST split of src/reply_parse.py and src/reply.py with mirrored test_reply_parse.py and test_reply.py suites* · depends: `B27 -> B31 -> B32 -> B37`
 - ✅ [DONE] B37: Preserve unfenced --fix target in normalize_api_tool_script and strip indented bullet prefixes in inline headers — *2026-12-18, 55e5ba5: verified unfenced --fix target preservation in normalize_api_tool_script and indented list-marker stripping in inline headers* · depends: `B27 -> B31 -> B32`
 - ✅ [DONE] B32: Remove dead legacy symbols, redundant globals() lookups, duplicate redraw code, and non-English literals across src/ and tests/ — *2026-12-17, Verified dead symbol removal, direct function calls without globals(), redraw deduplication, API part classification reuse, and English-only literals* · depends: `B27 -> B31`
