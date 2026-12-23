@@ -1,4 +1,6 @@
-### 🎯 [NEXT] B47: Reject unknown options and duplicate scope/artifact flags in run --show
+### 🔎 [REVIEW] B47: Reject unknown options and duplicate scope/artifact flags in run --show
+
+> - **Note:** Rejected unknown dash-prefixed options and duplicate --script/--out/--system/--user flags in run --show with the usage error; added regression tests in tests/test_cli.py, rebuilt run, and reinstalled locally. Verified: build.py --check and 382 unit tests OK.
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/cli.py` (`_dispatch_cli()`).

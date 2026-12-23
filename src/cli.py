@@ -573,7 +573,12 @@ def _dispatch_cli(
         only_flags = [a for a in args[1:] if a in show_only_tokens]
         show_args = [a for a in args[1:] if a not in show_only_tokens]
         show_rest, show_part = parse_part_option(show_args, show_usage)
-        if len(show_rest) > 1 or len(set(only_flags)) > 1 or (only_flags and show_part is not None):
+        if (
+            len(show_rest) > 1
+            or any(a.startswith("-") for a in show_rest)
+            or len(only_flags) > 1
+            or (only_flags and show_part is not None)
+        ):
             raise SystemExit(f"{prog}: usage: {show_usage}")
         return cmd_show(
             show_rest[0] if show_rest else None,
