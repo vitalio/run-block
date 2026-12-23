@@ -1765,6 +1765,184 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
         )
         self.assertEqual(scan(safe_or_inert), [])
 
+    def test_heredoc_after_expansions_cpython_flags_quote_fallback_env_split_loops_and_backticks(self):
+        d = chr(36)
+        bt = "`"
+        q3 = "'" * 3
+        scan = self.mod.scan_script_risks
+
+        # 1. Heredoc detection after unquoted and double-quoted ${...} and $((...)) expansions
+        heredoc_exp_script = (
+            f"FOO={d}{{BAR:-x}} python3 - <<'PY'\n"
+            "import shutil\n"
+            "shutil.rmtree('/tmp/hd_param_unq')\n"
+            "PY\n"
+            f'FOO="{d}{{BAR}}" python3 - <<\'PY\'\n'
+            "import subprocess\n"
+            "subprocess.run(['id'])\n"
+            "PY\n"
+            f"CNT={d}((1 + 2)) python3 - <<'PY'\n"
+            "import os\n"
+            "os.remove('/tmp/hd_arith')\n"
+            "PY\n"
+            f"DIR={d}{{TMPDIR:-/tmp}} cat <<'EOF'\n"
+            "rm -rf /tmp/inert_inside_cat_heredoc\n"
+            "python3 -c 'import shutil; shutil.rmtree(\"/tmp/inert_py_in_cat\")'\n"
+            "EOF\n"
+            "git push origin main\n"
+        )
+        self.assertEqual(
+            [(r["category"], r["snippet"], r["line"]) for r in scan(heredoc_exp_script)],
+            [
+                ("fs-destructive", "shutil.rmtree('/tmp/hd_param_unq')", 3),
+                ("remote-exec", "subprocess.run(['id'])", 7),
+                ("fs-destructive", "os.remove('/tmp/hd_arith')", 11),
+                ("git-push", "git push origin main", 17),
+            ],
+        )
+
+        # 2. CPython -B, -I, and -R flags (separate, combined, attached, and with stdin heredoc)
+        flag_script = (
+            "python3 -B -c 'import shutil; shutil.rmtree(\"/tmp/flag_b\")'\n"
+            "python3 -I -c 'import subprocess; subprocess.run([\"id\"])'\n"
+            "python3 -R -c 'import os; os.unlink(\"/tmp/flag_r\")'\n"
+            "FOO=1 python3 -Bc 'import os; os.remove(\"/tmp/flag_bc\")'\n"
+            "FOO=1 python3 -Ic 'import urllib.request; urllib.request.urlopen(\"https://example.com\")'\n"
+            "env FOO=1 python3 -BIRc'eval(\"1+1\")'\n"
+            "python3 -Bc 'import sys; print(sys.stdin.read())' <<'EOF'\n"
+            "import shutil; shutil.rmtree('/tmp/stdin_data_not_py_heredoc')\n"
+            "EOF\n"
+        )
+        self.assertEqual(
+            [(r["category"], r["snippet"]) for r in scan(flag_script)],
+            [
+                ("fs-destructive", "shutil.rmtree('/tmp/flag_b')"),
+                ("remote-exec", "subprocess.run(['id'])"),
+                ("fs-destructive", "os.unlink('/tmp/flag_r')"),
+                ("fs-destructive", "os.remove('/tmp/flag_bc')"),
+                ("net-write", "urllib.request.urlopen('https://example.com')"),
+                ("remote-exec", "eval('1+1')"),
+            ],
+        )
+
+        # 3. Quote-context-aware shell expansion fallback inside -c decoding
+        quote_fallback_cases = [
+            (
+                "dq_cmdsub_with_inner_quotes_in_py_string",
+                f'FOO=1 python3 -c "import subprocess; p = \\"{d}(dirname "{d}TARGET")\\"; subprocess.run([\'id\'])"\n',
+                [("remote-exec", "subprocess.run(['id'])")],
+            ),
+            (
+                "dq_param_default_quotes_in_py_string",
+                f'FOO=1 python3 -c "import subprocess; p = \\"{d}{{TARGET:-"default"}}\\"; subprocess.run([\'id\'])"\n',
+                [("remote-exec", "subprocess.run(['id'])")],
+            ),
+            (
+                "mixed_unquoted_and_quoted_shell_vars",
+                f'FOO=1 python3 -c "import subprocess; x = {d}A; d = \\"{d}B\\"; subprocess.run([\'id\'])"\n',
+                [("remote-exec", "subprocess.run(['id'])")],
+            ),
+            (
+                "posix_quote_concatenation",
+                f'FOO=1 python3 -c \'import subprocess; x = \'"{d}COUNT"\'; p = "\'"{d}DIR"\'"; subprocess.run(["id"])\'\n',
+                [("remote-exec", "subprocess.run(['id'])")],
+            ),
+            (
+                "multiline_cmdsub_inside_single_line_py_strings",
+                f'FOO=1 python3 -c "import subprocess; a = \'{d}(echo\nfoo)\'; b = \\"{d}(echo\nbar)\\"; subprocess.run([\'id\'])"\n',
+                [("remote-exec", "subprocess.run(['id'])")],
+            ),
+            (
+                "multiline_cmdsub_inside_triple_quoted_py_string",
+                f'FOO=1 python3 -c "import os; doc = {q3}{d}(echo\nfoo){q3}; os.remove(\'/tmp/tq\')"\n',
+                [("fs-destructive", "os.remove('/tmp/tq')")],
+            ),
+        ]
+        for label, script, expected in quote_fallback_cases:
+            with self.subTest(quote_fallback=label):
+                res = scan(script)
+                self.assertEqual([(r["category"], r["snippet"]) for r in res], expected, res)
+
+        # 4. Quoted NAME=VALUE operands and -S / --split-string on env wrappers
+        env_cases = [
+            (
+                "quoted_env_assignments",
+                'env "PYTHONPATH=src" \'FOO=bar baz\' python3 -c \'import shutil; shutil.rmtree("/tmp/env_q")\'\n',
+                [("fs-destructive", "shutil.rmtree('/tmp/env_q')")],
+            ),
+            (
+                "env_dash_s_assignment_then_outer_python",
+                "env -S PYTHONPATH=src python3 -c 'import os; os.remove(\"/tmp/env_s1\")'\n",
+                [("fs-destructive", "os.remove('/tmp/env_s1')")],
+            ),
+            (
+                "env_dash_s_full_command_no_dup_on_dq",
+                'env -S "FOO=1 python3 -c \\"import shutil; shutil.rmtree(\'/tmp/env_s2\')\\""\n',
+                [("fs-destructive", "shutil.rmtree('/tmp/env_s2')")],
+            ),
+            (
+                "env_long_split_string_eq_and_combined_is",
+                '/usr/bin/env --split-string="FOO=1 python3 -c \'import subprocess; subprocess.run([\\"id\\"])\'"\n'
+                'env -iS "-u OLD PYTHONPATH=src" python3 -c \'import os; os.unlink("/tmp/env_s3")\'\n',
+                [
+                    ("remote-exec", "subprocess.run(['id'])"),
+                    ("fs-destructive", "os.unlink('/tmp/env_s3')"),
+                ],
+            ),
+            (
+                "env_opts_closed_after_assignment_operand",
+                'env "FOO=1" -u python3 -c \'import shutil; shutil.rmtree("/tmp/not_python_cmd")\'\n',
+                [],
+            ),
+        ]
+        for label, script, expected in env_cases:
+            with self.subTest(env_case=label):
+                res = scan(script)
+                self.assertEqual([(r["category"], r["snippet"]) for r in res], expected, res)
+
+        # 5. One-line for loops, command-substituted for headers, and cd "$(...)"
+        loop_cd_script = (
+            "for d in a b; do FOO=1 python3 -c 'import shutil; shutil.rmtree(\"/tmp/for_1\")'; done\n"
+            f"for x in {d}(FOO=1 python3 -c 'import os; os.remove(\"/tmp/for_2\")'); do\n"
+            '  echo "ok"\n'
+            "done\n"
+            "for d in a b; do rm -rf /tmp/for_shell_rm; done\n"
+            f'cd "{d}(FOO=1 python3 -c \'import subprocess; subprocess.run(["id"])\')"\n'
+            "for repo in /tmp/r1 /tmp/r2; do\n"
+            '  cd "' + d + 'repo"\n'
+            "  FOO=1 python3 -c 'import os; os.unlink(\"stale.txt\")'\n"
+            "done\n"
+        )
+        self.assertEqual(
+            [(r["category"], r["snippet"]) for r in scan(loop_cd_script)],
+            [
+                ("fs-destructive", "shutil.rmtree('/tmp/for_1')"),
+                ("fs-destructive", "os.remove('/tmp/for_2')"),
+                ("fs-destructive", "for d in a b; do rm -rf /tmp/for_shell_rm; done"),
+                ("remote-exec", "subprocess.run(['id'])"),
+                ("fs-destructive", "os.unlink('stale.txt')  (in /tmp/r1, /tmp/r2)"),
+            ],
+        )
+
+        # 6. Double-quoted backtick masking preserves outer quote parity and accurate line offsets
+        dq_bt_script = (
+            f'OUT="{bt}FOO=\\"it\'s\\" python3 -c \'import urllib.request; urllib.request.urlopen(\\"https://example.com\\")\'{bt}"; '
+            "echo 'rm -rf /tmp/safe_sq'\n"
+            f'OUT2="{bt}FOO=\\"it\'s\\" python3 -c \\"import shutil; shutil.rmtree(\'/tmp/bt_dq\')\\"{bt}"; '
+            "echo 'rm -rf /tmp/safe_sq2'\n"
+            f'SAFE_BT="{bt}echo \\"it\'s\\"{bt}"; echo \'rm -rf /tmp/safe_sq3\'\n'
+            f'ML_BT="{bt}A=\\"1\\" B=\\"2\\"\n'
+            f'FOO=1 python3 -c \'import os; os.remove(\\"/tmp/bt_ml\\")\'{bt}"\n'
+        )
+        self.assertEqual(
+            [(r["category"], r["snippet"], r["line"]) for r in scan(dq_bt_script)],
+            [
+                ("net-write", "urllib.request.urlopen('https://example.com')", 1),
+                ("fs-destructive", "shutil.rmtree('/tmp/bt_dq')", 2),
+                ("fs-destructive", "os.remove('/tmp/bt_ml')", 5),
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

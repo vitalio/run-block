@@ -1,7 +1,7 @@
-### 🎯 [NEXT] B46: Scan Python AST risks on env-prefixed and env-wrapped python -c commands
+### 🔎 [REVIEW] B46: Scan Python AST risks on env-prefixed and env-wrapped python -c commands
 
 > - **Depends on:** `F139`
-> - **Note:** changes requested: fix heredoc expansion regression, missing CPython -B/-I flags, quote-aware -c expansion fallback, env quoted/-S arguments, one-line for/cd bypasses, and double-quoted backtick masking
+> - **Note:** Fixed heredoc detection after expansions, CPython -B/-I/-R flags, Python quote-aware -c expansion fallback, env quoted/-S options, one-line for/cd cmdsub bypasses, and double-quoted backtick masking
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/safety.py` (`scan_script_risks()`), `tests/test_safety.py`.
