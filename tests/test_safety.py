@@ -6,6 +6,7 @@ import io
 import json
 import os
 import subprocess
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -2120,6 +2121,172 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
                 ("remote-exec", "subprocess.run(['id'])", 23),
             ],
         )
+
+
+    def test_cmdsub_compound_quote_barriers_and_deep_nested_arith_subshell_scaling(self):
+        d = chr(36)
+        bt = "`"
+        scan = self.mod.scan_script_risks
+
+        # 1. Outer double-quote mode stops at $(...), backtick, and compound barriers
+        barrier_cases = [
+            (
+                "dq_cmdsub_unq_param_ansic_then_py_dash_c",
+                f'X="{d}(echo {d}{{FOO:-{d}\'it\\\'s\'}})" python3 2>/dev/null -c \'import shutil; shutil.rmtree("/tmp/x")\'\n',
+                [("fs-destructive", "shutil.rmtree('/tmp/x')", 1)],
+            ),
+            (
+                "unq_param_dq_cmdsub_unq_param_ansic_then_py_dash_c",
+                f'X={d}{{A:-"{d}(echo {d}{{B:-{d}\'it\\\'s\'}})"}} python3 -c \'import shutil; shutil.rmtree("/tmp/x2")\'\n',
+                [("fs-destructive", "shutil.rmtree('/tmp/x2')", 1)],
+            ),
+            (
+                "multiline_dq_cmdsub_ansic_then_next_line_py_dash_c",
+                f'X="{d}(echo {d}{{FOO:-{d}\'it\\\'s\'}})"\n'
+                'python3 -c "import subprocess; subprocess.run([\\"id\\"])"\n',
+                [("remote-exec", "subprocess.run(['id'])", 2)],
+            ),
+            (
+                "dq_cmdsub_ansic_before_python_heredoc",
+                f'X="{d}(echo {d}{{FOO:-{d}\'it\\\'s\'}})" python3 - <<\'PY\'\n'
+                "import shutil\n"
+                "shutil.rmtree('/tmp/hd_cmdsub_ansic')\n"
+                "PY\n",
+                [("fs-destructive", "shutil.rmtree('/tmp/hd_cmdsub_ansic')", 3)],
+            ),
+            (
+                "dq_backticks_before_python_heredocs_and_multiline",
+                f'X="{bt}echo {d}{{FOO:-{d}\'it\\\'s\'}}{bt}" python3 - <<\'PY\'\n'
+                "import shutil\n"
+                "shutil.rmtree('/tmp/hd_bt_ansic')\n"
+                "PY\n"
+                f'Y="{bt}echo \\"it\'s\\"{bt}" python3 - <<\'PY\'\n'
+                "import os\n"
+                "os.remove('/tmp/hd_bt_escaped_dq')\n"
+                "PY\n"
+                f'Z={d}{{A:-"{bt}echo {d}{{B:-{d}\'it\\\'s\'}}{bt}"}} python3 - <<\'PY\'\n'
+                "import subprocess\n"
+                "subprocess.run(['id'])\n"
+                "PY\n"
+                f'M="{bt}echo {d}{{FOO:-{d}\'it\\\'s\'}}\n'
+                f'echo ok{bt}"\n'
+                'python3 -c \'import os; os.unlink("/tmp/after_ml_bt")\'\n',
+                [
+                    ("fs-destructive", "shutil.rmtree('/tmp/hd_bt_ansic')", 3),
+                    ("fs-destructive", "os.remove('/tmp/hd_bt_escaped_dq')", 7),
+                    ("remote-exec", "subprocess.run(['id'])", 11),
+                    ("fs-destructive", "os.unlink('/tmp/after_ml_bt')", 15),
+                ],
+            ),
+            (
+                "sq_literals_with_bt_cmdsub_and_param_inside_dq_cmdsub",
+                f'A="{d}(echo {d}{{FOO:-\'{bt}\'}})" python3 -c \'import shutil; shutil.rmtree("/tmp/sq_bt1")\'\n'
+                f'B="{d}(echo {d}{{FOO:-\'{bt}rm -rf /tmp/inert_bt{bt}\'}})" '
+                'python3 -c \'import os; os.remove("/tmp/sq_bt2")\'\n'
+                f'C="{d}(echo {d}{{FOO:-\'{d}(rm -rf /tmp/inert_unclosed\'}})" '
+                'python3 -c \'import os; os.unlink("/tmp/sq_cs")\'\n'
+                f'D="{d}(echo {d}{{FOO:-\'{d}{{UNCLOSED\'}})" '
+                'python3 -c \'import subprocess; subprocess.run(["id"])\'\n'
+                f'E="{d}(echo {d}{{FOO:-\'{bt}\'}})" python3 - <<\'PY\'\n'
+                "import shutil\n"
+                "shutil.rmtree('/tmp/hd_sq_bt')\n"
+                "PY\n"
+                f'F="{d}(echo {d}{{FOO:-\'{d}{{UNCLOSED\'}})" cat <<\'EOF\'\n'
+                "rm -rf /tmp/inert_in_cat_after_sq\n"
+                "EOF\n",
+                [
+                    ("fs-destructive", "shutil.rmtree('/tmp/sq_bt1')", 1),
+                    ("fs-destructive", "os.remove('/tmp/sq_bt2')", 2),
+                    ("fs-destructive", "os.unlink('/tmp/sq_cs')", 3),
+                    ("remote-exec", "subprocess.run(['id'])", 4),
+                    ("fs-destructive", "shutil.rmtree('/tmp/hd_sq_bt')", 7),
+                ],
+            ),
+            (
+                "compound_barriers_subshell_arr_case_inside_dq_cmdsub",
+                f'S1="{d}( (echo {d}{{FOO:-{d}\'it\\\'s\'}}) )" python3 -c \'import os; os.remove("/tmp/b_sub")\'\n'
+                f'S2="{d}( ARR=({d}{{FOO:-\'{bt}\'}}); echo ok )" python3 -c \'import os; os.unlink("/tmp/b_arr")\'\n'
+                f'S3="{d}( case x in a) echo {d}{{FOO:-{d}\'it\\\'s\'}} ;; esac )" '
+                'python3 -c \'import subprocess; subprocess.run(["id"])\'\n',
+                [
+                    ("fs-destructive", "os.remove('/tmp/b_sub')", 1),
+                    ("fs-destructive", "os.unlink('/tmp/b_arr')", 2),
+                    ("remote-exec", "subprocess.run(['id'])", 3),
+                ],
+            ),
+            (
+                "outer_dq_and_sq_dq_still_inherit_across_param_and_arith",
+                f'P1="{d}{{A:-\'{d}{{B:-{d}(FOO=1 python3 -c "import os; os.remove(\'/tmp/inh_sq_dq\')")}}\'}}"; '
+                "echo 'rm -rf /tmp/inert_after_sq_dq'\n"
+                f'P2="{d}(( {d}{{FOO:-\'1\'}} + {d}(BAR=1 python3 -c \'import os; os.unlink("/tmp/inh_arith")\') ))"\n',
+                [
+                    ("fs-destructive", "os.remove('/tmp/inh_sq_dq')", 1),
+                    ("fs-destructive", "os.unlink('/tmp/inh_arith')", 2),
+                ],
+            ),
+        ]
+        for label, script, expected in barrier_cases:
+            with self.subTest(barrier=label):
+                res = scan(script)
+                self.assertEqual(
+                    [(r["category"], r["snippet"], r["line"]) for r in res],
+                    expected,
+                )
+
+        # 2. Linear-time scanning (< 50 ms at depth >= 25) on nested $((...)) and $((cmd1); cmd2)
+        scan("echo warmup")
+        depth = 30
+        nested_arith = "1"
+        nested_sub_head = "echo 1"
+        nested_sub_tail = "echo 1"
+        nested_alt = "1"
+        for k in range(depth):
+            nested_arith = f"{d}((1 + {nested_arith}))"
+            nested_sub_head = f"{d}(({nested_sub_head}); true)"
+            nested_sub_tail = f"{d}((true); {nested_sub_tail})"
+            if k < 25:
+                nested_alt = f'{d}((1 + {d}{{V{k}:-"{nested_alt}"}}))'
+
+        perf_cases = [
+            (
+                "deep_nested_arith",
+                f"echo {nested_arith}\n"
+                "FOO=1 python3 -c 'import shutil; shutil.rmtree(\"/tmp/deep_ar\")'\n",
+                [("fs-destructive", "shutil.rmtree('/tmp/deep_ar')")],
+            ),
+            (
+                "deep_nested_subshell_head",
+                f"echo {nested_sub_head}\n"
+                "FOO=1 python3 -c 'import subprocess; subprocess.run([\"id\"])'\n",
+                [("remote-exec", "subprocess.run(['id'])")],
+            ),
+            (
+                "deep_nested_subshell_tail_and_case",
+                f"echo {nested_sub_tail}\n"
+                f'echo "{d}((case x in a) echo 1 ;; esac); echo 2)"\n'
+                "FOO=1 python3 -c 'import os; os.remove(\"/tmp/deep_sub_tail\")'\n",
+                [("fs-destructive", "os.remove('/tmp/deep_sub_tail')")],
+            ),
+            (
+                "deep_alternating_arith_param_dq",
+                f"echo {nested_alt}\n"
+                "FOO=1 python3 -c 'import os; os.unlink(\"/tmp/deep_alt\")'\n",
+                [("fs-destructive", "os.unlink('/tmp/deep_alt')")],
+            ),
+        ]
+        for label, script, expected in perf_cases:
+            with self.subTest(perf=label):
+                t0 = time.perf_counter()
+                res = scan(script)
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                self.assertEqual([(r["category"], r["snippet"]) for r in res], expected)
+                self.assertLess(elapsed_ms, 50.0, f"{label} took {elapsed_ms:.2f} ms")
+
+        t0_plan = time.perf_counter()
+        plan = self.mod.analyze_script(f"echo {nested_arith}\n", check_syntax=False)
+        plan_ms = (time.perf_counter() - t0_plan) * 1000.0
+        self.assertEqual(plan["findings"], [])
+        self.assertLess(plan_ms, 50.0, f"analyze_script took {plan_ms:.2f} ms")
 
 
 if __name__ == "__main__":
