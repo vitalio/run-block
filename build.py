@@ -22,6 +22,7 @@ MODULE_ORDER = [
     "config.py",
     "session_meta.py",
     "sandbox.py",
+    "shell_lex.py",
     "safety.py",
     "ui.py",
     "ui_markdown.py",
