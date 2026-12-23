@@ -643,7 +643,7 @@ def _find_latest_session(*, restore_archived: bool = False) -> str:
     return sdir.name
 
 
-def _show_bundle_part(ref: str | None, part: int) -> int:
+def _resolve_bundle_show_target(ref: str | None, flag: str) -> tuple[str, Path, Path]:
     prog = prog_name()
     if ref is None:
         session, step = _find_latest_session(restore_archived=True), "0"
@@ -652,13 +652,19 @@ def _show_bundle_part(ref: str | None, part: int) -> int:
     else:
         session, step = parse_ref(f"{ref}/0", allow_fix_step=True)
     if step != "0":
-        raise SystemExit(f"{prog}: --part applies only to the <session>/0 bundle (got {session}/{step})")
+        raise SystemExit(f"{prog}: {flag} applies only to the <session>/0 bundle (got {session}/{step})")
     base = ensure_base()
     restore_archived_session(base, session)
     sdir = base / session
     bundle_path = sdir / "0"
     if not bundle_path.is_file():
         raise SystemExit(f"{prog}: bundle {session}/0 not found ({bundle_path})")
+    return session, sdir, bundle_path
+
+
+def _show_bundle_part(ref: str | None, part: int) -> int:
+    prog = prog_name()
+    session, sdir, bundle_path = _resolve_bundle_show_target(ref, "--part")
     plan = load_session_bundle_plan(sdir, bundle_path)
     if plan is None:
         raise SystemExit(f"{prog}: no bundle data found for session {session!r}")
@@ -672,6 +678,18 @@ def _show_bundle_part(ref: str | None, part: int) -> int:
     return 0
 
 
+def _show_bundle_scope(ref: str | None, scope: str) -> int:
+    session, sdir, _bundle_path = _resolve_bundle_show_target(ref, f"--{scope}")
+    try:
+        split = split_bundle_by_scope(sdir)
+    except (FileNotFoundError, ValueError) as exc:
+        raise SystemExit(f"{prog_name()}: {session}/0: {exc}")
+    text = str(split.get(scope) or "")
+    if text:
+        sys.stdout.write(text if text.endswith("\n") else f"{text}\n")
+    return 0
+
+
 def _read_step_artifact(path: Path, label: str, what: str) -> str:
     if not path.is_file():
         raise SystemExit(f"{prog_name()}: {what} of {label} not found ({path})")
@@ -681,6 +699,8 @@ def _read_step_artifact(path: Path, label: str, what: str) -> str:
 def cmd_show(ref: str | None = None, part: int | None = None, only: str | None = None) -> int:
     if part is not None:
         return _show_bundle_part(ref, part)
+    if only in ("system", "user"):
+        return _show_bundle_scope(ref, only)
     if ref and "/" not in ref:
         if only is None:
             return cmd_info(ref)

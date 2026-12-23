@@ -101,6 +101,7 @@ todo F1 -B | context | run -P opus
 | `run -i \| --info [session[/step]]` | Open the fullscreen card ribbon (`i(nfo)`) focused on `<session>/<step>`, the `<session>/0` bundle, or the latest step of `<session>` (latest step of the latest session when omitted; transparently unpacks archived sessions) with the `Actions` dialogue bound to the session head (`Step 0`, unexecuted `Step #: Input`, or finished `Step #: Output`); requires a TTY, and leaving with `q` → `y` continues in the live inline card of the session head (auto-archiving when newly completed in the TUI) |
 | `run --show [session[/step]] [--script \| --out]` | Show session path, state, size, update time, statistics, headers (including `Bundle-*` transport headers), and all blocks for a bare `<session>`, the `<session>/0` bundle, or saved script and output of `<session>/<step>` (transparently unpacking archived sessions); `--script` / `--out` print only the script or only the captured output (a bare `<session>` selects its latest block) |
 | `run --show [<session>[/0]] --part N` | Print only part `N` (1-based part `index` from `--bundle-plan --json`) of `<session>/0` (latest session when omitted); exits non-zero for non-zero steps or out-of-range parts |
+| `run --show [<session>[/0]] --system\|--user` | Print only the raw `[system]` or `[user]` scope text of `<session>/0` with no banner header (latest session when omitted; transparently unpacks archived sessions; exits non-zero for non-zero steps, missing bundles, or conflicting flags) |
 | `run --sandbox [MODE] [session]` | Show or update session sandbox mode (`off`, `strict`, `nonet`) in `<session>/0` (inspecting archived sessions in memory and unpacking on update) |
 | `run --clean [opts] [session...]` | Pack sessions (including `<step>/reply.raw` and `<session>/chat.json`) into `<base_dir>/archive/<session>.tar.gz` and remove unpacked directories (`--keep N`, `--older-than DAYS`, `--max-size MB`, `--all`, `--yes`, or named sessions), or permanently delete sessions and/or matching archives with `--purge` |
 | `run --start [-p TEXT] [--session NAME]` | Start session from `stdin` context bundle or rule-only on TTY into `<session>/0` |
@@ -307,6 +308,8 @@ run --bundle-plan s1 --order
 run --bundle-plan s1 --json
 run --show s1 --part 1
 run --show s1/0 --part 2
+run --show s1 --system
+run --show s1 --user
 ```
 
 ## Safety Scanner, Sandboxing & Approval Hooks
