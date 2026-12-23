@@ -1352,6 +1352,32 @@ class TestCli(RunBlockTestCase):
                 self.assertIn("--sandbox", r_bc.stderr)
         self.assertTrue((self.tmp / "s3").is_dir())
 
+    def test_show_rejects_unknown_and_duplicate_flags(self):
+        self._assert_ok(self._run(["--start", "--session", "s1"], input="Task: Demo\n\nbody\n"))
+        self._assert_ok(self._run(["-y", "s1/1"], input="echo ok\n"))
+
+        for argv in (
+            ["--show", "--bogus", "--system"],
+            ["--show", "-x"],
+            ["--show", "--unknown"],
+            ["--show", "--script=1"],
+            ["--show", "s1", "-x"],
+            ["--show", "--"],
+            ["--show", "-"],
+            ["--show", "-r"],
+            ["--show", "s1", "--system", "--system"],
+            ["--show", "s1", "--user", "--user"],
+            ["--show", "s1/1", "--script", "--script"],
+            ["--show", "s1/1", "--out", "--out"],
+            ["--show", "--system", "--system"],
+        ):
+            with self.subTest(argv=argv):
+                proc = self._run(argv)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("usage:", proc.stderr)
+                self.assertIn("--show [session[/step]]", proc.stderr)
+                self.assertNotIn("not found", proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
