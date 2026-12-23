@@ -754,6 +754,39 @@ class TestUiPrompt(RunBlockTestCase):
                 self.assertTrue(res)
                 _assert_wrapped_close(tty_w_yn.getvalue(), cols, long_yes)
 
+    def test_closing_status_fallback_and_optional_card_cap(self):
+        status = "✓ " + "segment " * 12 + "done"
+        bottom = "╰" + "─" * (self.mod.RULE_COLS - 1)
+        def _rows(raw: str) -> list[str]:
+            return [ln.removeprefix("\r\033[K") for ln in raw.split("\n") if ln]
+
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=False):
+            with unittest.mock.patch.object(self.mod, "_term_size", side_effect=StopIteration):
+                rendered = self.mod._format_closing_status(status, bottom)
+            rows = _rows(rendered)
+            self.assertEqual(rows[-1], bottom)
+            self.assertEqual(
+                [r.removeprefix("│ ") for r in rows[:-1]],
+                self.mod._wrap_box_line(status, 78),
+            )
+            with unittest.mock.patch.object(self.mod, "MAX_CARD_COLS", 50), \
+                 unittest.mock.patch.object(self.mod, "_term_size", side_effect=StopIteration):
+                capped_fb = self.mod._format_closing_status(status, bottom)
+            fb_rows = _rows(capped_fb)
+            self.assertEqual(
+                [r.removeprefix("│ ") for r in fb_rows[:-1]],
+                self.mod._wrap_box_line(status, 48),
+            )
+            wide = self.mod._format_closing_status(status, bottom, term_cols=120)
+            wide_rows = _rows(wide)
+            self.assertEqual(len(wide_rows), 2)
+            self.assertEqual(wide_rows[0], f"│ {status}")
+            with unittest.mock.patch.object(self.mod, "MAX_CARD_COLS", 70):
+                capped = self.mod._format_closing_status(status, bottom, term_cols=120)
+            cap_rows = _rows(capped)
+            self.assertGreater(len(cap_rows), 2)
+            self.assertTrue(all(self.mod.display_width(r) <= 70 for r in cap_rows[:-1]))
+
     def test_block_plan_edit_backup_recalc_and_syntax_error(self):
         # 1. START STEP prompt shows i(nfo), keeps d(etails) as alias
         self.assertEqual(self.mod._safety_prompt_suffix(True), "[Y/n] · i(nfo):")

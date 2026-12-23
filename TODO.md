@@ -1,20 +1,7 @@
-### 🎯 [NEXT] B47: Reject unknown options and duplicate scope/artifact flags in run --show
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`).
-- Problem: In `--show` argument parsing, unknown `-*` options (e.g., `run --show --bogus --system`, `run --show -x`) fall through into `show_rest` as a session name and fail with `bundle --bogus/0 not found` instead of a usage error, and duplicate `--script`, `--out`, `--system`, or `--user` flags (e.g., `run --show s1 --system --system`) exit `0` because `len(set(only_flags)) > 1` checks only distinct flag names.
-- Evidence: Observed in read-only CLI checks during `F142` review (`--show --bogus --system` exited `1` with `run: bundle --bogus/0 not found (...)`; `--show bnd --system --system` exited `0`).
-- Impact: Typos or repeated flags in `--show` invocations produce misleading filesystem errors or silently succeed instead of matching the explicit usage rejection of `--part`, `--info`, and `--run`.
-- Acceptance criteria:
-  - Unknown `-*` flags (`startswith("-")`) passed to `run --show` exit non-zero with the `--show` usage error.
-  - Repeated `--script`, `--out`, `--system`, or `--user` flags exit non-zero with the `--show` usage error.
-  - Regression unit tests in `tests/test_cli.py` / `tests/test_inspect_cmd.py` cover both cases.
-
----
-
-### 🎯 [NEXT] F140: Expand inline cards to full terminal width by default with optional MAX_CARD_COLS cap
+### 🔎 [REVIEW] F140: Expand inline cards to full terminal width by default with optional MAX_CARD_COLS cap
 
 > - **Depends on:** `F139`
+> - **Note:** Default inline cards to full terminal width with optional MAX_CARD_COLS cap; keep RULE_COLS = 48 independent and fall back to 80 in _format_closing_status().
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/ui.py` (`MAX_CARD_COLS`, `card_cols()`, `rule_cols()`, `format_safety_box()`), `src/ui_prompt.py` (`_format_closing_status()`), `docs/adr/0004-two-card-tui-layout.md`, `AGENTS.md`, `tests/test_ui.py`, `tests/test_ui_prompt.py`.
@@ -29,6 +16,20 @@
   - When `MAX_CARD_COLS` is set to a positive integer `N` (e.g. `70`) in `src/ui.py`, `card_cols(term_cols)` caps inline card width at `min(term_cols, N)` while `rule_cols(term_cols)` continues using `min(term_cols, RULE_COLS)`.
   - `_format_closing_status()` handles `term_cols=None` fallback cleanly when `MAX_CARD_COLS` is `None`.
   - Covered by unit tests in `tests/test_ui.py` and `tests/test_ui_prompt.py` (testing both `MAX_CARD_COLS = None` and integer `MAX_CARD_COLS` override), `AGENTS.md` and `docs/adr/0004-two-card-tui-layout.md` are updated, and `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] B47: Reject unknown options and duplicate scope/artifact flags in run --show
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`).
+- Problem: In `--show` argument parsing, unknown `-*` options (e.g., `run --show --bogus --system`, `run --show -x`) fall through into `show_rest` as a session name and fail with `bundle --bogus/0 not found` instead of a usage error, and duplicate `--script`, `--out`, `--system`, or `--user` flags (e.g., `run --show s1 --system --system`) exit `0` because `len(set(only_flags)) > 1` checks only distinct flag names.
+- Evidence: Observed in read-only CLI checks during `F142` review (`--show --bogus --system` exited `1` with `run: bundle --bogus/0 not found (...)`; `--show bnd --system --system` exited `0`).
+- Impact: Typos or repeated flags in `--show` invocations produce misleading filesystem errors or silently succeed instead of matching the explicit usage rejection of `--part`, `--info`, and `--run`.
+- Acceptance criteria:
+  - Unknown `-*` flags (`startswith("-")`) passed to `run --show` exit non-zero with the `--show` usage error.
+  - Repeated `--script`, `--out`, `--system`, or `--user` flags exit non-zero with the `--show` usage error.
+  - Regression unit tests in `tests/test_cli.py` / `tests/test_inspect_cmd.py` cover both cases.
 
 ---
 

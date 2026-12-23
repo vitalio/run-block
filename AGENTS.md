@@ -206,14 +206,15 @@ rules are loaded via `.context.bundle`.
   `Step 0`), log tabs, and part cursor they read, with per-card
   focus state in `RibbonState.states` keyed by `(label, role)`
   (`docs/adr/0004-two-card-tui-layout.md`).
-- Inline cards: `MAX_CARD_COLS = 70` caps wrapped body, prompt, and status
-  rows at `min(term_cols, 70) - 2` content columns, while `RULE_COLS = 48`
-  sizes the top and bottom rules (`rule_cols()`). Inline cards never draw a
-  right border, right corner, or right padding, and inline prompts
-  (`prompt_yes_no_box()`, `confirm_execution()`, `offer_clipboard_copy()`)
-  never watch `SIGWINCH`: they redraw only after an in-place artifact edit.
-  Fullscreen TUI views keep handling resize
-  (`docs/adr/0004-two-card-tui-layout.md`).
+- Inline cards: `MAX_CARD_COLS: int | None = None` defaults to full terminal
+  width, wrapping body, prompt, and status rows to `term_cols - 2` content
+  columns (setting a positive integer `N` caps rows at
+  `min(term_cols, N) - 2`), while `RULE_COLS = 48` sizes the top and bottom
+  rules (`rule_cols()`). Inline cards never draw a right border, right corner,
+  or right padding, and inline prompts (`prompt_yes_no_box()`,
+  `confirm_execution()`, `offer_clipboard_copy()`) never watch `SIGWINCH`:
+  they redraw only after an in-place artifact edit. Fullscreen TUI views keep
+  handling resize (`docs/adr/0004-two-card-tui-layout.md`).
 
 ## Verification
 
