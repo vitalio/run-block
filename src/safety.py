@@ -126,6 +126,10 @@ _SHELL_EXEC_CMD_RE = re.compile(
     r"(?:^|[;|&(`{\s])(?:sh|bash|zsh|dash|ksh)\s+(?:-[A-Za-z]+\s+)*-c\b"
     r"|\bssh\s+"
     r"|\b(?:/usr/bin/|/bin/)?env\s+[^\n]*(?:-[iv0]*S|--split-string)\b"
+    rf"|(?:^|[;|&(`{{\s/])python(?:3(?:\.[0-9]+)?)?"
+    rf"(?:\s+(?:-[{_PY_NONARG_FLAG_CHARS}0-9]+|-[WX]\s*[^\s;|&()]+|--check-hash-based-pycs(?:=|\s+)[^\s;|&()]+|"
+    r"(?:[0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?(?:&>>?|>>?|<<[-<]?|<&|>&|<>|>\|?|<)\s*[^\s;|&()]+))*"
+    rf"\s+-[{_PY_NONARG_FLAG_CHARS}]*c\b"
 )
 
 
@@ -324,349 +328,39 @@ _LEADING_FD_REDIR_RE = re.compile(
     r"^(?:\\\r?\n)*(?:[0-9]+(?:\\\r?\n)+)*[0-9]+(?:\\\r?\n)*[<>]"
     r"|^\{[A-Za-z_][A-Za-z0-9_]*\}[<>]"
 )
-_PY_EXEC_NAME_RE = re.compile(r"^(?:[^\s;|&()<>]*/)?python(?:3(?:\.[0-9]+)?)?" + chr(36))
-_PY_SHORT_FLAGS_RE = re.compile(rf"^-[{_PY_NONARG_FLAG_CHARS}0-9]+" + chr(36))
-_PY_SHORT_DASH_C_RE = re.compile(rf"^-[{_PY_NONARG_FLAG_CHARS}]*c" + chr(36))
-_PY_ATTACHED_DASH_C_RE = re.compile(rf"^-(?:[{_PY_NONARG_FLAG_CHARS}]*)c(.+)" + chr(36), re.DOTALL)
-_REDIR_OP_RE = re.compile(
-    r"(?:[0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?(?:&>>|&>|<<<|<<-|<<|>>|<&|>&|<>|>\|[<>]?|[<>])"
-)
 
 
-def _scan_embedded_cmd_subs_in_token(
-    s: str,
-    start: int,
-    end: int,
-) -> tuple[list[tuple[int, str]], list[tuple[int, int, str]]]:
-    """Extracts direct python -c literals inside $(...) or backticks within s[start:end]."""
-    found: list[tuple[int, str]] = []
-    edits: list[tuple[int, int, str]] = []
-    for cs_start, cs_end, kind, bt_in_dq in _iter_shell_cmd_subs(s, start, end):
-        if kind == "`":
-            inner_s = cs_start + 1
-            inner_e = cs_end - 1 if (cs_end > inner_s and s[cs_end - 1] == "`") else cs_end
-            raw_bt = s[inner_s:inner_e]
-            bt_src = _unescape_bash_dq_python(raw_bt) if bt_in_dq else raw_bt
-            sub_inv, sub_masked = _extract_py_dash_c_from_shell(bt_src)
-            for off, code in sub_inv:
-                nl_off = bt_src[:off].count("\n")
-                pos = inner_s
-                for _ in range(nl_off):
-                    nxt_nl = s.find("\n", pos, inner_e)
-                    if nxt_nl == -1:
-                        break
-                    pos = nxt_nl + 1
-                found.append((pos, code))
-            if sub_masked != bt_src:
-                edits.append((inner_s, inner_e, _escape_bash_dq_backtick(sub_masked) if bt_in_dq else sub_masked))
-        else:
-            inner_s = cs_start + 2
-            inner_e = cs_end - 1 if (cs_end > inner_s and s[cs_end - 1] == ")") else cs_end
-            sub_inv, sub_masked = _extract_py_dash_c_from_shell(s, inner_s, inner_e)
-            for off, code in sub_inv:
-                found.append((inner_s + off, code))
-            if sub_masked != s[inner_s:inner_e]:
-                edits.append((inner_s, inner_e, sub_masked))
-    return found, edits
-
-
-def _extract_py_dash_c_from_shell(
-    line: str,
-    start: int = 0,
-    end: int | None = None,
-) -> tuple[list[tuple[int, str]], str]:
-    """Extracts direct, cleanly AST-parseable python/python3 -c literals; leaves dynamic/opaque forms unmasked."""
-    invocations: list[tuple[int, str]] = []
-    edits: list[tuple[int, int, str]] = []
-    n = len(line) if end is None else min(len(line), end)
-    i = start
-    cmd_pos = True
-    env_mode = False
-    env_opts_open = True
-    env_dd_open = True
-
-    def _next_token_at(pos: int) -> tuple[int, int] | None:
-        p = _skip_shell_ws(line, pos, n)
-        t_end = _consume_shell_token_end(line, p, n, allow_empty=False)
-        return None if t_end is None else (p, t_end)
-
-    def _consume_redirection_at(pos: int) -> int | None:
-        if pos + 1 < n and line[pos] in "<>" and line[pos + 1] == "(":
-            return None
-        m_r = _REDIR_OP_RE.match(line, pos, n)
-        if not m_r:
-            return None
-        after_op = _skip_shell_ws(line, pos + len(m_r.group(0)), n)
-        t_span = _next_token_at(after_op)
-        if t_span is None:
-            return after_op
-        sf, se = _scan_embedded_cmd_subs_in_token(line, t_span[0], t_span[1])
-        invocations.extend(sf)
-        edits.extend(se)
-        return t_span[1]
-
-    def _handle_dash_c_code_span(c_start: int, c_end: int) -> None:
-        sf, se = _scan_embedded_cmd_subs_in_token(line, c_start, c_end)
-        invocations.extend(sf)
-        raw_arg = line[c_start:c_end]
-        decoded, pure_sq = _decode_clean_shell_literal(raw_arg)
-        if decoded is not None:
-            cands = [decoded, _unescape_bash_dq_python(decoded)] if '\\"' in decoded else [decoded]
-            for cand in cands:
-                try:
-                    ast.parse(cand)
-                except SyntaxError:
-                    continue
-                invocations.append((c_start, cand))
-                edits.append((c_start, c_end, "''" if pure_sq else '""'))
-                return
-        if se:
-            parts: list[str] = []
-            cur = c_start
-            for es, ee, rep in sorted(se, key=lambda x: (x[0], x[1])):
-                if es < cur or ee > c_end:
-                    continue
-                parts.extend((line[cur:es], rep))
-                cur = ee
-            parts.append(line[cur:c_end])
-            raw_arg = "".join(parts)
-        edits.append((c_start, c_end, '"' + _escape_bash_dq_backtick(_unquote_dynamic_dash_c_token(raw_arg)) + '"'))
-
-    def _consume_python_args() -> None:
-        nonlocal i, cmd_pos
-        cmd_pos = False
-        while True:
-            p_arg = _skip_shell_ws(line, i, n)
-            if p_arg >= n or line[p_arg] in ";|&()\n#":
-                break
-            r_end = _consume_redirection_at(p_arg)
-            if r_end is not None:
-                i = r_end
+def _match_bare_py_dash_c(raw_line: str) -> tuple[int, int, str, int, str] | None:
+    """Matches a standalone python/python3 -c literal without shell substitutions."""
+    lead_ws = len(raw_line) - len(raw_line.lstrip(" \t"))
+    m_pyc = _PY_DASH_C_HEAD_RE.match(raw_line[lead_ws:])
+    if not m_pyc:
+        return None
+    q_ch, q_start = m_pyc.group(1), lead_ws + m_pyc.start(1)
+    end_q, closed_q = _scan_shell_atom(raw_line, q_start)
+    if not closed_q or (end_q < len(raw_line) and raw_line[end_q] not in " \t\r\n;|&<>"):
+        return None
+    body = raw_line[q_start + 1 : end_q - 1]
+    if q_ch == '"':
+        j, bn = 0, len(body)
+        while j < bn:
+            ch = body[j]
+            if ch == "\\":
+                j += 2
                 continue
-            a_sp = _next_token_at(p_arg)
-            if a_sp is None:
-                break
-            a_start, a_end = a_sp
-            a_raw = line[a_start:a_end]
-            a_val = _extract_assign_scalar(a_raw)
-            i = a_end
-            if _PY_SHORT_DASH_C_RE.match(a_val):
-                sf, se = _scan_embedded_cmd_subs_in_token(line, a_start, a_end)
-                invocations.extend(sf)
-                edits.extend(se)
-                while True:
-                    p_code = _skip_shell_ws(line, i, n)
-                    r_end2 = _consume_redirection_at(p_code)
-                    if r_end2 is not None:
-                        i = r_end2
-                        continue
-                    c_sp = _next_token_at(p_code)
-                    if c_sp is not None:
-                        i = c_sp[1]
-                        _handle_dash_c_code_span(c_sp[0], c_sp[1])
-                    break
-                break
-            m_att = _PY_ATTACHED_DASH_C_RE.match(a_raw)
-            if m_att:
-                _handle_dash_c_code_span(a_start + m_att.start(1), a_end)
-                break
-            sf, se = _scan_embedded_cmd_subs_in_token(line, a_start, a_end)
-            invocations.extend(sf)
-            edits.extend(se)
-            if a_val in ("-W", "-X", "--check-hash-based-pycs"):
-                opt_arg = _next_token_at(i)
-                if opt_arg is not None:
-                    sf2, se2 = _scan_embedded_cmd_subs_in_token(line, opt_arg[0], opt_arg[1])
-                    invocations.extend(sf2)
-                    edits.extend(se2)
-                    i = opt_arg[1]
-                continue
-            if a_val.startswith(("-W", "-X", "--check-hash-based-pycs=")) or _PY_SHORT_FLAGS_RE.match(a_val):
-                continue
-            break
-
-    while i < n:
-        i = _skip_shell_ws(line, i, n)
-        if i >= n:
-            break
-        ch = line[i]
-        if ch == "\n":
-            cmd_pos, env_mode, i = True, False, i + 1
-            continue
-        if ch == "#" and (i == start or line[i - 1].isspace() or line[i - 1] in ";|&()"):
-            nl = line.find("\n", i + 1, n)
-            if nl == -1:
-                break
-            cmd_pos, env_mode, i = True, False, nl + 1
-            continue
-        if line.startswith((";;&", ";;", ";&"), i, n):
-            cmd_pos, env_mode = True, False
-            i += 3 if line.startswith(";;&", i, n) else 2
-            continue
-        if ch in "<>" and i + 1 < n and line[i + 1] == "(":
-            cmd_pos, env_mode, i = True, False, i + 2
-            continue
-        redir_end = _consume_redirection_at(i)
-        if redir_end is not None:
-            i = redir_end
-            continue
-        if ch in (";", "|", "&"):
-            i += 2 if line.startswith(("||", "&&", "|&"), i, n) else 1
-            cmd_pos, env_mode = True, False
-            continue
-        if line.startswith("((", i, n) and not _is_subshell_double_paren(line, i, n):
-            end_ar = min(n, _scan_double_paren(line, i, n)[1])
-            sf, se = _scan_embedded_cmd_subs_in_token(line, i + 2, end_ar)
-            invocations.extend(sf)
-            edits.extend(se)
-            cmd_pos, env_mode, i = False, False, max(i + 2, end_ar)
-            continue
-        if ch in ("(", ")"):
-            cmd_pos, env_mode, i = True, False, i + 1
-            continue
-        if ch == "{" and cmd_pos and (i + 1 >= n or line[i + 1].isspace() or line[i + 1] == "#"):
-            cmd_pos, env_mode, i = True, False, i + 1
-            continue
-        if ch == "}" and cmd_pos and (i + 1 >= n or line[i + 1].isspace() or line[i + 1] in ";|&)<>#"):
-            cmd_pos, env_mode, i = True, False, i + 1
-            continue
-        if ch == "!" and cmd_pos and (i + 1 >= n or line[i + 1].isspace()):
-            i += 1
-            continue
-
-        t_span = _next_token_at(i)
-        if t_span is None:
-            cmd_pos, env_mode, i = False, False, i + 1
-            continue
-        t_start, t_end = t_span
-        tok_raw = line[t_start:t_end]
-        sf, se = _scan_embedded_cmd_subs_in_token(line, t_start, t_end)
-        invocations.extend(sf)
-        edits.extend(se)
-        i = t_end
-
-        if not cmd_pos:
-            continue
-
-        if not env_mode and _ASSIGN_HEAD_RE.match(tok_raw):
-            if tok_raw.endswith("=") and i < n and line[i] == "(":
-                arr_st = ["arr:cmd:0"]
-                end_arr = min(n, _scan_bash_compound_tokens(line, i + 1, arr_st, stop_when_empty=True)[0])
-                sf2, se2 = _scan_embedded_cmd_subs_in_token(line, i + 1, end_arr)
-                invocations.extend(sf2)
-                edits.extend(se2)
-                i = max(i + 1, end_arr)
-            continue
-
-        tok_scalar = _extract_assign_scalar(tok_raw)
-        if env_mode:
-            if _ASSIGN_HEAD_RE.match(tok_scalar):
-                env_opts_open = False
-                continue
-            if env_dd_open and tok_scalar == "--":
-                env_opts_open = env_dd_open = False
-                continue
-            if env_opts_open and tok_scalar.startswith("-"):
-                if tok_scalar in ("-", "-i", "--ignore-environment", "-0", "--null", "-v", "--debug") or re.fullmatch(r"-[iv0]+", tok_scalar):
-                    continue
-                if tok_scalar in ("-u", "--unset", "-iu", "-C", "--chdir") or re.fullmatch(r"-[iv0]*[uC]", tok_scalar):
-                    arg_sp = _next_token_at(i)
-                    if arg_sp is not None:
-                        sf3, se3 = _scan_embedded_cmd_subs_in_token(line, arg_sp[0], arg_sp[1])
-                        invocations.extend(sf3)
-                        edits.extend(se3)
-                        i = arg_sp[1]
-                    continue
-                if tok_scalar.startswith(("--unset=", "--chdir=")) or re.fullmatch(r"-[iv0]*[uC].+", tok_scalar):
-                    continue
-                cmd_pos = env_mode = False
-                continue
-            env_mode = False
-
-        if tok_scalar in ("if", "then", "elif", "else", "while", "until", "do", "time", "nohup", "fi", "done", "esac"):
-            continue
-        if tok_scalar in ("for", "select"):
-            cmd_pos = False
-            continue
-        if tok_scalar == "case":
-            w_sp = _next_token_at(i)
-            if w_sp is not None:
-                sf4, se4 = _scan_embedded_cmd_subs_in_token(line, w_sp[0], w_sp[1])
-                invocations.extend(sf4)
-                edits.extend(se4)
-                i = w_sp[1]
-                in_sp = _next_token_at(i)
-                if in_sp is not None and _extract_assign_scalar(line[in_sp[0] : in_sp[1]]) == "in":
-                    i = in_sp[1]
-            cmd_pos = False
-            continue
-        if tok_scalar == "function":
-            fn_sp = _next_token_at(i)
-            if fn_sp is not None and line[fn_sp[0] : fn_sp[1]] != "{":
-                i = fn_sp[1]
-            p_ws = _skip_shell_ws(line, i, n)
-            if p_ws + 1 < n and line[p_ws] == "(" and _skip_shell_ws(line, p_ws + 1, n) < n and line[_skip_shell_ws(line, p_ws + 1, n)] == ")":
-                i = _skip_shell_ws(line, p_ws + 1, n) + 1
-            continue
-        p_after = _skip_shell_ws(line, i, n)
-        if p_after < n and line[p_after] == "(":
-            p_close = _skip_shell_ws(line, p_after + 1, n)
-            if p_close < n and line[p_close] == ")" and _IDENT_RE.match(tok_raw.replace("-", "_").replace(".", "_")):
-                i = p_close + 1
-                continue
-        if tok_scalar in ("command", "exec"):
-            is_cmd_b = tok_scalar == "command"
-            keep_w = True
-            while True:
-                p_lk = _skip_shell_ws(line, i, n)
-                r_e = _consume_redirection_at(p_lk)
-                if r_e is not None:
-                    i = r_e
-                    continue
-                fl_sp = _next_token_at(p_lk)
-                if fl_sp is None:
-                    break
-                fl_val = _extract_assign_scalar(line[fl_sp[0] : fl_sp[1]])
-                if not fl_val.startswith("-"):
-                    break
-                sf5, se5 = _scan_embedded_cmd_subs_in_token(line, fl_sp[0], fl_sp[1])
-                invocations.extend(sf5)
-                edits.extend(se5)
-                i = fl_sp[1]
-                if fl_val == "--":
-                    break
-                if is_cmd_b and ("v" in fl_val[1:] or "V" in fl_val[1:]):
-                    keep_w = False
-                    break
-                if not is_cmd_b and fl_val == "-a":
-                    a_sp = _next_token_at(i)
-                    if a_sp is not None:
-                        sf6, se6 = _scan_embedded_cmd_subs_in_token(line, a_sp[0], a_sp[1])
-                        invocations.extend(sf6)
-                        edits.extend(se6)
-                        i = a_sp[1]
-            cmd_pos = keep_w
-            continue
-        if tok_scalar in ("env", "/usr/bin/env") or tok_scalar.endswith("/bin/env"):
-            env_mode = env_opts_open = env_dd_open = True
-            continue
-        if _PY_EXEC_NAME_RE.match(tok_scalar):
-            _consume_python_args()
-            continue
-        cmd_pos = False
-
-    rel_inv = [(off - start, code) for off, code in invocations] if start else invocations
-    if not edits:
-        return rel_inv, (line if (start == 0 and n == len(line)) else line[start:n])
-    masked_parts: list[str] = []
-    cursor = start
-    for e_start, e_end, repl in sorted(edits, key=lambda x: (x[0], x[1])):
-        if e_start < cursor or e_end > n:
-            continue
-        masked_parts.extend((line[cursor:e_start], repl))
-        cursor = e_end
-    masked_parts.append(line[cursor:n])
-    return rel_inv, "".join(masked_parts)
+            if ch == "`" or (ch == _DOLLAR and j + 1 < bn and (
+                body[j + 1] in "({_@#?*!-" + _DOLLAR or body[j + 1].isalnum()
+            )):
+                return None
+            j += 1
+        py_src = _unescape_bash_dq_python(body)
+    else:
+        py_src = body
+    try:
+        ast.parse(py_src)
+    except SyntaxError:
+        return None
+    return q_start, end_q, ("''" if q_ch == "'" else '""'), q_start + 1, py_src
 
 
 def _is_valid_core_cmd(cand: str) -> bool:
@@ -1453,6 +1147,18 @@ def scan_script_risks(script_text: str) -> list[dict[str, object]]:
     sh_vars: dict[str, list[str]] = {}
     risk_compound_stack: list[str] = []
     risk_arr_var: str | None = None
+
+    def _append_shell_finding(line_no: int, cat: str, desc: str, text: str) -> None:
+        clean_snip = re.sub(r"\s+", " ", text).replace("│", "|")
+        if cur_cd_dir and "-C " not in clean_snip:
+            clean_snip = f"{clean_snip}  (in {cur_cd_dir})"
+        findings.append({"line": line_no, "category": cat, "description": desc, "snippet": clean_snip})
+
+    def _scan_meta_rules(line_no: int, text: str) -> None:
+        for category, desc, pat in active_rules:
+            if category in ("unicode-spoof", "secrets-exposure") and pat.search(text):
+                _append_shell_finding(line_no, category, desc, text)
+
     for idx, raw_line, _end_idx in _iter_logical_lines(script_text):
         stripped = raw_line.strip()
         if py_eof_token is not None:
@@ -1488,19 +1194,7 @@ def scan_script_risks(script_text: str) -> list[dict[str, object]]:
                 st_code, sh_vars, risk_arr_var, was_in_arr=was_in_arr, now_in_arr=now_in_arr
             )
             if is_pure_arr:
-                for category, desc, pat in active_rules:
-                    if category in ("unicode-spoof", "secrets-exposure") and pat.search(stripped):
-                        clean_snip = re.sub(r"\s+", " ", stripped).replace("│", "|")
-                        if cur_cd_dir and "-C " not in clean_snip:
-                            clean_snip = f"{clean_snip}  (in {cur_cd_dir})"
-                        findings.append(
-                            {
-                                "line": idx,
-                                "category": category,
-                                "description": desc,
-                                "snippet": clean_snip,
-                            }
-                        )
+                _scan_meta_rules(idx, stripped)
                 continue
             if close_split is not None and not close_split[0] and close_split[1]:
                 for clause in _split_unquoted_semicolons(close_split[1]):
@@ -1522,21 +1216,7 @@ def scan_script_risks(script_text: str) -> list[dict[str, object]]:
         parsed_vars = _parse_var_assignment(stripped)
         if parsed_vars is not None:
             _apply_var_assignments(sh_vars, parsed_vars)
-            for category, desc, pat in active_rules:
-                if category not in ("unicode-spoof", "secrets-exposure"):
-                    continue
-                if pat.search(stripped):
-                    clean_snip = re.sub(r"\s+", " ", stripped).replace("│", "|")
-                    if cur_cd_dir and "-C " not in clean_snip:
-                        clean_snip = f"{clean_snip}  (in {cur_cd_dir})"
-                    findings.append(
-                        {
-                            "line": idx,
-                            "category": category,
-                            "description": desc,
-                            "snippet": clean_snip,
-                        }
-                    )
+            _scan_meta_rules(idx, stripped)
             continue
         cd_target = _parse_standalone_cd_target(st_code)
         if cd_target is not None:
@@ -1552,7 +1232,14 @@ def scan_script_risks(script_text: str) -> list[dict[str, object]]:
             sh_eof_token = hd_info[0]
             sh_scan_body = bool(re.search(r"\b(?:sh|bash|zsh|sudo|eval)\b", hd_info[2]))
 
-        py_invocations, masked_raw = _extract_py_dash_c_from_shell(raw_line)
+        bare_py = _match_bare_py_dash_c(raw_line)
+        if bare_py is not None:
+            lit_s, lit_e, mask_rep, code_off, py_src = bare_py
+            py_invocations: list[tuple[int, str]] = [(code_off, py_src)]
+            masked_raw = raw_line[:lit_s] + mask_rep + raw_line[lit_e:]
+        else:
+            py_invocations = []
+            masked_raw = raw_line
         masked_stripped = masked_raw.strip()
         cmd_view = _strip_single_quoted_literals(masked_stripped)
         has_sq_shell_exec = bool(_SHELL_EXEC_CMD_RE.search(cmd_view))
@@ -1568,17 +1255,7 @@ def scan_script_risks(script_text: str) -> list[dict[str, object]]:
                 target_line = git_dest_pat.sub("", target_line)
             if pat.search(target_line):
                 matched_shell_cats.add(category)
-                clean_snip = re.sub(r"\s+", " ", stripped).replace("│", "|")
-                if cur_cd_dir and "-C " not in clean_snip:
-                    clean_snip = f"{clean_snip}  (in {cur_cd_dir})"
-                findings.append(
-                    {
-                        "line": idx,
-                        "category": category,
-                        "description": desc,
-                        "snippet": clean_snip,
-                    }
-                )
+                _append_shell_finding(idx, category, desc, stripped)
 
         for code_off, py_src in py_invocations:
             line_off = idx - 1 + raw_line[:code_off].count("\n")

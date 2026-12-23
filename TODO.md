@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F141: Simplify shell_lex.py and fail-closed python -c risk scanning
+### 🔎 [REVIEW] F141: Simplify shell_lex.py and fail-closed python -c risk scanning
 
 > - **Depends on:** `F136`
+> - **Note:** Simplified shell_lex.py (removed _DP_CACHE, bare (( disambiguation, legacy frame normalization, and literal decoders) and routed wrapped/chained/interpolated/attached-flag python -c through fail-closed _SHELL_EXEC_CMD_RE + RISK_RULES while keeping heredoc and bare literal AST analysis; total 3,057L across shell_lex.py and safety.py.
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/safety.py` (`_SHELL_EXEC_CMD_RE`, `_PY_DASH_C_HEAD_RE`, `scan_script_risks()`, `RISK_RULES`, `_analyze_python_ast()`), `src/shell_lex.py` (`_scan_shell()`, `_scan_shell_atom()`, `_has_shell_cmd_sub()`, `_find_unquoted_heredoc()`, `_strip_single_quoted_literals()`, `_fold_bash_line_continuations()`, `instrument_script_for_progress()`), `tests/test_safety.py`, `tests/test_shell_lex.py`, `AGENTS.md`.

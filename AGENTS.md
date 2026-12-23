@@ -108,17 +108,21 @@ rules are loaded via `.context.bundle`.
 - Shell lexing & static risk triage vs OS sandbox (`src/shell_lex.py`,
   `src/safety.py`, `src/sandbox.py`): `src/shell_lex.py` owns the single
   stack-based Bash quote/expansion/compound state machine (shared across
-  top-level scripts, `$(...)`, `"$(...)"`, `${...}`, and memoized `$((...))` /
-  `((...))` arithmetic-vs-subshell spans, with barrier-scoped double-quote
-  inheritance and closer recovery), logical-line/heredoc folding, pure
-  variable/array assignment parsing, and top-level (`depth == 0`) progress
-  marker instrumentation. `src/safety.py` consumes `src/shell_lex.py`
-  primitives without duplicating quote or compound tokenizers, running
-  `_analyze_python_ast()` on Python heredocs and cleanly parseable direct
-  `python -c` literals while leaving dynamic/interpolated `-c` arguments and
-  opaque wrappers (`env -S`) to fail-closed `RISK_RULES` regex triage; runtime
-  isolation is enforced by `src/sandbox.py` (`bwrap` / `sandbox-exec` and
-  `scrub_child_env()`).
+  top-level scripts, `$(...)`, `"$(...)"`, `${...}`, and `$((...))` /
+  `((...))` without `_DP_CACHE` or speculative bare-`((` subshell
+  disambiguation, with barrier-scoped double-quote inheritance and closer
+  recovery), logical-line/heredoc folding, pure variable/array assignment
+  parsing, and top-level (`depth == 0`) progress marker instrumentation
+  (stopping `__RB_STEP__` markers on ambiguous nested `((` or unclosed
+  constructs). `src/safety.py` consumes `src/shell_lex.py` primitives without
+  duplicating quote or compound tokenizers, running `_analyze_python_ast()` on
+  Python heredocs and standalone bare `python`/`python3 -c` literals without
+  shell substitutions (masking only the decoded literal span so trailing tails
+  still pass through `RISK_RULES`), while routing wrapped, chained, subshell,
+  interpolated, attached-flag (`-Bc`, `-Ic`, `-Rc`), and opaque (`env -S`)
+  `python -c` invocations through `_SHELL_EXEC_CMD_RE` and fail-closed
+  `RISK_RULES` regex triage; runtime isolation is enforced by `src/sandbox.py`
+  (`bwrap` / `sandbox-exec` and `scrub_child_env()`).
 - Sandbox mounts: resolve the session working directory from `Bundle-Workdir`
   (falling back only to `Workdir` in `<session>/0`) and writable mounts only via
   `get_session_mounts()`, which drops `/`, `$HOME`, ancestors of `Workdir` or
