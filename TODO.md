@@ -1,7 +1,7 @@
-### 🎯 [NEXT] F140: Expand inline cards to full terminal width by default with optional MAX_CARD_COLS cap
+### 🔎 [REVIEW] F140: Expand inline cards to full terminal width by default with optional MAX_CARD_COLS cap
 
 > - **Depends on:** `F139`
-> - **Note:** changes requested: stale 70-column inline card width in README.md
+> - **Note:** Updated README.md inline card width documentation to match full-width default and optional MAX_CARD_COLS cap; synced ADR 0004 revision metadata.
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/ui.py` (`MAX_CARD_COLS`, `card_cols()`, `rule_cols()`, `format_safety_box()`), `src/ui_prompt.py` (`_format_closing_status()`), `docs/adr/0004-two-card-tui-layout.md`, `AGENTS.md`, `tests/test_ui.py`, `tests/test_ui_prompt.py`.
