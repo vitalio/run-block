@@ -1068,6 +1068,32 @@ class TestAgentProtocolAndClients(RunBlockTestCase):
         self.assertEqual(sdir_fb_split["user"], expected_split["user"])
 
 
+    def test_split_bundle_for_api_delegates_to_split_bundle_by_scope(self) -> None:
+        sdir = self._init_session_from_bundle("s_del", _build_boundary_bundle())
+        _, bash_rule = self.mod.get_embedded_block_rule()
+        _, api_rule = self.mod.get_embedded_api_rule()
+        default_split = self.mod.split_bundle_by_scope(sdir)
+        self.assertFalse(default_split["swapped_embedded_rule"])
+        self.assertIn(bash_rule, default_split["system"])
+        self.assertNotIn(api_rule, default_split["system"])
+        with mock.patch.object(
+            self.mod,
+            "split_bundle_by_scope",
+            wraps=self.mod.split_bundle_by_scope,
+        ) as spy:
+            api_split = self.mod.split_bundle_for_api(sdir)
+        spy.assert_called_once_with(
+            sdir,
+            bundle_text=None,
+            bundle_plan=None,
+            bash_rule_text=bash_rule,
+            api_rule_text=api_rule,
+        )
+        self.assertTrue(api_split["swapped_embedded_rule"])
+        self.assertIn(api_rule, api_split["system"])
+        self.assertNotIn(bash_rule, api_split["system"])
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

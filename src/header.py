@@ -71,6 +71,7 @@ HELP_INSPECT_COMMANDS = (
     ("--show [session[/step]]", "Show session info (<session>), <session>/0 bundle, or block script, output, and backups"),
     ("--show <session> --part N", "Print only part N of <session>/0 (1-based part index, see --bundle-plan --json)"),
     ("--show <ref> --script|--out", "Print only a block's script or only its output"),
+    ("--show [sess] --system|--user", "Print raw [system] or [user] scope of [<session>[/0]] (no banner; default: latest session)"),
     ("--bundle-plan [opts] [sess]", "Print the Parts table and warnings from stdin or session (--order, --tree, --json)"),
     ("--plan", "Analyze the script from stdin and print the JSON execution and safety plan"),
 )
