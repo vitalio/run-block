@@ -121,8 +121,15 @@ rules are loaded via `.context.bundle`.
   still pass through `RISK_RULES`), while routing wrapped, chained, subshell,
   interpolated, attached-flag (`-Bc`, `-Ic`, `-Rc`), and opaque (`env -S`)
   `python -c` invocations through `_SHELL_EXEC_CMD_RE` and fail-closed
-  `RISK_RULES` regex triage; runtime isolation is enforced by `src/sandbox.py`
-  (`bwrap` / `sandbox-exec` and `scrub_child_env()`).
+  `RISK_RULES` regex triage. Treat static risk scanning strictly as
+  best-effort advisory triage; runtime isolation is enforced by
+  `src/sandbox.py` (`bwrap` / `sandbox-exec` and `scrub_child_env()`). Keep
+  shell analysis zero-dependency (no third-party Bash parser dependencies)
+  and do not expand `_SHELL_EXEC_CMD_RE` or `_scan_shell()` to emulate full
+  Bash option, redirection, or command-position grammar; prefer coarse
+  fail-closed `RISK_RULES` matching (accepting rare false positives on inert
+  mentions or non-`-c` script flags) and early `stop_markers` degradation
+  over growing heuristics.
 - Sandbox mounts: resolve the session working directory from `Bundle-Workdir`
   (falling back only to `Workdir` in `<session>/0`) and writable mounts only via
   `get_session_mounts()`, which drops `/`, `$HOME`, ancestors of `Workdir` or
