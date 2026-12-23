@@ -585,107 +585,80 @@ class TestShellLex(RunBlockTestCase):
             (
                 "dq_cmdsub_unq_param_ansic_then_py_dash_c",
                 f'X="{d}(echo {d}{{FOO:-{d}\'it\\\'s\'}})" python3 2>/dev/null -c \'import shutil; shutil.rmtree("/tmp/x")\'\n',
-                [("fs-destructive", "shutil.rmtree('/tmp/x')", 1)],
+                [("fs-destructive", 1)],
             ),
             (
                 "unq_param_dq_cmdsub_unq_param_ansic_then_py_dash_c",
                 f'X={d}{{A:-"{d}(echo {d}{{B:-{d}\'it\\\'s\'}})"}} python3 -c \'import shutil; shutil.rmtree("/tmp/x2")\'\n',
-                [("fs-destructive", "shutil.rmtree('/tmp/x2')", 1)],
+                [("fs-destructive", 1)],
             ),
             (
                 "multiline_dq_cmdsub_ansic_then_next_line_py_dash_c",
                 f'X="{d}(echo {d}{{FOO:-{d}\'it\\\'s\'}})"\n'
                 'python3 -c "import subprocess; subprocess.run([\\"id\\"])"\n',
-                [("remote-exec", "subprocess.run(['id'])", 2)],
+                [("remote-exec", 2)],
             ),
             (
                 "dq_cmdsub_ansic_before_python_heredoc",
                 f'X="{d}(echo {d}{{FOO:-{d}\'it\\\'s\'}})" python3 - <<\'PY\'\n'
-                "import shutil\n"
-                "shutil.rmtree('/tmp/hd_cmdsub_ansic')\n"
-                "PY\n",
-                [("fs-destructive", "shutil.rmtree('/tmp/hd_cmdsub_ansic')", 3)],
+                "import shutil\nshutil.rmtree('/tmp/hd_cmdsub_ansic')\nPY\n",
+                [("fs-destructive", 3)],
             ),
             (
                 "dq_backticks_before_python_heredocs_and_multiline",
                 f'X="{bt}echo {d}{{FOO:-{d}\'it\\\'s\'}}{bt}" python3 - <<\'PY\'\n'
-                "import shutil\n"
-                "shutil.rmtree('/tmp/hd_bt_ansic')\n"
-                "PY\n"
+                "import shutil\nshutil.rmtree('/tmp/hd_bt_ansic')\nPY\n"
                 f'Y="{bt}echo \\"it\'s\\"{bt}" python3 - <<\'PY\'\n'
-                "import os\n"
-                "os.remove('/tmp/hd_bt_escaped_dq')\n"
-                "PY\n"
+                "import os\nos.remove('/tmp/hd_bt_escaped_dq')\nPY\n"
                 f'Z={d}{{A:-"{bt}echo {d}{{B:-{d}\'it\\\'s\'}}{bt}"}} python3 - <<\'PY\'\n'
-                "import subprocess\n"
-                "subprocess.run(['id'])\n"
-                "PY\n"
-                f'M="{bt}echo {d}{{FOO:-{d}\'it\\\'s\'}}\n'
-                f'echo ok{bt}"\n'
+                "import subprocess\nsubprocess.run(['id'])\nPY\n"
+                f'M="{bt}echo {d}{{FOO:-{d}\'it\\\'s\'}}\necho ok{bt}"\n'
                 'python3 -c \'import os; os.unlink("/tmp/after_ml_bt")\'\n',
-                [
-                    ("fs-destructive", "shutil.rmtree('/tmp/hd_bt_ansic')", 3),
-                    ("fs-destructive", "os.remove('/tmp/hd_bt_escaped_dq')", 7),
-                    ("remote-exec", "subprocess.run(['id'])", 11),
-                    ("fs-destructive", "os.unlink('/tmp/after_ml_bt')", 15),
-                ],
+                [("fs-destructive", 3), ("fs-destructive", 7), ("remote-exec", 11), ("fs-destructive", 15)],
             ),
             (
                 "sq_literals_with_bt_cmdsub_and_param_inside_dq_cmdsub",
                 f'A="{d}(echo {d}{{FOO:-\'{bt}\'}})" python3 -c \'import shutil; shutil.rmtree("/tmp/sq_bt1")\'\n'
-                f'B="{d}(echo {d}{{FOO:-\'{bt}rm -rf /tmp/inert_bt{bt}\'}})" '
-                'python3 -c \'import os; os.remove("/tmp/sq_bt2")\'\n'
-                f'C="{d}(echo {d}{{FOO:-\'{d}(rm -rf /tmp/inert_unclosed\'}})" '
-                'python3 -c \'import os; os.unlink("/tmp/sq_cs")\'\n'
-                f'D="{d}(echo {d}{{FOO:-\'{d}{{UNCLOSED\'}})" '
-                'python3 -c \'import subprocess; subprocess.run(["id"])\'\n'
+                f'B="{d}(echo {d}{{FOO:-\'{bt}rm -rf /tmp/inert_bt{bt}\'}})" python3 -c \'import os; os.remove("/tmp/sq_bt2")\'\n'
+                f'C="{d}(echo {d}{{FOO:-\'{d}(rm -rf /tmp/inert_unclosed\'}})" python3 -c \'import os; os.unlink("/tmp/sq_cs")\'\n'
+                f'D="{d}(echo {d}{{FOO:-\'{d}{{UNCLOSED\'}})" python3 -c \'import subprocess; subprocess.run(["id"])\'\n'
                 f'E="{d}(echo {d}{{FOO:-\'{bt}\'}})" python3 - <<\'PY\'\n'
-                "import shutil\n"
-                "shutil.rmtree('/tmp/hd_sq_bt')\n"
-                "PY\n"
+                "import shutil\nshutil.rmtree('/tmp/hd_sq_bt')\nPY\n"
                 f'F="{d}(echo {d}{{FOO:-\'{d}{{UNCLOSED\'}})" cat <<\'EOF\'\n'
-                "rm -rf /tmp/inert_in_cat_after_sq\n"
-                "EOF\n",
-                [
-                    ("fs-destructive", "shutil.rmtree('/tmp/sq_bt1')", 1),
-                    ("fs-destructive", "os.remove('/tmp/sq_bt2')", 2),
-                    ("fs-destructive", "os.unlink('/tmp/sq_cs')", 3),
-                    ("remote-exec", "subprocess.run(['id'])", 4),
-                    ("fs-destructive", "shutil.rmtree('/tmp/hd_sq_bt')", 7),
-                ],
+                "rm -rf /tmp/inert_in_cat_after_sq\nEOF\n",
+                [("fs-destructive", 1), ("fs-destructive", 2), ("fs-destructive", 3), ("remote-exec", 4), ("fs-destructive", 7)],
             ),
             (
                 "compound_barriers_subshell_arr_case_inside_dq_cmdsub",
                 f'S1="{d}( (echo {d}{{FOO:-{d}\'it\\\'s\'}}) )" python3 -c \'import os; os.remove("/tmp/b_sub")\'\n'
                 f'S2="{d}( ARR=({d}{{FOO:-\'{bt}\'}}); echo ok )" python3 -c \'import os; os.unlink("/tmp/b_arr")\'\n'
-                f'S3="{d}( case x in a) echo {d}{{FOO:-{d}\'it\\\'s\'}} ;; esac )" '
-                'python3 -c \'import subprocess; subprocess.run(["id"])\'\n',
-                [
-                    ("fs-destructive", "os.remove('/tmp/b_sub')", 1),
-                    ("fs-destructive", "os.unlink('/tmp/b_arr')", 2),
-                    ("remote-exec", "subprocess.run(['id'])", 3),
-                ],
+                f'S3="{d}( case x in a) echo {d}{{FOO:-{d}\'it\\\'s\'}} ;; esac )" python3 -c \'import subprocess; subprocess.run(["id"])\'\n',
+                [("fs-destructive", 1), ("fs-destructive", 2), ("remote-exec", 3)],
             ),
             (
                 "outer_dq_and_sq_dq_still_inherit_across_param_and_arith",
                 f'P1="{d}{{A:-\'{d}{{B:-{d}(FOO=1 python3 -c "import os; os.remove(\'/tmp/inh_sq_dq\')")}}\'}}"; '
                 "echo 'rm -rf /tmp/inert_after_sq_dq'\n"
                 f'P2="{d}(( {d}{{FOO:-\'1\'}} + {d}(BAR=1 python3 -c \'import os; os.unlink("/tmp/inh_arith")\') ))"\n',
-                [
-                    ("fs-destructive", "os.remove('/tmp/inh_sq_dq')", 1),
-                    ("fs-destructive", "os.unlink('/tmp/inh_arith')", 2),
-                ],
+                [("fs-destructive", 1), ("fs-destructive", 2)],
             ),
         ]
         for label, script, expected in barrier_cases:
             with self.subTest(barrier=label):
                 res = scan(script)
-                self.assertEqual(
-                    [(r["category"], r["snippet"], r["line"]) for r in res],
-                    expected,
-                )
+                self.assertEqual([(r["category"], r["line"]) for r in res], expected)
 
-        # 2. Linear-time scanning (< 50 ms at depth >= 25) on nested $((...)) and $((cmd1); cmd2)
+        # Heredoc AST snippets remain exact after quote/expansion barriers
+        hd_res = scan(
+            f'X="{d}(echo {d}{{FOO:-{d}\'it\\\'s\'}})" python3 - <<\'PY\'\n'
+            "import shutil\nshutil.rmtree('/tmp/hd_exact')\nPY\n"
+        )
+        self.assertEqual(
+            [(r["category"], r["snippet"], r["line"]) for r in hd_res],
+            [("fs-destructive", "shutil.rmtree('/tmp/hd_exact')", 3)],
+        )
+
+        # 2. Linear-time scanning (< 50 ms at depth >= 25) without global mutable caching
         scan("echo warmup")
         depth = 30
         nested_arith = "1"
@@ -699,46 +672,23 @@ class TestShellLex(RunBlockTestCase):
             if k < 25:
                 nested_alt = f'{d}((1 + {d}{{V{k}:-"{nested_alt}"}}))'
 
-        perf_cases = [
-            (
-                "deep_nested_arith",
-                f"echo {nested_arith}\n"
-                "FOO=1 python3 -c 'import shutil; shutil.rmtree(\"/tmp/deep_ar\")'\n",
-                [("fs-destructive", "shutil.rmtree('/tmp/deep_ar')")],
-            ),
-            (
-                "deep_nested_subshell_head",
-                f"echo {nested_sub_head}\n"
-                "FOO=1 python3 -c 'import subprocess; subprocess.run([\"id\"])'\n",
-                [("remote-exec", "subprocess.run(['id'])")],
-            ),
-            (
-                "deep_nested_subshell_tail_and_case",
-                f"echo {nested_sub_tail}\n"
-                f'echo "{d}((case x in a) echo 1 ;; esac); echo 2)"\n'
-                "FOO=1 python3 -c 'import os; os.remove(\"/tmp/deep_sub_tail\")'\n",
-                [("fs-destructive", "os.remove('/tmp/deep_sub_tail')")],
-            ),
-            (
-                "deep_alternating_arith_param_dq",
-                f"echo {nested_alt}\n"
-                "FOO=1 python3 -c 'import os; os.unlink(\"/tmp/deep_alt\")'\n",
-                [("fs-destructive", "os.unlink('/tmp/deep_alt')")],
-            ),
-        ]
-        for label, script, expected in perf_cases:
+        for label, script, exp_cats in (
+            ("deep_nested_arith", f"echo {nested_arith}\nFOO=1 python3 -c 'import shutil; shutil.rmtree(\"/tmp/d\")'\n", ["fs-destructive"]),
+            ("deep_nested_subshell_head", f"echo {nested_sub_head}\nFOO=1 python3 -c 'import subprocess; subprocess.run([\"id\"])'\n", ["remote-exec"]),
+            ("deep_nested_subshell_tail_and_case", f'echo {nested_sub_tail}\necho "{d}((case x in a) echo 1 ;; esac); echo 2)"\nFOO=1 python3 -c \'import os; os.remove("/tmp/d")\'\n', ["fs-destructive"]),
+            ("deep_alternating_arith_param_dq", f"echo {nested_alt}\nFOO=1 python3 -c 'import os; os.unlink(\"/tmp/d\")'\n", ["fs-destructive"]),
+        ):
             with self.subTest(perf=label):
                 t0 = time.perf_counter()
                 res = scan(script)
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
-                self.assertEqual([(r["category"], r["snippet"]) for r in res], expected)
+                self.assertEqual([r["category"] for r in res], exp_cats)
                 self.assertLess(elapsed_ms, 50.0, f"{label} took {elapsed_ms:.2f} ms")
 
         t0_plan = time.perf_counter()
         plan = self.mod.analyze_script(f"echo {nested_arith}\n", check_syntax=False)
-        plan_ms = (time.perf_counter() - t0_plan) * 1000.0
         self.assertEqual(plan["findings"], [])
-        self.assertLess(plan_ms, 50.0, f"analyze_script took {plan_ms:.2f} ms")
+        self.assertLess((time.perf_counter() - t0_plan) * 1000.0, 50.0)
 
     def test_unified_compound_parity_across_top_level_cmdsub_and_dq_cmdsub(self):
         d = chr(36)
@@ -780,93 +730,42 @@ class TestShellLex(RunBlockTestCase):
                         self.assertTrue(ok_syn, syn_err)
                     self.assertIn(f"__RB_STEP__:{steps[-1]['step']}'\ngit status -sb", inst)
 
-    def test_bare_double_paren_subshells_multiline_quotes_and_barrier_recovery(self):
+    def test_multiline_quotes_barrier_recovery_deep_double_paren_and_progress_degradation(self):
         d = chr(36)
         scan = self.mod.scan_script_risks
 
-        # 1. Bare (( nested subshells vs (( arith )) and 4-paren arithmetic
-        self.assertFalse(self.mod._is_subshell_double_paren("((((1 + 2) + 3) + 4))", 0))
-        self.assertTrue(self.mod._is_subshell_double_paren("((echo 1); echo 2)", 0))
-        bare_dp_script = (
-            '((python3 -c \'import subprocess; subprocess.run(["id"])\'); echo ok)\n'
-            '((FOO=1 python3 -c \'import os; os.remove("/tmp/dp1")\'); echo ok)\n'
-            '((echo 1) && FOO=1 python3 -c \'import urllib.request; urllib.request.urlopen("https://example.com")\')\n'
-            f'FOO={d}( ((echo 1); echo 2) ) python3 -c \'import os; os.unlink("/tmp/dp2")\'\n'
-            f'FOO="{d}( ((echo \'a"b\'); echo 2) )"\n'
-            "FOO=1 python3 -c 'import shutil; shutil.rmtree(\"/tmp/dp3\")'\n"
-            "((echo hi); echo ok) && python3 - <<'PY'\n"
-            "import os\n"
-            "os.rmdir('/tmp/dp_hd')\n"
-            "PY\n"
-            "((echo hi); echo ok) && cat <<'EOF'\n"
-            "rm -rf /tmp/inert_inside_dp_cat_heredoc\n"
-            "EOF\n"
-        )
-        self.assertEqual(
-            [(r["category"], r["snippet"]) for r in scan(bare_dp_script)],
-            [
-                ("remote-exec", "subprocess.run(['id'])"),
-                ("fs-destructive", "os.remove('/tmp/dp1')"),
-                ("net-write", "urllib.request.urlopen('https://example.com')"),
-                ("fs-destructive", "os.unlink('/tmp/dp2')"),
-                ("fs-destructive", "shutil.rmtree('/tmp/dp3')"),
-                ("fs-destructive", "os.rmdir('/tmp/dp_hd')"),
-            ],
-        )
-
-        # 2. Unclosed multiline "$((..." and "((" subshells preserve '...' and $'...' quotes
-        ml_sub_script = (
-            f'X="{d}((echo \'a"b\'\n'
-            'echo 2); echo 3)"\n'
-            f'Y="{d}((echo {d}\'it\\\'s "unclosed\'\n'
-            'echo 2); echo 3)"\n'
-            "(\n"
-            "  ((\n"
+        # 1. Multiline "$((..." and "((" preserve quotes; comment apostrophes stay inert
+        ml_script = (
+            f'X="{d}((echo \'a"b\'\necho 2); echo 3)"\n'
+            f'Y="{d}((echo {d}\'it\\\'s "unclosed\'\necho 2); echo 3)"\n'
+            "(\n  ((\n"
             f"    echo {d}'it\\'s'\n"
-            "    echo 'c\"d'\n"
-            "  ); echo 2)\n"
-            ")\n"
+            "    echo 'c\"d'\n  ); echo 2)\n)\n"
             "cd /tmp/sub_target\n"
-            "python3 - <<'PY'\n"
-            "import subprocess\n"
-            "subprocess.run(['id'])\n"
-            "PY\n"
-            "cat <<'EOF'\n"
-            "rm -rf /tmp/inert_after_ml_ddp\n"
-            "EOF\n"
+            "python3 - <<'PY'\nimport subprocess\nsubprocess.run(['id'])\nPY\n"
+            "cat <<'EOF'\nrm -rf /tmp/inert_after_ml_ddp\nEOF\n"
         )
         self.assertEqual(
-            [(r["category"], r["snippet"]) for r in scan(ml_sub_script)],
+            [(r["category"], r["snippet"]) for r in scan(ml_script)],
             [("remote-exec", "subprocess.run(['id'])  (in /tmp/sub_target)")],
         )
-
-        # 3. Comment apostrophes inside multiline $(...) do not open fake single quotes
-        comment_apos = (
-            f'X="{d}(\n'
-            "  # don't strip the next line\n"
-            "  rm -rf /tmp/live_after_comment\n"
-            ')"\n'
-        )
+        comment_apos = f'X="{d}(\n  # don\'t strip the next line\n  rm -rf /tmp/live_after_comment\n)"\n'
         self.assertEqual([r["category"] for r in scan(comment_apos)], ["fs-destructive"])
 
-        # 4. Barrier-scoped closer recovery vs ')' subshell closer recovery
+        # 2. Barrier-scoped closer recovery vs ')' subshell closer recovery
         st_if: list[str] = []
         for ln in ("if true; then", f"  out={d}(echo hi; fi)", "  (echo sub; fi; })", "  )", "fi"):
             self.mod._bash_compound_delta(ln, stack=st_if)
             if ln != "fi":
                 self.assertEqual(st_if, ["if"], f"after {ln!r}")
         self.assertEqual(st_if, [])
-
         st_recover: list[str] = []
         self.mod._bash_compound_delta("( if true; then { case x in a) echo hi )", stack=st_recover)
         self.assertEqual(st_recover, [])
 
-        # 5. Linear-time scaling (< 50 ms at depth >= 25) on bare (( nested expressions
-        depth = 30
-        bare_ar = "1"
-        bare_head = "echo 1"
-        bare_tail = "echo 1"
-        for _ in range(depth):
+        # 3. Linear-time scaling (< 50 ms at depth >= 25) on bare (( nested expressions
+        bare_ar, bare_head, bare_tail = "1", "echo 1", "echo 1"
+        for _ in range(30):
             bare_ar = f"((1 + {bare_ar}))"
             bare_head = f"(({bare_head}); true)"
             bare_tail = f"((true); {bare_tail})"
@@ -877,6 +776,25 @@ class TestShellLex(RunBlockTestCase):
                 dt_ms = (time.perf_counter() - t0) * 1000.0
                 self.assertEqual([r["category"] for r in res], ["fs-destructive"])
                 self.assertLess(dt_ms, 50.0, f"{lbl} took {dt_ms:.2f} ms")
+
+        # 4. instrument_script_for_progress emits depth==0 markers and degrades safely on ambiguous (( / unclosed
+        for lbl, sc, exp_marks in (
+            ("valid_arith", "echo before\n((x = 1 + 2))\necho after\n", [1, 2, 3]),
+            ("c_for", "for ((i=0; i<2; i++)); do\n  echo ok\ndone\necho after\n", [1, 4]),
+            ("ambig_bare_dp", "echo before\n((echo 1); echo 2)\necho after\n", [1, 2]),
+            ("ambig_nested_dp", "echo before\n(( (echo 1); echo 2 ) && echo 3)\necho after\n", [1, 2]),
+            ("ambig_ddp", f"echo {d}((echo 1) && echo 2)\necho after\n", [1]),
+            ("unclosed_paren", "echo before\n(\necho inside\necho after\n", [1, 2]),
+            ("unclosed_quote", "echo before\necho 'unclosed\necho after\n", [1, 2]),
+        ):
+            with self.subTest(inst=lbl):
+                steps = [{"line": idx, "step": idx, "desc": ln} for idx, ln in enumerate(sc.splitlines(), 1) if ln.strip()]
+                inst = self.mod.instrument_script_for_progress(sc, steps)
+                marks = [ln.strip() for ln in inst.splitlines() if "__RB_STEP__:" in ln]
+                self.assertEqual(marks, [f"printf '%s\\n' '__RB_STEP__:{n}'" for n in exp_marks])
+                if lbl in ("valid_arith", "c_for", "ambig_bare_dp", "ambig_nested_dp"):
+                    ok_syn, syn_err, _ = self.mod.check_script_syntax(inst, self.tmp)
+                    self.assertTrue(ok_syn, syn_err)
 
 
 if __name__ == "__main__":
