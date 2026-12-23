@@ -4103,7 +4103,7 @@ RISK_RULES: list[tuple[str, str, re.Pattern[str]]] = [
             r"|[A-Za-z_][A-Za-z0-9_]*\+?=(?:\"(?:\\.|[^\"\\])*\"|'[^']*'|[^\s;|&()]*)\s+)*(?:sh|bash|zsh|python3?)\b"
             r"|\bsubprocess\.(?:run|Popen|call|check_call|check_output)\s*\("
             r"|\bos\.(?:system|popen|execl|execle|execlp|execv|execve|execvp|spawnl|spawnv)\s*\("
-            rf"|(?:\b|(?:^|[\s\\])-[{_PY_NONARG_FLAG_CHARS}]*c)(?:eval|exec|__import__)\s*\()"
+            r"|\b(?:eval|exec|__import__)\s*\()"
         ),
     ),
     (
