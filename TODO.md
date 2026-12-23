@@ -1,7 +1,7 @@
-### 🎯 [NEXT] F136: Extract compact shell lexer and simplify static python -c risk scanning
+### 🔎 [REVIEW] F136: Extract compact shell lexer and simplify static python -c risk scanning
 
 > - **Depends on:** `B38`, `F135 -> F137 -> B44 -> B45 -> F139`
-> - **Note:** changes requested: 4 Bash 3.2 test failures in tests/test_shell_lex.py
+> - **Note:** Separated Bash 4+ case fall-through lexer checks from Bash 3.2 syntax checks in tests/test_shell_lex.py; all 378 tests and build checks pass
 
 - Bump: `PATCH`
 - Extract a compact, pure Bash quote/compound lexer, logical-line folder, pure assignment parser, and `depth == 0` progress instrumenter into `src/shell_lex.py` (placed between `sandbox.py` and `safety.py` in `MODULE_ORDER` in `build.py`), and simplify `src/safety.py` around a clean direct-AST + fail-closed `RISK_RULES` boundary:

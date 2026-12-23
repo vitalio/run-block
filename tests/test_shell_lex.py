@@ -750,7 +750,8 @@ class TestShellLex(RunBlockTestCase):
             ("c_style_for_single", "for (( i = 0; i < 2; i++ )); do echo ok; done"),
             ("c_style_for_multi", "for ((\n  (i = 0);\n  i < 2;\n  i++\n)); do\n  echo ok\ndone"),
             ("while_loop", "while false; do echo skip; done"),
-            ("case_arms", f"case x in (a|b) echo 1 ;& x) printf {q1}%s{q1} {q1}{q2}){q1} ;;& *) echo 2 ;; esac"),
+            ("case_arms", f"case x in (a|b) echo 1 ;; (x) printf {q1}%s{q1} {q1}ok{q1} ;; (*) echo 2 ;; esac"),
+            ("case_arms_bash4", f"case x in (a|b) echo 1 ;& x) printf {q1}%s{q1} {q1}{q2}){q1} ;;& *) echo 2 ;; esac"),
             ("array_literals", "arr=(case foo in) map=([case]='in )' [(1+1)]=esac); echo ok"),
             ("multiline_scalar_rhs_then_array", 'FOO="if true; then\ncase x in" BAR=(\n  case\n  in\n)\necho ok'),
         ]
@@ -774,8 +775,9 @@ class TestShellLex(RunBlockTestCase):
                     steps = self.mod.summarize_script_actions(wrapped, self.tmp)["operation_steps"]
                     self.assertEqual(steps[-1]["desc"], "git status -sb")
                     inst = self.mod.instrument_script_for_progress(wrapped, steps)
-                    ok_syn, syn_err, _ = self.mod.check_script_syntax(inst, self.tmp)
-                    self.assertTrue(ok_syn, syn_err)
+                    if label != "case_arms_bash4":
+                        ok_syn, syn_err, _ = self.mod.check_script_syntax(inst, self.tmp)
+                        self.assertTrue(ok_syn, syn_err)
                     self.assertIn(f"__RB_STEP__:{steps[-1]['step']}'\ngit status -sb", inst)
 
     def test_bare_double_paren_subshells_multiline_quotes_and_barrier_recovery(self):
