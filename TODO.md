@@ -1,32 +1,3 @@
-### 🔎 [REVIEW] F142: Add --system and --user bundle split output to run --show
-
-> - **Note:** Extracted split_bundle_by_scope() to src/bundle_plan.py with default Bash-rule preservation, delegated split_bundle_for_api() to it, added run --show [<session>[/0]] --system|--user with help/README docs, and verified 380 passing tests.
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/bundle_plan.py` (`_is_embedded_run_rule_part()`, `_slice_bundle_parts_with_gaps()`, `split_bundle_by_scope()`), `src/agent.py` (`split_bundle_for_api()`), `src/inspect_cmd.py` (`_show_bundle_scope()`, `cmd_show()`), `src/cli.py` (`_dispatch_cli()`), `src/header.py` (`HELP_INSPECT_COMMANDS`), `README.md`, `tests/test_bundle_plan.py`, `tests/test_inspect_cmd.py`, `tests/test_cli.py`, `tests/test_agent.py`.
-- Extract lossless `system`/`user` bundle splitting into `src/bundle_plan.py` so external callers (such as `gwchat` in `todo | context | run --start && gwchat`) can read the two scopes directly without parsing `START SESSION` cards or relying on `src/agent.py` (which `D9` plans to remove):
-  - **Shared split helper (`src/bundle_plan.py`, `src/agent.py`):**
-    - Move `_is_embedded_run_rule_part()`, `_slice_bundle_parts_with_gaps()`, and the scope-splitting logic from `split_bundle_for_api()` (`src/agent.py`) into `src/bundle_plan.py` (ordered before `inspect_cmd.py` and `agent.py` in `build.py` `MODULE_ORDER`) as `split_bundle_by_scope()`.
-    - Default `split_bundle_by_scope()` to leave the `vitalio/run-block:run` Bash rule (`agents/run.md`) untouched rather than referencing `EMBEDDED_RULE_API` from `src/bundle_plan.py`.
-    - Have `split_bundle_for_api()` (`src/agent.py`) delegate to `split_bundle_by_scope()` while passing `bash_rule_text` and `api_rule_text` explicitly so built-in API-mode rule swapping and its return dict (`system`, `system_blocks`, `rules_text`, `agents_md_text`, `user`, `system_parts`, `user_parts`, `swapped_embedded_rule`) remain unchanged.
-    - Keep `classify_bundle_parts_for_api()` semantics intact: `[system]` parts (rules, root `AGENTS.md`, or `scope: "system"`) go into `system`; `===== Session =====` and `[user]` parts go into `user`.
-  - **CLI surface (`src/inspect_cmd.py`, `src/cli.py`, `src/header.py`, `README.md`):**
-    - Add `run --show [<session>[/0]] --system` and `run --show [<session>[/0]] --user` (mutually exclusive with each other, `--part N`, `--script`, and `--out`).
-    - Match `_show_bundle_part()` target resolution: default to the latest session's `<session>/0` bundle when `<ref>` is omitted, accept `<session>` or `<session>/0`, transparently restore archived sessions via `restore_archived_session()`, and exit non-zero for non-`0` steps or missing bundles.
-    - Write only the selected scope text to `stdout` with no diagnostic banner header (trailing newline when non-empty, empty output when empty).
-    - Keep `run --start` and `render_start_session_card()` interactive output unchanged.
-    - Update `HELP_INSPECT_COMMANDS` (`src/header.py`) and the `--show` CLI reference (`README.md`).
-  - **Tests (`tests/test_bundle_plan.py`, `tests/test_inspect_cmd.py`, `tests/test_cli.py`, `tests/test_agent.py`):**
-    - Cover `split_bundle_by_scope()` default Bash-rule preservation, optional rule-swap parity with `split_bundle_for_api()`, missing `bundle_plan` fallback, empty `system`/`user` sections, and `Session` header placement in `user`.
-    - Cover `--show --system` and `--show --user` for bare `<session>`, `<session>/0`, omitted `<ref>`, archived sessions, non-zero step rejection, and mutually exclusive flag errors (plus raw stdout without banners).
-- Acceptance criteria:
-  - `split_bundle_by_scope()` lives in `src/bundle_plan.py` without referencing `EMBEDDED_RULE_API`, preserves the Bash rule by default, and `split_bundle_for_api()` delegates to it with zero regressions in `tests/test_agent.py`.
-  - `run --show [<session>[/0]] --system` and `--user` output clean raw scope text for active and archived sessions, default to latest session `/0` when omitted, reject non-`0` steps and conflicting flags, and leave `run --start` cards unchanged.
-  - `HELP_INSPECT_COMMANDS` and `README.md` document `--show [<session>[/0]] --system|--user`.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F141: Simplify shell_lex.py and fail-closed python -c risk scanning
 
 > - **Depends on:** `F136`
@@ -133,6 +104,19 @@
 - Explore recording explicit `parent_step` / `parent_hash` metadata for every step, `--fix` patch (`s1/1_1`), and `--retry` run in `<session>/<step>/meta.json` (`src/runner.py`) so on-disk session history forms an unambiguous DAG rather than relying solely on lexical step names, while keeping the built-in `run -i` ribbon frozen at its lightweight inspection scope and LLM conversation history decoupled per `D9`:
   - Support two distinct runner-level branching points in `<session>/<step>/meta.json` and candidate step materialization (`D9`): pre-execution branching (`parent_step = k - 1`: replacing, editing, or patching an unexecuted/proposed step against the post-`k-1` workspace state) and post-execution branching (`parent_step = k`: allocating a new branch step from a completed step `k` or after reverting to step `k`'s workspace snapshot).
   - Define how branch lineage (`parent_step`, `parent_hash`, active head vs sibling branches) is exposed in `run --list --json` and `run --show --json` (`D9`) for external drivers and TUI frontends (and rendered read-only in `--list` / `--show`), and how it is verified in `tests/test_runner.py` and `tests/test_cli.py`.
+
+---
+
+### ⚪ [NEW] B47: Reject unknown options and duplicate scope/artifact flags in run --show
+
+- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`).
+- Problem: In `--show` argument parsing, unknown `--*` options (e.g., `run --show --bogus --system`) fall through into `show_rest` as a session name and fail with `bundle --bogus/0 not found` instead of a usage error, and duplicate `--script`, `--out`, `--system`, or `--user` flags (e.g., `run --show s1 --system --system`) exit `0` because `len(set(only_flags)) > 1` checks only distinct flag names.
+- Evidence: Observed in read-only CLI checks during `F142` review (`--show --bogus --system` exited `1` with `run: bundle --bogus/0 not found (...)`; `--show bnd --system --system` exited `0`).
+- Impact: Typos or repeated flags in `--show` invocations produce misleading filesystem errors or silently succeed instead of matching the explicit usage rejection of `--part`.
+- Acceptance criteria:
+  - Unknown `--*` flags passed to `run --show` exit non-zero with the `--show` usage error.
+  - Repeated `--script`, `--out`, `--system`, or `--user` flags exit non-zero with the `--show` usage error.
+  - Regression unit tests in `tests/test_cli.py` / `tests/test_inspect_cmd.py` cover both cases.
 
 ---
 

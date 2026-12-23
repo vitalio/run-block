@@ -1,3 +1,32 @@
+### ✅ [DONE] F142: Add --system and --user bundle split output to run --show
+
+> - **Note:** 2026-12-24, verified: split_bundle_by_scope() extracted to src/bundle_plan.py with default Bash-rule preservation and no EMBEDDED_RULE_API ref, split_bundle_for_api() delegates cleanly, run --show [<session>[/0]] --system|--user outputs raw scope text for active/archived sessions with help and README docs, build check and 380 tests pass (892d72b)
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/bundle_plan.py` (`_is_embedded_run_rule_part()`, `_slice_bundle_parts_with_gaps()`, `split_bundle_by_scope()`), `src/agent.py` (`split_bundle_for_api()`), `src/inspect_cmd.py` (`_show_bundle_scope()`, `cmd_show()`), `src/cli.py` (`_dispatch_cli()`), `src/header.py` (`HELP_INSPECT_COMMANDS`), `README.md`, `tests/test_bundle_plan.py`, `tests/test_inspect_cmd.py`, `tests/test_cli.py`, `tests/test_agent.py`.
+- Extract lossless `system`/`user` bundle splitting into `src/bundle_plan.py` so external callers (such as `gwchat` in `todo | context | run --start && gwchat`) can read the two scopes directly without parsing `START SESSION` cards or relying on `src/agent.py` (which `D9` plans to remove):
+  - **Shared split helper (`src/bundle_plan.py`, `src/agent.py`):**
+    - Move `_is_embedded_run_rule_part()`, `_slice_bundle_parts_with_gaps()`, and the scope-splitting logic from `split_bundle_for_api()` (`src/agent.py`) into `src/bundle_plan.py` (ordered before `inspect_cmd.py` and `agent.py` in `build.py` `MODULE_ORDER`) as `split_bundle_by_scope()`.
+    - Default `split_bundle_by_scope()` to leave the `vitalio/run-block:run` Bash rule (`agents/run.md`) untouched rather than referencing `EMBEDDED_RULE_API` from `src/bundle_plan.py`.
+    - Have `split_bundle_for_api()` (`src/agent.py`) delegate to `split_bundle_by_scope()` while passing `bash_rule_text` and `api_rule_text` explicitly so built-in API-mode rule swapping and its return dict (`system`, `system_blocks`, `rules_text`, `agents_md_text`, `user`, `system_parts`, `user_parts`, `swapped_embedded_rule`) remain unchanged.
+    - Keep `classify_bundle_parts_for_api()` semantics intact: `[system]` parts (rules, root `AGENTS.md`, or `scope: "system"`) go into `system`; `===== Session =====` and `[user]` parts go into `user`.
+  - **CLI surface (`src/inspect_cmd.py`, `src/cli.py`, `src/header.py`, `README.md`):**
+    - Add `run --show [<session>[/0]] --system` and `run --show [<session>[/0]] --user` (mutually exclusive with each other, `--part N`, `--script`, and `--out`).
+    - Match `_show_bundle_part()` target resolution: default to the latest session's `<session>/0` bundle when `<ref>` is omitted, accept `<session>` or `<session>/0`, transparently restore archived sessions via `restore_archived_session()`, and exit non-zero for non-`0` steps or missing bundles.
+    - Write only the selected scope text to `stdout` with no diagnostic banner header (trailing newline when non-empty, empty output when empty).
+    - Keep `run --start` and `render_start_session_card()` interactive output unchanged.
+    - Update `HELP_INSPECT_COMMANDS` (`src/header.py`) and the `--show` CLI reference (`README.md`).
+  - **Tests (`tests/test_bundle_plan.py`, `tests/test_inspect_cmd.py`, `tests/test_cli.py`, `tests/test_agent.py`):**
+    - Cover `split_bundle_by_scope()` default Bash-rule preservation, optional rule-swap parity with `split_bundle_for_api()`, missing `bundle_plan` fallback, empty `system`/`user` sections, and `Session` header placement in `user`.
+    - Cover `--show --system` and `--show --user` for bare `<session>`, `<session>/0`, omitted `<ref>`, archived sessions, non-zero step rejection, and mutually exclusive flag errors (plus raw stdout without banners).
+- Acceptance criteria:
+  - `split_bundle_by_scope()` lives in `src/bundle_plan.py` without referencing `EMBEDDED_RULE_API`, preserves the Bash rule by default, and `split_bundle_for_api()` delegates to it with zero regressions in `tests/test_agent.py`.
+  - `run --show [<session>[/0]] --system` and `--user` output clean raw scope text for active and archived sessions, default to latest session `/0` when omitted, reject non-`0` steps and conflicting flags, and leave `run --start` cards unchanged.
+  - `HELP_INSPECT_COMMANDS` and `README.md` document `--show [<session>[/0]] --system|--user`.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F136: Extract compact shell lexer and simplify static python -c risk scanning
 
 > - **Depends on:** `B38`, `F135 -> F137 -> B44 -> B45 -> F139`
@@ -483,29 +512,7 @@
 
 ---
 
-### ✅ [DONE] B35: Split src/reply.py and tests/test_reply.py into modular block parser and reply dispatch layers
-
-> - **Depends on:** `B27 -> B31 -> B32 -> B37`
-> - **Note:** 2026-12-18, 2924d69: verified AST split of src/reply_parse.py and src/reply.py with mirrored test_reply_parse.py and test_reply.py suites
-
-- Bump: `PATCH`
-- Decompose `src/reply.py` and `tests/test_reply.py` (after `B27` removes the obsolete quote lexer) via programmatic AST slicing (`ast.parse` `node.lineno`..`node.end_lineno`) into two cohesive, single-responsibility source modules (~550-750L each) and two mirrored unit-test modules (`<= ~1000L` each):
-  - **`src/reply_parse.py` (fence/heredoc matchers, two-pass block extraction & split-fence reassembly layer)**:
-    - Fence, heredoc, and command-header regexes/matchers (`_match_heredoc_terminator()`, `_is_heredoc_terminator()`, `_match_closing_fence_line()`, `_strip_orphan_fences_preserving_heredocs()`, `_parse_reply_cmd_tokens()`, `_match_standard_reply_cmd_header()`, `_match_inline_reply_cmd_header()`, `_find_inner_heredoc_close()`, `_is_inner_open_fence()`, `_strip_unclosed_trailing_backticks()`, `_strip_inline_prefix_fences()`).
-    - Outer heredoc boundary detection, split-payload reassembly, reasoning/prose cleaners, `extract_done_marker()`, and two-pass `extract_reply_block()` (`_count_available_delim_terminators()`, `_find_outer_heredoc_end_detailed()`, `_clean_trailing_prose()`, `_reassemble_split_payload_with_meta()`, `_find_unmatched_open_fence()`, `_clean_reply_reasoning()`, `extract_done_marker()`, `extract_reply_block()`).
-  - **`src/reply.py` (protocol diagnostics, clipboard/API normalization & session CLI dispatch layer)**:
-    - Prompt-injection detection and protocol violation reminders (`_detect_output_prompt_injection_warning()`, `_format_discarded_refs_range()`, `format_protocol_reminder_lines()`).
-    - Clipboard validation, API tool-script normalization, session/fix-target resolution, and `cmd_run_reply()` (`_candidate_session_tiers()`, `_is_non_reply_clipboard_artifact()`, `clipboard_reply_error()`, `normalize_api_tool_script()`, `_resolve_reply_session()`, `_resolve_latest_fix_target()`, `cmd_run_reply()`).
-  - **Build & mirrored test modules (`build.py`, `tests/test_reply_parse.py`, `tests/test_reply.py`)**:
-    - Update `MODULE_ORDER` in `build.py` to `..., "reply_parse.py", "reply.py", ...` preserving top-down single-file assembly without `globals().get(...)` indirection.
-    - Split `tests/test_reply.py` into mirrored `tests/test_reply_parse.py` and `tests/test_reply.py` grouped by domain behavior without task-ID prefixes.
-- Acceptance criteria:
-  - Both `src/reply_parse.py` and `src/reply.py` have a single clear architectural responsibility and stay within ~500-800 lines.
-  - Both `tests/test_reply_parse.py` and `tests/test_reply.py` mirror their corresponding `src/` modules and stay under ~1000 lines.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly with zero symbol drift.
-
----
-
+- ✅ [DONE] B35: Split src/reply.py and tests/test_reply.py into modular block parser and reply dispatch layers — *2026-12-18, 2924d69: verified AST split of src/reply_parse.py and src/reply.py with mirrored test_reply_parse.py and test_reply.py suites* · depends: `B27 -> B31 -> B32 -> B37`
 - ✅ [DONE] B37: Preserve unfenced --fix target in normalize_api_tool_script and strip indented bullet prefixes in inline headers — *2026-12-18, 55e5ba5: verified unfenced --fix target preservation in normalize_api_tool_script and indented list-marker stripping in inline headers* · depends: `B27 -> B31 -> B32`
 - ✅ [DONE] B32: Remove dead legacy symbols, redundant globals() lookups, duplicate redraw code, and non-English literals across src/ and tests/ — *2026-12-17, Verified dead symbol removal, direct function calls without globals(), redraw deduplication, API part classification reuse, and English-only literals* · depends: `B27 -> B31`
 - ✅ [DONE] B31: Fix SESSION COMPLETED prompt arrow, SYNTAX ERROR/NOT RUN info dialogue, stale out.ansi on --retry, Python 3.9 --fix EOL hint, and embedded run rule/doc sync — *2026-12-17, Verified SESSION COMPLETED prompt arrow, SYNTAX ERROR/NOT RUN info dialogue, retry out.ansi cleanup, Python 3.9 --fix EOL hint, and embedded rule/doc sync* · depends: `B27`
