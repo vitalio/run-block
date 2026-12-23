@@ -1,21 +1,7 @@
-### 🎯 [NEXT] B47: Reject unknown options and duplicate scope/artifact flags in run --show
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`).
-- Problem: In `--show` argument parsing, unknown `-*` options (e.g., `run --show --bogus --system`, `run --show -x`) fall through into `show_rest` as a session name and fail with `bundle --bogus/0 not found` instead of a usage error, and duplicate `--script`, `--out`, `--system`, or `--user` flags (e.g., `run --show s1 --system --system`) exit `0` because `len(set(only_flags)) > 1` checks only distinct flag names.
-- Evidence: Observed in read-only CLI checks during `F142` review (`--show --bogus --system` exited `1` with `run: bundle --bogus/0 not found (...)`; `--show bnd --system --system` exited `0`).
-- Impact: Typos or repeated flags in `--show` invocations produce misleading filesystem errors or silently succeed instead of matching the explicit usage rejection of `--part`, `--info`, and `--run`.
-- Acceptance criteria:
-  - Unknown `-*` flags (`startswith("-")`) passed to `run --show` exit non-zero with the `--show` usage error.
-  - Repeated `--script`, `--out`, `--system`, or `--user` flags exit non-zero with the `--show` usage error.
-  - Regression unit tests in `tests/test_cli.py` / `tests/test_inspect_cmd.py` cover both cases.
-
----
-
-### 🎯 [NEXT] F141: Simplify shell_lex.py and fail-closed python -c risk scanning
+### 🔎 [REVIEW] F141: Simplify shell_lex.py and fail-closed python -c risk scanning
 
 > - **Depends on:** `F136`
-> - **Note:** scope finalized: revert remote-exec -c widening, document backslash-escape boundary in AGENTS.md, fix 4 invalid Bash tests
+> - **Note:** Reverted remote-exec -c widening, documented backslash-escape and quoted-executable advisory boundaries in AGENTS.md, replaced 4 invalid Bash fixtures with valid Bash 3.2 cases (all 51 fail_closed_cases pass bash -n -c), and added echo/grep -ceval negative checks; 380 tests OK.
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/safety.py` (`RISK_RULES`), `tests/test_safety.py`, `AGENTS.md`.
@@ -42,6 +28,20 @@
   - `AGENTS.md` documents the backslash-escaped out-of-quote Python and quoted-executable exclusions under `Shell lexing & static risk triage vs OS sandbox`.
   - All added or modified shell fixtures in `tests/test_safety.py` pass `bash -n -c` (exit `0`).
   - `src/shell_lex.py` unclosed `${...}` marker-stop behavior and bare-tail masking stay intact, and `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -m unittest discover -s tests` pass on Bash 3.2+.
+
+---
+
+### 🎯 [NEXT] B47: Reject unknown options and duplicate scope/artifact flags in run --show
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`).
+- Problem: In `--show` argument parsing, unknown `-*` options (e.g., `run --show --bogus --system`, `run --show -x`) fall through into `show_rest` as a session name and fail with `bundle --bogus/0 not found` instead of a usage error, and duplicate `--script`, `--out`, `--system`, or `--user` flags (e.g., `run --show s1 --system --system`) exit `0` because `len(set(only_flags)) > 1` checks only distinct flag names.
+- Evidence: Observed in read-only CLI checks during `F142` review (`--show --bogus --system` exited `1` with `run: bundle --bogus/0 not found (...)`; `--show bnd --system --system` exited `0`).
+- Impact: Typos or repeated flags in `--show` invocations produce misleading filesystem errors or silently succeed instead of matching the explicit usage rejection of `--part`, `--info`, and `--run`.
+- Acceptance criteria:
+  - Unknown `-*` flags (`startswith("-")`) passed to `run --show` exit non-zero with the `--show` usage error.
+  - Repeated `--script`, `--out`, `--system`, or `--user` flags exit non-zero with the `--show` usage error.
+  - Regression unit tests in `tests/test_cli.py` / `tests/test_inspect_cmd.py` cover both cases.
 
 ---
 

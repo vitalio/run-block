@@ -1200,10 +1200,10 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
             ("attached_payload_bc", "python3 -Bcimport\\ os'; os.remove(\"/tmp/ap2\")'\n", ["fs-destructive"]),
             ("env_attached_payload", "FOO=1 python3 -cimport\\ os'; os.remove(\"/tmp/ap3\")'\n", ["fs-destructive"]),
             ("and_attached_payload", "true && FOO=1 python3 -Bcimport\\ os'; os.remove(\"/tmp/ap4\")'\n", ["fs-destructive"]),
-            ("attached_dunder_import", "python3 -c__import__('\"os\"').remove('\"/tmp/ap5\"')\n", ["remote-exec"]),
-            ("attached_bc_dunder_import", "python3 -Bc__import__('\"os\"').system('\"id\"')\n", ["remote-exec"]),
-            ("attached_eval", "python3 -ceval('\"1+1\"')\n", ["remote-exec"]),
-            ("attached_exec", "python3 -cexec('\"x=1\"')\n", ["remote-exec"]),
+            ("attached_dunder_import", "python3 -c'__import__(\"os\").remove(\"/tmp/ap5\")'\n", ["remote-exec"]),
+            ("attached_bc_dunder_import", "FOO=1 python3 -Bc'__import__(\"os\").system(\"id\")'\n", ["remote-exec"]),
+            ("attached_eval", "python3 -c'eval(1)'\n", ["remote-exec"]),
+            ("attached_exec", "python3 -c'exec(\"x=1\")'\n", ["remote-exec"]),
             ("coarse_module_dash_c", "python3 -m unittest -c 'import shutil; shutil.rmtree(\"/tmp/not_dash_c\")'\n", ["fs-destructive"]),
             ("coarse_script_dash_c", "python3 tool.py -c 'import shutil; shutil.rmtree(\"/tmp/tool_arg\")'\n", ["fs-destructive"]),
         ]
@@ -1237,6 +1237,12 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
             "command -v python3\n"
         )
         self.assertEqual(scan(safe_or_inert), [])
+        for neg_label, neg_script in (
+            ("echo_ceval", "echo -ceval('1')\n"),
+            ("grep_ceval", "grep -ceval(1) file.txt\n"),
+        ):
+            with self.subTest(negative=neg_label):
+                self.assertEqual(scan(neg_script), [])
 
     def test_heredoc_expansions_loops_cd_and_nested_dq_barriers(self):
         d = chr(36)
