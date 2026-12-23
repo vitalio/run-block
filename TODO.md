@@ -1,7 +1,7 @@
-### 🔎 [REVIEW] F141: Simplify shell_lex.py and fail-closed python -c risk scanning
+### 🎯 [NEXT] F141: Simplify shell_lex.py and fail-closed python -c risk scanning
 
 > - **Depends on:** `F136`
-> - **Note:** Coarsened _SHELL_EXEC_CMD_RE (plus attached -c eval/exec/__import__ matching), excluded bare AST-scanned stubs from tail sq unmasking, and stopped progress markers on unclosed ${...}
+> - **Note:** changes requested: backslash-escaped python3 -c calls bypass RISK_RULES; 4 new tests are invalid Bash
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/safety.py` (`_SHELL_EXEC_CMD_RE`, `_match_bare_py_dash_c()`, `scan_script_risks()`, `RISK_RULES`), `src/shell_lex.py` (`_advance_quote_state()`, `instrument_script_for_progress()`), `tests/test_safety.py`, `tests/test_shell_lex.py`.
@@ -26,6 +26,34 @@
   - Bare AST-scanned `python`/`python3 -c` commands do not unmask unrelated single-quoted tails on the same line, while trailing risky commands and chained wrapped `python3 -c` invocations remain detected.
   - `instrument_script_for_progress()` emits markers only at top-level `depth == 0` and stops emitting markers on ambiguous nested `((` or unclosed constructs including `${...`.
   - Pre-`B46` simplification invariants remain intact (`summarize_script_actions()`, `_split_leading_env_prefix_details()`, heredoc AST, `< 50 ms` deep-nesting scaling), and `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -m unittest discover -s tests` pass on Bash 3.2+.
+
+- Review (43d5aa5 — changes requested):
+  - Delivered & verified:
+    - Coarsened `_SHELL_EXEC_CMD_RE` (`src/safety.py:125-130`) removes the brittle `-W`/`-X`/`--check-hash-based-pycs`/redirection grammar and trailing `\b`, now catching all quoted `-W`/`-X`/redirection arguments and attached redirections (including `python3&>/dev/null -c ...`, `old=[]`, `cur=['fs-destructive']`) and matching attached `-c<code>` payloads (`match=True`).
+    - Bare AST-scanned `python`/`python3 -c` stubs no longer unmask unrelated trailing single-quoted segments (`src/safety.py:1232-1246`), so `python3 -c 'print("ok")'; echo 'rm -rf /tmp/x'` and `python3 -c 'print("ok")' > '/tmp/rm -rf x'` return `[]` while trailing active commands (`&& rm -rf`, `| curl -X POST`, `>> ~/.bashrc`) and chained wrapped or semicolon-joined `python3 -c` calls remain detected.
+    - `instrument_script_for_progress()` (`src/shell_lex.py:1617-1618`) and `_scan_shell()` (`src/shell_lex.py:770-776`) stop emitting `__RB_STEP__` markers after unclosed parameter expansions (`unclosed_param`), verified across unclosed single-line, nested-quote, nested command-substitution, `if`, arithmetic, and chained cases while closed `${...}` expansions continue emitting markers with valid Bash 3.2 syntax.
+    - Zero leftover references to the 14 removed symbols outside `TODO*.md` and `run`; `src/shell_lex.py` (1,676L) + `src/safety.py` (1,388L) = 3,064L (below the pre-`B46` 3,315L baseline); deep-nesting checks run in 16-31 ms (< 50 ms); `bash -n install.sh`, `python3 build.py --check`, `todo --check` (206 tasks), and `python3 -m unittest discover -s tests` (`380 tests in 26.477s, OK`) pass on Bash 3.2.57 and Python 3.9.6 (`shellcheck` not installed).
+  - To fix:
+    1. **High — Backslash-escaped Bash-valid `python3 -c` invocations routed through `_SHELL_EXEC_CMD_RE` still bypass `RISK_RULES` (`src/safety.py:19-58`, `src/safety.py:1248-1259`):** `_SHELL_EXEC_CMD_RE` matches these commands (`has_sq_shell_exec=True`), so `target_line` uses `masked_stripped`, where Bash-escaped parentheses `\(` remain escaped. Because `RISK_RULES` requires literal `(` after Python calls and builtins (`os.remove`, `shutil.rmtree`, `urlopen`, `subprocess.*`, `os.system`, `eval`, `exec`, `__import__`), Bash-valid (`bash -n -c` exit `0`) invocations return `[]` in `scan_script_risks()`:
+       - `python3 -cimport\ os\;os.remove\(\"/tmp/x\"\)` (`219d638=['fs-destructive']`, `43d5aa5=[]`)
+       - `python3 -cimport\ os\;os.remove\('/tmp/x'\)` (`219d638=['fs-destructive']`, `43d5aa5=[]`)
+       - `python3 -Bcimport\ os\;os.remove\('/tmp/x'\)` (`219d638=['fs-destructive']`, `43d5aa5=[]`)
+       - `FOO=1 python3 -cimport\ os\;os.remove\('/tmp/x'\)` (`219d638=['fs-destructive']`, `43d5aa5=[]`)
+       - `python3 -c 'print(1)' && FOO=1 python3 -cimport\ os\;os.remove\('/tmp/x'\)` (`43d5aa5=[]`)
+       - `python3 -c import\ os\;os.remove\('/tmp/x'\)` (`219d638=['fs-destructive']`, `43d5aa5=[]`)
+       - `python3 -cimport\ shutil\;shutil.rmtree\('/tmp/x'\)` (`219d638=['fs-destructive']`, `43d5aa5=[]`)
+       - `python3 -cimport\ urllib.request\;urllib.request.urlopen\('https://example.com'\)` (`219d638=['net-write']`, `43d5aa5=[]`)
+       - `python3 -cimport\ subprocess\;subprocess.run\(['id']\)` (`219d638=['remote-exec']`, `43d5aa5=[]`)
+       - `python3 -cimport\ os\;os.system\('id'\)` (`43d5aa5=[]`)
+       - `python3 -c__import__\('os'\).system\('id'\)` (`219d638=['remote-exec']`, `43d5aa5=[]`)
+       - `python3 -ceval\('1+1'\)`, `python3 -cexec\('x=1'\)` (`219d638=['remote-exec']`, `43d5aa5=[]`), and `FOO=1 python3 -Bceval\('1+1'\)` (`43d5aa5=[]`).
+       - Acceptance criterion: ensure `RISK_RULES` catches backslash-escaped Bash-valid `python`/`python3 -c` calls (both attached `-c<code>`/`-Bc<code>` and space-separated `-c <code>`) without re-introducing Bash option or command-position grammar emulation.
+    2. **Medium — Four new regression tests are invalid Bash syntax (`tests/test_safety.py:1203-1206`):** `attached_dunder_import`, `attached_bc_dunder_import`, `attached_eval`, and `attached_exec` contain unescaped `(` outside quotes (`bash -n -c` exits `2`: syntax error near unexpected token `(`), while `attached_payload_c`..`and_attached_payload` (`tests/test_safety.py:1199-1202`) put `os.remove(...)` inside single quotes so `\(` is never exercised. Replace the invalid syntax tests with Bash 3.2-valid backslash-escaped cases covering `os.remove`, `shutil.rmtree`, `urlopen`, `subprocess.run`, `os.system`, `__import__`, `eval`, `exec`, `FOO=1`, `-Bc`, and bare-plus-chained `-c` forms, verifying `bash -n` accepts each fixture.
+    3. **Low — `RISK_RULES` `remote-exec` regex matches non-Python `-ceval(`/`-cexec(` flags (`src/safety.py:57`):** Replacing `\b` with `(?:\b|(?:^|[\s\\])-[{_PY_NONARG_FLAG_CHARS}]*c)` causes unrelated commands like `echo -ceval('1')` (`219d638=[]`, `4374d20=[]`, `43d5aa5=['remote-exec']`) and `grep -ceval(1) file.txt` to trigger `remote-exec` while still missing `python3 -ceval\('1+1'\)`. Narrow or gate attached `-c` matching to `python -c` / `has_sq_shell_exec` context if feasible without adding grammar heuristics.
+  - Informational (non-blocking notes):
+    - Unquoted multiline parameter expansion (`echo 1` / `echo ${FOO:-a` / `b}` / `echo 2`) stops markers early after line 2 (`marks=[1, 2]`, `syn_ok=True`) because line 2 alone is unclosed in compound scanning; this matches the early `stop_markers` degradation preference in `AGENTS.md`.
+    - Quoted executable names (`'python3' -c '...'`, `"python3" -c '...'`) return `[]` (`219d638=['fs-destructive']`), accepted under the coarse regex trade-off.
+    - Pre-existing: `_split_leading_env_prefix()` (`src/safety.py:516`) is called only by `tests/test_safety.py:827`; `#` comments containing single-quoted risk text (`echo ok # 'rm -rf /tmp/x'`, `python3 -c 'print(1)' # 'rm -rf /tmp/x'`) remain flagged as before.
 
 ---
 
