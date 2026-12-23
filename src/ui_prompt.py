@@ -202,7 +202,7 @@ def _format_closing_status(
         try:
             cols = _term_size()[0]
         except StopIteration:
-            cols = MAX_CARD_COLS
+            cols = 80
     else:
         cols = term_cols
     max_content_w = max(1, card_cols(cols) - 2)

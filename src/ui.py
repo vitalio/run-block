@@ -594,7 +594,7 @@ def _hr_width() -> int:
     return _term_size()[0]
 
 
-MAX_CARD_COLS = 70
+MAX_CARD_COLS: int | None = None
 RULE_COLS = 48
 STEP_CARD_TITLES = ("START STEP", "END STEP")
 SECTION_PREVIEW_LINES = 6
@@ -605,6 +605,8 @@ STEP_OUT_ANSI_FILE = "out.ansi"
 
 def card_cols(term_cols: int | None = None) -> int:
     cols = term_cols if term_cols is not None else _hr_width()
+    if MAX_CARD_COLS is None:
+        return max(1, cols)
     return max(1, min(cols, MAX_CARD_COLS))
 
 
@@ -2035,8 +2037,7 @@ def format_safety_box(
             term_cols = det_cols
         if term_rows is None:
             term_rows = det_rows
-    term_cols = card_cols(term_cols)
-    max_row_len = max(24, term_cols - 2)
+    max_row_len = max(24, card_cols(term_cols) - 2)
 
     sdir = _resolve_session_dir(label, script_path)
     wdir = str(summary.get("work_dir") or "") if summary else ""

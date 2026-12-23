@@ -987,7 +987,7 @@ class TestUi(RunBlockTestCase):
         for name, box in (("start", start_box), ("end", end_box)):
             with self.subTest(card=name):
                 widths = [self.mod.display_width(ln) for ln in box.splitlines()]
-                self.assertLessEqual(max(widths), self.mod.MAX_CARD_COLS)
+                self.assertLessEqual(max(widths), 160)
                 self.assertEqual(box.count("│ Stats: "), 1)
                 self.assertEqual(box.count("Session:"), 0)
 
@@ -1833,11 +1833,15 @@ class TestTerminalTextColors(RunBlockTestCase):
         self.assertEqual(narrow.splitlines()[0].count("END SESSION"), 1)
 
     def test_inline_card_open_right_borders_and_width_caps(self):
-        self.assertEqual((self.mod.MAX_CARD_COLS, self.mod.RULE_COLS), (70, 48))
+        self.assertIsNone(self.mod.MAX_CARD_COLS)
+        self.assertEqual(self.mod.RULE_COLS, 48)
+        self.assertEqual(self.mod.card_cols(0), 1)
         body = ["Title: " + "word " * 60]
+        long_note = "word " * 40
         with unittest.mock.patch.object(self.mod, "_use_color", return_value=False):
             for cols in (30, 48, 70, 120):
-                with self.subTest(cols=cols):
+                with self.subTest(cap=None, cols=cols):
+                    self.assertEqual(self.mod.card_cols(cols), cols)
                     box, width, _ = self.mod._render_block(
                         "START STEP", body, prompt_line="-> Go? [Y/n]:", term_cols=cols, term_rows=40
                     )
@@ -1846,11 +1850,35 @@ class TestTerminalTextColors(RunBlockTestCase):
                     self.assertEqual(self.mod.display_width(rows[0]), width)
                     self.assertEqual(rows[-1], "╰" + "─" * (width - 1))
                     widest = max(self.mod.display_width(ln) for ln in rows)
-                    self.assertLessEqual(widest, min(cols, self.mod.MAX_CARD_COLS))
+                    self.assertLessEqual(widest, cols)
+                    if cols == 120:
+                        self.assertGreater(widest, 70)
                     for ln in rows[1:-1]:
                         self.assertTrue(ln.startswith("│"), msg=ln)
                         self.assertFalse(ln.endswith("│") and len(ln) > 1, msg=ln)
                     self.assertFalse(any(ch in box for ch in "╮╯┐┘"))
+            with unittest.mock.patch.object(self.mod, "MAX_CARD_COLS", 70):
+                self.assertEqual(self.mod.card_cols(0), 1)
+                self.assertEqual(self.mod.card_cols(120), 70)
+                box, width, _ = self.mod._render_block(
+                    "START STEP", body, prompt_line="-> Go? [Y/n]:", term_cols=120, term_rows=40
+                )
+                self.assertEqual(width, self.mod.RULE_COLS)
+                self.assertLessEqual(max(self.mod.display_width(ln) for ln in box.splitlines()), 70)
+            with unittest.mock.patch.object(self.mod, "MAX_CARD_COLS", 40):
+                s_box, s_width, _ = self.mod.format_safety_box(
+                    "s1/1", [], default_yes=True, note=long_note, term_cols=120, term_rows=40
+                )
+                self.assertEqual(s_width, self.mod.RULE_COLS)
+                s_rows = s_box.splitlines()
+                self.assertEqual(self.mod.display_width(s_rows[0]), self.mod.RULE_COLS)
+                self.assertEqual(s_rows[-1], "╰" + "─" * (self.mod.RULE_COLS - 1))
+                self.assertLessEqual(max(self.mod.display_width(ln) for ln in s_rows[1:-1]), 40)
+            w_box, w_width, _ = self.mod.format_safety_box(
+                "s1/1", [], default_yes=True, note=long_note, term_cols=120, term_rows=40
+            )
+            self.assertEqual(w_width, self.mod.RULE_COLS)
+            self.assertGreater(max(self.mod.display_width(ln) for ln in w_box.splitlines()[1:-1]), 70)
 
 
     def test_colorize_bundle_lines_styles_system_and_user_group_rows(self):

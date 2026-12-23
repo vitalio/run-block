@@ -137,7 +137,11 @@ class TestRunner(RunBlockTestCase):
         (s154 / "8" / self.mod.STEP_PROMPT_FILE).write_text("follow-up\n", encoding="utf-8")
         rc_copy, tty_copy = run_conflict("s154/8", "echo nope\n", "\n")
         self.assertEqual(rc_copy, 0)
-        self._assert_inline_status(tty_copy, f"✓ Copied {s154 / '8' / 'out'} + {self.mod.STEP_PROMPT_FILE} to clipboard.")
+        self._assert_inline_status(
+            tty_copy,
+            f"✓ Copied {s154 / '8' / 'out'} + {self.mod.STEP_PROMPT_FILE} to clipboard.",
+            term_cols=100,
+        )
         self.assertEqual((s154 / "8" / "out").read_text(encoding="utf-8"), orig_8_out)
         self.assertFalse((s154 / "9").exists())
         self.assertEqual(pending_dirs(), [])

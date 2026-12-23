@@ -102,8 +102,9 @@ Inline cards (`START SESSION`, `START STEP`, `END STEP`, `END SESSION`,
 `SYNTAX ERROR`) use a simplified open-right layout, separate from the
 fullscreen two-card view:
 
-- Body, prompt, and status rows wrap to `min(term_cols, MAX_CARD_COLS) - 2`
-  content columns (`MAX_CARD_COLS = 70`, so a row is at most 70 columns).
+- Body, prompt, and status rows wrap to `term_cols - 2` content columns by
+  default (`MAX_CARD_COLS: int | None = None`). Setting `MAX_CARD_COLS` to a
+  positive integer `N` restores a `min(term_cols, N) - 2` column cap.
 - Only the top and bottom rules and the left bar are drawn; there is never a
   right border, right corner, or right padding at any terminal width.
 - Top and bottom rules are `min(term_cols, RULE_COLS)` columns wide
@@ -114,5 +115,6 @@ fullscreen two-card view:
   `src/ui_editor.py`, `src/ui_viewers.py`) keep handling `"resize"`.
 
 Rejected: redrawing the inline card in place on every resize. It needs
-cursor math over wrapped rows and a `SIGWINCH` watcher in every prompt; a
-capped, open-right card that does not depend on terminal width avoids both.
+cursor math over wrapped rows and a `SIGWINCH` watcher in every prompt; an
+open-right card with fixed `RULE_COLS = 48` rules and optional
+`MAX_CARD_COLS` cap avoids both.
