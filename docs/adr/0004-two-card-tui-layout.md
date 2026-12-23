@@ -1,8 +1,8 @@
 # ADR 0004: Card Ribbon Fullscreen Layout with a Held Alternate Screen
 
 - **Status:** Accepted
-- **Date:** 2026-12-03 (revised 2026-12-12)
-- **Task:** F125 (revised by F128 and F126)
+- **Date:** 2026-12-03 (revised 2026-12-23)
+- **Task:** F125 (revised by F128, F126, and F140)
 
 ## Context
 

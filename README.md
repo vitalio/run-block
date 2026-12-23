@@ -175,10 +175,12 @@ Every block runs with these variables in its environment:
 ## Interactive TUI & Keyboard Shortcuts
 
 All inline TUI cards clamp overflowing sections to the visible terminal height
-(`... +N more`) and wrap long lines at up to 70 columns behind an open-right
-`│ ` left bar (top and bottom rules are at most 48 columns wide; no right
-border is drawn). Inline cards do not redraw on terminal resize (`SIGWINCH`);
-they redraw only after an in-place edit, while fullscreen views keep reflowing.
+(`... +N more`) and wrap long lines to the full terminal width by default
+(with an optional in-code `MAX_CARD_COLS` cap in `src/ui.py`) behind an
+open-right `│ ` left bar (top and bottom rules are at most 48 columns wide; no
+right border is drawn). Inline cards do not redraw on terminal resize
+(`SIGWINCH`); they redraw only after an in-place edit, while fullscreen views
+keep reflowing.
 Bracketed prompts highlight the `Enter`
 default in uppercase (`[Y/n]`, `[y/N]`), while `START STEP` safety warnings use
 lowercase `[y/n]` and require an explicit `y` or `n`.
