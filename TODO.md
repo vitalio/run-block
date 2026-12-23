@@ -1,7 +1,7 @@
-### 🔎 [REVIEW] F140: Expand inline cards to full terminal width by default with optional MAX_CARD_COLS cap
+### 🎯 [NEXT] F140: Expand inline cards to full terminal width by default with optional MAX_CARD_COLS cap
 
 > - **Depends on:** `F139`
-> - **Note:** Default inline cards to full terminal width with optional MAX_CARD_COLS cap; keep RULE_COLS = 48 independent and fall back to 80 in _format_closing_status().
+> - **Note:** changes requested: stale 70-column inline card width in README.md
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/ui.py` (`MAX_CARD_COLS`, `card_cols()`, `rule_cols()`, `format_safety_box()`), `src/ui_prompt.py` (`_format_closing_status()`), `docs/adr/0004-two-card-tui-layout.md`, `AGENTS.md`, `tests/test_ui.py`, `tests/test_ui_prompt.py`.
@@ -16,6 +16,18 @@
   - When `MAX_CARD_COLS` is set to a positive integer `N` (e.g. `70`) in `src/ui.py`, `card_cols(term_cols)` caps inline card width at `min(term_cols, N)` while `rule_cols(term_cols)` continues using `min(term_cols, RULE_COLS)`.
   - `_format_closing_status()` handles `term_cols=None` fallback cleanly when `MAX_CARD_COLS` is `None`.
   - Covered by unit tests in `tests/test_ui.py` and `tests/test_ui_prompt.py` (testing both `MAX_CARD_COLS = None` and integer `MAX_CARD_COLS` override), `AGENTS.md` and `docs/adr/0004-two-card-tui-layout.md` are updated, and `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Review (a792de1 — changes requested):
+  - Delivered & verified:
+    - `src/ui.py` (`MAX_CARD_COLS: int | None = None`, `card_cols()`, `rule_cols()`, `format_safety_box()`) defaults inline cards to full terminal width (`max(1, cols)`) while preserving integer capping (`max(1, min(cols, MAX_CARD_COLS))`), keeping `RULE_COLS = 48` independent by passing raw `term_cols` to `_render_block()` (matching `format_clipboard_box()`), and leaving `card_min_cols` untouched.
+    - `src/ui_prompt.py` (`_format_closing_status()`) replaces the `StopIteration` fallback from `MAX_CARD_COLS` to `80` so `MAX_CARD_COLS = None` never passes `None` into `card_cols()`.
+    - `docs/adr/0004-two-card-tui-layout.md` (`Inline cards`) and `AGENTS.md` accurately document `MAX_CARD_COLS: int | None = None`, unchanged `RULE_COLS = 48`, open-right borders, and non-`SIGWINCH` inline prompt behavior.
+    - `tests/test_ui.py` (`test_inline_card_open_right_borders_and_width_caps`, `test_step_cards_cap_width_and_render_phase_sections`), `tests/test_ui_prompt.py` (`test_closing_status_fallback_and_optional_card_cap`), and `tests/test_runner.py` (passing `term_cols=100` to `_assert_inline_status()`) cover both `MAX_CARD_COLS = None` and integer caps (`40`, `50`, `70`) plus `StopIteration` fallback.
+    - Verification passed on Python 3.9.6: `bash -n install.sh`, `ast.parse` on modified Python files, `python3 build.py --check`, and `python3 -m unittest discover -s tests` (`Ran 381 tests in 26.438s`, `OK`). No `MAX_CARD_COLS` CLI flag, environment variable, or config key was added.
+    - Manual checks confirmed `card_cols(120)`/`card_cols(30)`/`rule_cols(120)` across `MAX_CARD_COLS` values `None`, `70`, `40`, `0`, and `-5`, and confirmed `format_safety_box()`, `format_prompt_box()`, and `format_info_box()` expand up to `120` columns while keeping top/bottom rules at `48` columns.
+  - To fix:
+    1. **Medium — User-facing documentation drift in `README.md:178` (`Interactive TUI & Keyboard Shortcuts`):** `README.md` still states inline cards "wrap long lines at up to 70 columns behind an open-right `│ ` left bar (top and bottom rules are at most 48 columns wide; no right border is drawn)", left over from `739123e` (`F130`). `a792de1` reversed that default to full terminal width (`MAX_CARD_COLS: int | None = None`), so `README.md` directly contradicts the implemented behavior, `AGENTS.md`, and `docs/adr/0004-two-card-tui-layout.md`. Update `README.md:177-181` to state that inline TUI cards use the full terminal width by default (with optional in-code `MAX_CARD_COLS` cap in `src/ui.py`) while keeping `48`-column rules, open-right borders, and non-`SIGWINCH` behavior documented accurately, and re-run `python3 build.py --check`.
+    2. **Informational (non-blocking notes):** `tests/test_ui.py:971` retains the method name `test_step_cards_cap_width_and_render_phase_sections` after changing its assertion to `160`; `tests/test_ui.py:1882-1883` has an extra blank line before `test_colorize_bundle_lines_styles_system_and_user_group_rows`; and `docs/adr/0004-two-card-tui-layout.md:4-5` still lists its prior revision metadata (`2026-12-12`, `F125`/`F128`/`F126`).
 
 ---
 
