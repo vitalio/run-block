@@ -105,6 +105,20 @@ rules are loaded via `.context.bundle`.
   `<session>/0` and step output (`<step>/out`, `<step>/out.ansi`), failing
   closed with `[<label>] POST-RUN ERROR (exit <rc>): output suppressed by
   Bundle-Post-Run (<stderr_summary>)`.
+- Shell lexing & static risk triage vs OS sandbox (`src/shell_lex.py`,
+  `src/safety.py`, `src/sandbox.py`): `src/shell_lex.py` owns the single
+  stack-based Bash quote/expansion/compound state machine (shared across
+  top-level scripts, `$(...)`, `"$(...)"`, `${...}`, and memoized `$((...))` /
+  `((...))` arithmetic-vs-subshell spans, with barrier-scoped double-quote
+  inheritance and closer recovery), logical-line/heredoc folding, pure
+  variable/array assignment parsing, and top-level (`depth == 0`) progress
+  marker instrumentation. `src/safety.py` consumes `src/shell_lex.py`
+  primitives without duplicating quote or compound tokenizers, running
+  `_analyze_python_ast()` on Python heredocs and cleanly parseable direct
+  `python -c` literals while leaving dynamic/interpolated `-c` arguments and
+  opaque wrappers (`env -S`) to fail-closed `RISK_RULES` regex triage; runtime
+  isolation is enforced by `src/sandbox.py` (`bwrap` / `sandbox-exec` and
+  `scrub_child_env()`).
 - Sandbox mounts: resolve the session working directory from `Bundle-Workdir`
   (falling back only to `Workdir` in `<session>/0`) and writable mounts only via
   `get_session_mounts()`, which drops `/`, `$HOME`, ancestors of `Workdir` or
