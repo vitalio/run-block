@@ -786,15 +786,21 @@ class TestShellLex(RunBlockTestCase):
             ("ambig_ddp", f"echo {d}((echo 1) && echo 2)\necho after\n", [1]),
             ("unclosed_paren", "echo before\n(\necho inside\necho after\n", [1, 2]),
             ("unclosed_quote", "echo before\necho 'unclosed\necho after\n", [1, 2]),
+            ("unclosed_param", f"echo 1\necho {d}{{FOO:-bar\necho 2\n", [1, 2]),
+            ("unclosed_param_nested_q", f'echo 1\necho {d}{{FOO:-"ok"\necho 2\n', [1, 2]),
+            ("unclosed_param_nested_cs", f"echo 1\necho {d}{{FOO:-{d}(echo hi\necho 2\n", [1, 2]),
+            ("closed_param_continues", f"echo 1\necho {d}{{FOO:-bar}}\necho 2\n", [1, 2, 3]),
         ):
             with self.subTest(inst=lbl):
                 steps = [{"line": idx, "step": idx, "desc": ln} for idx, ln in enumerate(sc.splitlines(), 1) if ln.strip()]
                 inst = self.mod.instrument_script_for_progress(sc, steps)
                 marks = [ln.strip() for ln in inst.splitlines() if "__RB_STEP__:" in ln]
                 self.assertEqual(marks, [f"printf '%s\\n' '__RB_STEP__:{n}'" for n in exp_marks])
-                if lbl in ("valid_arith", "c_for", "ambig_bare_dp", "ambig_nested_dp"):
+                if lbl in ("valid_arith", "c_for", "ambig_bare_dp", "ambig_nested_dp", "closed_param_continues"):
                     ok_syn, syn_err, _ = self.mod.check_script_syntax(inst, self.tmp)
                     self.assertTrue(ok_syn, syn_err)
+        inst_default = self.mod.instrument_script_for_progress(f"echo 1\necho {d}{{FOO:-bar\necho 2\n")
+        self.assertNotIn("__RB_STEP__:3", inst_default)
 
 
 if __name__ == "__main__":
