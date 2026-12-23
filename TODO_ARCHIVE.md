@@ -1,3 +1,36 @@
+### ✅ [DONE] F140: Expand inline cards to full terminal width by default with optional MAX_CARD_COLS cap
+
+> - **Depends on:** `F139`
+> - **Note:** 2026-12-24, verified: a792de1 full-width inline cards and 96d91b9 README.md/ADR 0004 sync pass build check and 381 tests; two non-blocking test style notes left as-is
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/ui.py` (`MAX_CARD_COLS`, `card_cols()`, `rule_cols()`, `format_safety_box()`), `src/ui_prompt.py` (`_format_closing_status()`), `docs/adr/0004-two-card-tui-layout.md`, `AGENTS.md`, `tests/test_ui.py`, `tests/test_ui_prompt.py`.
+- Use full terminal width by default for inline cards (`START SESSION`, `START STEP`, `END STEP`, `END SESSION`, `STEP ALREADY EXISTS`, `SESSION COMPLETED`, `CLEAN SESSIONS`, `NOT RUN`, `SYNTAX ERROR`) while allowing a quick in-code fixed-width cap via `MAX_CARD_COLS`:
+  - Change `MAX_CARD_COLS: int | None = None` in `src/ui.py` (default `None` for full terminal width; setting a positive integer such as `70` restores a fixed column cap) without adding new CLI flags, environment variables, or user config keys, and leave fullscreen TUI `card_min_cols` untouched.
+  - Update `card_cols(term_cols)` in `src/ui.py` to return `max(1, cols)` when `MAX_CARD_COLS is None` and `max(1, min(cols, MAX_CARD_COLS))` when `MAX_CARD_COLS` is an integer.
+  - Keep `RULE_COLS = 48` and `rule_cols()` unchanged for top and bottom horizontal rules, and pass raw `term_cols` (rather than `card_cols(term_cols)`) from `format_safety_box()` into `_render_block()` (matching `format_clipboard_box()`) so `rule_cols()` stays independent of `MAX_CARD_COLS`.
+  - Replace the `cols = MAX_CARD_COLS` fallback on `StopIteration` in `_format_closing_status()` (`src/ui_prompt.py`) with `80` (matching `_term_size()`) so `MAX_CARD_COLS = None` never passes `None` into `card_cols()`.
+  - Sync `docs/adr/0004-two-card-tui-layout.md` (`Inline cards`) and `AGENTS.md` to document `MAX_CARD_COLS: int | None = None` alongside unchanged `RULE_COLS = 48`, open-right borders, and non-`SIGWINCH` inline prompt behavior.
+- Acceptance criteria:
+  - With default `MAX_CARD_COLS = None`, inline cards wrap body, prompt, and closing status rows to `term_cols - 2` content columns across wide terminals instead of capping at `70` columns, while top and bottom rules remain `min(term_cols, RULE_COLS)` (`48`) and open-right borders draw no right wall or right corners.
+  - When `MAX_CARD_COLS` is set to a positive integer `N` (e.g. `70`) in `src/ui.py`, `card_cols(term_cols)` caps inline card width at `min(term_cols, N)` while `rule_cols(term_cols)` continues using `min(term_cols, RULE_COLS)`.
+  - `_format_closing_status()` handles `term_cols=None` fallback cleanly when `MAX_CARD_COLS` is `None`.
+  - Covered by unit tests in `tests/test_ui.py` and `tests/test_ui_prompt.py` (testing both `MAX_CARD_COLS = None` and integer `MAX_CARD_COLS` override), `AGENTS.md` and `docs/adr/0004-two-card-tui-layout.md` are updated, and `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Review (a792de1 — changes requested):
+  - Delivered & verified:
+    - `src/ui.py` (`MAX_CARD_COLS: int | None = None`, `card_cols()`, `rule_cols()`, `format_safety_box()`) defaults inline cards to full terminal width (`max(1, cols)`) while preserving integer capping (`max(1, min(cols, MAX_CARD_COLS))`), keeping `RULE_COLS = 48` independent by passing raw `term_cols` to `_render_block()` (matching `format_clipboard_box()`), and leaving `card_min_cols` untouched.
+    - `src/ui_prompt.py` (`_format_closing_status()`) replaces the `StopIteration` fallback from `MAX_CARD_COLS` to `80` so `MAX_CARD_COLS = None` never passes `None` into `card_cols()`.
+    - `docs/adr/0004-two-card-tui-layout.md` (`Inline cards`) and `AGENTS.md` accurately document `MAX_CARD_COLS: int | None = None`, unchanged `RULE_COLS = 48`, open-right borders, and non-`SIGWINCH` inline prompt behavior.
+    - `tests/test_ui.py` (`test_inline_card_open_right_borders_and_width_caps`, `test_step_cards_cap_width_and_render_phase_sections`), `tests/test_ui_prompt.py` (`test_closing_status_fallback_and_optional_card_cap`), and `tests/test_runner.py` (passing `term_cols=100` to `_assert_inline_status()`) cover both `MAX_CARD_COLS = None` and integer caps (`40`, `50`, `70`) plus `StopIteration` fallback.
+    - Verification passed on Python 3.9.6: `bash -n install.sh`, `ast.parse` on modified Python files, `python3 build.py --check`, and `python3 -m unittest discover -s tests` (`Ran 381 tests in 26.438s`, `OK`). No `MAX_CARD_COLS` CLI flag, environment variable, or config key was added.
+    - Manual checks confirmed `card_cols(120)`/`card_cols(30)`/`rule_cols(120)` across `MAX_CARD_COLS` values `None`, `70`, `40`, `0`, and `-5`, and confirmed `format_safety_box()`, `format_prompt_box()`, and `format_info_box()` expand up to `120` columns while keeping top/bottom rules at `48` columns.
+  - To fix:
+    1. **Medium — User-facing documentation drift in `README.md:178` (`Interactive TUI & Keyboard Shortcuts`):** `README.md` still states inline cards "wrap long lines at up to 70 columns behind an open-right `│ ` left bar (top and bottom rules are at most 48 columns wide; no right border is drawn)", left over from `739123e` (`F130`). `a792de1` reversed that default to full terminal width (`MAX_CARD_COLS: int | None = None`), so `README.md` directly contradicts the implemented behavior, `AGENTS.md`, and `docs/adr/0004-two-card-tui-layout.md`. Update `README.md:177-181` to state that inline TUI cards use the full terminal width by default (with optional in-code `MAX_CARD_COLS` cap in `src/ui.py`) while keeping `48`-column rules, open-right borders, and non-`SIGWINCH` behavior documented accurately, and re-run `python3 build.py --check`.
+    2. **Informational (non-blocking notes):** `tests/test_ui.py:971` retains the method name `test_step_cards_cap_width_and_render_phase_sections` after changing its assertion to `160`; `tests/test_ui.py:1882-1883` has an extra blank line before `test_colorize_bundle_lines_styles_system_and_user_group_rows`; and `docs/adr/0004-two-card-tui-layout.md:4-5` still lists its prior revision metadata (`2026-12-12`, `F125`/`F128`/`F126`).
+
+---
+
 ### ✅ [DONE] F141: Simplify shell_lex.py and fail-closed python -c risk scanning
 
 > - **Depends on:** `F136`
@@ -503,35 +536,7 @@
 
 ---
 
-### ✅ [DONE] B33: Align test suite with Python rules: safe_repr override, postponed annotations, in-process CLI checks, and mirrored test files
-
-> - **Depends on:** `B27 -> B31 -> B32 -> B37 -> B35`
-> - **Note:** 2026-12-18, Verified safe_repr short=True override, postponed annotations in src/header.py and tests, in-process CLI and build.py checks, unused import cleanup, and 27 mirrored test modules (320 tests passing)
-
-- Bump: `PATCH`
-- Bring `tests/` and `src/header.py` into full compliance with `vitalio/agents-rules:lang/python` and testing layout rules:
-  - **Bounded `safe_repr` diagnostics (`tests/helpers.py`)**: override `unittest.case.safe_repr = lambda obj, short=True: unittest.util.safe_repr(obj, short=short)` in `tests/helpers.py` so failed `assertIn` / `assertNotIn` assertions truncate large buffers instead of dumping full text with `short=False`.
-  - **Postponed annotations rule (`from __future__ import annotations`)**: remove unnecessary `from __future__ import annotations` from files that have no annotations (`src/header.py`, `tests/test_config.py`, `tests/test_inspect_cmd.py`, `tests/test_ui_markdown.py`, `tests/test_ui_ribbon.py`) or only Python 3.9-compatible annotations (`tests/test_agent.py`, `tests/test_bundle.py`, `tests/test_cli.py`, `tests/test_fix.py`, `tests/test_reply.py`, `tests/test_safety.py`, `tests/test_ui.py`, `tests/test_ui_dialogue.py`, `tests/test_ui_history.py`, `tests/test_ui_sections.py`), keeping it only in files whose annotations use `X | Y` or forward references.
-  - **In-process CLI tests (`tests/test_cli.py`)**: replace redundant `self._run_subprocess([str(SCRIPT), "-h"])` calls in `test_help_layout_width_and_alignment`, `test_help_lists_session_inspection_flags`, and `test_done_cli_flags_and_help` with in-process `self._run(...)` (keeping a single process-boundary smoke test in `test_help_and_version`), and test `build.main(["-h"])` / `build.main(["--check"])` in-process instead of spawning `subprocess.run([sys.executable, str(ROOT / "build.py"), ...])`.
-  - **Mirrored modular test files (`tests/test_*.py`)**: split oversized `tests/test_bundle.py` (2498L) and `tests/test_ui.py` (2447L) into mirrored test modules matching `src/` (`tests/test_bundle_parse.py`, `tests/test_bundle_plan.py`, `tests/test_bundle_view.py`, `tests/test_ui_info.py`, `tests/test_ui_prompt.py`).
-- Acceptance criteria:
-  - `tests/helpers.py` overrides `unittest.case.safe_repr` to default `short=True`.
-  - Only files using Python 3.10+ annotation syntax (`|`) or forward references import `from __future__ import annotations`.
-  - Every `src/<module>.py` (except `header.py`) has a corresponding `tests/test_<module>.py`, and no test file exceeds ~1200 lines.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
-- Review (9d0f067 — changes requested):
-  - Delivered & verified:
-    - Bounded `unittest.case.safe_repr` override (`short=True` by default) in `tests/helpers.py` and truncation regression test `TestCli.test_safe_repr_truncates_large_containers_by_default` in `tests/test_cli.py`.
-    - Removal of unnecessary `from __future__ import annotations` from the 14 `tests/test_*.py` modules that do not use `X | Y` unions or forward references (retaining it in `tests/helpers.py`, `tests/test_runner.py`, and `tests/test_ui_layout.py`).
-    - In-process CLI help and `build.main(["-h"])` / `build.main(["--check"])` invocations in `tests/test_cli.py` (keeping a single process-boundary smoke test in `test_help_and_version`).
-    - Mirrored test module split (`tests/test_bundle_parse.py`, `tests/test_bundle_plan.py`, `tests/test_bundle_view.py`, `tests/test_ui_info.py`, `tests/test_ui_prompt.py`, plus relocated suites in `tests/test_safety.py` and `tests/test_session_meta.py`), giving every non-header `src/<module>.py` a mirrored `tests/test_<module>.py` under 1200 lines with all 319 unit tests preserved.
-  - To fix:
-    1. `src/header.py` (`assemble_source()` in `build.py` and generated `./run`): restore `from __future__ import annotations` at the top of `src/header.py` (right after the module docstring) and rebuild `./run` (`python3 build.py && python3 build.py --check`). Although `src/header.py` has no annotations of its own (and the initial `B33` spec erroneously listed `src/header.py` alongside annotation-free test files), `src/header.py` is the single top-of-file import header concatenated ahead of all 27 other `src/*.py` modules into `./run` (`AGENTS.md`: `Single-header stdlib imports & module order`). Because `./run` contains 802 Python 3.10+ `X | Y` union annotations across `src/*.py` (starting at `./run:143` with `str | None`) and Python forbids `from __future__` imports mid-file, removing `from __future__ import annotations` from `src/header.py` stripped it from `./run`, violating the `Postponed annotations` rule on the built executable and crashing on import/startup under Python 3.9 with `TypeError: unsupported operand type(s) for |: 'type' and 'NoneType'`. Add a unit check in `tests/test_cli.py` asserting via `ast.parse` that `./run` includes `from __future__ import annotations` whenever its AST contains `ast.BitOr` (`X | Y`) annotation nodes.
-    2. `tests/test_cli.py`, `tests/test_fix.py`, `tests/test_inspect_cmd.py`, `tests/test_ui_dialogue.py`, and `tests/test_ui_viewers.py`: remove unused top-level imports (`load_module` in `tests/test_cli.py`; `INSTALL_SH`, `ROOT`, `SCRIPT`, and `load_module` in `tests/test_fix.py`; `INSTALL_SH`, `ROOT`, and `load_module` in `tests/test_inspect_cmd.py`; `re` in `tests/test_ui_dialogue.py`; `json` in `tests/test_ui_viewers.py`) so all test modules have zero unused imports.
-
----
-
+- ✅ [DONE] B33: Align test suite with Python rules: safe_repr override, postponed annotations, in-process CLI checks, and mirrored test files — *2026-12-18, Verified safe_repr short=True override, postponed annotations in src/header.py and tests, in-process CLI and build.py checks, unused import cleanup, and 27 mirrored test modules (320 tests passing)* · depends: `B27 -> B31 -> B32 -> B37 -> B35`
 - ✅ [DONE] B34: Mark generated single-file run executable as -diff in .gitattributes — *2026-12-18, 2243d22: verified .gitattributes run -diff rule and isolated git diff/log/show unit tests* · depends: `B27 -> B31 -> B32 -> B37 -> B35 -> B33`
 - ✅ [DONE] B35: Split src/reply.py and tests/test_reply.py into modular block parser and reply dispatch layers — *2026-12-18, 2924d69: verified AST split of src/reply_parse.py and src/reply.py with mirrored test_reply_parse.py and test_reply.py suites* · depends: `B27 -> B31 -> B32 -> B37`
 - ✅ [DONE] B37: Preserve unfenced --fix target in normalize_api_tool_script and strip indented bullet prefixes in inline headers — *2026-12-18, 55e5ba5: verified unfenced --fix target preservation in normalize_api_tool_script and indented list-marker stripping in inline headers* · depends: `B27 -> B31 -> B32`
