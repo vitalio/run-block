@@ -54,7 +54,7 @@ RISK_RULES: list[tuple[str, str, re.Pattern[str]]] = [
             r"|[A-Za-z_][A-Za-z0-9_]*\+?=(?:\"(?:\\.|[^\"\\])*\"|'[^']*'|[^\s;|&()]*)\s+)*(?:sh|bash|zsh|python3?)\b"
             r"|\bsubprocess\.(?:run|Popen|call|check_call|check_output)\s*\("
             r"|\bos\.(?:system|popen|execl|execle|execlp|execv|execve|execvp|spawnl|spawnv)\s*\("
-            r"|\b(?:eval|exec|__import__)\s*\()"
+            rf"|(?:\b|(?:^|[\s\\])-[{_PY_NONARG_FLAG_CHARS}]*c)(?:eval|exec|__import__)\s*\()"
         ),
     ),
     (
@@ -126,10 +126,7 @@ _SHELL_EXEC_CMD_RE = re.compile(
     r"(?:^|[;|&(`{\s])(?:sh|bash|zsh|dash|ksh)\s+(?:-[A-Za-z]+\s+)*-c\b"
     r"|\bssh\s+"
     r"|\b(?:/usr/bin/|/bin/)?env\s+[^\n]*(?:-[iv0]*S|--split-string)\b"
-    rf"|(?:^|[;|&(`{{\s/])python(?:3(?:\.[0-9]+)?)?"
-    rf"(?:\s+(?:-[{_PY_NONARG_FLAG_CHARS}0-9]+|-[WX]\s*[^\s;|&()]+|--check-hash-based-pycs(?:=|\s+)[^\s;|&()]+|"
-    r"(?:[0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?(?:&>>?|>>?|<<[-<]?|<&|>&|<>|>\|?|<)\s*[^\s;|&()]+))*"
-    rf"\s+-[{_PY_NONARG_FLAG_CHARS}]*c\b"
+    rf"|(?:^|[;|&(`{{\s/])python(?:3(?:\.[0-9]+)?)?\b[^\n]*\s+-[{_PY_NONARG_FLAG_CHARS}]*c"
 )
 
 
@@ -1236,13 +1233,17 @@ def scan_script_risks(script_text: str) -> list[dict[str, object]]:
         if bare_py is not None:
             lit_s, lit_e, mask_rep, code_off, py_src = bare_py
             py_invocations: list[tuple[int, str]] = [(code_off, py_src)]
-            masked_raw = raw_line[:lit_s] + mask_rep + raw_line[lit_e:]
+            masked_prefix = raw_line[:lit_s] + mask_rep
+            tail_raw = raw_line[lit_e:]
+            masked_stripped = (masked_prefix + tail_raw).strip()
+            tail_cmd_view = _strip_single_quoted_literals(tail_raw)
+            cmd_view = (masked_prefix + tail_cmd_view).strip()
+            has_sq_shell_exec = bool(_SHELL_EXEC_CMD_RE.search(tail_cmd_view))
         else:
             py_invocations = []
-            masked_raw = raw_line
-        masked_stripped = masked_raw.strip()
-        cmd_view = _strip_single_quoted_literals(masked_stripped)
-        has_sq_shell_exec = bool(_SHELL_EXEC_CMD_RE.search(cmd_view))
+            masked_stripped = raw_line.strip()
+            cmd_view = _strip_single_quoted_literals(masked_stripped)
+            has_sq_shell_exec = bool(_SHELL_EXEC_CMD_RE.search(cmd_view))
         matched_shell_cats: set[str] = set()
         for category, desc, pat in active_rules:
             if category in ("unicode-spoof", "secrets-exposure"):
