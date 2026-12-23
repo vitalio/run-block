@@ -1,7 +1,7 @@
-### 🎯 [NEXT] B46: Scan Python AST risks on env-prefixed and env-wrapped python -c commands
+### 🔎 [REVIEW] B46: Scan Python AST risks on env-prefixed and env-wrapped python -c commands
 
 > - **Depends on:** `F139`
-> - **Note:** changes requested: preserve cmdsubs inside parameter/arithmetic expansions in -c args, fix nested double-quoted parameter quote tracking, and flush heredoc span_start/subshells on double-quoted cmdsubs
+> - **Note:** extracted cmdsubs inside parameter/arithmetic expansions in -c args, tracked nested double-quoted parameter frames, and isolated heredoc subshell spans
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/safety.py` (`scan_script_risks()`), `tests/test_safety.py`.

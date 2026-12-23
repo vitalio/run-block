@@ -1943,6 +1943,184 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
             ],
         )
 
+    def test_cmdsubs_in_param_arith_expansions_nested_dq_quotes_and_heredoc_subshells(self):
+        d = chr(36)
+        bt = "`"
+        scan = self.mod.scan_script_risks
+
+        # 1. Command substitutions inside ${...} and $((...)) in python/python3 -c arguments
+        dash_c_exp_cases = [
+            (
+                "dq_param_shell_risk",
+                f'python3 -c "print(\'{d}{{FOO:-{d}(rm -rf /tmp/x)}}\')"\n',
+                [("fs-destructive", f'python3 -c "print(\'{d}{{FOO:-{d}(rm -rf /tmp/x)}}\')"')],
+            ),
+            (
+                "concat_unq_param_shell_risk",
+                f"FOO=1 python3 -c 'x = '{d}{{FOO:-{d}(rm -rf /tmp/x)}}'; print(x)'\n",
+                [("fs-destructive", f"FOO=1 python3 -c 'x = '{d}{{FOO:-{d}(rm -rf /tmp/x)}}'; print(x)'")],
+            ),
+            (
+                "concat_unq_param_shell_and_outer_ast_risk",
+                f"FOO=1 python3 -c 'import urllib.request; x = '{d}{{FOO:-{d}(rm -rf /tmp/x2)}}"
+                '\'; urllib.request.urlopen("https://example.com")\'\n',
+                [
+                    (
+                        "fs-destructive",
+                        f"FOO=1 python3 -c 'import urllib.request; x = '{d}{{FOO:-{d}(rm -rf /tmp/x2)}}"
+                        '\'; urllib.request.urlopen("https://example.com")\'',
+                    ),
+                    ("net-write", "urllib.request.urlopen('https://example.com')"),
+                ],
+            ),
+            (
+                "dq_param_nested_python_ast_escaped_inner_quotes",
+                f'FOO=1 python3 -c "print(\'{d}{{FOO:-{d}(BAR=1 python3 -c \'import subprocess; subprocess.run([\\"id\\"])\')}}\')"\n',
+                [("remote-exec", "subprocess.run(['id'])")],
+            ),
+            (
+                "dq_param_nested_python_ast_unescaped_inner_quotes",
+                f'FOO=1 python3 -c "print(\'{d}{{FOO:-{d}(BAR=1 python3 -c \'import subprocess; subprocess.run(["id"])\')}}\')"\n',
+                [("remote-exec", "subprocess.run(['id'])")],
+            ),
+            (
+                "dq_param_nested_python_dq_rmtree_no_duplicate",
+                f'FOO=1 python3 -c "print(\'{d}{{FOO:-{d}(BAR=1 python3 -c "import shutil; shutil.rmtree(\'/tmp/nodup\')")}}\')"\n',
+                [("fs-destructive", "shutil.rmtree('/tmp/nodup')")],
+            ),
+            (
+                "dq_arith_cmdsub_shell_risk",
+                f'python3 -c "print({d}(( 1 + {d}(rm -rf /tmp/x; echo 1) )))"\n',
+                [("fs-destructive", f'python3 -c "print({d}(( 1 + {d}(rm -rf /tmp/x; echo 1) )))"')],
+            ),
+            (
+                "unq_arith_cmdsub_nested_python_ast",
+                f"FOO=1 python3 -c 'x = '{d}(( 1 + {d}(env BAR=1 python3 -c 'import os; os.remove(\"/tmp/ar_py\")') ))'; print(x)'\n",
+                [("fs-destructive", "os.remove('/tmp/ar_py')")],
+            ),
+            (
+                "dq_nested_param_backtick_and_sq_inside_dq_param",
+                f'python3 -c "print(\\"{d}{{A:-{d}{{B:-{bt}sudo systemctl restart ssh{bt}}}}}\\", \\"{d}{{C:-\'{d}(rm -rf /tmp/dq_sq_exec)\'}}\\")"\n',
+                [
+                    (
+                        "fs-destructive",
+                        f'python3 -c "print(\\"{d}{{A:-{d}{{B:-{bt}sudo systemctl restart ssh{bt}}}}}\\", \\"{d}{{C:-\'{d}(rm -rf /tmp/dq_sq_exec)\'}}\\")"',
+                    ),
+                    (
+                        "privilege-system",
+                        f'python3 -c "print(\\"{d}{{A:-{d}{{B:-{bt}sudo systemctl restart ssh{bt}}}}}\\", \\"{d}{{C:-\'{d}(rm -rf /tmp/dq_sq_exec)\'}}\\")"',
+                    ),
+                ],
+            ),
+            (
+                "unq_param_single_quoted_cmdsub_stays_inert",
+                f"FOO=1 python3 -c 'x = '{d}{{FOO:-'{d}(rm -rf /tmp/inert_unq_sq)'}}'; print(x)'\n",
+                [],
+            ),
+        ]
+        for label, script, expected in dash_c_exp_cases:
+            with self.subTest(dash_c_exp=label):
+                res = scan(script)
+                self.assertEqual([(r["category"], r["snippet"]) for r in res], expected)
+
+        # 2. Nested "${...}" double quotes with apostrophes in cd, for, echo, and assignments
+        nested_dq_cases = [
+            (
+                "cd_nested_dq_apostrophe_python_ast",
+                f'cd "{d}{{DIR:-"it\'s {d}(FOO=1 python3 -c \'import shutil; shutil.rmtree(\\"/tmp/x\\")\')"}}"\n',
+                [("fs-destructive", "shutil.rmtree('/tmp/x')")],
+            ),
+            (
+                "for_nested_dq_apostrophe_python_ast",
+                f'for x in "{d}{{ITEMS:-"it\'s {d}(FOO=1 python3 -c \'import shutil; shutil.rmtree(\\"/tmp/x\\")\' )"}}"; do\n'
+                '  echo "ok"\n'
+                "done\n",
+                [("fs-destructive", "shutil.rmtree('/tmp/x')")],
+            ),
+            (
+                "echo_nested_dq_apostrophe_escaped_and_unescaped",
+                f'echo "{d}{{MSG:-"it\'s {d}(FOO=1 python3 -c \'import subprocess; subprocess.run([\\"id\\"])\')"}}"\n'
+                f'echo "{d}{{MSG:-"it\'s {d}(FOO=1 python3 -c \'import subprocess; subprocess.run(["uid"])\')"}}"\n',
+                [
+                    ("remote-exec", "subprocess.run(['id'])"),
+                    ("remote-exec", "subprocess.run(['uid'])"),
+                ],
+            ),
+            (
+                "echo_dq_quoted_apostrophe_before_cmdsub_and_trailing_inert_sq",
+                f'echo "{d}{{MSG:-"\'"}}"{d}(FOO=1 python3 -c \'import subprocess; subprocess.run(["id"])\')\n'
+                f'echo "{d}{{MSG:-"\'"}}{d}(FOO=1 python3 -c \'import os; os.unlink("/tmp/after_q")\')"; '
+                "echo 'rm -rf /tmp/inert_trailing_sq'\n"
+                f'echo "{d}{{MSG:-"\'"}}{d}(rm -rf /tmp/shell_after_q)"; echo \'rm -rf /tmp/inert_trailing_sq2\'\n',
+                [
+                    ("remote-exec", "subprocess.run(['id'])"),
+                    ("fs-destructive", "os.unlink('/tmp/after_q')"),
+                    (
+                        "fs-destructive",
+                        f'echo "{d}{{MSG:-"\'"}}{d}(rm -rf /tmp/shell_after_q)"; echo \'rm -rf /tmp/inert_trailing_sq2\'',
+                    ),
+                ],
+            ),
+            (
+                "assign_nested_dq_apostrophe_cmdsub_not_skipped",
+                f'VAL="{d}{{MSG:-"\'"}}{d}(FOO=1 python3 -c \'import os; os.remove("/tmp/asgn_dq")\')"\n',
+                [("fs-destructive", "os.remove('/tmp/asgn_dq')")],
+            ),
+            (
+                "pure_nested_dq_without_cmdsub_stays_safe",
+                f'cd "{d}{{DIR:-"it\'s /tmp/safe_dir"}}"\n'
+                f'for x in "{d}{{ITEMS:-"it\'s item1"}}"; do\n'
+                f'  echo "{d}{{MSG:-"it\'s ok"}}"; echo \'rm -rf /tmp/safe_sq_in_loop\'\n'
+                "done\n",
+                [],
+            ),
+        ]
+        for label, script, expected in nested_dq_cases:
+            with self.subTest(nested_dq=label):
+                res = scan(script)
+                self.assertEqual([(r["category"], r["snippet"]) for r in res], expected)
+
+        # 3. Heredoc span_start flushing, closed cmdsub isolation, and "$((cmd1); cmd2)" subshells
+        heredoc_subshell_script = (
+            f'FOO="{d}(echo x) python3 - " sh <<\'EOF\'\n'
+            "rm -rf /tmp/sh_hd_after_dq_py\n"
+            "EOF\n"
+            f'FOO="{d}(python3 - --version)" sh <<\'EOF\'\n'
+            "rm -rf /tmp/sh_hd_after_closed_py_sub\n"
+            "EOF\n"
+            f'FOO="{d}(echo x) sh" cat <<\'EOF\'\n'
+            "rm -rf /tmp/inert_cat_after_dq_sh\n"
+            "EOF\n"
+            f'FOO="{d}(sh -c \'true\')" cat <<\'EOF\'\n'
+            "rm -rf /tmp/inert_cat_after_closed_sh_sub\n"
+            "EOF\n"
+            f'FOO="{d}((echo "hi"); echo "bye")" python3 - <<\'PY\'\n'
+            "import shutil\n"
+            "shutil.rmtree('/tmp/py_hd_after_subshell')\n"
+            "PY\n"
+            f'FOO="{d}((echo "a") && (echo "b) python3 - "))" cat <<\'EOF\'\n'
+            "rm -rf /tmp/inert_cat_after_chained_subshells\n"
+            "EOF\n"
+            f"MASK={d}((1 << shift)) python3 -c 'import os; os.remove(\"/tmp/after_bitshift\")'\n"
+            f'FOO="{d}(case x in a) echo hi ;; esac)" python3 - <<\'PY\'\n'
+            "import subprocess\n"
+            "subprocess.run(['id'])\n"
+            "PY\n"
+            "cat case <<'EOF'\n"
+            "rm -rf /tmp/inert_after_case_arg\n"
+            "EOF\n"
+        )
+        self.assertEqual(
+            [(r["category"], r["snippet"], r["line"]) for r in scan(heredoc_subshell_script)],
+            [
+                ("fs-destructive", "rm -rf /tmp/sh_hd_after_dq_py", 2),
+                ("fs-destructive", "rm -rf /tmp/sh_hd_after_closed_py_sub", 5),
+                ("fs-destructive", "shutil.rmtree('/tmp/py_hd_after_subshell')", 15),
+                ("fs-destructive", "os.remove('/tmp/after_bitshift')", 20),
+                ("remote-exec", "subprocess.run(['id'])", 23),
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
