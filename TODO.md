@@ -1,3 +1,19 @@
+### ⚪ [NEW] F144: Add --reasoning/--transport flags, --no-archive, and minimal --json output for external brokers
+
+> - **Depends on:** `D9`
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`), `src/runner.py` (`cmd_normal()`), `src/fix.py` (`cmd_fix()`), `src/inspect_cmd.py` (`cmd_list()`, `cmd_show()`, `cmd_done()`).
+- Add opt-in external-broker integration flags without changing default interactive behavior:
+  - Pass `--reasoning TEXT` / `--reasoning-file PATH` and `--transport api_tool` into `cmd_normal()` and `cmd_fix()` so `START STEP` renders `reasoning` and persists `<step>/plan.md` without wrapping scripts in synthetic `run -r` heredocs.
+  - Add `--no-archive` to `run --done` so a host broker can inspect or flush session artifacts before packing `<base_dir>/archive/<session>.tar.gz`.
+  - Add minimal `--json` output on `--start`, `--show`, `--list`, and `--done` (session, step, outcome, exit_code, paths) while keeping human-readable output as the default.
+- Acceptance criteria:
+  - Default interactive `run` workflows and `START STEP` / `END STEP` cards remain unchanged.
+  - Unit tests cover `--reasoning` on normal and `--fix` steps, `--no-archive` on `--done`, and `--json` schemas across `--start`, `--show`, `--list`, and `--done`.
+
+---
+
 ### 🎯 [NEXT] D9: Design machine-readable --json runner contract and extract built-in LLM API client
 
 > - **Depends on:** `F79`, `F83`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36 -> F106`, `F137 -> B44 -> B45 -> F139 -> F136 -> F141`, `F139 -> F140`, `F142`
