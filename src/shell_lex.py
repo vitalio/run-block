@@ -767,6 +767,12 @@ def _scan_shell(
     if mode == "compound":
         if atom_ckpt is not None:
             mark_d, opens, closes = atom_ckpt
+            if (
+                events is not None
+                and mark_d < len(stack)
+                and _frame_kind(stack[mark_d]).startswith(_PARAM_SUB + ":")
+            ):
+                events.append(("unclosed_param", limit, limit, False))
             del stack[mark_d:]
         elif cmdsub_ckpts:
             mark_d, sv_o, sv_c = cmdsub_ckpts[0]
@@ -1608,7 +1614,7 @@ def instrument_script_for_progress(
             return
         evs_p: list[tuple[str, int, int, bool]] = []
         _scan_shell(text_piece, 0, compound_stack, mode="compound", events=evs_p)
-        if any(e[0] == "ambig_dp" for e in evs_p):
+        if any(e[0] in ("ambig_dp", "unclosed_param") for e in evs_p):
             stop_markers = True
 
     def _append_logical_piece(piece: str, *, q_open_after: bool, cont_after: bool) -> None:

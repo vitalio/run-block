@@ -1,7 +1,7 @@
-### 🎯 [NEXT] F141: Simplify shell_lex.py and fail-closed python -c risk scanning
+### 🔎 [REVIEW] F141: Simplify shell_lex.py and fail-closed python -c risk scanning
 
 > - **Depends on:** `F136`
-> - **Note:** scope simplified: coarse fail-closed _SHELL_EXEC_CMD_RE, bare span exclusion, unclosed param expansion stop_markers
+> - **Note:** Coarsened _SHELL_EXEC_CMD_RE (plus attached -c eval/exec/__import__ matching), excluded bare AST-scanned stubs from tail sq unmasking, and stopped progress markers on unclosed ${...}
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/safety.py` (`_SHELL_EXEC_CMD_RE`, `_match_bare_py_dash_c()`, `scan_script_risks()`, `RISK_RULES`), `src/shell_lex.py` (`_advance_quote_state()`, `instrument_script_for_progress()`), `tests/test_safety.py`, `tests/test_shell_lex.py`.

@@ -1131,6 +1131,27 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
                 ("fs-destructive", "rm -rf /tmp/after_ml", 6),
             ],
         )
+        # Bare AST-scanned stub must not unmask unrelated trailing single-quoted segments
+        bare_inert_tails = (
+            "python3 -c 'print(\"ok\")'; echo 'rm -rf /tmp/x'\n"
+            "python3 -c 'print(\"ok\")' > '/tmp/rm -rf x'\n"
+            'python3 -c "print(\'ok\')"; echo \'rm -rf /tmp/x\'\n'
+        )
+        self.assertEqual(scan(bare_inert_tails), [])
+        for lbl, script, exp_cats in (
+            (
+                "chained_wrapped_py",
+                "python3 -c 'print(1)' && FOO=1 python3 -c 'import os; os.remove(\"/tmp/x\")'\n",
+                ["fs-destructive"],
+            ),
+            (
+                "semi_nospace_py",
+                "python3 -c 'print(1)';python3 -c 'import os; os.remove(\"/tmp/x\")'\n",
+                ["fs-destructive"],
+            ),
+        ):
+            with self.subTest(bare_tail=lbl):
+                self.assertEqual([r["category"] for r in scan(script)], exp_cats)
 
         # 2. Wrapped, env/env -S, attached-flag, chained, subshell, and interpolated -c fail closed
         fail_closed_cases = [
@@ -1164,6 +1185,27 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
             ("dq_ml_cmdsub", f'FOO=1 python3 -c "import os; doc = {q3}{d}(echo\nfoo){q3}; os.remove(\'/tmp/tq\')"\n', ["fs-destructive"]),
             ("posix_concat_interp", f'FOO=1 python3 -c \'import subprocess; x = \'"{d}COUNT"\'; subprocess.run(["id"])\'\n', ["remote-exec"]),
             ("wrapped_py_in_bt", f'OUT="{bt}FOO=\\"it\'s\\" python3 -c \'import urllib.request; urllib.request.urlopen(\\"https://example.com\\")\'{bt}"; echo \'rm -rf /tmp/safe\'\n', ["net-write", "fs-destructive"]),
+            ("quoted_W_space", 'python3 -W "ignore default" -c \'import os; os.remove("/tmp/qw1")\'\n', ["fs-destructive"]),
+            ("quoted_W_attached", 'python3 -W"ignore default" -c \'import os; os.remove("/tmp/qw2")\'\n', ["fs-destructive"]),
+            ("quoted_X_space", 'python3 -X "warn default" -c \'import os; os.remove("/tmp/qx1")\'\n', ["fs-destructive"]),
+            ("quoted_X_attached", 'python3 -X"warn default" -c \'import os; os.remove("/tmp/qx2")\'\n', ["fs-destructive"]),
+            ("quoted_redir_target", 'python3 2>"/tmp/a b" -c \'import os; os.remove("/tmp/qr")\'\n', ["fs-destructive"]),
+            ("attached_redir_out", "python3>/dev/null -c 'import os; os.remove(\"/tmp/ro\")'\n", ["fs-destructive"]),
+            ("attached_redir_in", "python3</dev/null -c 'import os; os.remove(\"/tmp/ri\")'\n", ["fs-destructive"]),
+            ("attached_redir_app", "python3>>/dev/null -c 'import os; os.remove(\"/tmp/ra\")'\n", ["fs-destructive"]),
+            ("attached_redir_amp", "python3&>/dev/null -c 'import os; os.remove(\"/tmp/ramp\")'\n", ["fs-destructive"]),
+            ("env_attached_redir", "FOO=1 python3>/dev/null -c 'import os; os.remove(\"/tmp/ero\")'\n", ["fs-destructive"]),
+            ("lead_and_attached_redir", "2>/dev/null python3>/dev/null -c 'import os; os.remove(\"/tmp/lro\")'\n", ["fs-destructive"]),
+            ("attached_payload_c", "python3 -cimport\\ os'; os.remove(\"/tmp/ap1\")'\n", ["fs-destructive"]),
+            ("attached_payload_bc", "python3 -Bcimport\\ os'; os.remove(\"/tmp/ap2\")'\n", ["fs-destructive"]),
+            ("env_attached_payload", "FOO=1 python3 -cimport\\ os'; os.remove(\"/tmp/ap3\")'\n", ["fs-destructive"]),
+            ("and_attached_payload", "true && FOO=1 python3 -Bcimport\\ os'; os.remove(\"/tmp/ap4\")'\n", ["fs-destructive"]),
+            ("attached_dunder_import", "python3 -c__import__('\"os\"').remove('\"/tmp/ap5\"')\n", ["remote-exec"]),
+            ("attached_bc_dunder_import", "python3 -Bc__import__('\"os\"').system('\"id\"')\n", ["remote-exec"]),
+            ("attached_eval", "python3 -ceval('\"1+1\"')\n", ["remote-exec"]),
+            ("attached_exec", "python3 -cexec('\"x=1\"')\n", ["remote-exec"]),
+            ("coarse_module_dash_c", "python3 -m unittest -c 'import shutil; shutil.rmtree(\"/tmp/not_dash_c\")'\n", ["fs-destructive"]),
+            ("coarse_script_dash_c", "python3 tool.py -c 'import shutil; shutil.rmtree(\"/tmp/tool_arg\")'\n", ["fs-destructive"]),
         ]
         for label, script, exp_cats in fail_closed_cases:
             with self.subTest(fail_closed=label):
@@ -1178,15 +1220,21 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
         )
         self.assertEqual(scan(stdin_hd), [])
 
-        # 3. Negative checks: safe code, inert quoted text, command -v, -m module, positional script arg
+        for pat_sample in (
+            "python3 -cimport\\ os",
+            "python3 -Bcimport\\ os",
+            "python3 -c__import__(\"os\").remove(\"/tmp/x\")",
+        ):
+            with self.subTest(shell_exec_re=pat_sample):
+                self.assertIsNotNone(self.mod._SHELL_EXEC_CMD_RE.search(pat_sample))
+
+        # 3. Negative checks: safe code, inert quoted text, command -v
         safe_or_inert = (
             "FOO=1 /usr/bin/env -i PYTHONPATH=src python3 -c "
             "\"from pathlib import Path; print(Path('README.md').read_text())\"\n"
             "env -S 'FOO=1 python3 -c \"print(1 + 1)\"'\n"
             "echo 'FOO=1 python3 -c \"import shutil; shutil.rmtree(\\\"/tmp/nope\\\")\"'\n"
             "command -v python3\n"
-            "python3 -m unittest -c 'import shutil; shutil.rmtree(\"/tmp/not_dash_c\")'\n"
-            "python3 tool.py -c 'import shutil; shutil.rmtree(\"/tmp/tool_arg\")'\n"
         )
         self.assertEqual(scan(safe_or_inert), [])
 
