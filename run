@@ -71,6 +71,7 @@ HELP_INSPECT_COMMANDS = (
     ("--show [session[/step]]", "Show session info (<session>), <session>/0 bundle, or block script, output, and backups"),
     ("--show <session> --part N", "Print only part N of <session>/0 (1-based part index, see --bundle-plan --json)"),
     ("--show <ref> --script|--out", "Print only a block's script or only its output"),
+    ("--show [sess] --system|--user", "Print raw [system] or [user] scope of [<session>[/0]] (no banner; default: latest session)"),
     ("--bundle-plan [opts] [sess]", "Print the Parts table and warnings from stdin or session (--order, --tree, --json)"),
     ("--plan", "Analyze the script from stdin and print the JSON execution and safety plan"),
 )
@@ -16390,6 +16391,161 @@ def load_session_bundle_plan(sdir: Path | None, bundle_path: Path | None = None)
     return None
 
 
+def _is_embedded_run_rule_part(part: dict[str, object]) -> bool:
+    kind = normalize_fragment_kind(part.get("kind"))
+    if kind not in ("rule", "rules"):
+        return False
+    ident = str(part.get("id") or part.get("name") or "").strip()
+    return bool(ident and EMBEDDED_RULE_ID_RE.search(ident))
+
+
+def _slice_bundle_parts_with_gaps(
+    bundle_text: str,
+    parts: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    """Extract each part's lines from <session>/0 along with any unframed section header in its leading gap."""
+    lines = bundle_text.replace("\r\n", "\n").splitlines()
+    n_lines = len(lines)
+    sliced: list[dict[str, object]] = []
+    prev_end = 0
+
+    for part in parts:
+        ls = part.get("line_start")
+        le = part.get("line_end")
+        if not isinstance(ls, int) or not isinstance(le, int) or ls < 1 or le < ls or le > n_lines:
+            continue
+        gap_lines = lines[prev_end : ls - 1]
+        prefix_lines = [ln for ln in gap_lines if ln.strip()]
+        had_blank_before = (prev_end == 0) or any(not ln.strip() for ln in gap_lines)
+        body_lines = list(lines[ls - 1 : le])
+        while body_lines and not body_lines[-1].strip():
+            body_lines.pop()
+        sliced.append({
+            "part": dict(part),
+            "prefix_lines": prefix_lines,
+            "body_lines": body_lines,
+            "had_blank_before": had_blank_before,
+        })
+        prev_end = le
+
+    return sliced
+
+
+def split_bundle_by_scope(
+    sdir: Path | None = None,
+    *,
+    bundle_text: str | None = None,
+    bundle_plan: dict[str, object] | None = None,
+    bash_rule_text: str = "",
+    api_rule_text: str = "",
+) -> dict[str, object]:
+    """Losslessly split <session>/0 using bundle_plan['parts'] into system and initial user scopes.
+
+    Preserves the embedded vitalio/run-block:run Bash rule by default; callers that pass
+    api_rule_text (and optionally bash_rule_text) swap that rule fragment once in system.
+    """
+    if bundle_text is None:
+        if sdir is None:
+            raise ValueError("split_bundle_by_scope requires either sdir or bundle_text")
+        bundle_path = sdir / "0"
+        if not bundle_path.is_file():
+            raise FileNotFoundError(f"session bundle not found: {bundle_path}")
+        bundle_text = bundle_path.read_text(encoding="utf-8", errors="replace")
+
+    if bundle_plan is None:
+        if sdir is not None:
+            bundle_plan = load_session_bundle_plan(sdir)
+        if bundle_plan is None:
+            exp_sess = sdir.name if sdir is not None else None
+            _, body, _, span = _split_bundle_session_span(bundle_text, expected_session=exp_sess)
+            _, parsed_plan = parse_bundle_fragments(body, boundary=None)
+            bundle_plan = reconcile_bundle_plan(parsed_plan, bundle_text, session_span=span)
+
+    parts = [dict(p) for p in (bundle_plan.get("parts") or []) if isinstance(p, dict)]
+    sliced = _slice_bundle_parts_with_gaps(bundle_text, parts)
+    tagged_sys, tagged_usr = classify_bundle_parts_for_api({
+        "parts": [{**item["part"], "_slice_idx": idx} for idx, item in enumerate(sliced)],
+    })
+
+    want_swap = bool(api_rule_text.strip())
+    swapped_rule = False
+
+    rule_items: list[tuple[list[str], bool]] = []
+    other_sys_chunks: list[str] = []
+    user_chunks: list[str] = []
+
+    system_parts: list[dict[str, object]] = []
+    user_parts: list[dict[str, object]] = []
+
+    for tagged in tagged_sys:
+        item = sliced[int(tagged["_slice_idx"])]
+        part = dict(item["part"])
+        system_parts.append(part)
+        prefix_lines = list(item["prefix_lines"])
+        body_lines = list(item["body_lines"])
+        had_blank = bool(item["had_blank_before"])
+        kind = normalize_fragment_kind(part.get("kind"), default="part")
+        if kind in ("rule", "rules"):
+            if not swapped_rule and want_swap and _is_embedded_run_rule_part(part):
+                if body_lines and SECTION_HEADER_RE.match(body_lines[0].strip()):
+                    prefix_lines.append(body_lines[0])
+                full_rule_lines = [*prefix_lines, *api_rule_text.splitlines()]
+                swapped_rule = True
+            else:
+                full_rule_lines = [*prefix_lines, *body_lines]
+                if not swapped_rule and want_swap and bash_rule_text.strip():
+                    joined_rule = "\n".join(full_rule_lines)
+                    if bash_rule_text in joined_rule:
+                        joined_rule = joined_rule.replace(bash_rule_text, api_rule_text, 1)
+                        full_rule_lines = joined_rule.splitlines()
+                        swapped_rule = True
+            if full_rule_lines:
+                rule_items.append((full_rule_lines, had_blank))
+        else:
+            sys_chunk = [*prefix_lines, *body_lines]
+            if sys_chunk:
+                other_sys_chunks.append("\n".join(sys_chunk))
+
+    for tagged in tagged_usr:
+        item = sliced[int(tagged["_slice_idx"])]
+        part = dict(item["part"])
+        user_parts.append(part)
+        chunk_lines = [*item["prefix_lines"], *item["body_lines"]]
+        if chunk_lines:
+            user_chunks.append("\n".join(chunk_lines))
+
+    rules_pieces: list[str] = []
+    for idx, (r_lines, had_blank) in enumerate(rule_items):
+        r_text = "\n".join(r_lines)
+        if idx == 0:
+            rules_pieces.append(r_text)
+        else:
+            sep = "\n\n" if had_blank else "\n"
+            rules_pieces.append(sep + r_text)
+    rules_text = "".join(rules_pieces).strip("\n")
+    agents_md_text = "\n\n".join(other_sys_chunks).strip("\n")
+
+    system_blocks: list[dict[str, str]] = []
+    if rules_text:
+        system_blocks.append({"kind": "rule", "type": "text", "text": rules_text})
+    if agents_md_text:
+        system_blocks.append({"kind": "agents_md", "type": "text", "text": agents_md_text})
+
+    system_text = "\n\n".join(b["text"] for b in system_blocks if b.get("text"))
+    user_text = "\n\n".join(user_chunks).strip("\n")
+
+    return {
+        "system": system_text,
+        "system_blocks": system_blocks,
+        "rules_text": rules_text,
+        "agents_md_text": agents_md_text,
+        "user": user_text,
+        "system_parts": system_parts,
+        "user_parts": user_parts,
+        "swapped_embedded_rule": swapped_rule,
+    }
+
+
 def _format_tok_pair(gpt_cnt: int, claude_cnt: int, *, unit: bool = True) -> str:
     lo = min(gpt_cnt, claude_cnt)
     hi = max(gpt_cnt, claude_cnt)
@@ -22243,7 +22399,7 @@ def _find_latest_session(*, restore_archived: bool = False) -> str:
     return sdir.name
 
 
-def _show_bundle_part(ref: str | None, part: int) -> int:
+def _resolve_bundle_show_target(ref: str | None, flag: str) -> tuple[str, Path, Path]:
     prog = prog_name()
     if ref is None:
         session, step = _find_latest_session(restore_archived=True), "0"
@@ -22252,13 +22408,19 @@ def _show_bundle_part(ref: str | None, part: int) -> int:
     else:
         session, step = parse_ref(f"{ref}/0", allow_fix_step=True)
     if step != "0":
-        raise SystemExit(f"{prog}: --part applies only to the <session>/0 bundle (got {session}/{step})")
+        raise SystemExit(f"{prog}: {flag} applies only to the <session>/0 bundle (got {session}/{step})")
     base = ensure_base()
     restore_archived_session(base, session)
     sdir = base / session
     bundle_path = sdir / "0"
     if not bundle_path.is_file():
         raise SystemExit(f"{prog}: bundle {session}/0 not found ({bundle_path})")
+    return session, sdir, bundle_path
+
+
+def _show_bundle_part(ref: str | None, part: int) -> int:
+    prog = prog_name()
+    session, sdir, bundle_path = _resolve_bundle_show_target(ref, "--part")
     plan = load_session_bundle_plan(sdir, bundle_path)
     if plan is None:
         raise SystemExit(f"{prog}: no bundle data found for session {session!r}")
@@ -22272,6 +22434,18 @@ def _show_bundle_part(ref: str | None, part: int) -> int:
     return 0
 
 
+def _show_bundle_scope(ref: str | None, scope: str) -> int:
+    session, sdir, _bundle_path = _resolve_bundle_show_target(ref, f"--{scope}")
+    try:
+        split = split_bundle_by_scope(sdir)
+    except (FileNotFoundError, ValueError) as exc:
+        raise SystemExit(f"{prog_name()}: {session}/0: {exc}")
+    text = str(split.get(scope) or "")
+    if text:
+        sys.stdout.write(text if text.endswith("\n") else f"{text}\n")
+    return 0
+
+
 def _read_step_artifact(path: Path, label: str, what: str) -> str:
     if not path.is_file():
         raise SystemExit(f"{prog_name()}: {what} of {label} not found ({path})")
@@ -22281,6 +22455,8 @@ def _read_step_artifact(path: Path, label: str, what: str) -> str:
 def cmd_show(ref: str | None = None, part: int | None = None, only: str | None = None) -> int:
     if part is not None:
         return _show_bundle_part(ref, part)
+    if only in ("system", "user"):
+        return _show_bundle_scope(ref, only)
     if ref and "/" not in ref:
         if only is None:
             return cmd_info(ref)
@@ -22959,46 +23135,6 @@ def process_assistant_tool_calls(
     }
 
 
-def _is_embedded_run_rule_part(part: dict[str, object]) -> bool:
-    kind = normalize_fragment_kind(part.get("kind"))
-    if kind not in ("rule", "rules"):
-        return False
-    ident = str(part.get("id") or part.get("name") or "").strip()
-    return bool(ident and EMBEDDED_RULE_ID_RE.search(ident))
-
-
-def _slice_bundle_parts_with_gaps(
-    bundle_text: str,
-    parts: list[dict[str, object]],
-) -> list[dict[str, object]]:
-    """Extract each part's lines from <session>/0 along with any unframed section header in its leading gap."""
-    lines = bundle_text.replace("\r\n", "\n").splitlines()
-    n_lines = len(lines)
-    sliced: list[dict[str, object]] = []
-    prev_end = 0
-
-    for part in parts:
-        ls = part.get("line_start")
-        le = part.get("line_end")
-        if not isinstance(ls, int) or not isinstance(le, int) or ls < 1 or le < ls or le > n_lines:
-            continue
-        gap_lines = lines[prev_end : ls - 1]
-        prefix_lines = [ln for ln in gap_lines if ln.strip()]
-        had_blank_before = (prev_end == 0) or any(not ln.strip() for ln in gap_lines)
-        body_lines = list(lines[ls - 1 : le])
-        while body_lines and not body_lines[-1].strip():
-            body_lines.pop()
-        sliced.append({
-            "part": dict(part),
-            "prefix_lines": prefix_lines,
-            "body_lines": body_lines,
-            "had_blank_before": had_blank_before,
-        })
-        prev_end = le
-
-    return sliced
-
-
 def split_bundle_for_api(
     sdir: Path | None = None,
     *,
@@ -23010,108 +23146,17 @@ def split_bundle_for_api(
     Swaps the vitalio/run-block:run rule fragment once to EMBEDDED_RULE_API in system
     while keeping <session>/0 on disk intact and excluding per-session headers from system.
     """
-    if bundle_text is None:
-        if sdir is None:
-            raise ValueError("split_bundle_for_api requires either sdir or bundle_text")
-        bundle_path = sdir / "0"
-        if not bundle_path.is_file():
-            raise FileNotFoundError(f"session bundle not found: {bundle_path}")
-        bundle_text = bundle_path.read_text(encoding="utf-8", errors="replace")
-
-    if bundle_plan is None:
-        if sdir is not None:
-            bundle_plan = load_session_bundle_plan(sdir)
-        if bundle_plan is None:
-            exp_sess = sdir.name if sdir is not None else None
-            _, body, _, span = _split_bundle_session_span(bundle_text, expected_session=exp_sess)
-            _, parsed_plan = parse_bundle_fragments(body, boundary=None)
-            bundle_plan = reconcile_bundle_plan(parsed_plan, bundle_text, session_span=span)
-
-    parts = [dict(p) for p in (bundle_plan.get("parts") or []) if isinstance(p, dict)]
-    sliced = _slice_bundle_parts_with_gaps(bundle_text, parts)
-    tagged_sys, tagged_usr = classify_bundle_parts_for_api({
-        "parts": [{**item["part"], "_slice_idx": idx} for idx, item in enumerate(sliced)],
-    })
-
+    if bundle_text is None and sdir is None:
+        raise ValueError("split_bundle_for_api requires either sdir or bundle_text")
     _, api_rule_text = get_embedded_api_rule()
     _, bash_rule_text = get_embedded_block_rule()
-    swapped_rule = False
-
-    rule_items: list[tuple[list[str], bool]] = []
-    other_sys_chunks: list[str] = []
-    user_chunks: list[str] = []
-
-    system_parts: list[dict[str, object]] = []
-    user_parts: list[dict[str, object]] = []
-
-    for tagged in tagged_sys:
-        item = sliced[int(tagged["_slice_idx"])]
-        part = dict(item["part"])
-        system_parts.append(part)
-        prefix_lines = list(item["prefix_lines"])
-        body_lines = list(item["body_lines"])
-        had_blank = bool(item["had_blank_before"])
-        kind = normalize_fragment_kind(part.get("kind"), default="part")
-        if kind in ("rule", "rules"):
-            if not swapped_rule and _is_embedded_run_rule_part(part):
-                if body_lines and SECTION_HEADER_RE.match(body_lines[0].strip()):
-                    prefix_lines.append(body_lines[0])
-                replacement = api_rule_text.splitlines() if api_rule_text.strip() else body_lines
-                full_rule_lines = [*prefix_lines, *replacement]
-                swapped_rule = True
-            else:
-                full_rule_lines = [*prefix_lines, *body_lines]
-                if not swapped_rule and bash_rule_text.strip() and api_rule_text.strip():
-                    joined_rule = "\n".join(full_rule_lines)
-                    if bash_rule_text in joined_rule:
-                        joined_rule = joined_rule.replace(bash_rule_text, api_rule_text, 1)
-                        full_rule_lines = joined_rule.splitlines()
-                        swapped_rule = True
-            if full_rule_lines:
-                rule_items.append((full_rule_lines, had_blank))
-        else:
-            sys_chunk = [*prefix_lines, *body_lines]
-            if sys_chunk:
-                other_sys_chunks.append("\n".join(sys_chunk))
-
-    for tagged in tagged_usr:
-        item = sliced[int(tagged["_slice_idx"])]
-        part = dict(item["part"])
-        user_parts.append(part)
-        chunk_lines = [*item["prefix_lines"], *item["body_lines"]]
-        if chunk_lines:
-            user_chunks.append("\n".join(chunk_lines))
-
-    rules_pieces: list[str] = []
-    for idx, (r_lines, had_blank) in enumerate(rule_items):
-        r_text = "\n".join(r_lines)
-        if idx == 0:
-            rules_pieces.append(r_text)
-        else:
-            sep = "\n\n" if had_blank else "\n"
-            rules_pieces.append(sep + r_text)
-    rules_text = "".join(rules_pieces).strip("\n")
-    agents_md_text = "\n\n".join(other_sys_chunks).strip("\n")
-
-    system_blocks: list[dict[str, str]] = []
-    if rules_text:
-        system_blocks.append({"kind": "rule", "type": "text", "text": rules_text})
-    if agents_md_text:
-        system_blocks.append({"kind": "agents_md", "type": "text", "text": agents_md_text})
-
-    system_text = "\n\n".join(b["text"] for b in system_blocks if b.get("text"))
-    user_text = "\n\n".join(user_chunks).strip("\n")
-
-    return {
-        "system": system_text,
-        "system_blocks": system_blocks,
-        "rules_text": rules_text,
-        "agents_md_text": agents_md_text,
-        "user": user_text,
-        "system_parts": system_parts,
-        "user_parts": user_parts,
-        "swapped_embedded_rule": swapped_rule,
-    }
+    return split_bundle_by_scope(
+        sdir,
+        bundle_text=bundle_text,
+        bundle_plan=bundle_plan,
+        bash_rule_text=bash_rule_text,
+        api_rule_text=api_rule_text,
+    )
 
 
 def _estimate_text_tokens(text: str) -> int:
@@ -25236,11 +25281,12 @@ def _dispatch_cli(
         return cmd_info_view(args[1] if len(args) == 2 else None)
 
     if args[0] == "--show":
-        show_usage = f"{prog} --show [session[/step]] [--part N | --script | --out]"
+        show_usage = f"{prog} --show [session[/step]] [--part N | --script | --out | --system | --user]"
         if prompt_args:
             _reject_prompt_for("--show", show_usage)
-        only_flags = [a for a in args[1:] if a in ("--script", "--out")]
-        show_args = [a for a in args[1:] if a not in ("--script", "--out")]
+        show_only_tokens = ("--script", "--out", "--system", "--user")
+        only_flags = [a for a in args[1:] if a in show_only_tokens]
+        show_args = [a for a in args[1:] if a not in show_only_tokens]
         show_rest, show_part = parse_part_option(show_args, show_usage)
         if len(show_rest) > 1 or len(set(only_flags)) > 1 or (only_flags and show_part is not None):
             raise SystemExit(f"{prog}: usage: {show_usage}")

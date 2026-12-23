@@ -344,6 +344,118 @@ class TestInspectCmd(RunBlockTestCase):
         self.assertNotEqual(self._run(["--retry", "no-such-session"]).returncode, 0)
 
 
+    def test_show_bundle_scope_system_and_user(self):
+        nonce = "shw142"
+        _, bash_rule = self.mod.get_embedded_block_rule()
+        _, api_rule = self.mod.get_embedded_api_rule()
+        bundle_s1 = (
+            "Bundle-Protocol: 1\n"
+            f"Bundle-Boundary: {nonce}\n"
+            "Role: work\nTask: F142\n\n"
+            "===== Rules =====\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"rule","id":"pkg:first","chain":["pkg"],"scope":"system"}} -->\n'
+            "- Scope rule.\n"
+            f"<!-- bundle:{nonce}:end -->\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"file","name":"AGENTS.md","chain":[".context.bundle"],"scope":"system"}} -->\n'
+            "===== File: AGENTS.md =====\nScope agents.\n"
+            f"<!-- bundle:{nonce}:end -->\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"prompt","name":"Prompt","scope":"user"}} -->\n'
+            "===== Prompt =====\nScope prompt s1.\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+        )
+        r_start1 = self._run(["--start", "--session", "s1"], input=bundle_s1)
+        self._assert_ok(r_start1)
+        self.assertIn("START SESSION", r_start1.stdout)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_normal("s1/1", "echo step_one\n"), 0)
+
+        expected = self.mod.split_bundle_by_scope(self.tmp / "s1")
+        for ref_args in (["--show", "s1"], ["--show", "s1/0"]):
+            with self.subTest(ref_args=ref_args):
+                r_sys = self._run([*ref_args, "--system"])
+                self._assert_ok(r_sys)
+                self.assertEqual(r_sys.stderr, "")
+                self.assertEqual(r_sys.stdout, str(expected["system"]) + "\n")
+                self.assertIn(bash_rule, r_sys.stdout)
+                self.assertNotIn(api_rule, r_sys.stdout)
+                self.assertNotIn("=== [", r_sys.stdout)
+                self.assertNotIn("Session: s1", r_sys.stdout)
+
+                r_usr = self._run([*ref_args, "--user"])
+                self._assert_ok(r_usr)
+                self.assertEqual(r_usr.stderr, "")
+                self.assertEqual(r_usr.stdout, str(expected["user"]) + "\n")
+                self.assertNotIn("=== [", r_usr.stdout)
+                self.assertIn("===== Session =====", r_usr.stdout)
+                self.assertIn("Scope prompt s1.", r_usr.stdout)
+
+        # Default to latest session <session>/0 when ref is omitted
+        bundle_s2 = bundle_s1.replace("Scope prompt s1.", "Scope prompt s2.")
+        self._assert_ok(self._run(["--start", "--session", "s2"], input=bundle_s2))
+        os.utime(self.tmp / "s1", (1_700_000_000, 1_700_000_000))
+        os.utime(self.tmp / "s2", (1_800_000_000, 1_800_000_000))
+        r_latest_sys = self._run(["--show", "--system"])
+        r_latest_usr = self._run(["--show", "--user"])
+        self._assert_ok(r_latest_sys)
+        self._assert_ok(r_latest_usr)
+        self.assertIn("Scope agents.", r_latest_sys.stdout)
+        self.assertIn("Scope prompt s2.", r_latest_usr.stdout)
+        self.assertNotIn("Scope prompt s1.", r_latest_usr.stdout)
+
+        # Archived session is transparently restored for --system and --user
+        self._assert_ok(self._run(["--clean", "s2", "--yes"]))
+        self.assertFalse((self.tmp / "s2").exists())
+        r_arch_usr = self._run(["--show", "s2", "--user"])
+        self._assert_ok(r_arch_usr)
+        self.assertEqual(r_arch_usr.stderr, "")
+        self.assertIn("Scope prompt s2.", r_arch_usr.stdout)
+        self.assertTrue((self.tmp / "s2").is_dir())
+
+        self._assert_ok(self._run(["--clean", "s2", "--yes"]))
+        self.assertFalse((self.tmp / "s2").exists())
+        r_arch_latest = self._run(["--show", "--system"])
+        self._assert_ok(r_arch_latest)
+        self.assertIn("Scope agents.", r_arch_latest.stdout)
+
+        # Empty scope prints zero bytes to stdout
+        s_empty = self.tmp / "s3"
+        s_empty.mkdir()
+        (s_empty / "0").write_text("===== Prompt =====\nOnly user payload.\n", encoding="utf-8")
+        self.mod.write_session_meta(
+            s_empty,
+            [],
+            bundle_plan={
+                "parts": [
+                    {"index": 1, "kind": "prompt", "name": "Prompt", "scope": "user", "line_start": 1, "line_end": 2}
+                ],
+                "warnings": [],
+            },
+        )
+        r_empty_sys = self._run(["--show", "s3", "--system"])
+        self._assert_ok(r_empty_sys)
+        self.assertEqual(r_empty_sys.stdout, "")
+        self.assertEqual(r_empty_sys.stderr, "")
+
+        # Missing bundle file rejects with non-zero status
+        s_nobundle = self.tmp / "s4"
+        s_nobundle.mkdir()
+        self.assertNotEqual(self._run(["--show", "s4", "--system"]).returncode, 0)
+
+        # Non-zero step rejection and mutually exclusive flag errors
+        for argv in (
+            ["--show", "s1/1", "--system"],
+            ["--show", "s1/1", "--user"],
+            ["--show", "no-such", "--system"],
+            ["--show", "s1", "--system", "--user"],
+            ["--show", "s1", "--system", "--part", "1"],
+            ["--show", "s1", "--user", "--part", "1"],
+            ["--show", "s1", "--system", "--script"],
+            ["--show", "s1", "--user", "--out"],
+            ["--show", "s1", "s2", "--system"],
+        ):
+            with self.subTest(argv=argv):
+                self.assertNotEqual(self._run(argv).returncode, 0)
+
     def test_archive_preserves_artifacts_and_transparently_restores_on_access(self):
         self._assert_ok(
             self._run(

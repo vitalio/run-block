@@ -566,11 +566,12 @@ def _dispatch_cli(
         return cmd_info_view(args[1] if len(args) == 2 else None)
 
     if args[0] == "--show":
-        show_usage = f"{prog} --show [session[/step]] [--part N | --script | --out]"
+        show_usage = f"{prog} --show [session[/step]] [--part N | --script | --out | --system | --user]"
         if prompt_args:
             _reject_prompt_for("--show", show_usage)
-        only_flags = [a for a in args[1:] if a in ("--script", "--out")]
-        show_args = [a for a in args[1:] if a not in ("--script", "--out")]
+        show_only_tokens = ("--script", "--out", "--system", "--user")
+        only_flags = [a for a in args[1:] if a in show_only_tokens]
+        show_args = [a for a in args[1:] if a not in show_only_tokens]
         show_rest, show_part = parse_part_option(show_args, show_usage)
         if len(show_rest) > 1 or len(set(only_flags)) > 1 or (only_flags and show_part is not None):
             raise SystemExit(f"{prog}: usage: {show_usage}")

@@ -1,4 +1,6 @@
-### 🎯 [NEXT] F142: Add --system and --user bundle split output to run --show
+### 🔎 [REVIEW] F142: Add --system and --user bundle split output to run --show
+
+> - **Note:** Extracted split_bundle_by_scope() to src/bundle_plan.py with default Bash-rule preservation, delegated split_bundle_for_api() to it, added run --show [<session>[/0]] --system|--user with help/README docs, and verified 380 passing tests.
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/bundle_plan.py` (`_is_embedded_run_rule_part()`, `_slice_bundle_parts_with_gaps()`, `split_bundle_by_scope()`), `src/agent.py` (`split_bundle_for_api()`), `src/inspect_cmd.py` (`_show_bundle_scope()`, `cmd_show()`), `src/cli.py` (`_dispatch_cli()`), `src/header.py` (`HELP_INSPECT_COMMANDS`), `README.md`, `tests/test_bundle_plan.py`, `tests/test_inspect_cmd.py`, `tests/test_cli.py`, `tests/test_agent.py`.

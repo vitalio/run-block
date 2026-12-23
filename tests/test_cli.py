@@ -121,6 +121,7 @@ class TestCli(RunBlockTestCase):
             "--script",
             "--out",
             "--part N",
+            "--show [sess] --system|--user",
             "--config [KEY[=VAL] | opts]",
             "--update [--check | --force]",
             "-r",

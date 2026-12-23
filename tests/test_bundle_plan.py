@@ -552,5 +552,97 @@ class TestBundlePlan(RunBlockTestCase):
         self.assertIn(f"Workdir: {proj}", ref_hdr_txt)
 
 
+    def test_split_bundle_by_scope_preserves_bash_rule_and_handles_edge_cases(self):
+        nonce = "scope142"
+        _, bash_rule = self.mod.get_embedded_block_rule()
+        _, api_rule = self.mod.get_embedded_api_rule()
+        bundle_in = (
+            "Bundle-Protocol: 1\n"
+            f"Bundle-Boundary: {nonce}\n"
+            "Role: work\nTask: F142\n\n"
+            "===== Rules =====\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"rule","id":"pkg:core","chain":["pkg"],"scope":"system"}} -->\n'
+            "- Core rule.\n"
+            f"<!-- bundle:{nonce}:end -->\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"file","name":"AGENTS.md","chain":[".context.bundle"],"scope":"system"}} -->\n'
+            "===== File: AGENTS.md =====\nRoot agents.\n"
+            f"<!-- bundle:{nonce}:end -->\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"file","name":"notes.txt","scope":"user"}} -->\n'
+            "===== File: notes.txt =====\nUser notes.\n"
+            f"<!-- bundle:{nonce}:end -->\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"prompt","name":"Prompt","scope":"user"}} -->\n'
+            "===== Prompt =====\nCheck split.\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+        )
+        res = self.mod.format_start_bundle("s1", stdin_body=bundle_in, work_dir=self.tmp, sandbox_mode="off")
+        sdir = self.tmp / "s1"
+        sdir.mkdir(parents=True, exist_ok=True)
+        b0_path = sdir / "0"
+        b0_text = str(res["full"])
+        b0_path.write_text(b0_text, encoding="utf-8")
+        self.mod.write_session_meta(sdir, list(res["stdin_headers"]), bundle_plan=res["bundle_plan"])
+
+        # Default preserves embedded Bash rule untouched and sets swapped_embedded_rule=False
+        default_split = self.mod.split_bundle_by_scope(sdir)
+        self.assertFalse(default_split["swapped_embedded_rule"])
+        self.assertEqual(default_split["system"].count(bash_rule), 1)
+        self.assertNotIn(api_rule, default_split["system"])
+        self.assertIn("===== File: AGENTS.md =====", default_split["system"])
+        self.assertNotIn("Session: s1", default_split["system"])
+        self.assertNotIn("Task: F142", default_split["system"])
+        self.assertIn("===== Session =====", default_split["user"])
+        self.assertIn("Session: s1", default_split["user"])
+        self.assertIn("Task: F142", default_split["user"])
+        self.assertIn("User notes.", default_split["user"])
+        self.assertIn("Check split.", default_split["user"])
+        sys_prefix, usr_suffix = b0_text.split("\n\n===== Session =====\n", 1)
+        self.assertEqual(default_split["system"], sys_prefix)
+        self.assertEqual(default_split["user"], "===== Session =====\n" + usr_suffix.rstrip("\n"))
+
+        # Explicit rule swap matches split_bundle_for_api()
+        swapped_split = self.mod.split_bundle_by_scope(
+            sdir,
+            bash_rule_text=bash_rule,
+            api_rule_text=api_rule,
+        )
+        api_split = self.mod.split_bundle_for_api(sdir)
+        self.assertEqual(swapped_split, api_split)
+        self.assertTrue(swapped_split["swapped_embedded_rule"])
+
+        # Missing bundle_plan in meta.json falls back cleanly
+        self.mod.update_session_meta(sdir, bundle_plan=None)
+        fb_split = self.mod.split_bundle_by_scope(sdir)
+        self.assertEqual(fb_split["system"], default_split["system"])
+        self.assertEqual(fb_split["user"], default_split["user"])
+
+        # Empty system section and empty user section
+        user_only_text = "===== Prompt =====\nOnly user.\n"
+        user_only_plan = {
+            "parts": [
+                {"index": 1, "kind": "prompt", "name": "Prompt", "scope": "user", "line_start": 1, "line_end": 2}
+            ]
+        }
+        uo_split = self.mod.split_bundle_by_scope(bundle_text=user_only_text, bundle_plan=user_only_plan)
+        self.assertEqual(uo_split["system"], "")
+        self.assertEqual(uo_split["system_blocks"], [])
+        self.assertEqual(uo_split["system_parts"], [])
+        self.assertEqual(uo_split["user"], "===== Prompt =====\nOnly user.")
+
+        sys_only_text = "===== Rules =====\n- Only system.\n"
+        sys_only_plan = {
+            "parts": [
+                {"index": 1, "kind": "rules", "name": "Rules", "scope": "system", "line_start": 1, "line_end": 2}
+            ]
+        }
+        so_split = self.mod.split_bundle_by_scope(bundle_text=sys_only_text, bundle_plan=sys_only_plan)
+        self.assertEqual(so_split["user"], "")
+        self.assertEqual(so_split["user_parts"], [])
+        self.assertEqual(so_split["system"], "===== Rules =====\n- Only system.")
+
+        # Explicit error when neither sdir nor bundle_text is given
+        with self.assertRaises(ValueError):
+            self.mod.split_bundle_by_scope()
+
+
 if __name__ == "__main__":
     unittest.main()
