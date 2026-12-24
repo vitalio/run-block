@@ -1,3 +1,19 @@
+### 🔎 [REVIEW] B48: Reject unknown options in run --retry and run --fix
+
+> - **Note:** Reject dash-prefixed tokens in --retry and --fix
+
+- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`).
+- Problem: Unlike `--info`, `--done`, `--list`, `--bundle-plan`, and `--show`, `--retry` and `--fix` do not reject unknown dash-prefixed tokens before parsing session or block references.
+- Evidence: Observed during `B47` review: `run --retry -x` and `run --retry --bogus` exit `1` with `run: no saved blocks found in ...`, and `run --fix -x` / `run --fix --bogus` exit `1` with `run: invalid block reference '-x'; expected <session>/<step> ...`, instead of printing their usage errors.
+- Impact: Option typos produce misleading filesystem or reference errors rather than clear usage diagnostics.
+
+- Acceptance criteria:
+  - `run --retry` rejects unknown dash-prefixed tokens (such as `-x`, `--bogus`, `--`, `-`) with a non-zero exit code and the `--retry` usage error before looking up sessions or saved blocks.
+  - `run --fix` rejects unknown dash-prefixed tokens (such as `-x`, `--bogus`, `--`, `-`) with a non-zero exit code and the `--fix` usage error before calling `sys.stdin.read()` or parsing block references.
+  - Regression tests in `tests/test_cli.py` cover invalid dash-prefixed options for both `--retry` and `--fix` (without waiting on `stdin` for invalid `--fix` flags).
+
+---
+
 ### 🎯 [NEXT] F145: Require brief run-block intent in model reasoning (embedded rules)
 
 - Affected files/symbols: `agents/run.md`, `agents/run-api.md`, generated `run` (via `build.py`), `tests/` rule-content checks.
@@ -10,20 +26,6 @@
   - `python3 build.py && python3 build.py --check` pass and the embedded rules in `run` match.
   - A unit test asserts both rules contain the intent requirement.
   - `python3 -m unittest discover -s tests` passes.
-
----
-
-### 🎯 [NEXT] B48: Reject unknown options in run --retry and run --fix
-
-- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`).
-- Problem: Unlike `--info`, `--done`, `--list`, `--bundle-plan`, and `--show`, `--retry` and `--fix` do not reject unknown dash-prefixed tokens before parsing session or block references.
-- Evidence: Observed during `B47` review: `run --retry -x` and `run --retry --bogus` exit `1` with `run: no saved blocks found in ...`, and `run --fix -x` / `run --fix --bogus` exit `1` with `run: invalid block reference '-x'; expected <session>/<step> ...`, instead of printing their usage errors.
-- Impact: Option typos produce misleading filesystem or reference errors rather than clear usage diagnostics.
-
-- Acceptance criteria:
-  - `run --retry` rejects unknown dash-prefixed tokens (such as `-x`, `--bogus`, `--`, `-`) with a non-zero exit code and the `--retry` usage error before looking up sessions or saved blocks.
-  - `run --fix` rejects unknown dash-prefixed tokens (such as `-x`, `--bogus`, `--`, `-`) with a non-zero exit code and the `--fix` usage error before calling `sys.stdin.read()` or parsing block references.
-  - Regression tests in `tests/test_cli.py` cover invalid dash-prefixed options for both `--retry` and `--fix` (without waiting on `stdin` for invalid `--fix` flags).
 
 ---
 
