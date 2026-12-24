@@ -928,6 +928,7 @@ def write_step_meta(
     protocol_violations: dict[str, object] | None = None,
     prompt_injection_warning: bool = False,
     proposed_sha256: str | None = None,
+    script_sha256: str | None = None,
 ) -> Path:
     if outcome is None:
         outcome = "ok" if exit_code == 0 else "failed"
@@ -969,6 +970,9 @@ def write_step_meta(
         data["prompt_injection_warning"] = True
     if proposed_sha256:
         data["proposed_sha256"] = str(proposed_sha256)
+    if script_sha256:
+        data["script_sha256"] = str(script_sha256)
+        data["edited"] = script_sha256 != proposed_sha256
     if isinstance(prev.get("usage"), dict):
         data["usage"] = dict(prev["usage"])
     payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"

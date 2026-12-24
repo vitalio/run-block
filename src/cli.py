@@ -488,6 +488,39 @@ def _extract_reasoning_args(args: list[str], prog: str) -> tuple[list[str], str 
     return rest, text
 
 
+def _extract_step_opts(args: list[str], prog: str) -> tuple[list[str], str | None, str | None, bool]:
+    """Pull --expect-sha256 H, --json-out PATH, and --json=stream out of argv."""
+    out: list[str] = []
+    expect: str | None = None
+    json_out: str | None = None
+    stream = False
+    i = 0
+    while i < len(args):
+        a = args[i]
+        name, eq, val = a.partition("=")
+        if name in ("--expect-sha256", "--json-out"):
+            if not eq:
+                if i + 1 >= len(args) or not args[i + 1]:
+                    raise SystemExit(f"{prog}: {name} requires a value")
+                val = args[i + 1]
+                i += 1
+            if not val:
+                raise SystemExit(f"{prog}: {name} requires a value")
+            if name == "--expect-sha256":
+                expect = val
+            else:
+                json_out = val
+        elif a == "--json=stream":
+            stream = True
+            out.append("--json")
+        elif name == "--json" and eq:
+            raise SystemExit(f"{prog}: --json accepts only the value 'stream' (--json=stream)")
+        else:
+            out.append(a)
+        i += 1
+    return out, expect, json_out, stream
+
+
 def _reasoning_applies(args: list[str]) -> bool:
     if not args:
         return False
@@ -549,6 +582,7 @@ def main(argv: list[str] | None = None) -> int:
     args, prompt_args = _extract_prompt_args(raw_args)
     args, profile_arg = _extract_profile_arg(args)
     args, reasoning = _extract_reasoning_args(args, prog)
+    args, expect_sha, json_out, json_stream = _extract_step_opts(args, prog)
     if profile_arg is not None:
         if not _is_session_start_args(args, prompt_args):
             raise SystemExit(
@@ -643,12 +677,31 @@ def main(argv: list[str] | None = None) -> int:
     if json_mode:
         args = [a for a in args if a != "--json"]
         return run_json(lambda: _json_doc(args, prompt_args, prog, sandbox_override, profile_arg, reasoning))
+    step_args = [a for a in args if a != "--json"]
+    is_step_ref = len(step_args) == 1 and "/" in step_args[0] and not step_args[0].startswith("-")
+    if (expect_sha or json_out or json_stream) and not is_step_ref:
+        raise SystemExit(
+            f"{prog}: --expect-sha256, --json-out, and --json=stream apply only to <session>/<step> "
+            f"(usage: {prog} [--headless -y] [--json[=stream]] [--json-out PATH] <session>/<step> [--expect-sha256 H])"
+        )
+    if is_step_ref and "--json" in args:
+        if prompt_args:
+            raise SystemExit(f"{prog}: -p/--prompt cannot be used with {step_args[0]} --json")
+        if json_out:
+            raise SystemExit(f"{prog}: --json-out is for interactive runs (use --json for headless results)")
+        return _run_with_headless_env(
+            lambda: run_json(
+                lambda: step_run_doc(step_args[0], auto_yes, sandbox_override, reasoning, expect_sha),
+                start_event={"step": step_args[0]} if json_stream else None,
+            )
+        )
+    step_opts = {"expect": expect_sha, "json_out": json_out, "strict": json_out is not None} if is_step_ref else None
     if headless_flag:
         return _run_with_headless_env(
-            lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag, reasoning=reasoning)
+            lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag, reasoning=reasoning, step_opts=step_opts)
         )
     try:
-        rc = _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag, reasoning=reasoning)
+        rc = _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag, reasoning=reasoning, step_opts=step_opts)
         while (pasted := take_pasted_reply()) is not None:
             rc = cmd_run_reply(pasted[0], reply_text=pasted[1], sandbox_override=sandbox_override)
             _consume_open_info()
@@ -680,6 +733,7 @@ def _dispatch_cli(
     profile: str | None = None,
     headless: bool = False,
     reasoning: str | None = None,
+    step_opts: dict[str, object] | None = None,
 ) -> int:
 
     if not args:
@@ -832,10 +886,21 @@ def _dispatch_cli(
         raise SystemExit(
             f"{prog}: usage: {prog} [-y] <session>/<step> (or pipe bundle to '{prog}' to start a session; see --help)"
         )
-    return cmd_normal(
-        args[0], sys.stdin.read(), auto_yes=auto_yes, sandbox_override=sandbox_override,
-        reasoning=reasoning,
-    )
+    opts = step_opts or {}
+    strict = bool(opts.get("strict"))
+    expect = opts.get("expect")
+    json_out = opts.get("json_out")
+
+    def _run_step() -> int:
+        return cmd_normal(
+            args[0], read_step_stdin(args[0], strict=strict), auto_yes=auto_yes,
+            sandbox_override=sandbox_override, reasoning=reasoning,
+            cli_source=True, strict=strict, expect_sha256=str(expect) if expect else None,
+        )
+
+    if expect or json_out:
+        return run_step_json_out(args[0], str(json_out) if json_out else None, _run_step)
+    return _run_step()
 
 
 if __name__ == "__main__":

@@ -32,11 +32,34 @@ def _json_error_from_exit(exc: SystemExit) -> JsonError:
     return JsonError(code, msg)
 
 
-def run_json(build_doc) -> int:
-    """Print exactly one envelope document; diagnostics and stray output go to stderr."""
+def json_envelope(doc: dict[str, object], err: JsonError | None) -> tuple[dict[str, object], int]:
+    """Build the envelope and exit code; a doc carrying `_error` is a failed step (exit 1)."""
+    if err is not None:
+        return {
+            "schema": JSON_SCHEMA,
+            "ok": False,
+            "error": {"code": err.code, "message": err.message, **err.extra},
+        }, err.rc
+    body = dict(doc)
+    step_error = body.pop("_error", None)
+    payload: dict[str, object] = {"schema": JSON_SCHEMA, "ok": step_error is None, **body}
+    if step_error is not None:
+        payload["error"] = step_error
+    return payload, (0 if step_error is None else 1)
+
+
+def run_json(build_doc, start_event: dict[str, object] | None = None) -> int:
+    """Print exactly one envelope document; diagnostics and stray output go to stderr.
+
+    With `start_event` (--json=stream) a `step_start` line precedes the final `step_end` document.
+    """
     out = sys.stdout
     err: JsonError | None = None
     doc: dict[str, object] = {}
+    if start_event is not None:
+        line = {"schema": JSON_SCHEMA, "event": "step_start", **start_event}
+        out.write(json.dumps(line, ensure_ascii=False, default=str) + "\n")
+        out.flush()
     try:
         with contextlib.redirect_stdout(sys.stderr):
             doc = build_doc()
@@ -44,17 +67,11 @@ def run_json(build_doc) -> int:
         err = exc
     except SystemExit as exc:
         err = _json_error_from_exit(exc)
-    if err is None:
-        payload: dict[str, object] = {"schema": JSON_SCHEMA, "ok": True, **doc}
-        rc = 0
-    else:
+    if err is not None:
         sys.stderr.write(f"{prog_name()}: {err.message}\n")
-        payload = {
-            "schema": JSON_SCHEMA,
-            "ok": False,
-            "error": {"code": err.code, "message": err.message, **err.extra},
-        }
-        rc = err.rc
+    payload, rc = json_envelope(doc, err)
+    if start_event is not None:
+        payload = {"schema": JSON_SCHEMA, "event": "step_end", **{k: v for k, v in payload.items() if k != "schema"}}
     out.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
     out.flush()
     return rc
@@ -63,8 +80,9 @@ def run_json(build_doc) -> int:
 def step_record(stem: str, meta: dict[str, object]) -> dict[str, object]:
     rec: dict[str, object] = {"step": stem, **_step_outcome_from_meta(meta)}
     rec["status"] = _step_status_from_meta(meta)
-    if meta.get("proposed_sha256"):
-        rec["proposed_sha256"] = meta["proposed_sha256"]
+    for key in ("proposed_sha256", "script_sha256", "edited"):
+        if key in meta:
+            rec[key] = meta[key]
     return rec
 
 
@@ -366,3 +384,97 @@ def reject_doc(ref: str, reason: str | None) -> dict[str, object]:
         "step": label,
         "tool_result": tool_result,
     }
+
+
+def step_result_doc(label: str) -> dict[str, object]:
+    """Result document of an executed (or not-run / aborted) step, built from <step>/meta.json and out."""
+    session, step = parse_ref(label, allow_fix_step=True)
+    sdir = ensure_base() / session
+    step_dir = _step_dir(sdir, step)
+    meta = read_step_meta(step_dir)
+    rec = {"session": session, **step_record(step, meta), "step": label}
+    if meta.get("outcome") in (None, "proposed"):
+        rec.update(outcome="aborted", reason="aborted by user")
+        exit_code, duration_ms, reason = 130, 0, "aborted by user"
+    else:
+        exit_code, duration_ms, reason = meta.get("exit_code"), meta.get("duration_ms"), meta.get("reason")
+    outcome = str(rec["outcome"])
+    tool_result = step_payload(step_dir / "out").decode("utf-8", errors="replace")
+    if not tool_result and outcome in ("not-run", "aborted"):
+        tool_result = f"[{label}] NOT RUN: {reason or 'aborted by user'}"
+    findings: list[object] = []
+    syntax_ok: object = None
+    script_path = _find_step_script(sdir, step)
+    if script_path.is_file():
+        plan = analyze_script(
+            script_path.read_text(encoding="utf-8"),
+            work_dir=get_work_dir(sdir), label=label, mounts=get_session_mounts(sdir),
+        )
+        findings, syntax_ok = list(plan.get("findings") or []), plan.get("syntax_ok")
+    rec.update(
+        exit_code=exit_code, duration_ms=duration_ms, reason=reason,
+        findings=findings, syntax_ok=syntax_ok, tool_result=tool_result,
+    )
+    if outcome != "ok":
+        first = (str(reason or tool_result).strip().splitlines() or [outcome])[0]
+        rec["_error"] = {"code": outcome.replace("-", "_"), "message": first}
+    return rec
+
+
+def _source_error(exc: StepSourceError) -> JsonError:
+    return JsonError(exc.code, exc.message, extra=exc.extra)
+
+
+def step_run_doc(
+    ref: str, auto_yes: bool, sandbox_override: str | None, reasoning: str | None, expect: str | None
+) -> dict[str, object]:
+    """Headless --json execution of <session>/<step> (proposed block.sh or the script on stdin)."""
+    if in_run_block():
+        raise JsonError("nested", f"step {ref} cannot run from inside a running block")
+    session, step = parse_ref(ref, allow_fix_step=False)
+    try:
+        cmd_normal(
+            ref, read_step_stdin(ref, strict=True), auto_yes=True, sandbox_override=sandbox_override,
+            reasoning=reasoning, cli_source=True, strict=True, expect_sha256=expect,
+        )
+    except StepSourceError as exc:
+        raise _source_error(exc) from None
+    return step_result_doc(f"{session}/{step}")
+
+
+def write_json_out(path: Path, payload: dict[str, object]) -> None:
+    """Atomically write the result document (sibling temporary file, then rename)."""
+    path = Path(path)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent or Path(".")))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
+        os.replace(tmp_name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+
+
+def run_step_json_out(ref: str, json_out: str | None, run_fn) -> int:
+    """Run an interactive step; on exit write its result document to `json_out` (reject, abort, Ctrl+C too)."""
+    session, step = parse_ref(ref, allow_fix_step=False)
+    label = f"{session}/{step}"
+    err: JsonError | None = None
+    pending: BaseException | None = None
+    rc = 2
+    try:
+        rc = run_fn()
+    except StepSourceError as exc:
+        err = _source_error(exc)
+        sys.stderr.write(f"{prog_name()}: {err.message}\n")
+        rc = err.rc
+    except (KeyboardInterrupt, SystemExit) as exc:
+        pending = exc
+    if json_out:
+        doc = {} if err is not None else step_result_doc(label)
+        payload, _ = json_envelope(doc, err)
+        write_json_out(Path(json_out), payload)
+    if pending is not None:
+        raise pending
+    return rc
