@@ -501,13 +501,11 @@ class TestInspectCmd(RunBlockTestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.mod.cmd_run_reply("s1", reply_payload, auto_yes=True), 0)
         sdir = self.tmp / "s1"
-        chat_payload = {"version": 1, "messages": [{"role": "user", "content": "hello"}]}
-        (sdir / "chat.json").write_text(json.dumps(chat_payload, indent=2) + "\n", encoding="utf-8")
         (sdir / "1" / "prompt.md").write_text("follow-up note\n", encoding="utf-8")
         orig_reply_raw = (sdir / "1" / "reply.raw").read_text(encoding="utf-8")
         self.assertIn("archive_step_one", orig_reply_raw)
 
-        # Default --clean packs s1 (including reply.raw and chat.json) into archive/s1.tar.gz
+        # Default --clean packs s1 (including reply.raw) into archive/s1.tar.gz
         r_clean = self._run(["--clean", "s1", "--yes"])
         self._assert_ok(r_clean)
         self.assertIn("Archived 1 session(s)", r_clean.stdout)
@@ -516,7 +514,7 @@ class TestInspectCmd(RunBlockTestCase):
         self.assertTrue(arch_file.is_file())
         with tarfile.open(arch_file, "r:gz") as tf:
             names = set(tf.getnames())
-        for member_name in ("s1/0", "s1/meta.json", "s1/chat.json", "s1/1/block.sh", "s1/1/out", "s1/1/reply.raw", "s1/1/prompt.md"):
+        for member_name in ("s1/0", "s1/meta.json", "s1/1/block.sh", "s1/1/out", "s1/1/reply.raw", "s1/1/prompt.md"):
             with self.subTest(member=member_name):
                 self.assertIn(member_name, names)
 
@@ -538,7 +536,6 @@ class TestInspectCmd(RunBlockTestCase):
         self.assertIn("Task: F99", r_show.stdout)
         self.assertTrue(sdir.is_dir())
         self.assertFalse(arch_file.exists())
-        self.assertEqual(json.loads((sdir / "chat.json").read_text(encoding="utf-8")), chat_payload)
         self.assertEqual((sdir / "1" / "reply.raw").read_text(encoding="utf-8"), orig_reply_raw)
 
         # 2. Re-archive and transparently restore via run -i <session>
@@ -566,7 +563,6 @@ class TestInspectCmd(RunBlockTestCase):
         self._assert_ok(r_retry)
         self.assertIn("archive_step_one", r_retry.stdout)
         self.assertTrue(sdir.is_dir())
-        self.assertEqual(json.loads((sdir / "chat.json").read_text(encoding="utf-8")), chat_payload)
         self.assertEqual((sdir / "1" / "reply.raw").read_text(encoding="utf-8"), orig_reply_raw)
 
     def test_auto_archive_toggle_and_fullscreen_tui_completion(self):

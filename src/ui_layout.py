@@ -3,7 +3,6 @@
 # pill buttons, and the single-line footer. Pure rendering only; ui_ribbon.py owns the view loop and keys,
 # ui_sections.py builds sections, and ui_dialogue.py owns the dialogue.
 LAYOUT_FOOTER_ROWS = 1
-LAYOUT_METER_CELLS = 10
 THEME_PALETTE = {
     "accent": ((0, 215, 95), 92),
     "muted": ((92, 99, 112), 90),
@@ -362,19 +361,11 @@ def session_panel_lines(identity: list[str], telemetry: list[str], width: int) -
 
 
 def context_meter_text(
-    *, used: int, limit: int, step: str | None, tok_in: int, tok_out: int, steps: int, total_s: float
+    *, used: int, step: str | None, tok_in: int, tok_out: int, steps: int, total_s: float
 ) -> str:
-    """Context usage bar, the viewed step's incoming/outgoing tokens, and session step totals."""
+    """Context token estimate, the viewed step's incoming/outgoing tokens, and session step totals."""
     utf8 = _supports_utf8()
-    if limit > 0:
-        pct = int(round(used * 100 / limit))
-        filled = max(0, min(LAYOUT_METER_CELLS, pct * LAYOUT_METER_CELLS // 100))
-        on, off = ("▰", "▱") if utf8 else ("#", "-")
-        tone = "ok" if pct < 60 else ("warn" if pct < 85 else "err")
-        bar = theme_paint(on * filled, tone) + theme_paint(off * (LAYOUT_METER_CELLS - filled), "muted")
-        parts = [f"Context {bar} ~{_human_tok(used)} / {_human_tok(limit)} ({pct}%)"]
-    else:
-        parts = [f"Context ~{_human_tok(used)}"]
+    parts = [f"Context ~{_human_tok(used)}"]
     if step:
         down, up = ("↓", "↑") if utf8 else ("v", "^")
         parts.append(f"Step {step}: {down}~{_human_tok(tok_in)} tok (in)  {up}~{_human_tok(tok_out)} tok (out)")
