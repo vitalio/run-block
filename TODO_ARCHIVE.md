@@ -1,3 +1,22 @@
+### ✅ [DONE] F172: Add run --start --confirm: confirmation at START SESSION card and cancelled start result
+
+> - **Depends on:** `F171`
+> - **Note:** 2026-12-24, Review passed: tests green, build check ok, cancel path/json/help verified
+
+Affected: `src/cli.py` (`_START_FLAGS`, argument parsing), `src/bundle.py` (`start_session_from_input` flag parsing, `cmd_start`, `render_start_session_card`, cancel signalling distinct from the pre-write `StartAbort`), `src/json_api.py` (`start_doc`, `run_start_json_out`), `src/ui_prompt.py` (`offer_clipboard_copy`), `src/header.py` (flag help and flag table), `tests/`.
+
+Behaviour:
+- Opt-in `--confirm`; without it the card, clipboard offer, exit codes and json documents are unchanged.
+- With a terminal: `Enter` continues, `q`, Ctrl+C and EOF cancel. In clipboard mode `prompt` the confirmation is merged into the existing offer menu; in `auto` and `never` it is asked after the card. Without a terminal no prompt is shown and the start proceeds.
+- Cancel calls `mark_session_cancelled` (keeps the session directory) and exits 130. With `--json-out PATH` the document is written atomically with `ok: false`, error code `cancelled` and the session name, then exit 130; Ctrl+C at the card never yields `ok: true`.
+
+Acceptance criteria:
+- Tests: default `--start` unchanged; `--confirm` + Enter gives `ok: true`, exit 0; `q`, Ctrl+C, EOF give `ok: false`, code `cancelled`, exit 130, marker present, later step refused; no terminal means no prompt.
+- `--json-out` document is valid JSON on every path.
+- `--help` and the flag table document `--confirm`; embedded rules `agents/run.md` and `agents/run-api.md` untouched.
+
+---
+
 ### ✅ [DONE] F171: Mark a session as cancelled: cancelled marker, --list/--clean handling, step refusal
 
 > - **Note:** 2026-12-24, Review passed: marker, list/JSON, step refusal verified; build, 434 tests, todo --check OK
@@ -281,14 +300,7 @@ Problem: `--propose --fix-target` materializes `fix.py` with outcome `proposed`,
 
 ---
 
-### ✅ [DONE] F155: Document the proposed step outcome in AGENTS.md and show it in step cards
-
-> - **Note:** 2026-12-24, Review passed: AGENTS.md lists proposed outcome, format_step_status labels it, START STEP reasoning test added; build and 408 tests OK
-
-Problem: F148 added the `proposed` outcome to `STEP_OUTCOMES` (`src/session_meta.py`), but the AGENTS.md "Step outcomes & artifacts" invariant still lists only ok/failed/syntax-error/not-run/aborted/saved, and `format_step_status()` returns a bare `proposed` with no hint in `--show` block rows (empty summary column). Impact: invariant drift for agents and an unclear status for humans inspecting proposed steps. Also add a test that `--reasoning` renders in the START STEP card.
-
----
-
+- ✅ [DONE] F155: Document the proposed step outcome in AGENTS.md and show it in step cards — *2026-12-24, Review passed: AGENTS.md lists proposed outcome, format_step_status labels it, START STEP reasoning test added; build and 408 tests OK*
 - ✅ [DONE] F157: Remove stale chat.json fixtures from archive tests — *2026-12-24, Verified: chat.json fixtures and unused meter limit removed, build check and 407 tests pass*
 - ❌ [CANCELED] B51: Document the proposed step outcome in AGENTS.md — *2026-12-24, Duplicate of F155*
 - ✅ [DONE] F153: Update README, AGENTS.md, and embedded rules for the JSON runner contract — *2026-12-24, Review passed: README/AGENTS.md document the JSON runner contract; stale API-agent references removed; build and 407 tests pass* · depends: `F152`
