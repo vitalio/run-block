@@ -9,18 +9,9 @@
 
 ---
 
-### 🎯 [NEXT] F166: Add auto_confirm_reopen setting to skip the Reopen session question
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/runner.py` (completed-session reopen check before `prompt_yes_no_box("SESSION COMPLETED", ...)`), `src/config.py` (`_SETTING_SPECS`; not in `PROJECT_SETTING_ALLOWLIST`), `src/header.py`, `README.md`, tests.
-- Today the `Reopen session?` question (default No) is skipped only by `-y` / `--yes`, which also auto-confirms START STEP. Add `auto_confirm_reopen` (`RUN_BLOCK_AUTO_CONFIRM_REOPEN`, `off` | `on`, default `off`): with `on`, a step run on a completed session clears the completed flag without asking; the card for the step is still rendered and START STEP is unaffected.
-- Acceptance criteria:
-  - Default and `-y` behavior unchanged; with `on` no prompt is shown, the session is reopened, and START STEP still asks.
-  - `--config` lists the key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F165: Add run --start --json-out PATH: render START SESSION card and write the start document
+
+> - **Depends on:** `F168`
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/cli.py`, `src/bundle.py` (`cmd_start()`, `render_start_session_card()`), `src/json_api.py` (`start_doc()`), `README.md`, tests.
@@ -33,11 +24,26 @@
 
 ### 🎯 [NEXT] F164: Add handoff=tool setting: model-oriented card labels without clipboard use
 
+> - **Depends on:** `F165`
+
 - Bump: `MINOR`
 - Affected files/symbols: `src/ui.py` (`_clipboard_prompt_line()`, `format_clipboard_box()`), `src/ui_prompt.py` (`offer_clipboard_copy()`), `src/ui_dialogue.py`, `src/ui_ribbon.py`, `src/bundle.py` (`render_start_session_card()`), `src/config.py` (`_SETTING_SPECS`), `src/header.py`, `README.md`, tests.
 - Add setting `handoff` (`RUN_BLOCK_HANDOFF`, `clipboard` | `tool`, default `clipboard`, not in `PROJECT_SETTING_ALLOWLIST`). With `tool`, END STEP and START SESSION cards replace `Copy to clipboard?` with a model-oriented prompt (for example `Send output to model?`), TUI buttons are renamed the same way, and no clipboard command is looked up or run (no `xclip` requirement); `n`, `p(rompt)`, `e(dit)`, `i(nfo)`, `r(epair)`, the large-output confirmation, and the `auto_confirm_end_bytes` budget keep working; `clipboard=never` semantics are unchanged.
 - Acceptance criteria:
   - Default output is unchanged; with `tool` no clipboard process is spawned (tests stub the clipboard command and assert no call).
+  - `--config` lists the key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] F166: Add auto_confirm_reopen setting to skip the Reopen session question
+
+> - **Depends on:** `F164`
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/runner.py` (completed-session reopen check before `prompt_yes_no_box("SESSION COMPLETED", ...)`), `src/config.py` (`_SETTING_SPECS`; not in `PROJECT_SETTING_ALLOWLIST`), `src/header.py`, `README.md`, tests.
+- Today the `Reopen session?` question (default No) is skipped only by `-y` / `--yes`, which also auto-confirms START STEP. Add `auto_confirm_reopen` (`RUN_BLOCK_AUTO_CONFIRM_REOPEN`, `off` | `on`, default `off`): with `on`, a step run on a completed session clears the completed flag without asking; the card for the step is still rendered and START STEP is unaffected.
+- Acceptance criteria:
+  - Default and `-y` behavior unchanged; with `on` no prompt is shown, the session is reopened, and START STEP still asks.
   - `--config` lists the key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
 ---
