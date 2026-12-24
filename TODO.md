@@ -1,16 +1,3 @@
-### 🔎 [REVIEW] F168: Add output and prompt fields to the step JSON result
-
-> - **Note:** Added output and prompt fields to the step result document
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/json_api.py` (`step_result_doc()`), `src/ui_prompt.py` (`step_payload()`), `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`, `README.md`, tests.
-- The step result document (`--json`, `--json-out`, `--headless --json`) gets `output` (step output payload without `prompt.md`, same resolution rules as `step_payload()`) and `prompt` (text of `<step>/prompt.md` or null). `tool_result` stays unchanged and equals `output` plus the prompt part, so existing consumers keep working. For `not-run` / `aborted` steps `output` is the `NOT RUN` line.
-- Acceptance criteria:
-  - Tests cover a step with and without `prompt.md`, an attachment target, and a not-run step with a prompt; `tool_result` is byte-identical to before.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F165: Add run --start --json-out PATH: render START SESSION card and write the start document
 
 > - **Depends on:** `F168`
