@@ -1,5 +1,7 @@
 # 0003: In-place fullscreen step execution
 
+**Status:** Superseded by `docs/adr/0004-two-card-tui-layout.md` (revised by D13): the fullscreen view no longer executes steps, so the in-place executor, the live `END STEP` transition, and the `Execute script` / `Stop execution (SIGINT)` dialogue choices are removed. The shared `_StepExecution` spawn/persist path stays for inline runs.
+
 ## Context
 
 Approving a step from the fullscreen `START STEP` dialogue left the alternate

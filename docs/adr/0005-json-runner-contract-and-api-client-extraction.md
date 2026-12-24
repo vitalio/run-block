@@ -13,7 +13,7 @@ ADR 0001 put an LLM transport, profile routing, cache control, `chat.json` compa
 
 ### 1. Scope of `run`
 
-`run` is: the session ledger (`<session>/0`, `<session>/<step>/`), the static risk scanner (`src/safety.py`, `src/shell_lex.py`), the OS sandbox executor (`src/sandbox.py`), the clipboard handler, and a frozen lightweight `i(nfo)` bundle/step/output inspector. LLM API loops, model routing, autopilot, and rich frontends are external. The `i(nfo)` inspector (`src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`) stays at its current scope: no new features beyond maintenance. `run -r` / `-rc` and `extract_reply_block()` stay for web-chat workflows.
+`run` is: the session ledger (`<session>/0`, `<session>/<step>/`), the static risk scanner (`src/safety.py`, `src/shell_lex.py`), the OS sandbox executor (`src/sandbox.py`), the clipboard handler, and the fullscreen `i(nfo)` inspector laboratory for the bundle, script, and output. LLM API loops, model routing, autopilot, and rich frontends are external. Amended by D13: the `i(nfo)` inspector (`src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`) is no longer frozen; its scope is the laboratory defined in `docs/adr/0004-two-card-tui-layout.md` (single-card view, bundle `sys` / `usr` scope views, script findings, external-editor handoff, tmux-style mouse, muted green theme). It never executes steps, pastes replies, or resolves conflicts, and adds no LLM transport; deciding and running stays on the inline cards and `--json`. `run -r` / `-rc` and `extract_reply_block()` stay for web-chat workflows.
 
 ### 2. Common `--json` envelope
 
