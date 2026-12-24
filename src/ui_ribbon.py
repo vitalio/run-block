@@ -739,7 +739,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         )
         if sig != panel_sig:
             panel_sig = sig
-            context = context_usage_text(session_context_tokens(view.resolved_sdir), _effective_compact_threshold())
+            context = context_usage_text(session_context_tokens(view.resolved_sdir), 0)
             is_edited = _info_title_line(
                 view.kind, view.label, sdir=view.resolved_sdir, out_path=view.out_path, script_path=script_now,
                 edit_target=view.edit_target, rc=view.rc, edited=view.cur_edited,

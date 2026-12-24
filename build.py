@@ -45,7 +45,6 @@ MODULE_ORDER = [
     "reply.py",
     "fix.py",
     "inspect_cmd.py",
-    "agent.py",
     "bundle.py",
     "json_api.py",
     "cli.py",
