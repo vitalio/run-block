@@ -1,3 +1,11 @@
+### ✅ [DONE] F155: Document the proposed step outcome in AGENTS.md and show it in step cards
+
+> - **Note:** 2026-12-24, Review passed: AGENTS.md lists proposed outcome, format_step_status labels it, START STEP reasoning test added; build and 408 tests OK
+
+Problem: F148 added the `proposed` outcome to `STEP_OUTCOMES` (`src/session_meta.py`), but the AGENTS.md "Step outcomes & artifacts" invariant still lists only ok/failed/syntax-error/not-run/aborted/saved, and `format_step_status()` returns a bare `proposed` with no hint in `--show` block rows (empty summary column). Impact: invariant drift for agents and an unclear status for humans inspecting proposed steps. Also add a test that `--reasoning` renders in the START STEP card.
+
+---
+
 ### ✅ [DONE] F157: Remove stale chat.json fixtures from archive tests
 
 > - **Note:** 2026-12-24, Verified: chat.json fixtures and unused meter limit removed, build check and 407 tests pass
@@ -350,35 +358,7 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 
 ---
 
-### ✅ [DONE] F142: Add --system and --user bundle split output to run --show
-
-> - **Note:** 2026-12-24, verified: split_bundle_by_scope() extracted to src/bundle_plan.py with default Bash-rule preservation and no EMBEDDED_RULE_API ref, split_bundle_for_api() delegates cleanly, run --show [<session>[/0]] --system|--user outputs raw scope text for active/archived sessions with help and README docs, build check and 380 tests pass (892d72b)
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/bundle_plan.py` (`_is_embedded_run_rule_part()`, `_slice_bundle_parts_with_gaps()`, `split_bundle_by_scope()`), `src/agent.py` (`split_bundle_for_api()`), `src/inspect_cmd.py` (`_show_bundle_scope()`, `cmd_show()`), `src/cli.py` (`_dispatch_cli()`), `src/header.py` (`HELP_INSPECT_COMMANDS`), `README.md`, `tests/test_bundle_plan.py`, `tests/test_inspect_cmd.py`, `tests/test_cli.py`, `tests/test_agent.py`.
-- Extract lossless `system`/`user` bundle splitting into `src/bundle_plan.py` so external callers (such as `gwchat` in `todo | context | run --start && gwchat`) can read the two scopes directly without parsing `START SESSION` cards or relying on `src/agent.py` (which `D9` plans to remove):
-  - **Shared split helper (`src/bundle_plan.py`, `src/agent.py`):**
-    - Move `_is_embedded_run_rule_part()`, `_slice_bundle_parts_with_gaps()`, and the scope-splitting logic from `split_bundle_for_api()` (`src/agent.py`) into `src/bundle_plan.py` (ordered before `inspect_cmd.py` and `agent.py` in `build.py` `MODULE_ORDER`) as `split_bundle_by_scope()`.
-    - Default `split_bundle_by_scope()` to leave the `vitalio/run-block:run` Bash rule (`agents/run.md`) untouched rather than referencing `EMBEDDED_RULE_API` from `src/bundle_plan.py`.
-    - Have `split_bundle_for_api()` (`src/agent.py`) delegate to `split_bundle_by_scope()` while passing `bash_rule_text` and `api_rule_text` explicitly so built-in API-mode rule swapping and its return dict (`system`, `system_blocks`, `rules_text`, `agents_md_text`, `user`, `system_parts`, `user_parts`, `swapped_embedded_rule`) remain unchanged.
-    - Keep `classify_bundle_parts_for_api()` semantics intact: `[system]` parts (rules, root `AGENTS.md`, or `scope: "system"`) go into `system`; `===== Session =====` and `[user]` parts go into `user`.
-  - **CLI surface (`src/inspect_cmd.py`, `src/cli.py`, `src/header.py`, `README.md`):**
-    - Add `run --show [<session>[/0]] --system` and `run --show [<session>[/0]] --user` (mutually exclusive with each other, `--part N`, `--script`, and `--out`).
-    - Match `_show_bundle_part()` target resolution: default to the latest session's `<session>/0` bundle when `<ref>` is omitted, accept `<session>` or `<session>/0`, transparently restore archived sessions via `restore_archived_session()`, and exit non-zero for non-`0` steps or missing bundles.
-    - Write only the selected scope text to `stdout` with no diagnostic banner header (trailing newline when non-empty, empty output when empty).
-    - Keep `run --start` and `render_start_session_card()` interactive output unchanged.
-    - Update `HELP_INSPECT_COMMANDS` (`src/header.py`) and the `--show` CLI reference (`README.md`).
-  - **Tests (`tests/test_bundle_plan.py`, `tests/test_inspect_cmd.py`, `tests/test_cli.py`, `tests/test_agent.py`):**
-    - Cover `split_bundle_by_scope()` default Bash-rule preservation, optional rule-swap parity with `split_bundle_for_api()`, missing `bundle_plan` fallback, empty `system`/`user` sections, and `Session` header placement in `user`.
-    - Cover `--show --system` and `--show --user` for bare `<session>`, `<session>/0`, omitted `<ref>`, archived sessions, non-zero step rejection, and mutually exclusive flag errors (plus raw stdout without banners).
-- Acceptance criteria:
-  - `split_bundle_by_scope()` lives in `src/bundle_plan.py` without referencing `EMBEDDED_RULE_API`, preserves the Bash rule by default, and `split_bundle_for_api()` delegates to it with zero regressions in `tests/test_agent.py`.
-  - `run --show [<session>[/0]] --system` and `--user` output clean raw scope text for active and archived sessions, default to latest session `/0` when omitted, reject non-`0` steps and conflicting flags, and leave `run --start` cards unchanged.
-  - `HELP_INSPECT_COMMANDS` and `README.md` document `--show [<session>[/0]] --system|--user`.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F142: Add --system and --user bundle split output to run --show — *2026-12-24, verified: split_bundle_by_scope() extracted to src/bundle_plan.py with default Bash-rule preservation and no EMBEDDED_RULE_API ref, split_bundle_for_api() delegates cleanly, run --show [<session>[/0]] --system|--user outputs raw scope text for active/archived sessions with help and README docs, build check and 380 tests pass (892d72b)*
 - ✅ [DONE] F136: Extract compact shell lexer and simplify static python -c risk scanning — *2026-12-23, Verified 375f8ea (Bash 3.2 case syntax test fix); 378 tests, build --check, and install.sh pass* · depends: `B38`, `F135 -> F137 -> B44 -> B45 -> F139`
 - ❌ [CANCELED] B46: Scan Python AST risks on env-prefixed and env-wrapped python -c commands — *2026-12-23, Folded into F136 under simplified direct-AST + fail-closed RISK_RULES static scanner boundary* · depends: `F136`
 - ❌ [CANCELED] F138: Instrument unredirected linear compound bodies for step progress markers — *2026-12-23, Keep progress marker injection strictly at top-level depth 0; injecting printf inside compound bodies is fragile across exit codes, pipelines, and redirections* · depends: `F136 -> B46`

@@ -1,11 +1,3 @@
-### 🔎 [REVIEW] F155: Document the proposed step outcome in AGENTS.md and show it in step cards
-
-> - **Note:** Documented proposed outcome, added status hint and reasoning card test
-
-Problem: F148 added the `proposed` outcome to `STEP_OUTCOMES` (`src/session_meta.py`), but the AGENTS.md "Step outcomes & artifacts" invariant still lists only ok/failed/syntax-error/not-run/aborted/saved, and `format_step_status()` returns a bare `proposed` with no hint in `--show` block rows (empty summary column). Impact: invariant drift for agents and an unclear status for humans inspecting proposed steps. Also add a test that `--reasoning` renders in the START STEP card.
-
----
-
 ### 🎯 [NEXT] F158: Make the large-output warning threshold a byte setting
 
 - Bump: `MINOR`
@@ -34,6 +26,14 @@ Problem: F148 added the `proposed` outcome to `STEP_OUTCOMES` (`src/session_meta
   - `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -m unittest discover -s tests` pass on Bash 3.2+.
 
 - Target (agreed when promoting): net reduction of at least 300 lines across `src/shell_lex.py` + `src/safety.py` (about 10%), measured before/after with `wc -l`. Run before the git-history risk category task so both edits to `src/safety.py` do not collide.
+
+---
+
+### 🎯 [NEXT] F156: Execute proposed fix steps and write --json-out for --fix
+
+> - **Depends on:** `F155`
+
+Problem: `--propose --fix-target` materializes `fix.py` with outcome `proposed`, but `run --fix` still takes the patch from stdin, and `--json` / `--json-out` / `--expect-sha256` apply only to `<session>/<step>` blocks. Impact: a driver cannot approve and execute a proposed fix step through the JSON contract.
 
 ---
 
@@ -78,14 +78,6 @@ Problem: F148 added the `proposed` outcome to `STEP_OUTCOMES` (`src/session_meta
 - Acceptance criteria:
   - Tests: conflict + `auto_append=true` appends without a prompt; correct next step runs unchanged; `false` keeps the dialogue; `-y` path stays consistent with it.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
-### 🎯 [NEXT] F156: Execute proposed fix steps and write --json-out for --fix
-
-> - **Depends on:** `F155`
-
-Problem: `--propose --fix-target` materializes `fix.py` with outcome `proposed`, but `run --fix` still takes the patch from stdin, and `--json` / `--json-out` / `--expect-sha256` apply only to `<session>/<step>` blocks. Impact: a driver cannot approve and execute a proposed fix step through the JSON contract.
 
 ---
 
