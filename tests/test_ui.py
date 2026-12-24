@@ -1042,6 +1042,21 @@ class TestStepCardSections(RunBlockTestCase):
         self.assertIn("│     • nested_item stays", rows)
         self.assertEqual(box.count("**"), 0)
 
+    def test_start_step_card_shows_proposed_reasoning_and_status(self):
+        sdir = self.mod.start_session("s1")
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True, exist_ok=True)
+        script_path = step_dir / "block.sh"
+        script_path.write_text("echo hi\n", encoding="utf-8")
+        summary = self.mod.summarize_script_actions("echo hi\n")
+        with self._no_color():
+            box, _, _ = self.mod.format_safety_box(
+                "s1/1", [], default_yes=True, summary=summary, script_path=script_path,
+                reasoning="Because proposal says so.", term_cols=88, term_rows=40,
+            )
+        self.assertEqual(box.count("Because proposal says so."), 1)
+        self.assertEqual(self.mod.format_step_status("proposed", None, None), "proposed (awaiting run)")
+
     def test_reasoning_lines_style_markdown_only_with_color(self):
         text = "**Plan:** run `make` via [docs](https://e.x)"
         self.assertEqual(
