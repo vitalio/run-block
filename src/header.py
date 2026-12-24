@@ -65,6 +65,7 @@ HELP_SESSION_COMMANDS = (
     ("--done ... --no-archive", "Keep the completed session unpacked (pack later with --clean <session>)"),
     ("--done ... --report-file PATH", "Store the file text as the full completion report"),
     ("--propose --json [opts]", "Materialize stdin as the next proposed step (--session S, --fix-target REF, --reasoning TEXT, --reasoning-file PATH, --transport api_tool)"),
+    ("--reopen SESSION [-y]", "Unpack an archived session and clear its completed mark (asks unless -y, --headless or auto_confirm_reopen; --json | --json-out PATH: reopened, or declined/not_found/usage/session_cancelled)"),
     ("--reject <ref> [-m TEXT] --json", "Move a proposed step to not-run (any other state: step_not_proposed, nothing changes)"),
     ("--headless -y [--json[=stream]] <ref>", "Run a proposed step (block.sh) or the script on stdin headlessly and print one JSON result (exit 0 ok, 1 failed step, 2 contract error; =stream adds a step_start line)"),
     ("--fix <ref> --json | --json-out", "Run a proposed fix step (fix.py) with the same JSON result, --expect-sha256 and exit codes as steps"),

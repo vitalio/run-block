@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
 import os
+import shutil
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -298,6 +300,117 @@ class JsonApiTests(RunBlockTestCase):
         proc = self._run(["--headless", "--fix", "s1/1", "--reasoning=typo"], input=fix)
         self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
         self.assertEqual(self._meta("s1", "1_1")["reasoning"], "typo")
+
+
+class _Tty(io.StringIO):
+    def isatty(self):
+        return True
+
+
+class JsonReopenTests(RunBlockTestCase):
+    def _complete(self, name="s1", archive=False):
+        doc, _ = self._json(["--start", "--json", "--session", name], input="hello bundle\n")
+        self.mod.set_session_completed(self.tmp / name, note="done")
+        if archive:
+            self.mod.archive_session(self.tmp / name)
+
+    _json = JsonApiTests._json
+
+    def _archive(self, name="s1"):
+        return self.tmp / "archive" / f"{name}.tar.gz"
+
+    def _completed(self, name="s1"):
+        return self.mod.is_session_completed(self.tmp / name)
+
+    def _tty_reopen(self, answer, name="s1"):
+        out = self.tmp / "reopen.json"
+        with unittest.mock.patch.object(self.mod, "prompt_yes_no_box", return_value=answer) as box, \
+                unittest.mock.patch.object(self.mod, "auto_confirm_reopen", return_value=False), \
+                contextlib.redirect_stdout(_Tty()):
+            rc = self.mod.run_reopen_json_out(name, str(out), False, False)
+        return rc, json.loads(out.read_text(encoding="utf-8")), box
+
+    def test_reopen_prompt_yes(self):
+        self._complete()
+        rc, doc, box = self._tty_reopen(True)
+        self.assertEqual(rc, 0)
+        self.assertEqual((doc["ok"], doc["session"], doc["reopened"]), (True, "s1", True))
+        self.assertEqual(box.call_args.args[0], "SESSION COMPLETED")
+        self.assertEqual(box.call_args.args[2], "Reopen session s1?")
+        self.assertFalse(box.call_args.kwargs["default_yes"])
+        self.assertFalse(self._completed())
+        self._json(["--propose", "--json", "--session", "s1"], input="echo hi\n")
+
+    def test_reopen_prompt_no_keeps_completed_and_archive(self):
+        self._complete(archive=True)
+        rc, doc, _ = self._tty_reopen(False)
+        self.assertEqual(rc, 1)
+        self.assertEqual((doc["ok"], doc["error"]["code"], doc["error"]["session"]), (False, "declined", "s1"))
+        self.assertTrue(self._archive().is_file())
+        self.assertFalse((self.tmp / "s1").exists())
+
+    def test_reopen_prompt_no_active_session_stays_completed(self):
+        self._complete()
+        rc, doc, _ = self._tty_reopen(False)
+        self.assertEqual(rc, 1)
+        self.assertTrue(self._completed())
+
+    def test_reopen_flags_skip_prompt(self):
+        for flags in (["-y"], ["--headless"]):
+            with self.subTest(flags=flags):
+                self._complete()
+                doc, _ = self._json(["--reopen", "s1", "--json", *flags])
+                self.assertEqual((doc["session"], doc["reopened"]), ("s1", True))
+                self.assertFalse(self._completed())
+                shutil.rmtree(self.tmp / "s1")
+
+    def test_reopen_auto_confirm_and_hold_file(self):
+        self._complete()
+        hold = self.tmp / "hold"
+        hold.write_text("", encoding="utf-8")
+        env = {"RUN_BLOCK_AUTO_CONFIRM_REOPEN": "on", "RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE": str(hold)}
+        with unittest.mock.patch.dict(os.environ, env):
+            doc, _ = self._json(["--reopen", "s1", "--json"], rc=1)
+            self.assertEqual(doc["error"]["code"], "declined")
+            self.assertTrue(self._completed())
+            hold.unlink()
+            doc, _ = self._json(["--reopen", "s1", "--json"])
+            self.assertTrue(doc["reopened"])
+
+    def test_reopen_archived_session(self):
+        self._complete(archive=True)
+        doc, _ = self._json(["--reopen", "s1", "--json", "-y"])
+        self.assertTrue(doc["reopened"])
+        self.assertFalse(self._archive().exists())
+        self.assertFalse(self._completed())
+        self._json(["--propose", "--json", "--session", "s1"], input="echo hi\n")
+
+    def test_reopen_not_completed_and_errors(self):
+        self._json(["--start", "--json", "--session", "s1"], input="x\n")
+        doc, _ = self._json(["--reopen", "s1", "--json"])
+        self.assertEqual((doc["session"], doc["reopened"]), ("s1", False))
+        doc, _ = self._json(["--reopen", "nope", "--json"], rc=2)
+        self.assertEqual(doc["error"]["code"], "not_found")
+        doc, _ = self._json(["--reopen", "--json"], rc=2)
+        self.assertEqual(doc["error"]["code"], "usage")
+        self.mod.mark_session_cancelled(self.tmp / "s1")
+        doc, _ = self._json(["--reopen", "s1", "--json"], rc=2)
+        self.assertEqual(doc["error"]["code"], "session_cancelled")
+
+    def test_reopen_json_out(self):
+        self._complete()
+        out = self.tmp / "o.json"
+        proc = self._run(["--reopen", "s1", "-y", "--json-out", str(out)])
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        doc = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual((doc["ok"], doc["reopened"]), (True, True))
+
+    def test_propose_on_archived_completed_keeps_archive(self):
+        self._complete(archive=True)
+        doc, _ = self._json(["--propose", "--json", "--session", "s1"], input="true\n", rc=2)
+        self.assertEqual(doc["error"]["code"], "session_completed")
+        self.assertTrue(self._archive().is_file())
+        self.assertFalse((self.tmp / "s1").exists())
 
 
 class JsonStepExecutionTests(RunBlockTestCase):

@@ -22,9 +22,9 @@ Acceptance criteria:
 
 ---
 
-### 🎯 [NEXT] F183: Add run --reopen to continue a completed session before proposing
+### 🔎 [REVIEW] F183: Add run --reopen to continue a completed session before proposing
 
-> - **Note:** Needed by run-pi F21
+> - **Note:** Added run --reopen with shared reopen decision; failed --propose keeps archive packed
 
 Problem: a completed session can only be reopened while an already proposed step is being executed (`src/runner.py` reopen branch around `clear_session_completed`), but `--propose` refuses completed sessions with `session_completed` (`propose_doc()` in `src/json_api.py`) and `_propose_session()` unpacks an archived session before that check, so API clients such as run-pi cannot continue a finished session and an archived one is left unpacked after the failed call.
 
