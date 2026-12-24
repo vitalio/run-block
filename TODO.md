@@ -17,9 +17,29 @@
 
 ---
 
+### 🎯 [NEXT] F147: Add e(dit) to END STEP, NOT RUN, SYNTAX ERROR and other inline cards
+
+> - **Depends on:** `F146`
+
+- Affected files/symbols: `src/ui_prompt.py` (`offer_clipboard_copy()`, `_existing_step_info()`, `_redraw_box()`, `_on_clip_edit`), `src/ui.py` (inline card prompt text), `src/ui_artifacts.py`, `README.md`, `docs/adr/0004-two-card-tui-layout.md`.
+- Inline `END STEP` gains `e(dit)`: opens `<step>/out` (the content sent to the model) in the external editor, updates stats/clipboard target (`resolve_clipboard_target()`) and redraws the card.
+- Inline `NOT RUN`, `SYNTAX ERROR`, `END SESSION`, and any other inline card gain `e(dit)` opening the raw artifact that exists for that card (`out`, `reply.raw`, `block.sh`, or bundle `0`), with editing allowed, including for steps that were not run.
+- `prompt.md` is never part of the raw view; it stays reachable only via `p(rompt)`.
+- If a card has no editable artifact, `e(dit)` is not offered.
+- Reuse the editing path introduced for `START STEP` / `START SESSION`; no second editor-handoff implementation.
+
+- Bump: MINOR
+- Acceptance criteria:
+  - `e(dit)` is available on every inline card that has a backing artifact and is hidden otherwise.
+  - Edits are persisted (with `*.orig` backup) and reflected in the redrawn card and in the copied payload.
+  - Tests in `tests/test_ui_prompt.py` cover `END STEP`, `NOT RUN`, `SYNTAX ERROR`, and the no-artifact case.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### 🎯 [NEXT] F144: Add common --json envelope, session --json commands, --no-archive, and ext/ artifacts for external brokers
 
-> - **Depends on:** `D9`
+> - **Depends on:** `D9`, `F147`
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/cli.py` (`_dispatch_cli()`), `src/inspect_cmd.py` (`cmd_list()`, `cmd_show()`, `cmd_done()`), `src/bundle.py`, `src/session_meta.py`, `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`.
@@ -122,26 +142,6 @@
 - Document the `--json` contract, `--propose` / `--reject` / `--json-out` / `--expect-sha256`, `ext/`, and migration notes in `README.md` (Commands, Options, Environment tables matching `--help`); remove API-agent sections from `README.md` and `AGENTS.md`; keep both embedded rules aligned on step numbering, `--fix`, and the `[<session>] DONE` marker.
 - Acceptance criteria:
   - `--help` and `README.md` list the same commands, flags, and environment variables; no stale `-P`, `RUN_BLOCK_MODEL*`, `--continue`, or `--step` references remain.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
-### 🎯 [NEXT] F147: Add e(dit) to END STEP, NOT RUN, SYNTAX ERROR and other inline cards
-
-> - **Depends on:** `F146`
-
-- Affected files/symbols: `src/ui_prompt.py` (`offer_clipboard_copy()`, `_existing_step_info()`, `_redraw_box()`, `_on_clip_edit`), `src/ui.py` (inline card prompt text), `src/ui_artifacts.py`, `README.md`, `docs/adr/0004-two-card-tui-layout.md`.
-- Inline `END STEP` gains `e(dit)`: opens `<step>/out` (the content sent to the model) in the external editor, updates stats/clipboard target (`resolve_clipboard_target()`) and redraws the card.
-- Inline `NOT RUN`, `SYNTAX ERROR`, `END SESSION`, and any other inline card gain `e(dit)` opening the raw artifact that exists for that card (`out`, `reply.raw`, `block.sh`, or bundle `0`), with editing allowed, including for steps that were not run.
-- `prompt.md` is never part of the raw view; it stays reachable only via `p(rompt)`.
-- If a card has no editable artifact, `e(dit)` is not offered.
-- Reuse the editing path introduced for `START STEP` / `START SESSION`; no second editor-handoff implementation.
-
-- Bump: MINOR
-- Acceptance criteria:
-  - `e(dit)` is available on every inline card that has a backing artifact and is hidden otherwise.
-  - Edits are persisted (with `*.orig` backup) and reflected in the redrawn card and in the copied payload.
-  - Tests in `tests/test_ui_prompt.py` cover `END STEP`, `NOT RUN`, `SYNTAX ERROR`, and the no-artifact case.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
 ---
