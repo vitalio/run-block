@@ -62,6 +62,17 @@ class TestConfigSettings(RunBlockTestCase):
                 os.environ["RUN_BLOCK_CARD_MIN_COLS"] = bogus
                 self.assertEqual(self.mod.get_setting("card_min_cols"), ("100", "project"))
 
+    def test_large_output_bytes_setting_precedence_and_validation(self):
+        self.assertEqual(self.mod.get_setting("large_output_bytes"), ("100000", "default"))
+        self._write_json(self.proj / ".run-block.json", {"large_output_bytes": 5000})
+        self.assertEqual(self.mod.get_setting("large_output_bytes"), ("5000", "project"))
+        os.environ["RUN_BLOCK_LARGE_OUTPUT_BYTES"] = "2500"
+        self.assertEqual(self.mod.large_output_bytes(), 2500)
+        for bogus in ("0", "-1", "big"):
+            with self.subTest(bogus=bogus):
+                os.environ["RUN_BLOCK_LARGE_OUTPUT_BYTES"] = bogus
+                self.assertEqual(self.mod.get_setting("large_output_bytes"), ("5000", "project"))
+
     def test_project_config_ignores_privileged_keys(self):
         self._write_json(
             self.proj / ".run-block.json",

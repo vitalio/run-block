@@ -1079,7 +1079,7 @@ class TestStepCardSections(RunBlockTestCase):
     def test_stats_token_color_grading_across_cards_and_wraps(self):
         self.assertEqual(self.mod._STATS_TOK_LOW_MAX, 10_000)
         self.assertEqual(self.mod._STATS_TOK_MID_MAX, 50_000)
-        self.assertEqual(self.mod.LARGE_OUTPUT_WARN_BYTES, 100_000)
+        self.assertEqual(self.mod.large_output_bytes(), 100_000)
         self.assertEqual(self.mod.HEAVY_ACCENT_TOK, 3000)
         self.assertEqual(self.mod.HEAVY_WARN_TOK, 10000)
         self.assertFalse(hasattr(self.mod, "_BOLD_STYLE"))
@@ -1261,7 +1261,7 @@ class TestStepCardSections(RunBlockTestCase):
 
                 # > 100_000-byte END STEP outputs: 100_001 B and 120_000 B grade yellow; 200_000 B (> 50.0k) grades red
                 for n_bytes, chars_lbl, range_lbl, exp_col in (
-                    (self.mod.LARGE_OUTPUT_WARN_BYTES + 1, "100.0k chars", "~25.0k–28.6k", yellow),
+                    (self.mod.large_output_bytes() + 1, "100.0k chars", "~25.0k–28.6k", yellow),
                     (120_000, "120.0k chars", "~30.0k–34.3k", yellow),
                     (200_000, "200.0k chars", "~50.0k–57.1k", red),
                 ):

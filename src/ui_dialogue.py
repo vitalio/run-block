@@ -45,12 +45,12 @@ def payload_stats(out_path: Path) -> tuple[int, int]:
 
 
 def large_output_warning(out_path: Path) -> str | None:
-    """Actions warning when the outbound payload exceeds LARGE_OUTPUT_WARN_BYTES."""
+    """Actions warning when the outbound payload exceeds large_output_bytes()."""
     size, tokens = payload_stats(out_path)
-    if size <= LARGE_OUTPUT_WARN_BYTES:
+    if size <= large_output_bytes():
         return None
     mark = "⚠" if _supports_utf8() else "!"
-    return f"{mark} Large output: {_human_size(size)} (~{_human_tok(tokens)} tokens) exceeds {LARGE_OUTPUT_WARN_LABEL}"
+    return f"{mark} Large output: {_human_size(size)} (~{_human_tok(tokens)} tokens) exceeds {large_output_label()}"
 
 
 def large_copy_prompt(size: int) -> str:
@@ -254,7 +254,7 @@ def _activate_choice(view: InfoViewState, choice: str) -> dict[str, object] | No
         return None
     if choice == "copy":
         size = payload_stats(view.out_path)[0] if view.out_path is not None else 0
-        if size > LARGE_OUTPUT_WARN_BYTES:
+        if size > large_output_bytes():
             view.confirm = ("copy", large_copy_prompt(size))
         else:
             _confirm_choice(view, "copy")
