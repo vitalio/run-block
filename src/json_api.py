@@ -152,10 +152,9 @@ def start_doc(
     argv: list[str],
     sandbox_override: str | None,
     prompt: list[str],
-    profile: str | None,
 ) -> dict[str, object]:
     try:
-        sdir = start_session_from_input(argv, None, sandbox_override, prompt, profile)
+        sdir = start_session_from_input(argv, None, sandbox_override, prompt)
     except StartAbort as exc:
         raise JsonError(exc.code, exc.message) from None
     return {

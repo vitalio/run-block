@@ -28,15 +28,14 @@ class TestConfigSettings(RunBlockTestCase):
     def test_setting_precedence_env_project_config_default(self):
         self._write_json(
             self.cfg_file,
-            {"pager": "less", "max_fix_attempts": 5, "token_stats": False, "compact_tokens": 900},
+            {"pager": "less", "max_fix_attempts": 5, "token_stats": False, "fragment_max_tokens": 900},
         )
         self._write_json(self.proj / ".run-block.json", {"pager": "more"})
         self.assertEqual(self.mod.get_setting("pager"), ("more", "project"))
         self.assertEqual(self.mod.get_setting("max_fix_attempts"), ("5", "config"))
         self.assertEqual(self.mod.get_setting("token_stats"), ("false", "config"))
-        self.assertEqual(self.mod.get_setting("compact_tokens"), ("900", "config"))
-        self.assertEqual(self.mod.get_setting("fragment_max_tokens"), ("20000", "default"))
-        self.assertEqual(self.mod.get_setting("cache"), ("auto", "default"))
+        self.assertEqual(self.mod.get_setting("fragment_max_tokens"), ("900", "config"))
+        self.assertEqual(self.mod.get_setting("bundle_max_tokens"), ("100000", "default"))
         self.assertEqual(self.mod.get_setting("auto_archive"), ("true", "default"))
         self.assertTrue(self.mod.auto_archive_enabled())
         self._write_json(self.proj / ".run-block.json", {"pager": "more", "auto_archive": False})
@@ -81,7 +80,6 @@ class TestConfigSettings(RunBlockTestCase):
         self.assertEqual(self.mod.get_setting("shell"), ("bash", "default"))
         self.assertEqual(self.mod.get_setting("base_dir")[1], "env")
         self.assertEqual(self.mod.get_setting("progress"), ("false", "project"))
-        self.assertEqual(self.mod.config_profiles(), {})
         self.assertEqual(
             self.mod.project_config_ignored_keys(),
             ["api_key_cmd", "approve_cmd", "base_dir", "profiles", "safety_disable", "shell"],
@@ -105,99 +103,47 @@ class TestConfigSettings(RunBlockTestCase):
                     self.mod.get_setting("pager")
                 self.assertIn("invalid config file", str(cm.exception.code))
 
-    def test_profile_and_role_resolution(self):
-        self.assertIsNone(self.mod.resolve_profile("work"))
-        self._write_json(
-            self.cfg_file,
-            {
-                "default_profile": "fast",
-                "profiles": {
-                    "fast": {"provider": "openai", "model": "gpt-x"},
-                    "deep": {"provider": "anthropic", "model": "opus-x", "cache": "system"},
-                },
-                "roles": {"plan": {"profile": "deep", "mode": "interactive", "max_steps": 7}},
-            },
-        )
-        fast = self.mod.resolve_profile("work")
-        self.assertEqual((fast["name"], fast["source"], fast["provider"]), ("fast", "config", "openai"))
-        self.assertEqual((fast["cache"], fast["max_steps"]), ("auto", ""))
-        deep = self.mod.resolve_profile("plan")
-        self.assertEqual((deep["name"], deep["cache"], deep["mode"], deep["max_steps"]), ("deep", "system", "interactive", "7"))
-        os.environ["RUN_BLOCK_CACHE"] = "off"
-        os.environ["RUN_BLOCK_MAX_STEPS"] = "3"
-        deep = self.mod.resolve_profile("plan")
-        self.assertEqual((deep["cache"], deep["max_steps"]), ("off", "3"))
-        self._write_json(self.proj / ".run-block.json", {"roles": {"work": {"profile": "deep"}}})
-        self.assertEqual(self.mod.resolve_profile("work")["source"], "project")
-        os.environ["RUN_BLOCK_MODEL"] = "fast"
-        self.assertEqual(self.mod.resolve_profile("plan")["name"], "fast")
-        os.environ["RUN_BLOCK_MODEL_PLAN"] = "deep"
-        self.assertEqual(self.mod.resolve_profile("plan")["source"], "env")
-        cli = self.mod.resolve_profile("plan", override="fast")
-        self.assertEqual((cli["name"], cli["source"]), ("fast", "cli"))
-        adhoc = self.mod.resolve_profile(override="anthropic:claude-x")
-        self.assertEqual((adhoc["provider"], adhoc["model"]), ("anthropic", "claude-x"))
-        for bad in ("missing", "unknownprov:model", "openai:"):
-            with self.subTest(bad=bad), self.assertRaises(ValueError):
-                self.mod.resolve_profile(override=bad)
-
-    def test_profile_gateway_fields_set_validate_and_redact(self):
-        self.mod.set_config_value("profiles.gw.headers", '{"cf-aig-authorization": "Bearer t", "X-Org": "acme"}')
-        self.mod.set_config_value("profiles.gw.auth_header", "X-API-Key")
-        prof = self.mod.config_profiles()["gw"]
-        self.assertEqual(prof["headers"], {"cf-aig-authorization": "Bearer t", "X-Org": "acme"})
-        self.assertEqual(prof["auth_header"], "x-api-key")
-        for key, raw in (
-            ("profiles.gw.headers", "not json"),
-            ("profiles.gw.headers", '["X-A"]'),
-            ("profiles.gw.headers", '{"X-A": 1}'),
-            ("profiles.gw.auth_header", "basic"),
-        ):
-            with self.subTest(key=key, raw=raw):
-                with self.assertRaises(ValueError):
-                    self.mod.set_config_value(key, raw)
-        self.assertEqual(self.mod.config_profiles()["gw"], prof)
-        redacted = {"cf-aig-authorization": "<redacted>", "X-Org": "<redacted>"}
-        self.assertEqual(self.mod.redact_config_value("headers", prof["headers"]), redacted)
-        self.assertEqual(self.mod.redact_config_value("profiles.gw.headers", prof["headers"]), redacted)
-
-    def test_api_key_resolution_in_parent_memory(self):
-        import shlex
-        import sys
-
-        os.environ["MY_LLM_CRED"] = "from-env"
-        self.addCleanup(os.environ.pop, "MY_LLM_CRED", None)
-        self.assertEqual(self.mod.resolve_api_key({"api_key_env": "MY_LLM_CRED"}), "from-env")
-        cmd = f"{shlex.quote(sys.executable)} -c 'print(42)'"
-        self.assertEqual(self.mod.resolve_api_key({"api_key_cmd": cmd}), "42")
-        failing = f"{shlex.quote(sys.executable)} -c 'raise SystemExit(3)'"
-        with self.assertRaises(ValueError):
-            self.mod.resolve_api_key({"api_key_cmd": failing})
-        os.environ["DEEPSEEK_API_KEY"] = "ds"
-        self.addCleanup(os.environ.pop, "DEEPSEEK_API_KEY", None)
-        self.assertEqual(self.mod.resolve_api_key({"provider": "deepseek"}), "ds")
-        self.assertIsNone(self.mod.resolve_api_key({"provider": "openai"}))
-
-    def test_child_env_strips_provider_keys_in_all_sandbox_modes(self):
-        self._write_json(self.cfg_file, {"profiles": {"p": {"provider": "openai", "api_key_env": "MY_LLM_CRED"}}})
-        env = {
-            "PATH": "/usr/bin",
-            "ANTHROPIC_API_KEY": "a",
-            "OPENAI_API_KEY": "o",
-            "GEMINI_API_KEY": "g",
-            "OPENROUTER_API_KEY": "r",
-            "DEEPSEEK_API_KEY": "d",
-            "RUN_BLOCK_API_KEY": "k",
-            "MY_LLM_CRED": "c",
-            "GITHUB_TOKEN": "t",
+    def test_removed_model_settings_and_legacy_keys_are_ignored(self):
+        legacy = {
+            "default_profile": "fast",
+            "profiles": {"fast": {"provider": "openai", "model": "gpt-x"}},
+            "roles": {"plan": {"profile": "fast"}},
+            "compact_tokens": 900,
+            "pager": "less",
         }
+        self._write_json(self.cfg_file, legacy)
+        self._write_json(self.proj / ".run-block.json", {"model": "fast", "cache": "off", "pager": "more"})
+        self.assertEqual(self.mod.legacy_config_keys(), ["compact_tokens", "default_profile", "profiles", "roles"])
+        self.assertEqual(self.mod.get_setting("pager"), ("more", "project"))
+        self.assertEqual(self.mod.project_config_ignored_keys(), ["cache", "model"])
+        for key in ("model", "cache", "compact_tokens", "max_steps", "default_profile", "profiles.x.model"):
+            with self.subTest(key=key):
+                self.assertNotIn(key, self.mod.SETTING_KEYS)
+                with self.assertRaises(ValueError):
+                    self.mod.get_config_value(key)
+                with self.assertRaises(ValueError):
+                    self.mod.set_config_value(key, "x")
+
+    def test_child_env_strips_api_keys_in_all_sandbox_modes(self):
+        names = (
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+            "GEMINI_API_KEY",
+            "OPENROUTER_API_KEY",
+            "DEEPSEEK_API_KEY",
+            "RUN_BLOCK_API_KEY",
+            "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_SESSION_TOKEN",
+        )
+        self.assertEqual(self.mod.SCRUBBED_ENV_VARS, frozenset(names))
         for mode in ("off", "nonet", "strict"):
-            with self.subTest(mode=mode):
-                scrubbed = self.mod.scrub_child_env(dict(env), mode)
-                expected = {"PATH": "/usr/bin"}
-                if mode == "off":
-                    expected["GITHUB_TOKEN"] = "t"
-                self.assertEqual(scrubbed, expected)
+            for name in names:
+                with self.subTest(mode=mode, name=name):
+                    scrubbed = self.mod.scrub_child_env({"PATH": "/usr/bin", name: "v"}, mode)
+                    self.assertEqual(scrubbed, {"PATH": "/usr/bin"})
+        off = self.mod.scrub_child_env({"PATH": "/usr/bin", "GITHUB_TOKEN": "t"}, "off")
+        self.assertEqual(off, {"PATH": "/usr/bin", "GITHUB_TOKEN": "t"})
 
     def test_step_child_never_sees_provider_api_keys(self):
         import contextlib
