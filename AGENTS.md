@@ -32,10 +32,11 @@ rules are loaded via `.context.bundle`.
   constraints, or session completion rules change.
 - Scope boundary (`docs/adr/0005-json-runner-contract-and-api-client-extraction.md`):
   `run` is a session ledger, static risk scanner, OS sandbox executor,
-  clipboard handler, and a frozen lightweight `i(nfo)` inspector. Do not add
-  new LLM transport, model routing, autopilot loops, or new fullscreen TUI
-  features; external frontends integrate through the `--json` CLI and
-  filesystem contract.
+  clipboard handler, and the fullscreen `i(nfo)` inspector laboratory
+  (`docs/adr/0004-two-card-tui-layout.md`): it studies and edits artifacts through an external
+  editor but never executes steps, pastes replies, or resolves conflicts. Do not add
+  new LLM transport, model routing, or autopilot loops; external frontends
+  integrate through the `--json` CLI and filesystem contract.
 - Version line: the project stays on `0.x` during active development. Breaking
   changes ship as `MINOR` releases; never plan or cut a `MAJOR` release (`1.0.0`
   and above) unless the owner explicitly requests it.

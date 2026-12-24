@@ -1,3 +1,29 @@
+### ✅ [DONE] D13: Design fullscreen i(nfo) as a read-only inspector with a muted gruvbox-style green theme
+
+> - **Note:** 2026-12-24, Design agreed; see revised ADR 0004 and tasks F174..F182
+
+Context: the fullscreen card ribbon (`docs/adr/0004-two-card-tui-layout.md`) was built as a full agent TUI. After the `--json` extraction (`docs/adr/0005-json-runner-contract-and-api-client-extraction.md`) it is used to inspect what `run` is about to execute or has executed. F134 (muted green palette) was canceled as superseded by an external client; this task revives the theme goal inside `run`.
+Decisions agreed with the owner:
+- Remove the `Actions` dialogue entirely (`src/ui_dialogue.py`, `Execute script`, `Copy`/`Paste from clipboard`, conflict `Append`/`Overwrite`) and in-place fullscreen execution (`docs/adr/0003-in-place-fullscreen-execution.md`); the inline `START STEP` / `END STEP` cards stay the only place to decide and run.
+- Retheme to a muted, gruvbox-style green palette: calm contrast, no harsh saturated colors, consistent accents for focus, status, and findings (`src/ui_layout.py` theme, `NO_COLOR` stays plain).
+Open questions to settle in the design:
+- Which panels, hotkeys, and settings survive (`Step 0`, `Input`, `Output`, `Log` tabs, search, `h`, `e`/`E`/`m`, `f`/`F` zoom, `card_min_cols`, multi-card ribbon vs a simpler layout), and what can be dropped without losing inspection value.
+- What to do with the held alternate screen, queued pastes, and the status pill once the dialogue is gone (`src/ui_pager.py`, `src/ui_ribbon.py`, `src/ui_sections.py`).
+- Exact palette (background, foreground, accent, warning, error, dim) and how it maps to existing theme roles.
+Deliverables: revised `docs/adr/0004-two-card-tui-layout.md` (and a note superseding the dialogue parts of `docs/adr/0003-in-place-fullscreen-execution.md`), an amendment to section 1 of `docs/adr/0005-json-runner-contract-and-api-client-extraction.md` replacing the "no new features" freeze with the agreed inspector scope, and a breakdown into sequential `F*` tasks (removal, layout, theme) that each leave build and tests green.
+Acceptance criteria: ADRs updated; follow-up `F*` tasks created with files, symbols, and acceptance criteria and wired to depend on this task; `AGENTS.md` fullscreen invariants flagged for the follow-up tasks to update.
+
+---
+
+### ❌ [CANCELED] F169: Review handoff=tool: Paste from clipboard still probes clipboard utilities
+
+> - **Depends on:** `D13`
+> - **Note:** 2026-12-24, Superseded by D13: the Paste from clipboard dialogue choice is removed with the Actions dialogue
+
+With handoff=tool the Paste from clipboard dialogue choice (src/ui_dialogue.py PASTE_CHOICE, _paste_from_clipboard) still calls clipboard_read_command(), so a clipboard utility is looked up and spawned. Impact: tool-bridge hosts without xclip/wl-paste get an error choice; decide whether replies arrive via the bridge instead.
+
+---
+
 ### ✅ [DONE] F173: Publish with a history free of internal references
 
 > - **Depends on:** `B56`
@@ -278,34 +304,8 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F161: Require explicit confirmation for Git history-changing commands
-
-> - **Depends on:** `F143`, `B52`
-> - **Note:** 2026-12-24, Review passed: git-history category, tests, build and 414 tests green
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/safety.py` (`RISK_RULES`, `summarize_script_actions()`), `agents/run.md` and `agents/run-api.md` only if wording needs it, `README.md`, `tests/test_safety.py`.
-- `git commit` currently matches no `RISK_RULES` entry, so START STEP is accepted with Enter. Add a category `git-history` ("Git history change") requiring explicit `y`, matching `git` (including `-C <dir>` and other leading global options) followed by any history-affecting subcommand: `commit`, `tag` (create), `merge`, `cherry-pick`, `revert`, `am`, `stash`, `notes`, `replace`, `reflog expire`, `gc --prune`, `update-ref`, `symbolic-ref`, `branch` (create/rename/delete), `switch -c`, `checkout -b`. Read-only forms (`git log`, `git status`, `git diff`, `git branch --list`, `git tag -l`) stay silent. Existing `git-destructive` and `git-push` categories keep priority. Keep matching coarse and fail-closed per the shell-analysis constraints in `AGENTS.md`; do not grow the lexer.
-- Acceptance criteria:
-  - Tests cover each listed command, `git -C` prefix, a chained `git add && git commit`, and read-only forms staying clean; the category is disableable via `safety_disable`.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
-### ✅ [DONE] B52: Summary drops operations after a leading set/echo/printf in a chained line
-
-> - **Note:** 2026-12-24, Review passed: clauses after leading set/echo/printf are classified; tests, build and check pass
-
-Problem: `summarize_script_actions()` shows `(no detected operations)` for lines such as `set -e; git status`, `echo a; rm -rf x`, and `cd D && set -e; python3 build.py`. `_classify_shell_stmt()` in `src/safety.py` returns early on `^set\s+[+-][A-Za-z]` and `^(?:echo|printf)\b` for the whole statement, so every clause after the first `;` or `&&` is skipped. Reproduced identically on the build before F143, so it is not a regression. Impact: the START STEP preview under-reports operations; `scan_script_risks()` still flags destructive commands, so only the summary is affected. Fix idea: split the statement into clauses before applying the skip rules.
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/safety.py` (`_classify_shell_stmt()`, `summarize_script_actions()`), `tests/test_safety.py`.
-- Acceptance criteria:
-  - `set -e; git status`, `echo a; rm -rf x`, and `cd D && set -e; python3 build.py` list the operations of every clause after the leading `set`/`echo`/`printf`; a lone `set -e` or `echo a` still shows no operations.
-  - `scan_script_risks()` results are unchanged; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F161: Require explicit confirmation for Git history-changing commands — *2026-12-24, Review passed: git-history category, tests, build and 414 tests green* · depends: `F143`, `B52`
+- ✅ [DONE] B52: Summary drops operations after a leading set/echo/printf in a chained line — *2026-12-24, Review passed: clauses after leading set/echo/printf are classified; tests, build and check pass*
 - ✅ [DONE] B53: Roll the version back to the 0.x line — *2026-12-24, Pass: VERSION, src/header.py placeholder and built run agree on 0.62.0; no 1.x strings; build --check and 412 tests pass. Note: local/remote v1.0.0 and v1.0.1 tags still exist (owner-approved deletion not performed)*
 - ✅ [DONE] F143: Compress _scan_shell() and summarize_script_actions() heuristics — *2026-12-24, Review pass: net -301 lines (3085 -> 2784), helper removed, build and 412 tests pass; F162 recorded for pre-existing summary gap* · depends: `F141`
 - ✅ [DONE] F156: Execute proposed fix steps and write --json-out for --fix — *2026-12-24, Review passed: build check and 411 tests OK; --fix runs proposed fix steps with --json, --json-out, --expect-sha256* · depends: `F155`

@@ -1,3 +1,149 @@
+### 🎯 [NEXT] F174: Remove in-place fullscreen execution and live step state
+
+> - **Depends on:** `D13`
+
+Implements `docs/adr/0004-two-card-tui-layout.md` (revised) and the superseded `docs/adr/0003-in-place-fullscreen-execution.md`.
+
+Files and symbols: `src/ui_dialogue.py` (`_begin_live`, `_pump_live`, `_finish_live`, `_enter_end_step`, `live_status_line`, `Execute script` and `Stop execution (SIGINT)` choices), `src/ui_ribbon.py` (`view.live`, `wake`/`tick` keys, live revision in `_sections_key()`), `src/ui_pager.py` (`wake_fd` / `timeout` of `_read_pager_key()`), `src/runner.py` (`_StepExecution(live=True)`, `_execute_in_place()`), `src/ui_prompt.py` (`confirm_execution()` executor callback), `src/ui_info.py`.
+
+Acceptance criteria:
+- The fullscreen view never spawns a step: no `live=True` path, no executor argument, no `RUNNING` state; `_StepExecution` keeps serving inline runs unchanged (same `out`, `out.ansi`, `meta.json`).
+- Inline `START STEP` / `END STEP` behavior and `--json` output are unchanged.
+- Dead tests removed together with the code; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` are green.
+- `AGENTS.md` bullet "In-place fullscreen execution" is removed and the editor/dialogue bullets no longer mention execution.
+
+---
+
+### 🎯 [NEXT] F175: Remove the Actions dialogue, paste queue, and held alternate screen
+
+> - **Depends on:** `F174`
+
+Implements decisions 2, 6, and 7 of `docs/adr/0004-two-card-tui-layout.md`.
+
+Files and symbols: delete `src/ui_dialogue.py` (move `payload_stats`, `large_output_warning`, `large_copy_prompt` next to the `c` copy code first), `RIBBON_PANELS` `a(ctions)` and `Actions` focus in `src/ui_ribbon.py`, `action_pill_rows()` and the status badge `phase_badge()` / `ribbon_workflow_status()` in `src/ui_layout.py` and `src/ui_ribbon.py`, `fullscreen_handoff()`, `queue_pasted_reply()` and the held-screen branches in `src/ui_prompt.py`, `main_screen_write()` / `alt_screen_held()` in `src/ui_pager.py`, `src/runner.py`, `src/fix.py`, the `dialogue` argument of `_show_info_view()` / `_show_info_fullscreen()`, `src/ui_history.py`.
+
+Acceptance criteria:
+- `i` enters the alternate screen and leaving restores the main buffer; inline cards are redrawn normally and nothing is held or swallowed.
+- The fullscreen view has no choices: no `Copy`, `Paste from clipboard`, `Append`/`Overwrite`, and no conflict handling; the inline cards keep their own choices and `run -r` / `-rc` pasted replies are unaffected.
+- `c` (copy the current file) and its large-copy confirmation, and the `Leave fullscreen TUI?` confirmation, keep working.
+- `F169` is canceled (its target is gone); no clipboard utility is probed from the fullscreen view.
+- `AGENTS.md` bullets "Fullscreen step dialogue", "Held alternate screen", and "Dialogue confirmations & skips" are rewritten to the new model; dead tests removed; build, `--check`, and unit tests are green.
+
+---
+
+### 🎯 [NEXT] F176: Single-card inspector layout with a tab strip and goto
+
+> - **Depends on:** `F175`
+
+Implements decisions 1, 2, and 10 of `docs/adr/0004-two-card-tui-layout.md`.
+
+Files and symbols: `src/ui_layout.py` (remove `ribbon_visible_count`, `ribbon_card_widths`, `ribbon_clamp`, `ribbon_shift`, `join_card_row`, `RIBBON_ZOOM_KEYS` card zoom; add a tab-strip renderer), `src/ui_ribbon.py` (`RibbonState.window` / `slot` / `zoom`, `ribbon_nav`, `ribbon_sync`, `render_ribbon`, `_run_sections`; add `g` prompt), `src/ui_pager.py` (key map: `g`, `Home`, `End`, `f`/`Enter` panel expansion, `Tab` / `Shift+Tab`), `src/config.py` (drop `card_min_cols`), `README.md` options table.
+
+Acceptance criteria:
+- Exactly one card is rendered; a tab strip lists the chain (`0:bundle | 1:in 1:out | ...`), highlights the active card, and collapses around it with `<` `>` on narrow widths.
+- `[` / `]`, `{` / `}`, `Home` / `End` move; `g` opens a footer prompt accepting `0`, `3`, `3o`, `2_1`, with `Esc` cancelling and unknown targets reported in the footer.
+- `f` / `Enter` expand the focused panel to the whole screen and `Esc` closes it, search, or the `g` prompt but never leaves the view; `q` / `Ctrl+C` still confirm.
+- Entering with `i` focuses `b(undle)` on `Step 0`, `s(cript)` on Input, and `r(esult)` on Output.
+- `card_min_cols` and `RUN_BLOCK_CARD_MIN_COLS` are removed from code, README, and tests; a stale key in `config.json` is ignored without an error.
+- Resize keeps the active card; `_sections_key()` and caches still key on every input; build and unit tests are green; the "Fullscreen layout & caching" bullet in `AGENTS.md` is rewritten.
+
+---
+
+### 🎯 [NEXT] F177: Bundle laboratory: sys/usr scope badges, summaries, and part details
+
+> - **Depends on:** `F176`
+
+Implements decision 3 of `docs/adr/0004-two-card-tui-layout.md`. Scope and `chain` are independent, so the tree keeps its shape and Order is a second view; no new data model.
+
+Files and symbols: `src/bundle_view.py` (`_build_bundle_tree`, `_collect_order_rows`, `_make_table_row`, part rows), `src/bundle_plan.py` (`classify_bundle_parts_for_api()` reused as is), `src/ui_ribbon.py` (`bundle_card_panels`), `src/ui_viewers.py` (`bundle_row_part`, part viewer).
+
+Acceptance criteria:
+- Tree rows show a `sys` / `usr` badge per part and each node shows a `<n> sys / <n> usr` summary; a node with both scopes renders correctly.
+- Order (`o`) groups follow delivery order `[system]` -> Session -> `[user]` and each group header shows count and size (for example `system | 4 parts | 12K`).
+- The Part log of a selected part shows scope, `chain`, and `line_start`..`line_end` (1-based, from `bundle_plan`).
+- Plain-text output (`--show`, `--json`) is unchanged; `NO_COLOR` output keeps the badges as text.
+- Tests cover mixed-scope nodes, empty scopes, and legacy plans without `scope`; build and unit tests are green.
+
+---
+
+### 🎯 [NEXT] F178: Script laboratory: findings in the margin and part details
+
+> - **Depends on:** `F177`
+
+Implements decision 4 of `docs/adr/0004-two-card-tui-layout.md`.
+
+Files and symbols: `src/ui_info.py` (`_format_safety_warning_lines`, `_script_operation_metrics`), `src/ui_sections.py` (`_mark_parts`, `part_log_section`), `src/ui_viewers.py` (`step_part_lines`), `src/safety.py` findings consumed read-only.
+
+Acceptance criteria:
+- Script part rows carry a margin marker for `src/safety.py` findings (severity-coded, text marker under `NO_COLOR`).
+- The Part log shows the exact part text, its operations, and its findings.
+- `src/safety.py` and `src/shell_lex.py` are not modified; tests cover safe, risky, and unparsable scripts; build and unit tests are green.
+
+---
+
+### 🎯 [NEXT] F179: Edit every artifact in the external editor and drop the built-in editor
+
+> - **Depends on:** `F178`
+
+Implements decision 5 of `docs/adr/0004-two-card-tui-layout.md` and the "External editor handoff" invariant in `AGENTS.md`.
+
+Files and symbols: delete `src/ui_editor.py` `run_inline_editor` and the built-in editor, keep `_ExternalEditorScreen` (move it if the file empties), `src/ui_artifacts.py` (`_edit_artifact`, `_edit_artifact_inline`, `_edit_step_prompt_inline`, `_edit_for_key`, `_artifact_backup_path`), `src/ui_ribbon.py` edit keys (`e`, `E`, `m`, `Delete` in `Prompt`), `src/ui_pager.py` key map, `src/ui_prompt.py` inline `_edit_inline` untouched.
+
+Acceptance criteria:
+- `e` opens the external editor for the selected bundle part, script, `Prompt`, `Reasoning`, or result; `m` opens `meta`; `E` and `Ctrl-E` are gone.
+- `*.orig` is created before the first change and dropped when the artifact ends unchanged; after an edit syntax (`bash -n`) and safety findings are re-evaluated and the `edited` mark is set.
+- There is no editing inside panels and no `Alternate Scroll` / editor terminal-mode code left outside `_ExternalEditorScreen`.
+- Unit tests for the removed editor are deleted; build and tests are green; `AGENTS.md` and `README.md` hotkey tables are updated.
+
+---
+
+### 🎯 [NEXT] F180: Input: coalesce queued keys and add tmux-style mouse with a hit map
+
+> - **Depends on:** `F179`
+
+Implements decision 8 of `docs/adr/0004-two-card-tui-layout.md`.
+
+Files and symbols: `src/ui_pager.py` (`_ALT_SCROLL_ON` / `_ALT_SCROLL_OFF`, `_read_pager_key()`, escape-sequence reader, new SGR mouse parser), `src/ui_layout.py` (hit-map recording per frame), `src/ui_ribbon.py` (`_run_sections()` coalescing and click/wheel dispatch), `src/config.py` and `src/header.py` (new `mouse` setting, `RUN_BLOCK_MOUSE`, default `on`, `--help` and `README.md` tables).
+
+Acceptance criteria:
+- All input already pending on the tty (wheel bursts, key repeats) is coalesced into one redraw per frame; scrolling by key and wheel does not redraw per event.
+- With `mouse=on`: `?1000h` + `?1006h` are enabled and restored on leave (including `SIGWINCH`, suspend, and external-editor handoff); wheel scrolls the panel under the pointer, a click focuses a panel or selects a row, a double click expands a part, and a click on the tab strip jumps to the card; `Shift`+drag selects text in the terminal.
+- With `mouse=off` the view uses `?1007h` as before; invalid values fail with the usual config error.
+- Partial or malformed mouse sequences never leak into text or searches; tests drive a fake pointer stream; build and unit tests are green; `AGENTS.md` records the single mouse owner.
+
+---
+
+### 🎯 [NEXT] F181: Muted gruvbox-style green theme
+
+> - **Depends on:** `F180`
+
+Implements decision 9 of `docs/adr/0004-two-card-tui-layout.md`.
+
+Files and symbols: `src/ui_layout.py` (`THEME_PALETTE`, `theme_sgr`, `theme_paint`, `theme_row_highlight`, `_paint_card_header`, `render_card`, pills, footer, tab strip), `src/ui_sections.py` and `src/ui_markdown.py` color uses.
+
+Acceptance criteria:
+- Roles (TrueColor, with the existing 256 / 16-color fallbacks): `text #d5c4a1`, `muted #928374`, `accent #8ec07c`, `ok #a9b665`, `warn #d8a657`, `err #ea6962`, `sys #7daea3`, `usr #a9b665`, `pill #3c3836`, `row #32302f`, `footer #1d2021`, `border #504945`, `dark #282828`.
+- The terminal background is never painted; surfaces use backgrounds only for pills, selected rows, and the footer; 16-color selection stays inverse video; `NO_COLOR` and non-TTY output stay plain.
+- Focus, status, `sys` / `usr` badges, and findings use consistent roles; no saturated pure colors remain in `src/ui_*.py`.
+- Tests assert palette roles and fallbacks; build and unit tests are green.
+
+---
+
+### 🎯 [NEXT] F182: Update documentation and agent rules for the inspector laboratory
+
+> - **Depends on:** `F181`
+
+Final consistency pass after the layout, editing, mouse, and theme tasks.
+
+Files: `AGENTS.md` (fullscreen invariants: layout and caching, editor handoff, held alternate screen, dialogue, in-place execution, terminal colors), `README.md` (`i(nfo)` section, hotkeys, `mouse` option, removed `card_min_cols`), `docs/adr/0004-two-card-tui-layout.md` (status and filename reference check), `agents/run.md` and `agents/run-api.md` only if they mention removed behavior, `--help` tables in `src/header.py`.
+
+Acceptance criteria:
+- No document mentions `Actions`, `Execute script`, `Paste from clipboard` in the fullscreen view, `card_min_cols`, the card ribbon window, or the built-in editor.
+- `AGENTS.md` stays a concise invariant guide without per-file inventories or unimplemented specs.
+- `python3 build.py && python3 build.py --check`, `python3 -m unittest discover -s tests`, and the denylist `git grep -i -f <denylist>` all pass.
+
+---
+
 ### ⚪ [NEW] D4: Design workspace state fingerprinting and drift detection across steps
 
 > - **Depends on:** `F92`, `F93`, `D9`, `F168`
@@ -44,27 +190,3 @@
 
 - Explore an optional pre-flight simulation mode (`src/config.py`, `src/runner.py`) that executes a candidate block inside a temporary lightweight `git worktree` (or isolated copy) before touching the main working tree.
 - Define how actual mutated files and diff summaries are presented in inline `START STEP` (`src/ui.py`, `src/safety.py`) and returned in pre-flight / proposed-step `--json` output (`D9`), how cleanup and non-Git fallbacks behave, and how to test safely in `tests/test_runner.py` and `tests/test_safety.py`.
-
----
-
-### ⚪ [NEW] D13: Design fullscreen i(nfo) as a read-only inspector with a muted gruvbox-style green theme
-
-Context: the fullscreen card ribbon (`docs/adr/0004-two-card-tui-layout.md`) was built as a full agent TUI. After the `--json` extraction (`docs/adr/0005-json-runner-contract-and-api-client-extraction.md`) it is used to inspect what `run` is about to execute or has executed. F134 (muted green palette) was canceled as superseded by an external client; this task revives the theme goal inside `run`.
-Decisions agreed with the owner:
-- Remove the `Actions` dialogue entirely (`src/ui_dialogue.py`, `Execute script`, `Copy`/`Paste from clipboard`, conflict `Append`/`Overwrite`) and in-place fullscreen execution (`docs/adr/0003-in-place-fullscreen-execution.md`); the inline `START STEP` / `END STEP` cards stay the only place to decide and run.
-- Retheme to a muted, gruvbox-style green palette: calm contrast, no harsh saturated colors, consistent accents for focus, status, and findings (`src/ui_layout.py` theme, `NO_COLOR` stays plain).
-Open questions to settle in the design:
-- Which panels, hotkeys, and settings survive (`Step 0`, `Input`, `Output`, `Log` tabs, search, `h`, `e`/`E`/`m`, `f`/`F` zoom, `card_min_cols`, multi-card ribbon vs a simpler layout), and what can be dropped without losing inspection value.
-- What to do with the held alternate screen, queued pastes, and the status pill once the dialogue is gone (`src/ui_pager.py`, `src/ui_ribbon.py`, `src/ui_sections.py`).
-- Exact palette (background, foreground, accent, warning, error, dim) and how it maps to existing theme roles.
-Deliverables: revised `docs/adr/0004-two-card-tui-layout.md` (and a note superseding the dialogue parts of `docs/adr/0003-in-place-fullscreen-execution.md`), an amendment to section 1 of `docs/adr/0005-json-runner-contract-and-api-client-extraction.md` replacing the "no new features" freeze with the agreed inspector scope, and a breakdown into sequential `F*` tasks (removal, layout, theme) that each leave build and tests green.
-Acceptance criteria: ADRs updated; follow-up `F*` tasks created with files, symbols, and acceptance criteria and wired to depend on this task; `AGENTS.md` fullscreen invariants flagged for the follow-up tasks to update.
-
----
-
-### ⏸️ [HOLD] F169: Review handoff=tool: Paste from clipboard still probes clipboard utilities
-
-> - **Depends on:** `D13`
-> - **Note:** Frozen: the Paste from clipboard choice lives in the fullscreen Actions dialogue that D13 plans to remove; cancel if removed, otherwise fix narrowly
-
-With handoff=tool the Paste from clipboard dialogue choice (src/ui_dialogue.py PASTE_CHOICE, _paste_from_clipboard) still calls clipboard_read_command(), so a clipboard utility is looked up and spawned. Impact: tool-bridge hosts without xclip/wl-paste get an error choice; decide whether replies arrive via the bridge instead.
