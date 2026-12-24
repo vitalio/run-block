@@ -336,6 +336,18 @@ class TestBundleParse(RunBlockTestCase):
                 self.assertEqual(self.mod.normalize_fragment_kind(removed_kind), removed_kind)
                 self.assertNotIn(removed_kind, self.mod._BUNDLE_TAG_COLORS)
 
+    def test_embedded_rules_require_intent_in_reasoning(self):
+        for name, rule in (
+            ("block", self.mod.EMBEDDED_RULE_BASH),
+            ("tool", self.mod.EMBEDDED_RULE_API),
+        ):
+            with self.subTest(rule=name):
+                flat = " ".join(rule.split())
+                self.assertEqual(flat.count("state its intent in 1-3 short sentences"), 1)
+                self.assertEqual(flat.count("what is being corrected"), 1)
+                self.assertEqual(flat.count("`START STEP`"), 1)
+                self.assertEqual(flat.count("`<step>/plan.md`"), 1)
+
     def test_embedded_block_rules_injection_dedup_and_tty_bare_start(self):
         # 1. Built ./run embeds run.md without '# Description:' lines
         built_text = SCRIPT.read_text(encoding="utf-8")

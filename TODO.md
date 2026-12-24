@@ -1,4 +1,6 @@
-### 🎯 [NEXT] F145: Require brief run-block intent in model reasoning (embedded rules)
+### 🔎 [REVIEW] F145: Require brief run-block intent in model reasoning (embedded rules)
+
+> - **Note:** Added intent-in-reasoning rule to both embedded rules with test
 
 - Affected files/symbols: `agents/run.md`, `agents/run-api.md`, generated `run` (via `build.py`), `tests/` rule-content checks.
 - Add a rule to both embedded rules: before the `{{cmd:run}}` block or tool call, the model states in 1-3 short sentences what the block will do and why (for `--fix` / `fix_target`, what is being corrected). This text is what `run` shows as reasoning in `START STEP` and saves to `<step>/plan.md`.
