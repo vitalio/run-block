@@ -251,6 +251,10 @@ def cmd_config(argv: list[str]) -> int:
     try:
         if "=" in arg:
             key, raw_value = arg.split("=", 1)
+            if key.strip() == "auto_confirm_allow":
+                unknown = sorted(set(re.split(r"[,\s]+", raw_value.strip().lower())) - {""} - known_risk_categories())
+                if unknown:
+                    raise ValueError(f"unknown risk category in auto_confirm_allow: {', '.join(unknown)}")
             path = set_config_value(key, raw_value)
             action = "set" if raw_value.strip() else "unset"
             sys.stdout.write(f"{prog}: {action} {key.strip()} in {path}\n")

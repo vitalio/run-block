@@ -534,7 +534,10 @@ def confirm_execution(
         return True, note
     orig_path = _orig_backup_path(script_path) if script_path is not None else None
     is_edited = _is_file_edited(script_path, orig_path)
-    default_yes = (len(findings) == 0 and approve_decision != "prompt")
+    allowed = auto_confirm_allow()
+    blocking = [f for f in findings if f["category"] not in allowed]
+    default_yes = (not blocking and approve_decision != "prompt")
+    auto_go = conflict is None and default_yes and auto_confirm_start()
     copy_out = Path(str(conflict["copy_path"])) if conflict and conflict.get("copy_path") else None
     prev_cols, prev_rows = _term_size()
     box, rule_width, cursor_offset = format_safety_box(
@@ -570,7 +573,7 @@ def confirm_execution(
                 if conflict.get("allow_overwrite"):
                     info_extra_keys["o"] = "overwrite"
             def _on_start_step_edit(_edited_path: Path) -> dict[str, object]:
-                nonlocal script_text, summary, findings, approve_decision, note, default_yes, is_edited
+                nonlocal script_text, summary, findings, approve_decision, note, default_yes, is_edited, auto_go
                 if script_path is None or not script_path.is_file():
                     return {}
                 new_text = script_path.read_text(encoding="utf-8", errors="replace")
@@ -586,7 +589,10 @@ def confirm_execution(
                     )
                     if approve_decision == "reject":
                         return {"reject_msg": note or "rejected by RUN_BLOCK_APPROVE_CMD"}
-                default_yes = (len(findings) == 0 and approve_decision != "prompt")
+                default_yes = (
+                    all(f["category"] in allowed for f in findings) and approve_decision != "prompt"
+                )
+                auto_go = False
                 is_edited = _is_file_edited(script_path, orig_path)
                 return {
                     "summary": summary,
@@ -620,6 +626,8 @@ def confirm_execution(
             while True:
                 if open_info:
                     action, open_info = "info", False
+                elif auto_go:
+                    action, auto_go = "yes", False
                 else:
                     action = read_confirm_key(
                         tty_r,
@@ -995,6 +1003,18 @@ def copy_step_result(out_path: Path) -> str:
     return f"✗ Clipboard copy failed; run: {cmd_str}"
 
 
+def _end_auto_confirmed(copy_target: Path, edit_target: Path) -> bool:
+    """True when the END STEP payload fits auto_confirm_end_bytes() (min with large_output_bytes)."""
+    limit = auto_confirm_end_bytes()
+    if limit <= 0:
+        return False
+    try:
+        size = sum(p.stat().st_size for p in (copy_target, *_step_prompt_extra(edit_target)))
+    except OSError:
+        return False
+    return size <= limit
+
+
 def large_output_label() -> str:
     limit = large_output_bytes()
     return f"{limit // 1000} KB" if limit % 1000 == 0 else f"{limit} bytes"
@@ -1177,6 +1197,7 @@ def offer_clipboard_copy(
         sys.stdout.write(f"[{label}] clipboard: {cmd_str}\n")
         sys.stdout.flush()
         return None
+    auto_end = is_end_box and _end_auto_confirmed(copy_target, edit_target)
     allow_edit = is_start_bundle or edit_target.is_file()
     orig_path = _orig_file_backup_path(edit_target)
     is_edited = _is_file_edited(edit_target, orig_path)
@@ -1261,7 +1282,9 @@ def offer_clipboard_copy(
             chosen_action: str | None = None
             first_read = True
             while True:
-                if box_shown:
+                if auto_end:
+                    action, auto_end = "copy", False
+                elif box_shown:
                     action = read_clipboard_key(
                         tty_r, flush=first_read, allow_repair=allow_repair, allow_edit=allow_edit
                     )
