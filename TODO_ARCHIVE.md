@@ -1,3 +1,24 @@
+### ✅ [DONE] F183: Add run --reopen to continue a completed session before proposing
+
+> - **Note:** 2026-12-25, reviewed: reopen shares one decision with step runs, archive preserved on decline and session_completed, tests/build/denylist green
+
+Problem: a completed session can only be reopened while an already proposed step is being executed (`src/runner.py` reopen branch around `clear_session_completed`), but `--propose` refuses completed sessions with `session_completed` (`propose_doc()` in `src/json_api.py`) and `_propose_session()` unpacks an archived session before that check, so API clients such as run-pi cannot continue a finished session and an archived one is left unpacked after the failed call.
+
+Contract: `run --reopen SESSION [--json | --json-out PATH]`.
+- Restores an archived session (same helper as `_propose_session()`), then, if the session is completed, asks `Reopen session?` (default No) unless `RUN_BLOCK_AUTO_CONFIRM_REOPEN` is on, `-y`/`--yes` is given, or `--headless`; on yes calls `clear_session_completed()`. The question and card use the inherited TTY (same box as `SESSION COMPLETED`), so callers run it on the TTY and read the result from `--json-out`; `--json` on stdout follows the existing envelope rules for non-interactive use.
+- Result document: `ok: true` with `session` and `reopened` (false when the session was not completed); `ok: false` with error code `declined` (exit 1, session stays completed and, if it was archived, is left as before the call), `not_found`, `usage`, or `session_cancelled`.
+- A hold file (`RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE`) disables the auto confirmation as for other `auto_confirm_*` decisions.
+- Also make `--propose` on an archived completed session leave the archive intact when it fails with `session_completed`.
+
+Files: `src/cli.py` (argument parsing, `--help` text), `src/json_api.py`, `src/runner.py` (share the reopen decision instead of duplicating it), `README.md` (command table, `RUN_BLOCK_AUTO_CONFIRM_REOPEN` row), `AGENTS.md` if the JSON contract bullets change.
+
+Acceptance criteria:
+- Tests: reopen of a completed session (prompt yes, prompt no, `auto_confirm_reopen` on, `-y`, hold file set), of an archived completed session, of a non-completed session (`reopened: false`), unknown session, and the failed `--propose` leaving an archive packed.
+- A following `--propose --json --session S` succeeds after a successful reopen.
+- `--help`, README, and build/`--check` stay in sync; unit tests are green.
+
+---
+
 ### ✅ [DONE] D13: Design fullscreen i(nfo) as a read-only inspector with a muted gruvbox-style green theme
 
 > - **Note:** 2026-12-24, Design agreed; see revised ADR 0004 and tasks F174..F182
@@ -289,21 +310,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning
-
-> - **Depends on:** `F153`
-> - **Note:** 2026-12-24, Review passed: shims removed from src/cli.py and src/config.py, README and AGENTS.md updated, unknown-option test added, build check and 413 tests pass
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/cli.py`, `src/config.py`, `src/header.py`, `README.md`, tests.
-- Remove the one-release deprecation shims added by the profile cleanup task so `-P` / `--profile` become unknown options and legacy profile keys no longer produce warnings. The project stays on the `0.x` line, so this breaking change ships as a `MINOR` release.
-- Acceptance criteria:
-  - Unknown-option behavior for `-P` / `--profile` is covered; build check and unit tests pass.
-
-- Also update `AGENTS.md` (Config precedence invariant): drop the `-P` exits `2` / legacy profile keys warning wording once the shims are removed.
-
----
-
+- ✅ [DONE] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning — *2026-12-24, Review passed: shims removed from src/cli.py and src/config.py, README and AGENTS.md updated, unknown-option test added, build check and 413 tests pass* · depends: `F153`
 - ✅ [DONE] F161: Require explicit confirmation for Git history-changing commands — *2026-12-24, Review passed: git-history category, tests, build and 414 tests green* · depends: `F143`, `B52`
 - ✅ [DONE] B52: Summary drops operations after a leading set/echo/printf in a chained line — *2026-12-24, Review passed: clauses after leading set/echo/printf are classified; tests, build and check pass*
 - ✅ [DONE] B53: Roll the version back to the 0.x line — *2026-12-24, Pass: VERSION, src/header.py placeholder and built run agree on 0.62.0; no 1.x strings; build --check and 412 tests pass. Note: local/remote v1.0.0 and v1.0.1 tags still exist (owner-approved deletion not performed)*
