@@ -1,23 +1,3 @@
-### 🔎 [REVIEW] F144: Add common --json envelope, session --json commands, --no-archive, and ext/ artifacts for external brokers
-
-> - **Depends on:** `B50`
-> - **Note:** Added --json envelope for --start/--list/--show/--done, --no-archive, --report-file; ext/ survives archive round trip
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`), `src/inspect_cmd.py` (`cmd_list()`, `cmd_show()`, `cmd_done()`), `src/bundle.py`, `src/session_meta.py`, `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`.
-- Implement the ADR 0005 envelope and session commands without changing default human-readable output:
-  - Add a single record builder (derived from `<session>/meta.json` and `<step>/meta.json`) and the envelope `{"schema": 1, "ok": ..., "error": {"code", "message"}}` with exit codes `0` / `1` / `2`, diagnostics on `stderr`.
-  - `run --start --json` returns `session`, `session_dir`, `workdir`, `sandbox`, `next_step`, `headers`, `bundle_plan`.
-  - `run --list [--archive] [--filter TEXT] [session] --json` and `run --show [session[/step]] [--part N | --script | --out | --system | --user] --json` read active sessions and archives in memory or restore them transparently.
-  - `run --done [session] [-m NOTE] [--report-file PATH] [--no-archive] --json` persists the full `completed_report`; `--no-archive` skips `auto_archive` so `run --clean <session>` can pack the session later.
-  - Preserve `<session>/ext/<tool>/` files through archiving and restoration.
-- Acceptance criteria:
-  - Default interactive `run` output and cards are unchanged.
-  - Unit tests cover the envelope, error codes, and `--json` schemas for `--start`, `--list`, `--show`, and `--done` (active and archived sessions, `--no-archive`, `ext/` round trip).
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F150: Add run --show --system --transport api_tool for the tool-protocol rule
 
 > - **Depends on:** `F144`
