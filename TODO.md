@@ -1,4 +1,6 @@
-### 🎯 [NEXT] B56: Remove internal tool and company references from the tree; keep run-block abstract
+### 🔎 [REVIEW] B56: Remove internal tool and company references from the tree; keep run-block abstract
+
+> - **Note:** Neutralized ADR references; added tool-agnostic rule and denylist scan to AGENTS.md
 
 Problem: `docs/adr/0005-json-runner-contract-and-api-client-extraction.md` names an internal agent extension and host path (two occurrences, in the Context and Consequences/ownership sections). `run-block` must stay a generic tool and never name internal tools, hosts, home-directory paths, or the owning company.
 

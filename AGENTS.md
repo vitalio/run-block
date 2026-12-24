@@ -42,6 +42,13 @@ rules are loaded via `.context.bundle`.
 
 ## Cross-File Invariants
 
+- Tool-agnostic tree: the repository, docs, tests, task text, and commit
+  messages never name internal tools, hosts, home-directory paths, or the
+  owning company; use neutral wording such as "an external frontend". The
+  denylist lives in a local file outside the repository (for example under
+  `$XDG_CONFIG_HOME`), and verification includes a case-insensitive
+  `git grep -i -f <denylist>` over tracked files that must find nothing.
+
 - Single-header stdlib imports & module order: declare all standard library
   imports, version/repository markers, `--help` tables, and embedded rule
   placeholders in `src/header.py` so `build.py` can strip intra-package imports
@@ -236,4 +243,5 @@ rules are loaded via `.context.bundle`.
 ## Verification
 
 - `python3 build.py && python3 build.py --check`
+- `git grep -i -f <local denylist>` finds nothing (see Tool-agnostic tree)
 - `python3 -m unittest discover -s tests`
