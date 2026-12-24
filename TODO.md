@@ -1,18 +1,7 @@
-### 🎯 [NEXT] F158: Make the large-output warning threshold a byte setting
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/ui.py` (`LARGE_OUTPUT_WARN_BYTES`), `src/ui_prompt.py` (`LARGE_OUTPUT_WARN_LABEL`), `src/ui_dialogue.py`, `src/ui_ribbon.py`, `src/config.py`, `src/header.py`, `README.md`, `tests/test_ui_dialogue.py`, `tests/test_ui_prompt.py`.
-- Turn the hard-coded `LARGE_OUTPUT_WARN_BYTES` into the setting `large_output_bytes` (`RUN_BLOCK_LARGE_OUTPUT_BYTES`, default `100000`, allowed in `PROJECT_SETTING_ALLOWLIST`). The unit is bytes of the outbound payload (`step_payload()` / `clipboard_payload()`), so no token estimation is involved. The warning keeps requiring an explicit `y`; the label shows the configured size.
-- Acceptance criteria:
-  - Payloads above the setting show the same red confirmation as before, smaller ones do not; the default keeps today behavior; invalid values fall back to the default.
-  - `--config` lists the new key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
-### 🎯 [NEXT] F143: Compress _scan_shell() and summarize_script_actions() heuristics
+### 🔎 [REVIEW] F143: Compress _scan_shell() and summarize_script_actions() heuristics
 
 > - **Depends on:** `F141`
-> - **Note:** Useful cleanup; concrete target set, F141 done
+> - **Note:** Net -301 lines across src/shell_lex.py and src/safety.py (3085 -> 2784); _split_leading_env_prefix removed
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/shell_lex.py` (`_scan_shell()`, `_iter_logical_lines()`, `instrument_script_for_progress()`, variable/array/`for`/`cd` helpers), `src/safety.py` (`summarize_script_actions()`, `_split_leading_env_prefix_details()`, `_split_leading_env_prefix()`), `tests/test_shell_lex.py`, `tests/test_safety.py`.
@@ -26,6 +15,17 @@
   - `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -m unittest discover -s tests` pass on Bash 3.2+.
 
 - Target (agreed when promoting): net reduction of at least 300 lines across `src/shell_lex.py` + `src/safety.py` (about 10%), measured before/after with `wc -l`. Run before the git-history risk category task so both edits to `src/safety.py` do not collide.
+
+---
+
+### 🎯 [NEXT] F158: Make the large-output warning threshold a byte setting
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/ui.py` (`LARGE_OUTPUT_WARN_BYTES`), `src/ui_prompt.py` (`LARGE_OUTPUT_WARN_LABEL`), `src/ui_dialogue.py`, `src/ui_ribbon.py`, `src/config.py`, `src/header.py`, `README.md`, `tests/test_ui_dialogue.py`, `tests/test_ui_prompt.py`.
+- Turn the hard-coded `LARGE_OUTPUT_WARN_BYTES` into the setting `large_output_bytes` (`RUN_BLOCK_LARGE_OUTPUT_BYTES`, default `100000`, allowed in `PROJECT_SETTING_ALLOWLIST`). The unit is bytes of the outbound payload (`step_payload()` / `clipboard_payload()`), so no token estimation is involved. The warning keeps requiring an explicit `y`; the label shows the configured size.
+- Acceptance criteria:
+  - Payloads above the setting show the same red confirmation as before, smaller ones do not; the default keeps today behavior; invalid values fall back to the default.
+  - `--config` lists the new key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
 ---
 
