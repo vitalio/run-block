@@ -1,3 +1,15 @@
+### 🎯 [NEXT] B52: Summary drops operations after a leading set/echo/printf in a chained line
+
+Problem: `summarize_script_actions()` shows `(no detected operations)` for lines such as `set -e; git status`, `echo a; rm -rf x`, and `cd D && set -e; python3 build.py`. `_classify_shell_stmt()` in `src/safety.py` returns early on `^set\s+[+-][A-Za-z]` and `^(?:echo|printf)\b` for the whole statement, so every clause after the first `;` or `&&` is skipped. Reproduced identically on the build before F143, so it is not a regression. Impact: the START STEP preview under-reports operations; `scan_script_risks()` still flags destructive commands, so only the summary is affected. Fix idea: split the statement into clauses before applying the skip rules.
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/safety.py` (`_classify_shell_stmt()`, `summarize_script_actions()`), `tests/test_safety.py`.
+- Acceptance criteria:
+  - `set -e; git status`, `echo a; rm -rf x`, and `cd D && set -e; python3 build.py` list the operations of every clause after the leading `set`/`echo`/`printf`; a lone `set -e` or `echo a` still shows no operations.
+  - `scan_script_risks()` results are unchanged; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### 🎯 [NEXT] F158: Make the large-output warning threshold a byte setting
 
 - Bump: `MINOR`
@@ -11,7 +23,7 @@
 
 ### 🎯 [NEXT] F161: Require explicit confirmation for Git history-changing commands
 
-> - **Depends on:** `F143`
+> - **Depends on:** `F143`, `B52`
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/safety.py` (`RISK_RULES`, `summarize_script_actions()`), `agents/run.md` and `agents/run-api.md` only if wording needs it, `README.md`, `tests/test_safety.py`.
@@ -24,7 +36,7 @@
 
 ### 🎯 [NEXT] F159: Add auto-confirm settings for START STEP and END STEP cards
 
-> - **Depends on:** `F158`
+> - **Depends on:** `F158`, `F161`
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/config.py` (`_SETTING_SPECS`; keep all new keys out of `PROJECT_SETTING_ALLOWLIST`), `src/header.py`, `src/ui_prompt.py` (`confirm_execution()`, `offer_clipboard_copy()` and the END STEP flow), `src/safety.py` (risk category names), `src/runner.py`, `README.md`, `tests/test_ui_prompt.py`, `tests/test_cli.py`.
@@ -50,6 +62,27 @@
 - Acceptance criteria:
   - Tests: conflict + `auto_append=true` appends without a prompt; correct next step runs unchanged; `false` keeps the dialogue; `-y` path stays consistent with it.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### ⚪ [NEW] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning
+
+> - **Depends on:** `F153`
+
+- Bump: `MAJOR`
+- Affected files/symbols: `src/cli.py`, `src/config.py`, `src/header.py`, `README.md`, tests.
+- Remove the one-release deprecation shims added by the profile cleanup task so `-P` / `--profile` become unknown options and legacy profile keys no longer produce warnings. Schedule for the release after the extraction major.
+- Acceptance criteria:
+  - Unknown-option behavior for `-P` / `--profile` is covered; build check and unit tests pass.
+
+---
+
+### ⚪ [NEW] D4: Design workspace state fingerprinting and drift detection across steps
+
+> - **Depends on:** `F92`, `F93`, `D9`
+
+- Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py` and persisting it in `<session>/<step>/meta.json`.
+- Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in inline cards (`src/ui.py`: `START STEP` / `END STEP`) and in the `D9` `--json` runner responses (`--plan` / proposed step metadata, `--headless --json`, `--show --json`), and classified as mutating vs read-only in `src/safety.py` with test coverage in `tests/test_runner.py` and `tests/test_safety.py`.
 
 ---
 
@@ -90,31 +123,3 @@
 - Explore recording explicit `parent_step` / `parent_hash` metadata for every step, `--fix` patch (`s1/1_1`), and `--retry` run in `<session>/<step>/meta.json` (`src/runner.py`) so on-disk session history forms an unambiguous DAG rather than relying solely on lexical step names, while keeping the built-in `run -i` ribbon frozen at its lightweight inspection scope and LLM conversation history decoupled per `D9`:
   - Support two distinct runner-level branching points in `<session>/<step>/meta.json` and candidate step materialization (`D9`): pre-execution branching (`parent_step = k - 1`: replacing, editing, or patching an unexecuted/proposed step against the post-`k-1` workspace state) and post-execution branching (`parent_step = k`: allocating a new branch step from a completed step `k` or after reverting to step `k`'s workspace snapshot).
   - Define how branch lineage (`parent_step`, `parent_hash`, active head vs sibling branches) is exposed in `run --list --json` and `run --show --json` (`D9`) for external drivers and TUI frontends (and rendered read-only in `--list` / `--show`), and how it is verified in `tests/test_runner.py` and `tests/test_cli.py`.
-
----
-
-### ⚪ [NEW] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning
-
-> - **Depends on:** `F153`
-
-- Bump: `MAJOR`
-- Affected files/symbols: `src/cli.py`, `src/config.py`, `src/header.py`, `README.md`, tests.
-- Remove the one-release deprecation shims added by the profile cleanup task so `-P` / `--profile` become unknown options and legacy profile keys no longer produce warnings. Schedule for the release after the extraction major.
-- Acceptance criteria:
-  - Unknown-option behavior for `-P` / `--profile` is covered; build check and unit tests pass.
-
----
-
-### ⚪ [NEW] F162: Summary drops operations after a leading set/echo/printf in a chained line
-
-Problem: `summarize_script_actions()` shows `(no detected operations)` for lines such as `set -e; git status`, `echo a; rm -rf x`, and `cd D && set -e; python3 build.py`. `_classify_shell_stmt()` in `src/safety.py` returns early on `^set\s+[+-][A-Za-z]` and `^(?:echo|printf)\b` for the whole statement, so every clause after the first `;` or `&&` is skipped. Reproduced identically on the build before F143, so it is not a regression. Impact: the START STEP preview under-reports operations; `scan_script_risks()` still flags destructive commands, so only the summary is affected. Fix idea: split the statement into clauses before applying the skip rules.
-
----
-
-### ⏸️ [HOLD] D4: Design workspace state fingerprinting and drift detection across steps
-
-> - **Depends on:** `F92`, `F93`, `D9`
-> - **Note:** Defer workspace fingerprinting, sandbox policies, and step-DAG lineage until after --json runner extraction (D9)
-
-- Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py` and persisting it in `<session>/<step>/meta.json`.
-- Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in inline cards (`src/ui.py`: `START STEP` / `END STEP`) and in the `D9` `--json` runner responses (`--plan` / proposed step metadata, `--headless --json`, `--show --json`), and classified as mutating vs read-only in `src/safety.py` with test coverage in `tests/test_runner.py` and `tests/test_safety.py`.
