@@ -364,6 +364,9 @@ def _parse_list_args(argv: list[str], usage: str) -> tuple[str | None, str | Non
     return session, query, archive_only
 
 
+_INSPECTION_COMMANDS = ("--show", "--list", "-l", "--info", "-i")
+
+
 def main(argv: list[str] | None = None) -> int:
     raw_args = list(sys.argv[1:] if argv is None else argv)
     prog = prog_name()
@@ -470,10 +473,10 @@ def main(argv: list[str] | None = None) -> int:
     args = filtered
     if headless_flag:
         return _run_with_headless_env(
-            lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg)
+            lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag)
         )
     try:
-        rc = _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg)
+        rc = _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag)
         while (pasted := take_pasted_reply()) is not None:
             rc = cmd_run_reply(pasted[0], reply_text=pasted[1], sandbox_override=sandbox_override)
             _consume_open_info()
@@ -503,6 +506,7 @@ def _dispatch_cli(
     has_start_opt: bool,
     has_bare_sandbox_flag: bool,
     profile: str | None = None,
+    headless: bool = False,
 ) -> int:
 
     if not args:
@@ -512,6 +516,11 @@ def _dispatch_cli(
                     _reject_prompt_for("--sandbox", f"{prog} --sandbox [off|strict|nonet] [session]")
                 return cmd_sandbox([sandbox_override])
         return cmd_start([], sandbox_override=sandbox_override, prompt=prompt_args, profile=profile)
+
+    if args[0] in _INSPECTION_COMMANDS and (auto_yes or headless or sandbox_override is not None):
+        raise SystemExit(
+            f"{prog}: {args[0]} is read-only and does not accept -y/--yes, --headless, or --sandbox"
+        )
 
     if sandbox_override is not None and len(args) == 1 and "/" not in args[0] and not args[0].startswith("-"):
         if prompt_args:

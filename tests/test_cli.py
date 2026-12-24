@@ -1387,6 +1387,20 @@ class TestCli(RunBlockTestCase):
                 self.assertIn("--show [session[/step]]", proc.stderr)
                 self.assertNotIn("not found", proc.stderr)
 
+    def test_inspection_commands_reject_execution_flags(self):
+        flags = [["-y"], ["--yes"], ["--headless"], ["--sandbox"], ["--sandbox", "off"], ["--sandbox=nonet"]]
+        for cmd in ("--show", "--list", "-l", "--info", "-i"):
+            for flag in flags:
+                for argv in ([cmd, "s1", *flag], [cmd, *flag, "s1"], [*flag, cmd, "s1"], [cmd, *flag]):
+                    with self.subTest(argv=argv):
+                        r = self._run([str(SCRIPT), *argv])
+                        self.assertNotEqual(r.returncode, 0, msg=r.stdout)
+                        self.assertIn("read-only", r.stderr)
+
+    def test_inspection_commands_accept_plain_invocation(self):
+        r = self._run([str(SCRIPT), "--list"])
+        self.assertNotIn("read-only", r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
