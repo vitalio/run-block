@@ -1,3 +1,20 @@
+### ✅ [DONE] B50: Parse only the cd target before compound operators in _classify_shell_stmt
+
+> - **Depends on:** `F147`
+> - **Note:** 2026-12-24, review passed: cd target split from tail, tests and build check pass
+
+- Problem: In `src/safety.py`, `_classify_shell_stmt()` matches `^cd\s+(.+)$` against the full logical line and returns early. On compound one-liners like `cd <workdir> && cmd1; cmd2`, the entire trailing command chain is captured into `cd_dirs` (showing up in `Workdir: ... (cd -> ...)` on `START STEP`) and the remaining commands on the line are skipped (`(no detected operations)`).
+- Scope: Keep the fix compact in `src/safety.py` without adding a new shell-parsing subsystem. Extract only the `cd` target before the first unquoted command separator (`&&`, `||`, `;`, `|`), apply the `resolved_cd != wdir.resolve()` check to that target alone, and classify the remaining tail on the same line.
+- Affected files: `src/safety.py` (`_classify_shell_stmt`), `tests/test_safety.py`.
+- Acceptance criteria:
+  - Compound one-liners starting with `cd <workdir> && ...` or `cd <dir>; ...` record only the actual `cd` target in `cd_dirs` (omitting it when it resolves to `Workdir`), never the trailing commands.
+  - Operations following `cd <dir> && ...` or `cd <dir>; ...` on the same line are still classified in the step summary.
+  - Change stays minimal in `src/safety.py` without duplicating `src/shell_lex.py` tokenizers.
+  - Unit tests in `tests/test_safety.py` cover `cd <workdir> && ...`, `cd <other> && ...`, and `cd <dir>; ...`.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F147: Add e(dit) to END STEP, NOT RUN, SYNTAX ERROR and other inline cards
 
 > - **Depends on:** `F146`
@@ -467,20 +484,7 @@
 
 ---
 
-### ✅ [DONE] B42: Close urllib.error.HTTPError in fetch_remote_script on --update HTTP failures
-
-> - **Note:** 2026-12-22, Verified lazy urllib.error import, HTTPError stream closure in fetch_remote_script(), and offline HTTP 4xx/5xx ResourceWarning regression tests in TestCli.
-
-- Bump: `PATCH`
-- Close `urllib.error.HTTPError` response streams in `fetch_remote_script()` (`src/cli.py:14-30`):
-  - Lazy-import `urllib.error` alongside `urllib.request` inside `fetch_remote_script()` (keeping `urllib.*` out of `src/header.py` so `TestCli.test_help_and_version`'s lazy-import check passes), catch `urllib.error.HTTPError` around `urllib.request.urlopen(req, timeout=15)`, and close the error stream via `try: exc.close() except Exception: pass` in a `finally:` block before re-raising (matching `_open_sse_request()` in `src/agent.py:1207-1208, 1217-1228`), so `cmd_check_update()` (`src/cli.py:33-45`) and `cmd_update()` (`src/cli.py:48-75`) never leak unclosed HTTP 4xx/5xx error streams or emit `ResourceWarning` on Python 3.14+/3.15.
-  - Add offline HTTP 4xx/5xx regression coverage in `TestCli` (`tests/test_cli.py`, mocking `urllib.request.urlopen` following `test_http_error_wrapped_in_agent_api_error` in `tests/test_agent.py:808-840` across both non-`None` error streams and `fp=None`) for both `--update --check` and `--update`, asserting exit code `1`, `stderr` failure diagnostics, an untouched target binary on failed `--update`, deterministic `exc.close()` cleanup, and zero `ResourceWarning` warnings after `gc.collect()`.
-- Acceptance criteria:
-  - Failed `--update --check` and `--update` HTTP responses return exit code `1` with diagnostics on `stderr`, leave the installed binary untouched, and close the `HTTPError` stream without `ResourceWarning`.
-  - `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -W error::ResourceWarning -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] B42: Close urllib.error.HTTPError in fetch_remote_script on --update HTTP failures — *2026-12-22, Verified lazy urllib.error import, HTTPError stream closure in fetch_remote_script(), and offline HTTP 4xx/5xx ResourceWarning regression tests in TestCli.*
 - ✅ [DONE] B41: Fix macOS CI test failures (TMPDIR paths, Bash 3.2 cmdsub comments) and HTTPError cleanup — *2026-12-22, Verified macOS symlinked/long TMPDIR path bounding, START SESSION card clamping and KV continuation alignment, Bash 3.2 cmdsub comment compatibility, and HTTPError cleanup*
 - ✅ [DONE] B40: Preserve vertical tree continuation bars across wrapped multi-line rows — *2026-12-21, Verified vertical tree continuation bars and dim SGR styling across wrapped operation, box, and bundle table rows* · depends: `B39`
 - ✅ [DONE] B39: Disambiguate unnumbered function-body operations in START STEP preview numbering — *2026-12-21, Verified operation_items step/child classification, non-tree function-body rendering and directory grouping across START STEP and i(nfo), and unit test coverage (330224c)* · depends: `B38`
