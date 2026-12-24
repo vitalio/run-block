@@ -1,3 +1,17 @@
+### ✅ [DONE] F162: Limit git-history to mutating stash/notes subcommands
+
+> - **Note:** 2026-12-24, Review passed: read-only stash/notes forms no longer flagged, mutating forms (incl. git -C) still flagged; build and tests pass
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/safety.py` (`RISK_RULES`, `git-history` rule), `tests/test_safety.py`, `README.md` (`git-history` description).
+- Problem: the `git-history` rule matches any `git stash` / `git notes` invocation, so read-only forms (`git stash list`, `git stash show`, `git notes show`, `git notes list`) require an explicit `y`. Narrow it to mutating subcommands (`stash push|pop|drop|clear|apply|save|branch|create|store`, `notes add|append|edit|remove|prune|merge|copy`); keep the rule coarse and fail-closed, including `git -C <dir>` forms.
+- Runs before `F159` so the `git-history` category is stable before it becomes allow-listable via `auto_confirm_allow`.
+- Acceptance criteria:
+  - Read-only stash/notes forms produce no `git-history` finding; mutating forms (also with `git -C <dir>` prefix) still do.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F158: Make the large-output warning threshold a byte setting
 
 > - **Note:** 2026-12-24, Review passed: setting, allowlist, label and tests verified; build and 415 tests pass
@@ -286,26 +300,7 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 
 ---
 
-### ✅ [DONE] F146: Add e(dit) to START SESSION and START STEP inline cards
-
-> - **Depends on:** `F145`
-> - **Note:** 2026-12-24, Reviewed: inline e(dit) on START STEP and START SESSION verified; build and 392 tests pass
-
-- Affected files/symbols: `src/ui_prompt.py` (`confirm_execution()`, `offer_clipboard_copy()` for `START SESSION`, `_build_prompt_yes_no_suffix()`, `_on_start_step_edit`, `_on_clip_edit`, `open_script_in_editor()`), `src/ui_editor.py` (`_ExternalEditorScreen`), `README.md`, `docs/adr/0004-two-card-tui-layout.md`.
-- Inline `START STEP` gains `e(dit)`: opens the step script (`block.sh` / `fix.py`) in the external editor (`resolve_editor_command()`); on return the card is redrawn with syntax, safety findings, summary, and `(edited)` stats recomputed, and the `*.orig` backup is kept as for in-TUI edits.
-- Inline `START SESSION` gains `e(dit)`: opens the bundle `<session>/0` raw content in the external editor, then refreshes bundle meta (`refresh_bundle_meta()`) and redraws the card.
-- `prompt.md` is never part of this raw view; it stays reachable only via `p(rompt)`.
-
-- Bump: MINOR
-- Acceptance criteria:
-  - `e` / `e(dit)` is shown and handled on inline `START STEP` and `START SESSION`, and does not break `y`/`n`/`i`/`p`/copy keys.
-  - Editing the script re-validates syntax and re-scans risks before the next confirmation; an edit that breaks syntax is reported like in-TUI edits.
-  - Without a TTY or under `IN_RUN_BLOCK=1` behavior is unchanged.
-  - Tests in `tests/test_ui_prompt.py` cover key handling, redraw after edit, and editor failure.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F146: Add e(dit) to START SESSION and START STEP inline cards — *2026-12-24, Reviewed: inline e(dit) on START STEP and START SESSION verified; build and 392 tests pass* · depends: `F145`
 - ✅ [DONE] D9: Design machine-readable --json runner contract and extract built-in LLM API client — *2026-12-24* · depends: `F79`, `F83`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36 -> F106`, `F137 -> B44 -> B45 -> F139 -> F136 -> F141`, `F139 -> F140`, `F142`
 - ✅ [DONE] F145: Require brief run-block intent in model reasoning (embedded rules) — *2026-12-24, Review passed: both embedded rules carry the intent-in-reasoning requirement, covered by a unit test; build check and 386 tests pass*
 - ✅ [DONE] B49: Reject inapplicable execution flags on read-only inspection commands — *2026-12-24, Verified: inspection commands reject -y/--yes/--headless/--sandbox forms before/after target; headless passed explicitly; tests pass*
