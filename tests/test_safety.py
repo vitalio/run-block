@@ -647,6 +647,21 @@ class TestSafety(RunBlockTestCase):
         self.assertIn("Analyzer:", box)
         self.assertIn("LLM review: read-only ls", box)
 
+    def test_cd_compound_tail_classified_separately(self):
+        work_dir = self.tmp / "cd_compound"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        cases = [
+            ("workdir_and", f"cd {work_dir} && rm -rf build\n", [], "rm -rf build"),
+            ("other_and", "cd ../other && rm -rf build\n", ["../other"], "rm -rf build"),
+            ("semicolon", "cd ../other; rm -rf build\n", ["../other"], "rm -rf build"),
+            ("quoted_sep", 'cd "../a;b" && ls x\n', ["../a;b"], "ls x"),
+        ]
+        for name, script, exp_dirs, exp_op in cases:
+            with self.subTest(case=name):
+                summary = self.mod.summarize_script_actions(script, work_dir)
+                self.assertEqual(summary["cd_dirs"], exp_dirs)
+                self.assertEqual([d for _, d in summary["operations"]], [exp_op])
+
     def test_plus_equals_and_multi_assignment_sh_vars_resolution(self):
         d = chr(36)
         cases = [
