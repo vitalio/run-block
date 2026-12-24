@@ -1,17 +1,3 @@
-### 🔎 [REVIEW] F150: Add run --show --system --transport api_tool for the tool-protocol rule
-
-> - **Depends on:** `F144`
-> - **Note:** Added --show --system --transport api_tool
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/inspect_cmd.py` (`_show_bundle_scope()`), `src/bundle_plan.py` (`split_bundle_by_scope()`), `src/header.py` (`EMBEDDED_RULE_API`, `HELP_INSPECT_COMMANDS`), `agents/run-api.md`, `README.md`.
-- Make `run --show [<session>[/0]] --system --transport api_tool` return the `[system]` scope with the `vitalio/run-block:run` Bash rule swapped for `EMBEDDED_RULE_API` via `split_bundle_by_scope()` rule-text parameters, independent of `src/agent.py`; keep `agents/run.md` the default; reword `agents/run-api.md` as a transport-neutral tool-protocol template.
-- Acceptance criteria:
-  - Tests cover the swap, the default (no swap), archived sessions, and rejection of `--transport` without `--system`.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F151: Remove the built-in LLM API client and decouple the UI and CLI from src/agent.py
 
 > - **Depends on:** `F149`, `F150`
