@@ -1,17 +1,3 @@
-### 🔎 [REVIEW] F164: Add handoff=tool setting: model-oriented card labels without clipboard use
-
-> - **Depends on:** `F165`
-> - **Note:** handoff=tool setting: model-oriented labels, no clipboard lookup/spawn; tests and build pass
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/ui.py` (`_clipboard_prompt_line()`, `format_clipboard_box()`), `src/ui_prompt.py` (`offer_clipboard_copy()`), `src/ui_dialogue.py`, `src/ui_ribbon.py`, `src/bundle.py` (`render_start_session_card()`), `src/config.py` (`_SETTING_SPECS`), `src/header.py`, `README.md`, tests.
-- Add setting `handoff` (`RUN_BLOCK_HANDOFF`, `clipboard` | `tool`, default `clipboard`, not in `PROJECT_SETTING_ALLOWLIST`). With `tool`, END STEP and START SESSION cards replace `Copy to clipboard?` with a model-oriented prompt (for example `Send output to model?`), TUI buttons are renamed the same way, and no clipboard command is looked up or run (no `xclip` requirement); `n`, `p(rompt)`, `e(dit)`, `i(nfo)`, `r(epair)`, the large-output confirmation, and the `auto_confirm_end_bytes` budget keep working; `clipboard=never` semantics are unchanged.
-- Acceptance criteria:
-  - Default output is unchanged; with `tool` no clipboard process is spawned (tests stub the clipboard command and assert no call).
-  - `--config` lists the key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F166: Add auto_confirm_reopen setting to skip the Reopen session question
 
 > - **Depends on:** `F164`
@@ -90,3 +76,9 @@
 ### ⚪ [NEW] B55: Handle leading and attached redirections in the cd target
 
 Problem: `_split_cd_tail()` truncates `cd 2>/dev/null /path` to an empty target (the path is lost) and leaves `cd /path>f` unstripped. Impact: rare wrong `cd_dirs` in the Workdir line and the BLOCK PLAN; advisory only.
+
+---
+
+### ⚪ [NEW] F169: Review handoff=tool: Paste from clipboard still probes clipboard utilities
+
+With handoff=tool the Paste from clipboard dialogue choice (src/ui_dialogue.py PASTE_CHOICE, _paste_from_clipboard) still calls clipboard_read_command(), so a clipboard utility is looked up and spawned. Impact: tool-bridge hosts without xclip/wl-paste get an error choice; decide whether replies arrive via the bridge instead.

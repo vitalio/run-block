@@ -1,3 +1,17 @@
+### ✅ [DONE] F164: Add handoff=tool setting: model-oriented card labels without clipboard use
+
+> - **Depends on:** `F165`
+> - **Note:** 2026-12-24, Reviewed: handoff=tool setting verified; labels switch, no clipboard lookup/spawn, default unchanged, build and 429 tests pass
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/ui.py` (`_clipboard_prompt_line()`, `format_clipboard_box()`), `src/ui_prompt.py` (`offer_clipboard_copy()`), `src/ui_dialogue.py`, `src/ui_ribbon.py`, `src/bundle.py` (`render_start_session_card()`), `src/config.py` (`_SETTING_SPECS`), `src/header.py`, `README.md`, tests.
+- Add setting `handoff` (`RUN_BLOCK_HANDOFF`, `clipboard` | `tool`, default `clipboard`, not in `PROJECT_SETTING_ALLOWLIST`). With `tool`, END STEP and START SESSION cards replace `Copy to clipboard?` with a model-oriented prompt (for example `Send output to model?`), TUI buttons are renamed the same way, and no clipboard command is looked up or run (no `xclip` requirement); `n`, `p(rompt)`, `e(dit)`, `i(nfo)`, `r(epair)`, the large-output confirmation, and the `auto_confirm_end_bytes` budget keep working; `clipboard=never` semantics are unchanged.
+- Acceptance criteria:
+  - Default output is unchanged; with `tool` no clipboard process is spawned (tests stub the clipboard command and assert no call).
+  - `--config` lists the key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F165: Add run --start --json-out PATH: render START SESSION card and write the start document
 
 > - **Depends on:** `B54`
@@ -266,21 +280,7 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 
 ---
 
-### ✅ [DONE] F151: Remove the built-in LLM API client and decouple the UI and CLI from src/agent.py
-
-> - **Depends on:** `F149`, `F150`
-> - **Note:** 2026-12-24, review passed: agent.py and chat.json coupling removed, build check and 408 tests pass; stale chat.json test fixtures recorded as follow-up
-
-- Bump: `MAJOR`
-- Affected files/symbols: `src/agent.py`, `tests/test_agent.py`, `src/ui_ribbon.py`, `src/ui_sections.py`, `src/ui_prompt.py`, `src/cli.py`, `src/bundle.py`, `src/header.py`, `build.py` (`MODULE_ORDER`), `src/session_meta.py`.
-- Delete the HTTP/SSE transport, `chat.json` handling and compaction, token/cache `Stats:` lines, model `Send to model` / autopilot dialogue choices, and `run --continue` / `--step` paths; keep `split_bundle_by_scope()`, `classify_bundle_parts_for_api()`, `extract_reply_block()`, and the frozen `i(nfo)` inspector without `chat.json` views.
-- Acceptance criteria:
-  - No module references `src/agent.py` symbols; `build.py` `MODULE_ORDER` is updated and the build check passes.
-  - Clipboard, `run -r`, `--json` contract, and inspector tests still pass; removed-feature tests are deleted.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F151: Remove the built-in LLM API client and decouple the UI and CLI from src/agent.py — *2026-12-24, review passed: agent.py and chat.json coupling removed, build check and 408 tests pass; stale chat.json test fixtures recorded as follow-up* · depends: `F149`, `F150`
 - ✅ [DONE] F150: Add run --show --system --transport api_tool for the tool-protocol rule — *2026-12-24, Verified: tool-protocol swap, default, archived and --transport validation covered; build and 426 tests pass* · depends: `F144`
 - ✅ [DONE] F149: Add --json step execution, --json-out, --expect-sha256, and executed-script hashes — *2026-12-24, Reviewed: all acceptance criteria met incl. edited-script json-out test; build and 426 tests pass* · depends: `F148`
 - ✅ [DONE] F148: Add run --propose, --reject, reasoning flags, and script hashes — *2026-12-24, review passed: propose/reject/reasoning verified, 415 tests and build check pass* · depends: `F144`
