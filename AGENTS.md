@@ -73,6 +73,14 @@ rules are loaded via `.context.bundle`.
   or leaving fullscreen TUI; `--list [--archive]` and read-only `--sandbox`
   read archives in memory, while `-i`, `--show`, `--retry`, `--sandbox <mode>`,
   and step execution unpack them on access.
+- Cancelled session start (`--start --confirm`): `q`, Ctrl+C, or EOF at the
+  `START SESSION` card call `mark_session_cancelled()` (the only writer of the
+  session `cancelled` marker; the session directory is kept) and exit `130`;
+  with `--json-out` the document is `ok: false`, error code `cancelled`, and
+  never `ok: true`. Step execution, `--fix`, and `--retry` on a cancelled
+  session exit `2` without a `SESSION COMPLETED` prompt, and `--list` / `--clean`
+  treat it like an aborted session. Without `--confirm` the card, exit codes,
+  and json documents stay unchanged; the embedded rules do not mention it.
 - Step outcomes & artifacts: persist structured `"outcome"` (`"ok"`, `"failed"`,
   `"syntax-error"`, `"not-run"`, `"aborted"`, `"saved"`, `"proposed"` —
   written by `--propose`, moved to `not-run` by `--reject`, run by
