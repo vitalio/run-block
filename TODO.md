@@ -1,3 +1,94 @@
+### 🎯 [NEXT] F158: Switch the large-output warning threshold to a 30k-token estimate
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/ui.py` (`LARGE_OUTPUT_WARN_BYTES`), `src/ui_prompt.py` (`LARGE_OUTPUT_WARN_LABEL`), `src/ui_dialogue.py`, `src/ui_ribbon.py`, `src/config.py`, `src/header.py`, `README.md`, `tests/test_ui_dialogue.py`, `tests/test_ui_prompt.py`.
+- Replace the fixed 100 000-byte red warning for outbound copies with a token budget: new setting `large_output_tokens` (`RUN_BLOCK_LARGE_OUTPUT_TOKENS`, default `30000`, allowed in `PROJECT_SETTING_ALLOWLIST`). Reuse the existing token estimator that backs `bundle_max_tokens` / `fragment_max_tokens`; do not add a tokenizer dependency. The warning label shows tokens instead of KB.
+- Acceptance criteria:
+  - Copies whose estimated tokens exceed the setting show the same red confirmation as before; smaller ones do not; `0` disables only the threshold if that matches `bundle_max_tokens` semantics.
+  - `--config` lists the new key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] F157: Remove stale chat.json fixtures from archive tests
+
+tests/test_inspect_cmd.py (around lines 505-569) and tests/test_cli.py (around lines 1279-1341) still create and assert chat.json as a session archive member, although chat.json is no longer produced or read. Also src/ui_ribbon.py and src/ui_sections.py pass a hardcoded limit of 0 to the context meter, a placeholder left after the compaction threshold was removed. Impact: tests describe a removed artifact; low severity.
+
+---
+
+### 🎯 [NEXT] F155: Document the proposed step outcome in AGENTS.md and show it in step cards
+
+Problem: F148 added the `proposed` outcome to `STEP_OUTCOMES` (`src/session_meta.py`), but the AGENTS.md "Step outcomes & artifacts" invariant still lists only ok/failed/syntax-error/not-run/aborted/saved, and `format_step_status()` returns a bare `proposed` with no hint in `--show` block rows (empty summary column). Impact: invariant drift for agents and an unclear status for humans inspecting proposed steps. Also add a test that `--reasoning` renders in the START STEP card.
+
+---
+
+### 🎯 [NEXT] F143: Compress _scan_shell() and summarize_script_actions() heuristics
+
+> - **Depends on:** `F141`
+> - **Note:** Useful cleanup; concrete target set, F141 done
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/shell_lex.py` (`_scan_shell()`, `_iter_logical_lines()`, `instrument_script_for_progress()`, variable/array/`for`/`cd` helpers), `src/safety.py` (`summarize_script_actions()`, `_split_leading_env_prefix_details()`, `_split_leading_env_prefix()`), `tests/test_shell_lex.py`, `tests/test_safety.py`.
+- Audit and shrink the largest remaining heuristic functions after `F141` (`src/shell_lex.py` ~1,670L led by `_scan_shell()` at ~660L; `src/safety.py` ~1,387L led by `summarize_script_actions()` at ~605L) while keeping `run` strictly zero-dependency (no third-party Bash parser libraries) and preserving the `AGENTS.md` anti-complexity constraint (advisory triage only; OS isolation stays in `src/sandbox.py`):
+  - Simplify redundant state flags, unused branches, and helper layers inside `_scan_shell()` and surrounding token/variable helpers in `src/shell_lex.py` without re-introducing global mutable caches or speculative Bash grammar emulation.
+  - Deduplicate repetitive branches inside `summarize_script_actions()` and `_split_leading_env_prefix_details()` in `src/safety.py`, and remove or consolidate `_split_leading_env_prefix()` (currently only called by `tests/test_safety.py:827`) if redundant.
+  - Preserve `B39` / `B45` summary contracts, `F141` fail-closed risk triage, `< 50 ms` deep-nesting scaling, and Bash 3.2+ compatibility.
+- Acceptance criteria:
+  - Meaningful net line reduction across `src/shell_lex.py` + `src/safety.py` (set a concrete target when promoting from `HOLD` after profiling hotspots) with zero new external dependencies.
+  - Zero regressions to `summarize_script_actions()`, `_split_leading_env_prefix_details()`, `scan_script_risks()`, or `instrument_script_for_progress()`, with `_split_leading_env_prefix()` either removed or justified.
+  - `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -m unittest discover -s tests` pass on Bash 3.2+.
+
+- Target (agreed when promoting): net reduction of at least 300 lines across `src/shell_lex.py` + `src/safety.py` (about 10%), measured before/after with `wc -l`. Run before the git-history risk category task so both edits to `src/safety.py` do not collide.
+
+---
+
+### 🎯 [NEXT] F161: Require explicit confirmation for Git history-changing commands
+
+> - **Depends on:** `F143`
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/safety.py` (`RISK_RULES`, `summarize_script_actions()`), `agents/run.md` and `agents/run-api.md` only if wording needs it, `README.md`, `tests/test_safety.py`.
+- `git commit` currently matches no `RISK_RULES` entry, so START STEP is accepted with Enter. Add a category `git-history` ("Git history change") requiring explicit `y`, matching `git` (including `-C <dir>` and other leading global options) followed by any history-affecting subcommand: `commit`, `tag` (create), `merge`, `cherry-pick`, `revert`, `am`, `stash`, `notes`, `replace`, `reflog expire`, `gc --prune`, `update-ref`, `symbolic-ref`, `branch` (create/rename/delete), `switch -c`, `checkout -b`. Read-only forms (`git log`, `git status`, `git diff`, `git branch --list`, `git tag -l`) stay silent. Existing `git-destructive` and `git-push` categories keep priority. Keep matching coarse and fail-closed per the shell-analysis constraints in `AGENTS.md`; do not grow the lexer.
+- Acceptance criteria:
+  - Tests cover each listed command, `git -C` prefix, a chained `git add && git commit`, and read-only forms staying clean; the category is disableable via `safety_disable`.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] F159: Add auto_confirm setting for START STEP and output copy prompts
+
+> - **Depends on:** `F158`
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/config.py` (`_SETTING_SPECS`; keep it out of `PROJECT_SETTING_ALLOWLIST`), `src/header.py`, `src/ui_prompt.py` (`confirm_execution()`, `offer_clipboard_copy()`), `src/runner.py`, `README.md`, `tests/test_ui_prompt.py`, `tests/test_cli.py`.
+- Today only the per-invocation `-y` / `--yes` flag and `RUN_BLOCK_APPROVE_CMD` skip the prompts; no persistent setting exists. Add `auto_confirm` (`RUN_BLOCK_AUTO_CONFIRM`, values `off` (default) and `safe`). In `safe` mode, prompts that are normally accepted with plain Enter are accepted automatically (START STEP and the output copy offer) while the TUI cards still render.
+- Never auto-confirm when any of these holds: `scan_script_risks()` findings exist, a step conflict exists, the script has a syntax error, or the outbound payload exceeds `large_output_tokens` (`F158` threshold). Those keep the explicit `y` prompt.
+- Acceptance criteria:
+  - Each exclusion above is covered by a test; default `off` leaves current behavior unchanged; `-y` semantics are unchanged.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] F160: Auto-append conflicting step when reopening a session
+
+> - **Depends on:** `F159`
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/runner.py` (`_detect_step_conflict()`, `_resolve_step_conflict()`), `src/ui_dialogue.py`, `src/config.py`, `src/header.py`, `README.md`, tests.
+- When a step is run on a reopened session and its label already exists (conflict), resolve it automatically as `Append as <next label>` instead of asking. If the block already targets the correct next step there is no conflict and nothing is appended. New setting `auto_append` (`RUN_BLOCK_AUTO_APPEND`, default `true`); `false` restores the current Append / Overwrite choice. Overwrite stays reachable manually.
+- Acceptance criteria:
+  - Tests: conflict + `auto_append=true` appends without a prompt; correct next step runs unchanged; `false` keeps the dialogue; `-y` path stays consistent with it.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] F156: Execute proposed fix steps and write --json-out for --fix
+
+> - **Depends on:** `F155`
+
+Problem: `--propose --fix-target` materializes `fix.py` with outcome `proposed`, but `run --fix` still takes the patch from stdin, and `--json` / `--json-out` / `--expect-sha256` apply only to `<session>/<step>` blocks. Impact: a driver cannot approve and execute a proposed fix step through the JSON contract.
+
+---
+
 ### ⚪ [NEW] D6: Design session execution policies and post-step revert guards
 
 > - **Depends on:** `D4`, `F114`
@@ -50,30 +141,6 @@
 
 ---
 
-### ⚪ [NEW] B51: Document the proposed step outcome in AGENTS.md
-
-AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-error", "not-run", "aborted", "saved") and omits "proposed" and `proposed_sha256`, which F148 added to `STEP_OUTCOMES` and `<step>/meta.json`. Impact: the invariant list drifts from `src/session_meta.py`.
-
----
-
-### ⚪ [NEW] F155: Document the proposed step outcome in AGENTS.md and show it in step cards
-
-Problem: F148 added the `proposed` outcome to `STEP_OUTCOMES` (`src/session_meta.py`), but the AGENTS.md "Step outcomes & artifacts" invariant still lists only ok/failed/syntax-error/not-run/aborted/saved, and `format_step_status()` returns a bare `proposed` with no hint in `--show` block rows (empty summary column). Impact: invariant drift for agents and an unclear status for humans inspecting proposed steps. Also add a test that `--reasoning` renders in the START STEP card.
-
----
-
-### ⚪ [NEW] F156: Execute proposed fix steps and write --json-out for --fix
-
-Problem: `--propose --fix-target` materializes `fix.py` with outcome `proposed`, but `run --fix` still takes the patch from stdin, and `--json` / `--json-out` / `--expect-sha256` apply only to `<session>/<step>` blocks. Impact: a driver cannot approve and execute a proposed fix step through the JSON contract.
-
----
-
-### ⚪ [NEW] F157: Remove stale chat.json fixtures from archive tests
-
-tests/test_inspect_cmd.py (around lines 505-569) and tests/test_cli.py (around lines 1279-1341) still create and assert chat.json as a session archive member, although chat.json is no longer produced or read. Also src/ui_ribbon.py and src/ui_sections.py pass a hardcoded limit of 0 to the context meter, a placeholder left after the compaction threshold was removed. Impact: tests describe a removed artifact; low severity.
-
----
-
 ### ⏸️ [HOLD] D4: Design workspace state fingerprinting and drift detection across steps
 
 > - **Depends on:** `F92`, `F93`, `D9`
@@ -81,21 +148,3 @@ tests/test_inspect_cmd.py (around lines 505-569) and tests/test_cli.py (around l
 
 - Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py` and persisting it in `<session>/<step>/meta.json`.
 - Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in inline cards (`src/ui.py`: `START STEP` / `END STEP`) and in the `D9` `--json` runner responses (`--plan` / proposed step metadata, `--headless --json`, `--show --json`), and classified as mutating vs read-only in `src/safety.py` with test coverage in `tests/test_runner.py` and `tests/test_safety.py`.
-
----
-
-### ⏸️ [HOLD] F143: Compress _scan_shell() and summarize_script_actions() heuristics
-
-> - **Depends on:** `F141`
-> - **Note:** Defer deep shell_lex.py / summarize_script_actions() compression until after F141 (outside D9 critical path)
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/shell_lex.py` (`_scan_shell()`, `_iter_logical_lines()`, `instrument_script_for_progress()`, variable/array/`for`/`cd` helpers), `src/safety.py` (`summarize_script_actions()`, `_split_leading_env_prefix_details()`, `_split_leading_env_prefix()`), `tests/test_shell_lex.py`, `tests/test_safety.py`.
-- Audit and shrink the largest remaining heuristic functions after `F141` (`src/shell_lex.py` ~1,670L led by `_scan_shell()` at ~660L; `src/safety.py` ~1,387L led by `summarize_script_actions()` at ~605L) while keeping `run` strictly zero-dependency (no third-party Bash parser libraries) and preserving the `AGENTS.md` anti-complexity constraint (advisory triage only; OS isolation stays in `src/sandbox.py`):
-  - Simplify redundant state flags, unused branches, and helper layers inside `_scan_shell()` and surrounding token/variable helpers in `src/shell_lex.py` without re-introducing global mutable caches or speculative Bash grammar emulation.
-  - Deduplicate repetitive branches inside `summarize_script_actions()` and `_split_leading_env_prefix_details()` in `src/safety.py`, and remove or consolidate `_split_leading_env_prefix()` (currently only called by `tests/test_safety.py:827`) if redundant.
-  - Preserve `B39` / `B45` summary contracts, `F141` fail-closed risk triage, `< 50 ms` deep-nesting scaling, and Bash 3.2+ compatibility.
-- Acceptance criteria:
-  - Meaningful net line reduction across `src/shell_lex.py` + `src/safety.py` (set a concrete target when promoting from `HOLD` after profiling hotspots) with zero new external dependencies.
-  - Zero regressions to `summarize_script_actions()`, `_split_leading_env_prefix_details()`, `scan_script_risks()`, or `instrument_script_for_progress()`, with `_split_leading_env_prefix()` either removed or justified.
-  - `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -m unittest discover -s tests` pass on Bash 3.2+.
