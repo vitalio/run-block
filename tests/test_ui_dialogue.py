@@ -259,7 +259,7 @@ class TestUiDialogue(RunBlockTestCase):
     def test_actions_dialogue_large_output_guard_and_prompt_only_copy(self):
         sdir, step_dir, _ = self._dialogue_step()
         out = step_dir / "out"
-        out.write_bytes(b"x" * (self.mod.LARGE_OUTPUT_WARN_BYTES + 1))
+        out.write_bytes(b"x" * (self.mod.large_output_bytes() + 1))
         base = {"title_kind": "END STEP", "label": "s1/1", "sdir": sdir, "out_path": out, "edit_target": out,
                 "rc": 0, "allow_copy": True, "dialogue": "end"}
         copied = []
@@ -276,7 +276,7 @@ class TestUiDialogue(RunBlockTestCase):
         # 1. The warning is shown, and Copy to clipboard asks first (default No)
         self.assertEqual(res["action"], "back")
         self.assertEqual(frames[0].count("⚠ Large output: 97.7 KB"), 1)
-        confirm = self.mod.large_copy_prompt(self.mod.LARGE_OUTPUT_WARN_BYTES + 1)
+        confirm = self.mod.large_copy_prompt(self.mod.large_output_bytes() + 1)
         self.assertGreaterEqual(frames[1].count(confirm), 1)
         self.assertEqual(frames[2].count(confirm), 0)
         mock_copy.assert_called_once_with(out)
@@ -285,9 +285,21 @@ class TestUiDialogue(RunBlockTestCase):
         self.assertEqual(copied, [b"[s1/1] Output omitted (97.7 KB); see user prompt below.\n\nfix it\n"])
         self.assertGreaterEqual(sum(f.count("✓ Copied prompt.md (output omitted)") for f in frames), 1)
 
+    def test_large_output_warning_follows_configured_bytes(self):
+        sdir, step_dir, _ = self._dialogue_step()
+        out = step_dir / "out"
+        out.write_bytes(b"x" * 3000)
+        with unittest.mock.patch.object(self.mod, "large_output_bytes", return_value=2500):
+            self.assertEqual(self.mod.large_output_label(), "2500 bytes")
+            self.assertIn("exceeds 2500 bytes", self.mod.large_output_warning(out))
+        with unittest.mock.patch.object(self.mod, "large_output_bytes", return_value=3000):
+            self.assertIsNone(self.mod.large_output_warning(out))
+        with unittest.mock.patch.object(self.mod, "large_output_bytes", return_value=2000):
+            self.assertEqual(self.mod.large_output_label(), "2 KB")
+
     def test_modal_confirmations_render_buttons_instead_of_inline_yes_no(self):
         texts = (self.mod.LEAVE_CONFIRM, self.mod.SAFETY_CONFIRM, self.mod.INTERRUPT_CONFIRM,
-                 self.mod.DELETE_CONFIRM, self.mod.large_copy_prompt(self.mod.LARGE_OUTPUT_WARN_BYTES + 1))
+                 self.mod.DELETE_CONFIRM, self.mod.large_copy_prompt(self.mod.large_output_bytes() + 1))
         for text in texts:
             with self.subTest(text=text):
                 self.assertNotIn("[y/N]", text)

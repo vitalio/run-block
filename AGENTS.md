@@ -194,7 +194,7 @@ rules are loaded via `.context.bundle`.
   `record_prompt_only_skip()` and `confirm_execution()` returns
   `PROMPT_ONLY_SKIP`, so `run_script()` neither runs nor re-records the step.
   `Execute` with safety findings, `Stop execution (SIGINT)`, `q` / `Ctrl+C`
-  (`quit_key="quit"`), copies above `LARGE_OUTPUT_WARN_BYTES`, and conflict
+  (`quit_key="quit"`), copies above `large_output_bytes()`, and conflict
   `Overwrite step` / `Append as` require a modal Bottom Bar confirmation
   (`view.confirm`, `footer_line(modal=...)`; `y`/`Enter` confirm, other keys
   cancel), kept apart from expiring toasts (`TOAST_TTL_S`, monotonic deadline)

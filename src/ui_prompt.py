@@ -995,7 +995,11 @@ def copy_step_result(out_path: Path) -> str:
     return f"✗ Clipboard copy failed; run: {cmd_str}"
 
 
-LARGE_OUTPUT_WARN_LABEL = f"{LARGE_OUTPUT_WARN_BYTES // 1000} KB"
+def large_output_label() -> str:
+    limit = large_output_bytes()
+    return f"{limit // 1000} KB" if limit % 1000 == 0 else f"{limit} bytes"
+
+
 PROMPT_ONLY_SKIP = "PROMPT_ONLY"
 PASTE_HANDOFF = "PASTE_HANDOFF"
 STEP_SKIP_REASON = "skipped by user; see prompt below."

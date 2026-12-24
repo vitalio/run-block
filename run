@@ -225,6 +225,14 @@ def _norm_nonneg_float(raw: str) -> str | None:
     return str(val) if val >= 0 else None
 
 
+def _norm_pos_int(raw: str) -> str | None:
+    try:
+        val = int(raw.strip())
+    except ValueError:
+        return None
+    return str(val) if val >= 1 else None
+
+
 CARD_MIN_COLS_FLOOR = 20
 
 
@@ -257,6 +265,7 @@ _SETTING_SPECS: dict[str, tuple] = {
     "fragment_max_tokens": ("RUN_BLOCK_FRAGMENT_MAX_TOKENS", "20000", _norm_nonneg_int, False),
     "update_url": ("RUN_BLOCK_UPDATE_URL", DEFAULT_UPDATE_URL, _norm_text, False),
     "card_min_cols": ("RUN_BLOCK_CARD_MIN_COLS", "80", _norm_card_cols, False),
+    "large_output_bytes": ("RUN_BLOCK_LARGE_OUTPUT_BYTES", "100000", _norm_pos_int, False),
 }
 SETTING_KEYS = tuple(_SETTING_SPECS)
 # Repository-local .run-block.json may only tune non-privileged behavior: no hooks,
@@ -272,6 +281,7 @@ PROJECT_SETTING_ALLOWLIST = frozenset({
     "bundle_max_tokens",
     "fragment_max_tokens",
     "card_min_cols",
+    "large_output_bytes",
 })
 PROJECT_CONFIG_ALLOWLIST = PROJECT_SETTING_ALLOWLIST
 
@@ -527,6 +537,11 @@ def _git_toplevel_or_cwd() -> Path:
                 cur = cur.parent
         return top
     return cwd
+
+
+def large_output_bytes() -> int:
+    """Outbound payload size above which copying needs confirmation (large_output_bytes)."""
+    return int(get_setting("large_output_bytes")[0])
 
 
 def card_min_cols() -> int:
@@ -5080,7 +5095,6 @@ _STATS_TOK_MID_MAX = 50_000
 _STATS_TOK_LOW_COLOR = "\x1b[1;32m"
 _STATS_TOK_MID_COLOR = "\x1b[1;33m"
 _STATS_TOK_HIGH_COLOR = "\x1b[1;31m"
-LARGE_OUTPUT_WARN_BYTES = 100_000
 
 
 def _block_colors(title: str, has_exit: bool = False) -> tuple[str, str]:
@@ -12348,7 +12362,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                     view.status = [_copied_status(target, ()) if copied else f"✗ Clipboard copy failed; run: {clip[1]}"]
             elif act_role == RIBBON_OUTPUT and target is not None:
                 size = payload_stats(target)[0]
-                if size > LARGE_OUTPUT_WARN_BYTES:
+                if size > large_output_bytes():
                     view.confirm = ("copy", large_copy_prompt(size))
                 else:
                     view.status = [copy_step_result(target)]
@@ -12414,12 +12428,12 @@ def payload_stats(out_path: Path) -> tuple[int, int]:
 
 
 def large_output_warning(out_path: Path) -> str | None:
-    """Actions warning when the outbound payload exceeds LARGE_OUTPUT_WARN_BYTES."""
+    """Actions warning when the outbound payload exceeds large_output_bytes()."""
     size, tokens = payload_stats(out_path)
-    if size <= LARGE_OUTPUT_WARN_BYTES:
+    if size <= large_output_bytes():
         return None
     mark = "⚠" if _supports_utf8() else "!"
-    return f"{mark} Large output: {_human_size(size)} (~{_human_tok(tokens)} tokens) exceeds {LARGE_OUTPUT_WARN_LABEL}"
+    return f"{mark} Large output: {_human_size(size)} (~{_human_tok(tokens)} tokens) exceeds {large_output_label()}"
 
 
 def large_copy_prompt(size: int) -> str:
@@ -12623,7 +12637,7 @@ def _activate_choice(view: InfoViewState, choice: str) -> dict[str, object] | No
         return None
     if choice == "copy":
         size = payload_stats(view.out_path)[0] if view.out_path is not None else 0
-        if size > LARGE_OUTPUT_WARN_BYTES:
+        if size > large_output_bytes():
             view.confirm = ("copy", large_copy_prompt(size))
         else:
             _confirm_choice(view, "copy")
@@ -13847,7 +13861,11 @@ def copy_step_result(out_path: Path) -> str:
     return f"✗ Clipboard copy failed; run: {cmd_str}"
 
 
-LARGE_OUTPUT_WARN_LABEL = f"{LARGE_OUTPUT_WARN_BYTES // 1000} KB"
+def large_output_label() -> str:
+    limit = large_output_bytes()
+    return f"{limit // 1000} KB" if limit % 1000 == 0 else f"{limit} bytes"
+
+
 PROMPT_ONLY_SKIP = "PROMPT_ONLY"
 PASTE_HANDOFF = "PASTE_HANDOFF"
 STEP_SKIP_REASON = "skipped by user; see prompt below."

@@ -162,6 +162,7 @@ variables override `.run-block.json` and `config.json` values:
 | `RUN_BLOCK_UPDATE_URL` | GitHub `main/run` | Override remote script URL used by `--update [--check]` |
 | `RUN_BLOCK_CONFIG` | `XDG_CONFIG_HOME/run-block/config.json` | User config file path |
 | `RUN_BLOCK_CARD_MIN_COLS` | `80` | Minimum fullscreen TUI card width (at least 20); the card ribbon shows `max(1, (cols + 1) // (N + 1))` cards side by side (also `card_min_cols` in `config.json` / `.run-block.json`) |
+| `RUN_BLOCK_LARGE_OUTPUT_BYTES` | `100000` | Outbound payload size in bytes above which copying asks for an explicit `y` (positive integer; invalid values use the default; also `large_output_bytes` in `config.json` / `.run-block.json`) |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY` | *(none)* | Provider API keys, never exported to steps |
 
 ### Variables Exported to Step Processes
@@ -418,7 +419,7 @@ Every setting resolves from the environment first, then the project
 - **Project config**: `.run-block.json` in the working directory may set only
   non-privileged keys: `clipboard`, `token_stats`, `progress`, `pager`,
   `max_fix_attempts`, `max_state_mb`, `auto_archive`, `bundle_max_tokens`,
-  `fragment_max_tokens`, and `card_min_cols`. Hooks, commands, safety
+  `fragment_max_tokens`, `card_min_cols`, and `large_output_bytes`. Hooks, commands, safety
   switches, sandbox, paths, and the update URL are ignored and listed by `run --config`.
 - **Invalid JSON** in either file fails with an explicit error.
 

@@ -1021,7 +1021,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                     view.status = [_copied_status(target, ()) if copied else f"✗ Clipboard copy failed; run: {clip[1]}"]
             elif act_role == RIBBON_OUTPUT and target is not None:
                 size = payload_stats(target)[0]
-                if size > LARGE_OUTPUT_WARN_BYTES:
+                if size > large_output_bytes():
                     view.confirm = ("copy", large_copy_prompt(size))
                 else:
                     view.status = [copy_step_result(target)]

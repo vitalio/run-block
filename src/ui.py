@@ -119,7 +119,6 @@ _STATS_TOK_MID_MAX = 50_000
 _STATS_TOK_LOW_COLOR = "\x1b[1;32m"
 _STATS_TOK_MID_COLOR = "\x1b[1;33m"
 _STATS_TOK_HIGH_COLOR = "\x1b[1;31m"
-LARGE_OUTPUT_WARN_BYTES = 100_000
 
 
 def _block_colors(title: str, has_exit: bool = False) -> tuple[str, str]:
