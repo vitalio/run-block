@@ -1,3 +1,17 @@
+### 🎯 [NEXT] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning
+
+> - **Depends on:** `F153`
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/cli.py`, `src/config.py`, `src/header.py`, `README.md`, tests.
+- Remove the one-release deprecation shims added by the profile cleanup task so `-P` / `--profile` become unknown options and legacy profile keys no longer produce warnings. The project stays on the `0.x` line, so this breaking change ships as a `MINOR` release.
+- Acceptance criteria:
+  - Unknown-option behavior for `-P` / `--profile` is covered; build check and unit tests pass.
+
+- Also update `AGENTS.md` (Config precedence invariant): drop the `-P` exits `2` / legacy profile keys warning wording once the shims are removed.
+
+---
+
 ### 🎯 [NEXT] B53: Roll the version back to the 0.x line
 
 > - **Note:** Owner approved deleting the v1.0.0 and v1.0.1 tags and their GitHub Releases
@@ -75,18 +89,6 @@ Problem: `summarize_script_actions()` shows `(no detected operations)` for lines
 - Acceptance criteria:
   - Tests: conflict + `auto_append=true` appends without a prompt; correct next step runs unchanged; `false` keeps the dialogue; `-y` path stays consistent with it.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
-### ⚪ [NEW] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning
-
-> - **Depends on:** `F153`
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/cli.py`, `src/config.py`, `src/header.py`, `README.md`, tests.
-- Remove the one-release deprecation shims added by the profile cleanup task so `-P` / `--profile` become unknown options and legacy profile keys no longer produce warnings. The project stays on the `0.x` line, so this breaking change ships as a `MINOR` release.
-- Acceptance criteria:
-  - Unknown-option behavior for `-P` / `--profile` is covered; build check and unit tests pass.
 
 ---
 
