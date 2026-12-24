@@ -802,6 +802,26 @@ class TestShellLex(RunBlockTestCase):
         inst_default = self.mod.instrument_script_for_progress(f"echo 1\necho {d}{{FOO:-bar\necho 2\n")
         self.assertNotIn("__RB_STEP__:3", inst_default)
 
+    def test_unquoted_char_walker_and_derived_splitters(self):
+        d = chr(36)
+        cases = [
+            ("a;b", ["a", "b"], "a;b"),
+            ("a '; b' ;c", ["a '; b'", "c"], "a '; b' ;c"),
+            (f"a {d}(x; y);b # c;d", ["a $(x; y)", "b"], f"a {d}(x; y);b "),
+            ("a\\;b;;c", ["a\\;b;;c"], "a\\;b;;c"),
+            ("(a; b);c", ["(a; b)", "c"], "(a; b);c"),
+        ]
+        for text, parts, stripped in cases:
+            with self.subTest(text=text):
+                self.assertEqual(self.mod._split_unquoted_semicolons(text.replace("$(", d + "(")), [p.replace("$(", d + "(") for p in parts])
+                self.assertEqual(self.mod._strip_unquoted_comment(text), stripped)
+        self.assertTrue(self.mod._has_unquoted_redirect("echo a > f"))
+        self.assertFalse(self.mod._has_unquoted_redirect("echo 'a > f' # > g"))
+        self.assertFalse(self.mod._has_unquoted_redirect("echo \\> x"))
+        self.assertEqual(self.mod._parse_standalone_cd_target("cd -P -- /tmp/x"), "/tmp/x")
+        self.assertIsNone(self.mod._parse_standalone_cd_target("cd -- "))
+        self.assertIsNone(self.mod._parse_standalone_cd_target("cd a b"))
+
 
 if __name__ == "__main__":
     unittest.main()
