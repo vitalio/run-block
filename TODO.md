@@ -1,20 +1,3 @@
-### 🎯 [NEXT] F146: Add e(dit) to START SESSION and START STEP inline cards
-
-- Affected files/symbols: `src/ui_prompt.py` (`confirm_execution()`, `offer_clipboard_copy()` for `START SESSION`, `_build_prompt_yes_no_suffix()`, `_on_start_step_edit`, `_on_clip_edit`, `open_script_in_editor()`), `src/ui_editor.py` (`_ExternalEditorScreen`), `README.md`, `docs/adr/0004-two-card-tui-layout.md`.
-- Inline `START STEP` gains `e(dit)`: opens the step script (`block.sh` / `fix.py`) in the external editor (`resolve_editor_command()`); on return the card is redrawn with syntax, safety findings, summary, and `(edited)` stats recomputed, and the `*.orig` backup is kept as for in-TUI edits.
-- Inline `START SESSION` gains `e(dit)`: opens the bundle `<session>/0` raw content in the external editor, then refreshes bundle meta (`refresh_bundle_meta()`) and redraws the card.
-- `prompt.md` is never part of this raw view; it stays reachable only via `p(rompt)`.
-
-- Bump: MINOR
-- Acceptance criteria:
-  - `e` / `e(dit)` is shown and handled on inline `START STEP` and `START SESSION`, and does not break `y`/`n`/`i`/`p`/copy keys.
-  - Editing the script re-validates syntax and re-scans risks before the next confirmation; an edit that breaks syntax is reported like in-TUI edits.
-  - Without a TTY or under `IN_RUN_BLOCK=1` behavior is unchanged.
-  - Tests in `tests/test_ui_prompt.py` cover key handling, redraw after edit, and editor failure.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F145: Require brief run-block intent in model reasoning (embedded rules)
 
 - Affected files/symbols: `agents/run.md`, `agents/run-api.md`, generated `run` (via `build.py`), `tests/` rule-content checks.
@@ -73,6 +56,25 @@
   - Remove built-in HTTP/SSE LLM provider transport, model profile/role routing (`-P`/`--profile`, `RUN_BLOCK_MODEL*`, `RUN_BLOCK_CACHE`, `RUN_BLOCK_COMPACT_TOKENS`, `persist_session_profile()`), and `chat.json` compaction code (`src/agent.py`, `tests/test_agent.py`, and model profile/compaction settings in `src/config.py`), explicitly decide whether to retain `agents/run-api.md` / `EMBEDDED_RULE_API` (or a standalone tool-protocol template) and expose it via `split_bundle_by_scope()` / `run --show [<session>[/0]] --system` so external tool-calling clients such as `external frontend` do not duplicate the protocol text, decide whether `RUN_BLOCK_APPROVE_CMD` / `approve_cmd` remains a local `START STEP` pre-execution hook or moves out with external autopilot loops (`src/config.py`, `src/ui_prompt.py`), and decouple `src/ui_ribbon.py`, `src/ui_sections.py`, `src/ui_prompt.py`, `src/cli.py`, `src/bundle.py`, `src/header.py`, `AGENTS.md`, and `README.md` from `src/agent.py` while retaining pure `Bundle-Protocol: 1` `"scope"` `[system]`/`[user]` part classification in `src/bundle_plan.py` and `src/bundle_view.py` (`F106`), optional zero-dependency read-only `<session>/chat.json` inspection if kept for `i(nfo)`, and `scrub_child_env()` (`src/sandbox.py`) stripping provider and cloud secret environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`).
   - Freeze the built-in `run -i` / `i(nfo)` fullscreen inspector (`src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`) at its current lightweight zero-dependency bundle, step, and output inspection scope.
 - Reuse `split_bundle_by_scope()` in `src/bundle_plan.py` and `run --show [<session>[/0]] --system|--user` from `F142` after removing `src/agent.py`; keep the `external frontend` extension, Unix-socket host broker, and `tmux` two-window `select-window` switching (`0:pi` <-> `1:run` with persistent inline card scrollback) in `~/external`, leaving `F143` separate.
+
+---
+
+### 🎯 [NEXT] F146: Add e(dit) to START SESSION and START STEP inline cards
+
+> - **Depends on:** `F145`
+
+- Affected files/symbols: `src/ui_prompt.py` (`confirm_execution()`, `offer_clipboard_copy()` for `START SESSION`, `_build_prompt_yes_no_suffix()`, `_on_start_step_edit`, `_on_clip_edit`, `open_script_in_editor()`), `src/ui_editor.py` (`_ExternalEditorScreen`), `README.md`, `docs/adr/0004-two-card-tui-layout.md`.
+- Inline `START STEP` gains `e(dit)`: opens the step script (`block.sh` / `fix.py`) in the external editor (`resolve_editor_command()`); on return the card is redrawn with syntax, safety findings, summary, and `(edited)` stats recomputed, and the `*.orig` backup is kept as for in-TUI edits.
+- Inline `START SESSION` gains `e(dit)`: opens the bundle `<session>/0` raw content in the external editor, then refreshes bundle meta (`refresh_bundle_meta()`) and redraws the card.
+- `prompt.md` is never part of this raw view; it stays reachable only via `p(rompt)`.
+
+- Bump: MINOR
+- Acceptance criteria:
+  - `e` / `e(dit)` is shown and handled on inline `START STEP` and `START SESSION`, and does not break `y`/`n`/`i`/`p`/copy keys.
+  - Editing the script re-validates syntax and re-scans risks before the next confirmation; an edit that breaks syntax is reported like in-TUI edits.
+  - Without a TTY or under `IN_RUN_BLOCK=1` behavior is unchanged.
+  - Tests in `tests/test_ui_prompt.py` cover key handling, redraw after edit, and editor failure.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
 ---
 
