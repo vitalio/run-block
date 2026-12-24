@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F150: Add run --show --system --transport api_tool for the tool-protocol rule
+### 🔎 [REVIEW] F150: Add run --show --system --transport api_tool for the tool-protocol rule
 
 > - **Depends on:** `F144`
+> - **Note:** Added --show --system --transport api_tool
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/inspect_cmd.py` (`_show_bundle_scope()`), `src/bundle_plan.py` (`split_bundle_by_scope()`), `src/header.py` (`EMBEDDED_RULE_API`, `HELP_INSPECT_COMMANDS`), `agents/run-api.md`, `README.md`.

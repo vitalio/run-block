@@ -389,6 +389,27 @@ class TestInspectCmd(RunBlockTestCase):
                 self.assertIn("===== Session =====", r_usr.stdout)
                 self.assertIn("Scope prompt s1.", r_usr.stdout)
 
+        for ref_args in (["--show", "s1"], ["--show", "s1/0"]):
+            with self.subTest(transport_ref=ref_args):
+                r_api = self._run([*ref_args, "--system", "--transport", "api_tool"])
+                self._assert_ok(r_api)
+                self.assertEqual(r_api.stderr, "")
+                self.assertEqual(r_api.stdout.count(api_rule), 1)
+                self.assertNotIn(bash_rule, r_api.stdout)
+                self.assertIn("Scope agents.", r_api.stdout)
+                self.assertNotIn("Scope prompt s1.", r_api.stdout)
+        for argv in (
+            ["--show", "s1", "--user", "--transport", "api_tool"],
+            ["--show", "s1", "--transport", "api_tool"],
+            ["--show", "s1", "--system", "--transport", "bogus"],
+            ["--show", "s1", "--system", "--transport"],
+        ):
+            with self.subTest(argv=argv):
+                r_bad = self._run(argv)
+                self.assertNotEqual(r_bad.returncode, 0)
+                self.assertIn("usage:", r_bad.stderr)
+                self.assertEqual(r_bad.stdout, "")
+
         # Default to latest session <session>/0 when ref is omitted
         bundle_s2 = bundle_s1.replace("Scope prompt s1.", "Scope prompt s2.")
         self._assert_ok(self._run(["--start", "--session", "s2"], input=bundle_s2))
@@ -405,6 +426,11 @@ class TestInspectCmd(RunBlockTestCase):
         # Archived session is transparently restored for --system and --user
         self._assert_ok(self._run(["--clean", "s2", "--yes"]))
         self.assertFalse((self.tmp / "s2").exists())
+        r_arch_api = self._run(["--show", "s2", "--system", "--transport", "api_tool"])
+        self._assert_ok(r_arch_api)
+        self.assertEqual(r_arch_api.stdout.count(api_rule), 1)
+        self.assertNotIn(bash_rule, r_arch_api.stdout)
+        self._assert_ok(self._run(["--clean", "s2", "--yes"]))
         r_arch_usr = self._run(["--show", "s2", "--user"])
         self._assert_ok(r_arch_usr)
         self.assertEqual(r_arch_usr.stderr, "")

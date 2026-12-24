@@ -365,10 +365,19 @@ def _parse_list_args(argv: list[str], usage: str) -> tuple[str | None, str | Non
 
 
 def _show_usage(prog: str) -> str:
-    return f"{prog} --show [session[/step]] [--part N | --script | --out | --system | --user] [--json]"
+    return f"{prog} --show [session[/step]] [--part N | --script | --out | --system [--transport api_tool] | --user] [--json]"
 
 
-def _parse_show_args(argv: list[str], usage: str) -> tuple[str | None, int | None, str | None]:
+def _parse_show_args(
+    argv: list[str], usage: str,
+) -> tuple[str | None, int | None, str | None, str | None]:
+    transport: str | None = None
+    if "--transport" in argv:
+        k = argv.index("--transport")
+        if k + 1 >= len(argv) or argv[k + 1] != "api_tool" or "--transport" in argv[k + 2:]:
+            raise SystemExit(f"{prog_name()}: usage: {usage}")
+        transport = argv[k + 1]
+        argv = argv[:k] + argv[k + 2:]
     show_only_tokens = ("--script", "--out", "--system", "--user")
     only_flags = [a for a in argv if a in show_only_tokens]
     show_args = [a for a in argv if a not in show_only_tokens]
@@ -380,7 +389,10 @@ def _parse_show_args(argv: list[str], usage: str) -> tuple[str | None, int | Non
         or (only_flags and show_part is not None)
     ):
         raise SystemExit(f"{prog_name()}: usage: {usage}")
-    return (show_rest[0] if show_rest else None), show_part, (only_flags[0][2:] if only_flags else None)
+    only = only_flags[0][2:] if only_flags else None
+    if transport is not None and only != "system":
+        raise SystemExit(f"{prog_name()}: --transport requires --system (usage: {usage})")
+    return (show_rest[0] if show_rest else None), show_part, only, transport
 
 
 def _parse_done_args(argv: list[str], usage: str) -> tuple[str | None, str | None, str | None, bool]:
@@ -553,8 +565,8 @@ def _json_doc(
         session, query, archive_only = _parse_list_args(args[1:], usage)
         return list_doc(session, query, archive_only)
     if cmd == "--show":
-        ref, part, only = _parse_show_args(args[1:], _show_usage(prog))
-        return show_doc(ref, part, only)
+        ref, part, only, transport = _parse_show_args(args[1:], _show_usage(prog))
+        return show_doc(ref, part, only, transport)
     usage = f"{prog} --done [-y] [session] [-m NOTE] [--report-file PATH] [--no-archive] [--json]"
     session, note, report, no_archive = _parse_done_args(args[1:], usage)
     return done_doc(session, note, report, no_archive)
@@ -796,8 +808,8 @@ def _dispatch_cli(
         show_usage = _show_usage(prog)
         if prompt_args:
             _reject_prompt_for("--show", show_usage)
-        show_ref, show_part, show_only = _parse_show_args(args[1:], show_usage)
-        return cmd_show(show_ref, part=show_part, only=show_only)
+        show_ref, show_part, show_only, show_transport = _parse_show_args(args[1:], show_usage)
+        return cmd_show(show_ref, part=show_part, only=show_only, transport=show_transport)
 
     if args[0] == "--retry":
         if prompt_args:

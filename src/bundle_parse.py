@@ -22,6 +22,15 @@ def get_embedded_block_rule() -> tuple[str, str]:
     return rule_id, rendered
 
 
+def get_embedded_api_rule() -> tuple[str, str]:
+    """Return the canonical rule ID and rendered EMBEDDED_RULE_API text."""
+    rule_id = "vitalio/run-block:run"
+    raw = EMBEDDED_RULE_API if EMBEDDED_RULE_API != "__EMBEDDED_RULE_API__" else ""
+    prog = prog_name()
+    rendered = raw.replace("{{cmd:run}}", prog)
+    return rule_id, rendered
+
+
 def _has_embedded_block_rule(body_text: str, boundary: str | None = None) -> bool:
     if not body_text:
         return False
