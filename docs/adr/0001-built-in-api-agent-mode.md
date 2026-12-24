@@ -1,6 +1,6 @@
 # ADR 0001: Built-in LLM API Agent Mode, Prompt Caching, and Multi-Session Orchestration
 
-- **Status:** Accepted
+- **Status:** Accepted (partially superseded by `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`)
 - **Date:** 2026-11-24
 - **Task:** D10
 

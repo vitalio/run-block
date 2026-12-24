@@ -30,6 +30,12 @@ rules are loaded via `.context.bundle`.
   `--bundle-plan`, `--config`, `| run`) or general workflow rules from
   `agents-rules`. Update both files together whenever step numbering, `--fix`
   constraints, or session completion rules change.
+- Scope boundary (`docs/adr/0005-json-runner-contract-and-api-client-extraction.md`):
+  `run` is a session ledger, static risk scanner, OS sandbox executor,
+  clipboard handler, and a frozen lightweight `i(nfo)` inspector. Do not add
+  new LLM transport, model routing, autopilot loops, or new fullscreen TUI
+  features; external frontends integrate through the `--json` CLI and
+  filesystem contract.
 
 ## Cross-File Invariants
 
