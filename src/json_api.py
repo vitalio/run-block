@@ -400,9 +400,13 @@ def step_result_doc(label: str) -> dict[str, object]:
     else:
         exit_code, duration_ms, reason = meta.get("exit_code"), meta.get("duration_ms"), meta.get("reason")
     outcome = str(rec["outcome"])
-    tool_result = step_payload(step_dir / "out").decode("utf-8", errors="replace")
-    if not tool_result and outcome in ("not-run", "aborted"):
-        tool_result = f"[{label}] NOT RUN: {reason or 'aborted by user'}"
+    out_path = step_dir / "out"
+    tool_result = step_payload(out_path).decode("utf-8", errors="replace")
+    output = step_output_payload(out_path).decode("utf-8", errors="replace")
+    if outcome in ("not-run", "aborted"):
+        not_run = f"[{label}] NOT RUN: {reason or 'aborted by user'}"
+        tool_result = tool_result or not_run
+        output = output or not_run
     findings: list[object] = []
     syntax_ok: object = None
     script_path = _find_step_script(sdir, step)
@@ -415,6 +419,7 @@ def step_result_doc(label: str) -> dict[str, object]:
     rec.update(
         exit_code=exit_code, duration_ms=duration_ms, reason=reason,
         findings=findings, syntax_ok=syntax_ok, tool_result=tool_result,
+        output=output, prompt=step_prompt_text(out_path),
     )
     if outcome != "ok":
         first = (str(reason or tool_result).strip().splitlines() or [outcome])[0]

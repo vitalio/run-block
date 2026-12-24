@@ -1026,6 +1026,24 @@ STEP_SKIP_REASON = "skipped by user; see prompt below."
 STEP_SKIP_EXIT_CODE = 130
 
 
+def step_output_payload(out_path: Path) -> bytes:
+    """Step output (or its attachment target) without prompt.md; empty when unreadable."""
+    try:
+        text = out_path.read_text(encoding="utf-8", errors="replace")
+        return clipboard_payload(resolve_clipboard_target(out_path, text))
+    except OSError:
+        return b""
+
+
+def step_prompt_text(out_path: Path) -> str | None:
+    """Text of the step's prompt.md, or None when there is none."""
+    extra = _step_prompt_extra(out_path)
+    try:
+        return extra[0].read_text(encoding="utf-8", errors="replace") if extra else None
+    except OSError:
+        return None
+
+
 def step_payload(out_path: Path) -> bytes:
     """Outbound clipboard payload of a step: its output (or attachment) plus prompt.md."""
     try:

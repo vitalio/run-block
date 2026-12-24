@@ -326,6 +326,36 @@ class JsonStepExecutionTests(RunBlockTestCase):
         self.assertEqual(doc["tool_result"], payload)
         self.assertIn("hi", payload)
 
+    def test_step_result_output_and_prompt_fields(self):
+        self._start()
+        self._propose()
+        doc, _ = self._step(["--headless", "-y", "--json", "s1/1"])
+        out = self.tmp / "s1" / "1" / "out"
+        self.assertIsNone(doc["prompt"])
+        self.assertEqual(doc["output"], doc["tool_result"])
+        (out.parent / "prompt.md").write_text("next please\n", encoding="utf-8")
+        doc = self.mod.step_result_doc("s1/1")
+        self.assertEqual(doc["prompt"], "next please\n")
+        self.assertEqual(doc["output"], out.read_text(encoding="utf-8"))
+        self.assertEqual(doc["tool_result"], self.mod.step_payload(out).decode("utf-8"))
+        self.assertEqual(doc["tool_result"], doc["output"].rstrip("\n") + "\n\nnext please\n")
+        attach = self.tmp / "attach.txt"
+        attach.write_text("attached data\n", encoding="utf-8")
+        out.write_text(f"[att] Attach: {attach}\n", encoding="utf-8")
+        doc = self.mod.step_result_doc("s1/1")
+        self.assertEqual(doc["output"], "attached data\n")
+        self.assertEqual(doc["tool_result"], "attached data\n\nnext please\n")
+
+    def test_step_result_not_run_with_prompt(self):
+        self._start()
+        self._propose()
+        self._step(["--reject", "s1/1", "-m", "nope", "--json"])
+        (self.tmp / "s1" / "1" / "prompt.md").write_text("why\n", encoding="utf-8")
+        doc = self.mod.step_result_doc("s1/1")
+        self.assertEqual(doc["output"], "[s1/1] NOT RUN: nope\n")
+        self.assertEqual(doc["prompt"], "why\n")
+        self.assertEqual(doc["tool_result"], "[s1/1] NOT RUN: nope\n\nwhy\n")
+
     def test_headless_failure_and_syntax_error(self):
         self._start()
         self._propose("echo boom; exit 3\n")

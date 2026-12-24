@@ -1,4 +1,6 @@
-### 🎯 [NEXT] F168: Add output and prompt fields to the step JSON result
+### 🔎 [REVIEW] F168: Add output and prompt fields to the step JSON result
+
+> - **Note:** Added output and prompt fields to the step result document
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/json_api.py` (`step_result_doc()`), `src/ui_prompt.py` (`step_payload()`), `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`, `README.md`, tests.
