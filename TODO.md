@@ -1,4 +1,6 @@
-### 🎯 [NEXT] B55: Handle leading and attached redirections in the cd target
+### 🔎 [REVIEW] B55: Handle leading and attached redirections in the cd target
+
+> - **Note:** Strip leading and attached redirections from the cd target
 
 Problem: `_split_cd_tail()` (`src/safety.py`) truncates `cd 2>/dev/null /path` to an empty target (the path is lost) and leaves `cd /path>f` unstripped. Impact: rare wrong `cd_dirs` in the Workdir line and the BLOCK PLAN; advisory only.
 

@@ -712,13 +712,18 @@ class TestSafety(RunBlockTestCase):
             ("redir_workdir", f"cd {work_dir} 2>/dev/null && rm -rf build\n", [], "rm -rf build"),
             ("redir_other", "cd /other 2>/dev/null && rm -rf build\n", ["/other"], "rm -rf build"),
             ("redir_append_all", "cd /other &>>f && rm -rf build\n", ["/other"], "rm -rf build"),
+            ("redir_leading", "cd 2>/dev/null /path && rm -rf build\n", ["/path"], "rm -rf build"),
+            ("redir_attached", "cd /path>f && rm -rf build\n", ["/path"], "rm -rf build"),
+            ("redir_trailing_fd", "cd /path 2>f\n", ["/path"], None),
+            ("redir_before_target", "cd >f /path\n", ["/path"], None),
+            ("quoted_attached", 'cd "/a>b"\n', ["/a>b"], None),
             ("quoted_redir", 'cd "a 2>b" && rm -rf build\n', ["a 2>b"], "rm -rf build"),
         ]
         for name, script, exp_dirs, exp_op in cases:
             with self.subTest(case=name):
                 summary = self.mod.summarize_script_actions(script, work_dir)
                 self.assertEqual(summary["cd_dirs"], exp_dirs)
-                self.assertEqual([d for _, d in summary["operations"]], [exp_op])
+                self.assertEqual([d for _, d in summary["operations"]], [exp_op] if exp_op else [])
 
     def test_plus_equals_and_multi_assignment_sh_vars_resolution(self):
         d = chr(36)

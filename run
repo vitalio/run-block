@@ -4155,11 +4155,11 @@ def _split_cd_tail(arg: str) -> tuple[str, str]:
         if ch in ";|" or (ch == "&" and arg[i + 1 : i + 2] == "&"):
             head, tail = arg[:i], arg[i:].lstrip(";|& \t")
             break
-    for i, ch in _unquoted_chars(head):
-        if (ch in "<>&" or ch.isdigit()) and (i == 0 or head[i - 1] in " \t"):
-            if re.match(r"\d*(?:&>>?|[<>]&?|>>)", head[i:]):
-                head = head[:i]
-                break
+    unquoted = {i for i, _ in _unquoted_chars(head)}
+    redir_re = r"(?:(?<!\S)\d+)?(?:&>>?|>>|[<>]&?)\s*(?:\"[^\"]*\"|'[^']*'|[^\s<>&|;\"'])*"
+    spans = [m.span() for m in re.finditer(redir_re, head) if m.start() in unquoted]
+    for start, end in reversed(spans):
+        head = head[:start] + head[end:]
     return head.strip(), tail
 
 
