@@ -72,15 +72,16 @@ rules are loaded via `.context.bundle`.
   read archives in memory, while `-i`, `--show`, `--retry`, `--sandbox <mode>`,
   and step execution unpack them on access.
 - Step outcomes & artifacts: persist structured `"outcome"` (`"ok"`, `"failed"`,
-  `"syntax-error"`, `"not-run"`, `"aborted"`, `"saved"`), `"exit_code"`,
-  `"duration_ms"`, ISO-8601 UTC `"started_at"` / `"completed_at"`, optional
-  `"reason"`, `"fix_target"`, and `"reasoning"` (also saved to
-  `<step>/plan.md`) in `<session>/<step>/meta.json` (plus `"created_at"` in
-  `<session>/meta.json`, set once on session initialization). Keep
-  `[<session>/<step>] END (...)` exclusively as the stream marker inside
-  `<step>/out`, while human/CLI status labels render `ok (<duration>)`,
-  `exit <rc> (<duration>)`, `syntax-error (exit <rc>)`, `not-run`, `aborted`, or
-  `saved`.
+  `"syntax-error"`, `"not-run"`, `"aborted"`, `"saved"`, `"proposed"` —
+  written by `--propose`, moved to `not-run` by `--reject`, run by
+  `--headless`), `"exit_code"`, `"duration_ms"`, ISO-8601 UTC `"started_at"` /
+  `"completed_at"`, optional `"reason"`, `"fix_target"`, and `"reasoning"`
+  (also saved to `<step>/plan.md`) in `<session>/<step>/meta.json` (plus
+  `"created_at"` in `<session>/meta.json`, set once on session
+  initialization). Keep `[<session>/<step>] END (...)` exclusively as the
+  stream marker inside `<step>/out`, while human/CLI status labels render
+  `ok (<duration>)`, `exit <rc> (<duration>)`, `syntax-error (exit <rc>)`,
+  `proposed (awaiting run)`, `not-run`, `aborted`, or `saved`.
 - Verbatim model replies & `Log` views: `cmd_run_reply()` passes the untouched
   `run -r` / `-rc` reply to `cmd_normal()` / `cmd_fix()`, which persist it
   as `<step>/reply.raw` (reset with the step artifacts, never written for manual
