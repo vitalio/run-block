@@ -1,3 +1,17 @@
+### ✅ [DONE] F153: Update README, AGENTS.md, and embedded rules for the JSON runner contract
+
+> - **Depends on:** `F152`
+> - **Note:** 2026-12-24, Review passed: README/AGENTS.md document the JSON runner contract; stale API-agent references removed; build and 407 tests pass
+
+- Bump: `PATCH`
+- Affected files/symbols: `README.md`, `AGENTS.md`, `agents/run.md`, `agents/run-api.md`, `src/header.py` (help tables), `docs/adr/0001-built-in-api-agent-mode.md`.
+- Document the `--json` contract, `--propose` / `--reject` / `--json-out` / `--expect-sha256`, `ext/`, and migration notes in `README.md` (Commands, Options, Environment tables matching `--help`); remove API-agent sections from `README.md` and `AGENTS.md`; keep both embedded rules aligned on step numbering, `--fix`, and the `[<session>] DONE` marker.
+- Acceptance criteria:
+  - `--help` and `README.md` list the same commands, flags, and environment variables; no stale `-P`, `RUN_BLOCK_MODEL*`, `--continue`, or `--step` references remain.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F152: Remove model profile settings, deprecate -P/--profile, and finalize secret scrubbing
 
 > - **Depends on:** `F151`
@@ -425,34 +439,7 @@
 
 ---
 
-### ❌ [CANCELED] F138: Instrument unredirected linear compound bodies for step progress markers
-
-> - **Depends on:** `F136 -> B46`
-> - **Note:** 2026-12-23, Keep progress marker injection strictly at top-level depth 0; injecting printf inside compound bodies is fragile across exit codes, pipelines, and redirections
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/shell_lex.py` (unified compound scanner frames, `_COMPOUND_CLOSER_START_RE`, `instrument_script_for_progress()`), `src/safety.py` (`CONTROL_FLOW_SKIP_RE`, `summarize_script_actions()`), `tests/test_shell_lex.py`, `tests/test_safety.py`, `tests/test_runner.py`, `AGENTS.md`.
-- Extend `instrument_script_for_progress()` (on top of `F136`'s unified Bash scanner in `src/shell_lex.py`) to emit `__RB_STEP__:<N>` markers inside unredirected single-pass compound bodies while guaranteeing at-most-once, non-duplicated step numbers:
-  1. **Single-pass linear compound-body frame eligibility (`src/shell_lex.py`)**:
-     - Distinguish process substitutions `<(` / `>(` (`proc:(`) from command subshells `(`, and split `if` frames into condition headers (`if:cond` after `if` or `elif`) vs branch bodies (`if:body` after `then` or `else`, popped on `fi`) alongside `case:head*` -> `case:pat:*` -> `case:body`.
-     - Allow marker injection ahead of a statement line when **every** enclosing frame on `compound_stack` from root to top (including nested combinations such as `if` inside `( ... )`) is an eligible single-pass body frame: command subshell `(`, command brace group `{}` (excluding `func:{}`), conditional branch body `if:body`, or `case` arm body `case:body`.
-     - Keep loops (`for`/`while`/`until`/`select` -> `loop`), shell function declarations (`func:*`), compounds nested inside loops or functions, command/process substitutions (`$(`, backticks, `proc:(`), array literals (`arr:*`), arithmetic (`((:*`), parameter/arithmetic expansions, quotes, and unclosed compound blocks as strict non-instrumented barriers so no step marker can execute multiple times or duplicate step numbers.
-  2. **Two-pass `stdout` redirection, pipeline, and background `&` safety pre-scan (`src/shell_lex.py`)**:
-     - Pre-scan compound frame lifetimes and mark an eligible `(`, `{}`, `if`, or `case` frame unsafe (suppressing all markers inside it) whenever:
-       - tokens immediately following its closing delimiter (`)`, `}`, `fi`, `esac`) in the same command tail attach a pipe (`|`, `|&`), a background operator (single `&`, preventing concurrent interleaved markers and split `operation_timings()` segments), or a `stdout`-affecting redirection (`>`, `>>`, `>|`, `&>`, `&>>`, `>&`, `<>`, `1>`, `1>>`, `1>&`, `1<>`; whereas `stderr`-only `2>...` and `stdin` `<`/`<<`/`<<<` leave `fd 1` eligible); or
-       - an earlier statement in that scope or an enclosing active scope executes a commandless `exec` redirecting `stdout` (`exec >...`, `exec >>...`, `exec 1>...`, `exec &>...`, `exec >&...`).
-  3. **Statement-boundary, operator-continuation, exit-status, and `case` numbering guards (`src/shell_lex.py`, `src/safety.py`)**:
-     - Track `used_steps` in `instrument_script_for_progress()` so each step integer is injected at most once across the entire script.
-     - Suppress standalone `printf` injection immediately after a logical line ending with an unquoted list or pipeline continuation operator (`&&`, `||`, `|`, `|&`), before lines starting with `then` or `do` (`_COMPOUND_CLOSER_START_RE`), and before statements reading the shell exit-status variable (`$?` or braced exit-status expansion outside single quotes and comments).
-     - Skip bare `case` pattern headers (`pat)`) and `case` arm terminators (`;;`, `;&`, `;;&`) in `summarize_script_actions()` (`src/safety.py`), preserving `B39` lockstep alignment across `operations`, `operation_groups`, `operation_items`, and `operation_steps` so `START STEP` numbers and runtime banners match without phantom gaps or duplicate step numbers.
-- Acceptance criteria:
-  - Multiline `( cd dir; cmd1; cmd2 )`, `{ cmd1; cmd2; }`, `if`/`elif`/`else`/`fi`, and `case` arm bodies without `stdout` redirection, piping, or background `&` emit `__RB_STEP__:<N>` markers in monotonic at-most-once order, producing `[1/N]..[N/N]` live progress banners and per-operation `END STEP` `Output:` / TUI `Term` and `Part` slices.
-  - Loops (`for`/`while`/`until`/`select`), function bodies (`func:*`), subshells/branches nested inside loops or functions, command/process substitutions, redirected/piped compounds (`{ ... } > file`, `( ... ) | cmd`), backgrounded compounds (`( ... ) &`), and scopes after `exec >...` emit zero inner markers, never corrupt redirected files/pipes, and never duplicate step numbers in live banners or `operation_timings()`.
-  - Multiline `cmd1 &&\n cmd2`, `cmd1 ||\n cmd2`, and `cmd1 |\n cmd2` chains preserve short-circuit and pipeline behavior, statements reading `$?` keep the prior exit code, and bare `case` pattern lines / `;;` terminators allocate no phantom `operation_steps`.
-  - Covered by unit tests in `tests/test_shell_lex.py`, `tests/test_safety.py`, and `tests/test_runner.py` (preserving Bash 3.2 compatibility without extra file descriptors) with `AGENTS.md` updated; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ❌ [CANCELED] F138: Instrument unredirected linear compound bodies for step progress markers — *2026-12-23, Keep progress marker injection strictly at top-level depth 0; injecting printf inside compound bodies is fragile across exit codes, pipelines, and redirections* · depends: `F136 -> B46`
 - ✅ [DONE] F139: Raise inline Stats yellow-to-red token color threshold from 30k to 50k — *2026-12-22, Verified 50k yellow-to-red inline Stats token color threshold (_STATS_TOK_MID_MAX = 50_000), preserved LARGE_OUTPUT_WARN_BYTES, Parts, bright=True, and NO_COLOR/non-TTY invariants, and passed 372 unit tests and build check.* · depends: `F135`, `F137 -> B44 -> B45`
 - ✅ [DONE] B45: Show executed command first in Script summaries for inline env assignments and env wrappers — *2026-12-22, verified quote-aware leading env/wrapper splitting, unquoted parameter expansions, numeric/named FD redirection guards, \*_CWD continuations/unsets, env -u identifier validation, core-command summary tags, and 372 passing unit tests* · depends: `F137 -> B44`
 - ✅ [DONE] B44: Fix NOT RUN clipboard handoff, multiline box wrapping, and --fix backslash-anchor diagnostics — *2026-12-22, verified a3f30c1: single-card NOT RUN clipboard handoff with optional r(epair) in cmd_fix and resolvable-session cmd_run_reply split_err routing, embedded newline splitting across inline box rendering and line-by-line anchor previews, and --fix backslash-collapse guard with raw-string hints* · depends: `F137`
