@@ -241,22 +241,6 @@ class TestCli(RunBlockTestCase):
         self.assertNotIn("pager", data)
         self.assertNotIn("approve_cmd", data)
 
-    def test_config_cli_warns_about_legacy_profile_keys(self):
-        cfg = self._config_env()
-        cfg.parent.mkdir(parents=True, exist_ok=True)
-        cfg.write_text(json.dumps({
-            "pager": "less",
-            "profiles": {"deep": {"provider": "anthropic", "model": "o"}},
-            "default_profile": "deep",
-            "roles": {"plan": {"profile": "deep"}},
-        }), encoding="utf-8")
-        r = self._run(["--config"])
-        self._assert_ok(r)
-        self.assertIn("ignored legacy keys", r.stdout)
-        self.assertIn("default_profile, profiles, roles", r.stdout)
-        self.assertRegex(r.stdout, r"pager +less  \(config\)")
-        self.assertNotIn("Active profile", r.stdout)
-
     def test_config_cli_rejects_invalid_and_nested_mutations(self):
         self._config_env()
         bad_cases = (
@@ -295,25 +279,15 @@ class TestCli(RunBlockTestCase):
         self.assertEqual(r_bad.returncode, 1)
         self.assertIn("invalid config file", r_bad.stderr)
 
-    def test_profile_flag_is_removed_and_exits_2(self):
+    def test_profile_flag_is_unknown_option(self):
         self._config_env()
         bundle = "Role: plan\n\nhello\n"
-        for args in (
-            ["-P", "deep", "--session", "s5"],
-            ["--profile", "deep", "--start", "--session", "s5"],
-            ["--profile=anthropic:claude-x", "--session", "s5"],
-            ["-P", "deep", "--list"],
-            ["--profile"],
-        ):
+        for args in (["-P", "deep", "--session", "s5"], ["--profile=x", "--session", "s5"], ["--profile"]):
             with self.subTest(args=args):
                 r = self._run(args, input=bundle)
-                self.assertEqual(r.returncode, 2, msg=r.stdout + r.stderr)
-                self.assertIn("was removed", r.stderr)
-                self.assertIn("--json", r.stderr)
+                self.assertNotEqual(r.returncode, 0, msg=r.stdout + r.stderr)
+                self.assertNotIn("was removed", r.stderr)
         self.assertFalse((self.tmp / "s5").exists())
-        self._assert_ok(self._run(["--session", "s6"], input=bundle))
-        meta = json.loads((self.tmp / "s6" / "meta.json").read_text(encoding="utf-8"))
-        self.assertNotIn("profile", meta)
 
     def test_done_cli_flags_and_help(self):
         r = self._run([str(SCRIPT), "-h"])

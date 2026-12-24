@@ -186,17 +186,6 @@ def _extract_prompt_args(argv: list[str]) -> tuple[list[str], list[str]]:
 _START_FLAGS = ("--start", "--session", "--force")
 
 
-def _reject_profile_arg(argv: list[str]) -> None:
-    for a in argv:
-        if a in ("-P", "--profile") or a.startswith("--profile="):
-            sys.stderr.write(
-                f"{prog_name()}: {a.split('=', 1)[0]} was removed: model profiles and the built-in API "
-                "client are gone; use an external frontend over the --json contract "
-                "(see docs/adr/0005-json-runner-contract-and-api-client-extraction.md)\n"
-            )
-            raise SystemExit(2)
-
-
 def _format_config_value(value: object) -> str:
     if isinstance(value, str):
         return value
@@ -218,9 +207,6 @@ def _config_overview_lines() -> list[str]:
     for key, value, source in rows:
         shown = _format_config_value(redact_config_value(key, value)) or '""'
         lines.append(f"  {key:<{width}}  {shown}  ({source})")
-    legacy = legacy_config_keys()
-    if legacy:
-        lines += ["", f"Warning: ignored legacy keys in {cfg}: {', '.join(legacy)} (model profiles were removed)"]
     return lines
 
 
@@ -540,7 +526,6 @@ def main(argv: list[str] | None = None) -> int:
                 has_bare_sandbox_flag = True
 
     args, prompt_args = _extract_prompt_args(raw_args)
-    _reject_profile_arg(args)
     args, reasoning = _extract_reasoning_args(args, prog)
     args, expect_sha, json_out, json_stream = _extract_step_opts(args, prog)
 
