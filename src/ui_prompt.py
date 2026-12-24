@@ -1173,6 +1173,7 @@ def offer_clipboard_copy(
         sys.stdout.write(f"[{label}] clipboard: {cmd_str}\n")
         sys.stdout.flush()
         return None
+    allow_edit = is_start_bundle or edit_target.is_file()
     orig_path = _orig_file_backup_path(edit_target)
     is_edited = _is_file_edited(edit_target, orig_path)
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, edit_target)
@@ -1195,6 +1196,7 @@ def offer_clipboard_copy(
         term_cols=prev_cols,
         term_rows=max(6, prev_rows - 1),
         allow_repair=allow_repair,
+        allow_edit=allow_edit,
     )
     _, border_col = _block_colors(title_kind, has_exit=(rc is not None and rc != 0))
     bottom = _format_bottom_rule(rule_width, border_color=border_col)
@@ -1243,6 +1245,7 @@ def offer_clipboard_copy(
                     term_cols=new_cols,
                     term_rows=max(6, new_rows - 1),
                     allow_repair=allow_repair,
+                    allow_edit=allow_edit,
                 )
                 bottom = _format_bottom_rule(rule_width, border_color=border_col)
                 move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
@@ -1256,7 +1259,7 @@ def offer_clipboard_copy(
             while True:
                 if box_shown:
                     action = read_clipboard_key(
-                        tty_r, flush=first_read, allow_repair=allow_repair, allow_edit=is_start_bundle
+                        tty_r, flush=first_read, allow_repair=allow_repair, allow_edit=allow_edit
                     )
                     first_read = False
                 else:
@@ -1302,7 +1305,7 @@ def offer_clipboard_copy(
                             _redraw_box()
                         continue
                 if action == "edit":
-                    raw_zero = resolved_sdir / "0.raw" if resolved_sdir is not None else None
+                    raw_zero = resolved_sdir / "0.raw" if is_start_bundle and resolved_sdir is not None else None
                     if _edit_inline(edit_target, tty_r, tty_w, raw_source=raw_zero):
                         _on_clip_edit(edit_target)
                     _redraw_box(extra_up=1)

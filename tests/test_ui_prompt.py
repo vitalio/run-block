@@ -1202,6 +1202,52 @@ class TestUiPrompt(RunBlockTestCase):
         self.assertIn("│   also check docs", tty_out)
         self._assert_inline_status(tty_out, f"✓ Copied {f} + {self.mod.STEP_PROMPT_FILE} to clipboard.", term_cols=100)
 
+    def _offer_with_keys(self, out_path, keys, title_kind, stub_editor):
+        class _KeepOpenStringIO(io.StringIO):
+            def close(self) -> None:
+                pass
+
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        tty_w = _KeepOpenStringIO()
+        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+             unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
+             unittest.mock.patch.object(self.mod, "clipboard_command", side_effect=lambda p: (["pbcopy"], f"pbcopy < {p}")), \
+             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO(keys))), \
+             unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_editor), \
+             unittest.mock.patch.object(self.mod, "copy_file_to_clipboard", return_value=True), \
+             unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 30))), \
+             unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+            self.mod.offer_clipboard_copy("s1/1", out_path, rc=2, title_kind=title_kind)
+        return tty_w.getvalue()
+
+    def test_inline_cards_edit_backing_artifact(self):
+        for title_kind in ("END STEP", "NOT RUN", "SYNTAX ERROR"):
+            with self.subTest(title_kind=title_kind):
+                f = self.tmp / title_kind.replace(" ", "_") / "out"
+                f.parent.mkdir()
+                f.write_text("before\n", encoding="utf-8")
+                seen: list[Path] = []
+
+                def stub_editor(p: Path, _r, _w) -> None:
+                    seen.append(p)
+                    p.write_text("after edit\n", encoding="utf-8")
+
+                tty_out = self._offer_with_keys(f, "e\n\n", title_kind, stub_editor)
+                self.assertEqual(seen, [f])
+                self.assertEqual(f.read_text(encoding="utf-8"), "after edit\n")
+                self.assertEqual(f.with_name("out.orig").read_text(encoding="utf-8"), "before\n")
+                self.assertEqual(tty_out.count(f"╭─ {title_kind} "), 2)
+                self.assertIn("p(rompt)/e(dit)/i(nfo)]", tty_out)
+                self.assertIn("(edited)", tty_out)
+
+    def test_inline_card_without_artifact_hides_edit(self):
+        missing = self.tmp / "nothing" / "out"
+        seen: list[Path] = []
+        tty_out = self._offer_with_keys(missing, "e\n", "NOT RUN", lambda p, _r, _w: seen.append(p))
+        self.assertEqual(seen, [])
+        self.assertNotIn("e(dit)", tty_out)
+
     def test_copy_file_to_clipboard_joins_output_and_prompt(self):
         out_p = self.tmp / "out"
         prompt_p = self.tmp / "prompt.md"

@@ -206,7 +206,7 @@ class TestFix(RunBlockTestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(copied_rep, [])
         self.assertEqual(seen, ["echo alpha one\necho gamma\n"])
-        self.assertIn("[Y/n/p(rompt)/r(epair)] · i(nfo):", tty_rep)
+        self.assertIn("[Y/n/p(rompt)/e(dit)/r(epair)] · i(nfo):", tty_rep)
         self.assertIn("✓ Replaced anchor in s1/1_1; re-running ...", tty_rep)
 
         # auto_yes=True (-y) never offers interactive fuzzy repair
@@ -356,7 +356,7 @@ class TestFix(RunBlockTestCase):
         self.assertEqual(rc_bs, 2)
         self.assertEqual(mock_bs_cp.call_count, 1)
         self.assertNotIn("r(epair)", tty_w.getvalue())
-        self.assertIn("[Y/n/p(rompt)/i(nfo)]:", tty_w.getvalue())
+        self.assertIn("[Y/n/p(rompt)/e(dit)/i(nfo)]:", tty_w.getvalue())
         self.assertFalse((self.tmp / "s_bs" / "1_1" / "block.sh").exists())
         out_bs = (self.tmp / "s_bs" / "1_1" / "out").read_text(encoding="utf-8")
         self.assertIn(f"r'...' / r{sq3}...{sq3}", out_bs)

@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F147: Add e(dit) to END STEP, NOT RUN, SYNTAX ERROR and other inline cards
+### 🔎 [REVIEW] F147: Add e(dit) to END STEP, NOT RUN, SYNTAX ERROR and other inline cards
 
 > - **Depends on:** `F146`
+> - **Note:** Inline END STEP, NOT RUN and SYNTAX ERROR cards offer e(dit) on the backing artifact
 
 - Affected files/symbols: `src/ui_prompt.py` (`offer_clipboard_copy()`, `_existing_step_info()`, `_redraw_box()`, `_on_clip_edit`), `src/ui.py` (inline card prompt text), `src/ui_artifacts.py`, `README.md`, `docs/adr/0004-two-card-tui-layout.md`.
 - Inline `END STEP` gains `e(dit)`: opens `<step>/out` (the content sent to the model) in the external editor, updates stats/clipboard target (`resolve_clipboard_target()`) and redraws the card.
