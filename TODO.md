@@ -1,18 +1,3 @@
-### 🎯 [NEXT] F173: Publish with a history free of internal references
-
-> - **Depends on:** `B56`
-
-Problem: earlier commits (including one whose subject line and others whose diffs name an internal tool) contain references removed from the tree, so pushing the current history to a public remote would expose them. Rewriting or pushing is decided and approved by the user at that time.
-
-Target: a repository history in which no commit message, diff, tag, or author field matches the local denylist described in `AGENTS.md`, for example a fresh history started from the cleaned tree or a filtered rewrite; the old history is kept as a local backup outside the repository.
-
-Acceptance criteria:
-- `git log --all -p` and `git log --all --format=%B%an%ae` piped through `grep -i -f <denylist>` print nothing.
-- `todo --check` and the test suite pass on the rewritten history.
-- Author identity matches the intended public owner.
-
----
-
 ### ⚪ [NEW] D4: Design workspace state fingerprinting and drift detection across steps
 
 > - **Depends on:** `F92`, `F93`, `D9`, `F168`
