@@ -7,7 +7,7 @@
 
 ## Context
 
-ADR 0001 put an LLM transport, profile routing, cache control, `chat.json` compaction, and an autopilot loop inside `run`. That made `src/agent.py` (about 1500 lines) and its UI coupling the largest non-core part of a tool whose durable value is different: a zero-dependency single-file session ledger, static risk scanner, OS sandbox executor, and clipboard handler. Rich frontends and provider loops now live outside (`external frontend` with a `tmux` two-window layout and a Unix-socket host broker tracked in `~/external/TODO.md`). Those frontends currently have to scrape TUI frames or paste replies through `run -r`.
+ADR 0001 put an LLM transport, profile routing, cache control, `chat.json` compaction, and an autopilot loop inside `run`. That made `src/agent.py` (about 1500 lines) and its UI coupling the largest non-core part of a tool whose durable value is different: a zero-dependency single-file session ledger, static risk scanner, OS sandbox executor, and clipboard handler. Rich frontends and provider loops now live outside (external frontends with a `tmux` two-window layout and a Unix-socket host broker). Those frontends currently have to scrape TUI frames or paste replies through `run -r`.
 
 ## Decision
 
@@ -57,7 +57,7 @@ An external broker runs `run [--expect-sha256 H] --json-out PATH <session>/<step
 - Remove `src/agent.py`, `tests/test_agent.py`, the HTTP/SSE transport, `RUN_BLOCK_MODEL*`, `RUN_BLOCK_CACHE`, `RUN_BLOCK_COMPACT_TOKENS`, `persist_session_profile()`, `chat.json` compaction, and token/cache `Stats:` lines.
 - Keep `split_bundle_by_scope()` / `classify_bundle_parts_for_api()` (`"scope"` classification), and keep `scrub_child_env()` stripping `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` in every sandbox mode.
 - The removal shipped as a breaking `MINOR` release, since the project stays on `0.x` (see `AGENTS.md`). The `-P` / `--profile` shims are removed: the flag is now an unknown option, and the legacy `profiles`, `default_profile`, and `roles` keys are no longer special-cased.
-- The `external frontend` extension, the Unix-socket broker, and `tmux` window switching live in `~/external`.
+- The frontend extension, the Unix-socket broker, and `tmux` window switching live outside this repository.
 
 ## Rejected Alternatives
 
