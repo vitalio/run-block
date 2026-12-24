@@ -1,3 +1,15 @@
+### 🎯 [NEXT] F162: Limit git-history to mutating stash/notes subcommands
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/safety.py` (`RISK_RULES`, `git-history` rule), `tests/test_safety.py`, `README.md` (`git-history` description).
+- Problem: the `git-history` rule matches any `git stash` / `git notes` invocation, so read-only forms (`git stash list`, `git stash show`, `git notes show`, `git notes list`) require an explicit `y`. Narrow it to mutating subcommands (`stash push|pop|drop|clear|apply|save|branch|create|store`, `notes add|append|edit|remove|prune|merge|copy`); keep the rule coarse and fail-closed, including `git -C <dir>` forms.
+- Runs before `F159` so the `git-history` category is stable before it becomes allow-listable via `auto_confirm_allow`.
+- Acceptance criteria:
+  - Read-only stash/notes forms produce no `git-history` finding; mutating forms (also with `git -C <dir>` prefix) still do.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### 🎯 [NEXT] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning
 
 > - **Depends on:** `F153`
@@ -25,7 +37,7 @@
 
 ### 🎯 [NEXT] F159: Add auto-confirm settings for START STEP and END STEP cards
 
-> - **Depends on:** `F158`, `F161`
+> - **Depends on:** `F158`, `F161`, `F162`
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/config.py` (`_SETTING_SPECS`; keep all new keys out of `PROJECT_SETTING_ALLOWLIST`), `src/header.py`, `src/ui_prompt.py` (`confirm_execution()`, `offer_clipboard_copy()` and the END STEP flow), `src/safety.py` (risk category names), `src/runner.py`, `README.md`, `tests/test_ui_prompt.py`, `tests/test_cli.py`.
@@ -100,9 +112,3 @@
 
 - Explore an optional pre-flight simulation mode (`src/config.py`, `src/runner.py`) that executes a candidate block inside a temporary lightweight `git worktree` (or isolated copy) before touching the main working tree.
 - Define how actual mutated files and diff summaries are presented in inline `START STEP` (`src/ui.py`, `src/safety.py`) and returned in pre-flight / proposed-step `--json` output (`D9`), how cleanup and non-Git fallbacks behave, and how to test safely in `tests/test_runner.py` and `tests/test_safety.py`.
-
----
-
-### ⚪ [NEW] F162: Limit git-history to mutating stash/notes subcommands
-
-Problem: the git-history rule in src/safety.py (RISK_RULES) matches any stash or notes invocation, so read-only forms (git stash list, git stash show, git notes show) require explicit y. Impact: avoidable confirmation friction; low severity, coarse matching is accepted by the task.
