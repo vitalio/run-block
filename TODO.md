@@ -1,7 +1,7 @@
-### 🎯 [NEXT] F159: Add auto-confirm settings for START STEP and END STEP cards
+### 🔎 [REVIEW] F159: Add auto-confirm settings for START STEP and END STEP cards
 
 > - **Depends on:** `F158`, `F161`, `F162`
-> - **Note:** changes requested: missing tests for syntax-error exclusion and --json-out END budget
+> - **Note:** Added tests for syntax-error exclusion and --json-out END budget
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/config.py` (`_SETTING_SPECS`; keep all new keys out of `PROJECT_SETTING_ALLOWLIST`), `src/header.py`, `src/ui_prompt.py` (`confirm_execution()`, `offer_clipboard_copy()` and the END STEP flow), `src/safety.py` (risk category names), `src/runner.py`, `README.md`, `tests/test_ui_prompt.py`, `tests/test_cli.py`.

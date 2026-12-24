@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import unittest
@@ -456,6 +457,37 @@ class JsonStepExecutionTests(RunBlockTestCase):
         self.assertEqual(doc["outcome"], "ok")
         self.assertEqual(doc["tool_result"], self.mod.step_payload(self.tmp / "s1" / "1" / "out").decode("utf-8"))
         self.assertEqual([p.name for p in self.tmp.glob(".result.json.*")], [])
+
+    def test_json_out_end_step_auto_confirm_budget(self):
+        self._start()
+        cases = [
+            ("within budget", {"RUN_BLOCK_AUTO_CONFIRM_END_BYTES": "100000"}, True),
+            ("budget off", {}, False),
+            ("large_output_bytes cap", {
+                "RUN_BLOCK_AUTO_CONFIRM_END_BYTES": "100000", "RUN_BLOCK_LARGE_OUTPUT_BYTES": "1"}, False),
+        ]
+        for idx, (name, env, copied) in enumerate(cases, 1):
+            with self.subTest(name):
+                fake_stdout = io.StringIO()
+                fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+                tty_w = io.StringIO()
+                tty_w.close = lambda: None  # type: ignore[method-assign]
+                out = self.tmp / f"end{idx}.json"
+                label = f"s1/{idx}"
+                with unittest.mock.patch.dict(os.environ, env), \
+                     unittest.mock.patch.object(self.mod, "confirm_execution", return_value=(True, "")), \
+                     unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
+                     unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["pbcopy"], "pbcopy")), \
+                     unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO("n\n"))), \
+                     unittest.mock.patch.object(self.mod, "copy_file_to_clipboard", return_value=True) as mock_copy, \
+                     unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 30))), \
+                     unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+                    rc = self.mod.run_step_json_out(
+                        label, str(out), lambda: self.mod.cmd_normal(label, "echo hi\n", cli_source=True))
+                self.assertEqual(rc, 0)
+                self.assertEqual(mock_copy.called, copied)
+                self.assertEqual(tty_w.getvalue().count("╭─ END STEP "), 1)
+                self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["outcome"], "ok")
 
     def test_json_out_reject_and_abort(self):
         self._start()
