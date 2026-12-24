@@ -83,7 +83,8 @@ class TestSafety(RunBlockTestCase):
             "git commit -m x", "git -C /tmp/r commit -m x", "git add . && git commit -m x",
             "git tag v1", "git tag -a v1 -m x", "git merge topic", "git cherry-pick abc",
             "git revert HEAD", "git am p.patch", "git stash", "git notes add -m x",
-            "git replace a b", "git reflog expire --all", "git gc --prune=now",
+            "git replace a b", "git stash push -m x", "git stash pop", "git -C d stash drop", "git stash -u",
+            "git notes remove HEAD", "git -C d notes append -m x", "git notes --ref=x add -m y", "git reflog expire --all", "git gc --prune=now",
             "git update-ref -d refs/x", "git symbolic-ref HEAD refs/heads/x",
             "git branch topic", "git branch -m a b", "git branch -d a", "git switch -c topic",
             "git checkout -b topic", "git -c user.name=x commit -m x",
@@ -92,6 +93,7 @@ class TestSafety(RunBlockTestCase):
             "git log --oneline", "git status", "git diff", "git branch", "git branch --list",
             "git branch -a", "git tag", "git tag -l", "git tag --list 'v*'", "git commit-tree HEAD^{tree}",
             "git show HEAD",
+            "git stash list", "git stash show -p", "git -C d stash list", "git notes show", "git notes list", "git notes",
         ]
         for line in flagged:
             with self.subTest(line=line):

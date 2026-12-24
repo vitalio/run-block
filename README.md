@@ -366,8 +366,8 @@ run --show s1 --user
   risk categories via `RUN_BLOCK_SAFETY_DISABLE=cat1,cat2` or register custom
   regex patterns via `RUN_BLOCK_SAFETY_RULES="cat1=regex1;cat2=regex2"`.
   Built-in `git-history` requires explicit `y` for history-changing Git
-  commands (`commit`, `tag`, `merge`, `stash`, `branch` create/rename, ...);
-  read-only forms stay silent.
+  commands (`commit`, `tag`, `merge`, mutating `stash`/`notes` subcommands,
+  `branch` create/rename, ...); read-only forms stay silent.
 
 ## Step Artifacts & `--fix` Diagnostics
 

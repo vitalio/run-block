@@ -1,4 +1,6 @@
-### 🎯 [NEXT] F162: Limit git-history to mutating stash/notes subcommands
+### 🔎 [REVIEW] F162: Limit git-history to mutating stash/notes subcommands
+
+> - **Note:** Narrowed git-history to mutating stash/notes subcommands
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/safety.py` (`RISK_RULES`, `git-history` rule), `tests/test_safety.py`, `README.md` (`git-history` description).
