@@ -100,6 +100,14 @@ def _norm_nonneg_float(raw: str) -> str | None:
     return str(val) if val >= 0 else None
 
 
+def _norm_pos_int(raw: str) -> str | None:
+    try:
+        val = int(raw.strip())
+    except ValueError:
+        return None
+    return str(val) if val >= 1 else None
+
+
 CARD_MIN_COLS_FLOOR = 20
 
 
@@ -132,6 +140,7 @@ _SETTING_SPECS: dict[str, tuple] = {
     "fragment_max_tokens": ("RUN_BLOCK_FRAGMENT_MAX_TOKENS", "20000", _norm_nonneg_int, False),
     "update_url": ("RUN_BLOCK_UPDATE_URL", DEFAULT_UPDATE_URL, _norm_text, False),
     "card_min_cols": ("RUN_BLOCK_CARD_MIN_COLS", "80", _norm_card_cols, False),
+    "large_output_bytes": ("RUN_BLOCK_LARGE_OUTPUT_BYTES", "100000", _norm_pos_int, False),
 }
 SETTING_KEYS = tuple(_SETTING_SPECS)
 # Repository-local .run-block.json may only tune non-privileged behavior: no hooks,
@@ -147,6 +156,7 @@ PROJECT_SETTING_ALLOWLIST = frozenset({
     "bundle_max_tokens",
     "fragment_max_tokens",
     "card_min_cols",
+    "large_output_bytes",
 })
 PROJECT_CONFIG_ALLOWLIST = PROJECT_SETTING_ALLOWLIST
 
@@ -402,6 +412,11 @@ def _git_toplevel_or_cwd() -> Path:
                 cur = cur.parent
         return top
     return cwd
+
+
+def large_output_bytes() -> int:
+    """Outbound payload size above which copying needs confirmation (large_output_bytes)."""
+    return int(get_setting("large_output_bytes")[0])
 
 
 def card_min_cols() -> int:
