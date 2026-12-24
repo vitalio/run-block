@@ -1,16 +1,29 @@
-### ⚪ [NEW] F144: Add --reasoning/--transport flags, --no-archive, and minimal --json output for external brokers
+### 🎯 [NEXT] B48: Reject unknown options in run --retry and run --fix
 
-> - **Depends on:** `D9`
+- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`).
+- Problem: Unlike `--info`, `--done`, `--list`, `--bundle-plan`, and `--show`, `--retry` and `--fix` do not reject unknown dash-prefixed tokens before parsing session or block references.
+- Evidence: Observed during `B47` review: `run --retry -x` and `run --retry --bogus` exit `1` with `run: no saved blocks found in ...`, and `run --fix -x` / `run --fix --bogus` exit `1` with `run: invalid block reference '-x'; expected <session>/<step> ...`, instead of printing their usage errors.
+- Impact: Option typos produce misleading filesystem or reference errors rather than clear usage diagnostics.
 
-- Bump: `MINOR`
-- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`), `src/runner.py` (`cmd_normal()`), `src/fix.py` (`cmd_fix()`), `src/inspect_cmd.py` (`cmd_list()`, `cmd_show()`, `cmd_done()`).
-- Add opt-in external-broker integration flags without changing default interactive behavior:
-  - Pass `--reasoning TEXT` / `--reasoning-file PATH` and `--transport api_tool` into `cmd_normal()` and `cmd_fix()` so `START STEP` renders `reasoning` and persists `<step>/plan.md` without wrapping scripts in synthetic `run -r` heredocs.
-  - Add `--no-archive` to `run --done` so a host broker can inspect or flush session artifacts before packing `<base_dir>/archive/<session>.tar.gz`.
-  - Add minimal `--json` output on `--start`, `--show`, `--list`, and `--done` (session, step, outcome, exit_code, paths) while keeping human-readable output as the default.
 - Acceptance criteria:
-  - Default interactive `run` workflows and `START STEP` / `END STEP` cards remain unchanged.
-  - Unit tests cover `--reasoning` on normal and `--fix` steps, `--no-archive` on `--done`, and `--json` schemas across `--start`, `--show`, `--list`, and `--done`.
+  - `run --retry` rejects unknown dash-prefixed tokens (such as `-x`, `--bogus`, `--`, `-`) with a non-zero exit code and the `--retry` usage error before looking up sessions or saved blocks.
+  - `run --fix` rejects unknown dash-prefixed tokens (such as `-x`, `--bogus`, `--`, `-`) with a non-zero exit code and the `--fix` usage error before calling `sys.stdin.read()` or parsing block references.
+  - Regression tests in `tests/test_cli.py` cover invalid dash-prefixed options for both `--retry` and `--fix` (without waiting on `stdin` for invalid `--fix` flags).
+
+---
+
+### 🎯 [NEXT] B49: Reject inapplicable execution flags on read-only inspection commands
+
+- Affected files/symbols: `src/cli.py` (`main()`, `_dispatch_cli()`).
+- Problem: `main()` pre-strips `-y`, `--yes`, `--headless`, and `--sandbox [MODE]` before dispatching subcommands, so read-only commands (`--show`, `--list`, `--info`) silently ignore them instead of rejecting them (unlike `--clean`, which rejects `--sandbox`).
+- Evidence: Observed during `B47` review: `run --show s1 -y`, `run --show s1 --headless`, `run --show s1 --sandbox off`, `run --show s1 --sandbox=nonet`, `run --show --sandbox off s1`, and `run --list -y` exit `0` while silently ignoring those flags; `run --show -y` drops `-y` and fails with `no saved blocks found` instead of a usage error.
+- Impact: Misplaced execution flags or typos on inspection commands either succeed silently or fail with misleading errors.
+
+- Acceptance criteria:
+  - Read-only inspection commands (`--show`, `--list`/`-l`, and `--info`/`-i`) reject `-y`, `--yes`, `--headless`, bare `--sandbox`, `--sandbox MODE`, and `--sandbox=MODE` with a non-zero exit code and a clear usage/error message, whether passed before or after the subcommand or target.
+  - `main()` preserves whether `--headless` was passed when dispatching to `_dispatch_cli()` instead of folding it invisibly into `auto_yes`.
+  - Existing valid inspection invocations (including under `IN_RUN_BLOCK=1`) and execution commands that accept `-y`/`--headless`/`--sandbox` remain unchanged.
+  - Regression tests in `tests/test_cli.py` cover rejected execution flags on `--show`, `--list`/`-l`, and `--info`/`-i` (before and after the target, including bare `--sandbox`, `--sandbox off`, `--sandbox=nonet`, `-y`, `--yes`, and `--headless`).
 
 ---
 
@@ -28,6 +41,22 @@
   - Remove built-in HTTP/SSE LLM provider transport, model profile/role routing (`-P`/`--profile`, `RUN_BLOCK_MODEL*`, `RUN_BLOCK_CACHE`, `RUN_BLOCK_COMPACT_TOKENS`, `persist_session_profile()`), and `chat.json` compaction code (`src/agent.py`, `tests/test_agent.py`, and model profile/compaction settings in `src/config.py`), explicitly decide whether to retain `agents/run-api.md` / `EMBEDDED_RULE_API` (or a standalone tool-protocol template) and expose it via `split_bundle_by_scope()` / `run --show [<session>[/0]] --system` so external tool-calling clients such as `zcode pi` do not duplicate the protocol text, decide whether `RUN_BLOCK_APPROVE_CMD` / `approve_cmd` remains a local `START STEP` pre-execution hook or moves out with external autopilot loops (`src/config.py`, `src/ui_prompt.py`), and decouple `src/ui_ribbon.py`, `src/ui_sections.py`, `src/ui_prompt.py`, `src/cli.py`, `src/bundle.py`, `src/header.py`, `AGENTS.md`, and `README.md` from `src/agent.py` while retaining pure `Bundle-Protocol: 1` `"scope"` `[system]`/`[user]` part classification in `src/bundle_plan.py` and `src/bundle_view.py` (`F106`), optional zero-dependency read-only `<session>/chat.json` inspection if kept for `i(nfo)`, and `scrub_child_env()` (`src/sandbox.py`) stripping provider and cloud secret environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`).
   - Freeze the built-in `run -i` / `i(nfo)` fullscreen inspector (`src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`) at its current lightweight zero-dependency bundle, step, and output inspection scope.
 - Reuse `split_bundle_by_scope()` in `src/bundle_plan.py` and `run --show [<session>[/0]] --system|--user` from `F142` after removing `src/agent.py`; keep the `zcode pi` extension, Unix-socket host broker, and `tmux` two-window `select-window` switching (`0:pi` <-> `1:run` with persistent inline card scrollback) in `~/infra`, leaving `F143` separate.
+
+---
+
+### ⚪ [NEW] F144: Add --reasoning/--transport flags, --no-archive, and minimal --json output for external brokers
+
+> - **Depends on:** `D9`
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`), `src/runner.py` (`cmd_normal()`), `src/fix.py` (`cmd_fix()`), `src/inspect_cmd.py` (`cmd_list()`, `cmd_show()`, `cmd_done()`).
+- Add opt-in external-broker integration flags without changing default interactive behavior:
+  - Pass `--reasoning TEXT` / `--reasoning-file PATH` and `--transport api_tool` into `cmd_normal()` and `cmd_fix()` so `START STEP` renders `reasoning` and persists `<step>/plan.md` without wrapping scripts in synthetic `run -r` heredocs.
+  - Add `--no-archive` to `run --done` so a host broker can inspect or flush session artifacts before packing `<base_dir>/archive/<session>.tar.gz`.
+  - Add minimal `--json` output on `--start`, `--show`, `--list`, and `--done` (session, step, outcome, exit_code, paths) while keeping human-readable output as the default.
+- Acceptance criteria:
+  - Default interactive `run` workflows and `START STEP` / `END STEP` cards remain unchanged.
+  - Unit tests cover `--reasoning` on normal and `--fix` steps, `--no-archive` on `--done`, and `--json` schemas across `--start`, `--show`, `--list`, and `--done`.
 
 ---
 
@@ -68,24 +97,6 @@
 - Explore recording explicit `parent_step` / `parent_hash` metadata for every step, `--fix` patch (`s1/1_1`), and `--retry` run in `<session>/<step>/meta.json` (`src/runner.py`) so on-disk session history forms an unambiguous DAG rather than relying solely on lexical step names, while keeping the built-in `run -i` ribbon frozen at its lightweight inspection scope and LLM conversation history decoupled per `D9`:
   - Support two distinct runner-level branching points in `<session>/<step>/meta.json` and candidate step materialization (`D9`): pre-execution branching (`parent_step = k - 1`: replacing, editing, or patching an unexecuted/proposed step against the post-`k-1` workspace state) and post-execution branching (`parent_step = k`: allocating a new branch step from a completed step `k` or after reverting to step `k`'s workspace snapshot).
   - Define how branch lineage (`parent_step`, `parent_hash`, active head vs sibling branches) is exposed in `run --list --json` and `run --show --json` (`D9`) for external drivers and TUI frontends (and rendered read-only in `--list` / `--show`), and how it is verified in `tests/test_runner.py` and `tests/test_cli.py`.
-
----
-
-### ⚪ [NEW] B48: Reject unknown options in run --retry and run --fix
-
-- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`).
-- Problem: Unlike `--info`, `--done`, `--list`, `--bundle-plan`, and `--show`, `--retry` and `--fix` do not reject unknown dash-prefixed tokens before parsing session or block references.
-- Evidence: Observed during `B47` review: `run --retry -x` and `run --retry --bogus` exit `1` with `run: no saved blocks found in ...`, and `run --fix -x` / `run --fix --bogus` exit `1` with `run: invalid block reference '-x'; expected <session>/<step> ...`, instead of printing their usage errors.
-- Impact: Option typos produce misleading filesystem or reference errors rather than clear usage diagnostics.
-
----
-
-### ⚪ [NEW] B49: Reject inapplicable execution flags on read-only inspection commands
-
-- Affected files/symbols: `src/cli.py` (`main()`, `_dispatch_cli()`).
-- Problem: `main()` pre-strips `-y`, `--yes`, `--headless`, and `--sandbox [MODE]` before dispatching subcommands, so read-only commands (`--show`, `--list`, `--info`) silently ignore them instead of rejecting them (unlike `--clean`, which rejects `--sandbox`).
-- Evidence: Observed during `B47` review: `run --show s1 -y`, `run --show s1 --headless`, `run --show s1 --sandbox off`, `run --show s1 --sandbox=nonet`, `run --show --sandbox off s1`, and `run --list -y` exit `0` while silently ignoring those flags; `run --show -y` drops `-y` and fails with `no saved blocks found` instead of a usage error.
-- Impact: Misplaced execution flags or typos on inspection commands either succeed silently or fail with misleading errors.
 
 ---
 
