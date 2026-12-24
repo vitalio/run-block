@@ -1,3 +1,17 @@
+### ✅ [DONE] F166: Add auto_confirm_reopen setting to skip the Reopen session question
+
+> - **Depends on:** `F164`
+> - **Note:** 2026-12-24, Review passed: setting wired in config/runner/help/README, tests and build check pass
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/runner.py` (completed-session reopen check before `prompt_yes_no_box("SESSION COMPLETED", ...)`), `src/config.py` (`_SETTING_SPECS`; not in `PROJECT_SETTING_ALLOWLIST`), `src/header.py`, `README.md`, tests.
+- Today the `Reopen session?` question (default No) is skipped only by `-y` / `--yes`, which also auto-confirms START STEP. Add `auto_confirm_reopen` (`RUN_BLOCK_AUTO_CONFIRM_REOPEN`, `off` | `on`, default `off`): with `on`, a step run on a completed session clears the completed flag without asking; the card for the step is still rendered and START STEP is unaffected.
+- Acceptance criteria:
+  - Default and `-y` behavior unchanged; with `on` no prompt is shown, the session is reopened, and START STEP still asks.
+  - `--config` lists the key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F164: Add handoff=tool setting: model-oriented card labels without clipboard use
 
 > - **Depends on:** `F165`
@@ -259,27 +273,7 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 
 ---
 
-### ✅ [DONE] F152: Remove model profile settings, deprecate -P/--profile, and finalize secret scrubbing
-
-> - **Depends on:** `F151`
-> - **Note:** 2026-12-24, Review passed: profile settings removed, -P exits 2, legacy keys warned, scrubbing verified in all modes, help rows restored; 407 tests pass
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/config.py` (`RUN_BLOCK_MODEL*`, `RUN_BLOCK_CACHE`, `RUN_BLOCK_COMPACT_TOKENS`, profile and role settings), `src/session_meta.py` (`persist_session_profile()`), `src/cli.py`, `src/sandbox.py` (`scrub_child_env()`), `src/header.py`.
-- Remove model profile, role-routing, cache, and compaction settings and the `"profile"` meta key; make `-P` / `--profile` exit `2` with a deprecation message naming the removal and the external alternative; ignore legacy `profiles`, `default_profile`, and `roles` keys in `config.json` with a warning in `--config`.
-- Keep `scrub_child_env()` stripping `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` in `off`, `nonet`, and `strict` modes.
-- Acceptance criteria:
-  - Tests cover the `-P` error, the legacy config warning, and scrubbing of every listed variable in all sandbox modes.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
-- Review (69d8758 — changes requested):
-  - Delivered & verified: profile/role/cache/compaction settings removed, `-P`/`--profile` exits 2 with message, legacy keys warned in `--config`, `SCRUBBED_ENV_VARS` covers all nine variables in all modes; build, build --check and 407 tests pass.
-  - To fix:
-    1. `src/header.py` `HELP_OPTIONS`: the commit also deleted the rows for `--sandbox [MODE]`, `--json-out PATH` and `--expect-sha256 H`. These options are still implemented (`src/cli.py`) and documented in `README.md`, so `--help` no longer lists them. Restore the three rows and add a `test_cli.py` help assertion for them.
-    2. `tests/test_sandbox.py`: `fake_providers` is now a hand-copied subset; assert against `SCRUBBED_ENV_VARS` instead.
-
----
-
+- ✅ [DONE] F152: Remove model profile settings, deprecate -P/--profile, and finalize secret scrubbing — *2026-12-24, Review passed: profile settings removed, -P exits 2, legacy keys warned, scrubbing verified in all modes, help rows restored; 407 tests pass* · depends: `F151`
 - ✅ [DONE] F151: Remove the built-in LLM API client and decouple the UI and CLI from src/agent.py — *2026-12-24, review passed: agent.py and chat.json coupling removed, build check and 408 tests pass; stale chat.json test fixtures recorded as follow-up* · depends: `F149`, `F150`
 - ✅ [DONE] F150: Add run --show --system --transport api_tool for the tool-protocol rule — *2026-12-24, Verified: tool-protocol swap, default, archived and --transport validation covered; build and 426 tests pass* · depends: `F144`
 - ✅ [DONE] F149: Add --json step execution, --json-out, --expect-sha256, and executed-script hashes — *2026-12-24, Reviewed: all acceptance criteria met incl. edited-script json-out test; build and 426 tests pass* · depends: `F148`

@@ -1,17 +1,3 @@
-### 🔎 [REVIEW] F166: Add auto_confirm_reopen setting to skip the Reopen session question
-
-> - **Depends on:** `F164`
-> - **Note:** Added auto_confirm_reopen setting
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/runner.py` (completed-session reopen check before `prompt_yes_no_box("SESSION COMPLETED", ...)`), `src/config.py` (`_SETTING_SPECS`; not in `PROJECT_SETTING_ALLOWLIST`), `src/header.py`, `README.md`, tests.
-- Today the `Reopen session?` question (default No) is skipped only by `-y` / `--yes`, which also auto-confirms START STEP. Add `auto_confirm_reopen` (`RUN_BLOCK_AUTO_CONFIRM_REOPEN`, `off` | `on`, default `off`): with `on`, a step run on a completed session clears the completed flag without asking; the card for the step is still rendered and START STEP is unaffected.
-- Acceptance criteria:
-  - Default and `-y` behavior unchanged; with `on` no prompt is shown, the session is reopened, and START STEP still asks.
-  - `--config` lists the key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F167: Add auto_confirm_hold_file: a file that suspends every auto-confirm
 
 > - **Depends on:** `F166`
