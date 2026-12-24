@@ -107,7 +107,7 @@ todo F1 -B | context | run -P opus
 | `run [--headless -y] --json[=stream] <session>/<step> [--expect-sha256 H]` | Execute a step and print one JSON result on `stdout` (`step`, `outcome`, `exit_code`, `duration_ms`, `proposed_sha256`, `script_sha256`, `edited`, `syntax_ok`, `findings`, `tool_result` equal to the clipboard payload; output and cards go to `stderr`). A `proposed` step runs its `block.sh` (non-empty `stdin` must equal it, else `script_conflict`); a missing step runs `stdin` (`empty_script` when empty); any other step returns `step_not_proposed`. Exit `0` ok, `1` failed step (`ok: false`, `error.code` is the outcome), `2` contract error (`sha256_mismatch` with `expected`/`actual` leaves `meta.json` unchanged); `RUN_BLOCK_APPROVE_CMD` still gates the run; `=stream` prints a `step_start` line before the final `step_end` document |
 | `run [-y] --json-out PATH [--expect-sha256 H] <session>/<step>` | Interactive run with the usual cards that atomically writes the same result document to `PATH` on exit, including `not-run` / `aborted` with a `NOT RUN` `tool_result` on reject, abort, and `Ctrl+C` (`--expect-sha256` checks the script loaded into `START STEP`; a later `e(dit)` is reported via `edited`) |
 | `run --show [<session>[/0]] --part N` | Print only part `N` (1-based part `index` from `--bundle-plan --json`) of `<session>/0` (latest session when omitted); exits non-zero for non-zero steps or out-of-range parts |
-| `run --show [<session>[/0]] --system\|--user` | Print only the raw `[system]` or `[user]` scope text of `<session>/0` with no banner header (latest session when omitted; transparently unpacks archived sessions; exits non-zero for non-zero steps, missing bundles, or conflicting flags) |
+| `run --show [<session>[/0]] --system [--transport api_tool]\|--user` | Print only the raw `[system]` or `[user]` scope text of `<session>/0` with no banner header; `--transport api_tool` (with `--system` only) swaps the `vitalio/run-block:run` Bash rule for the API tool-protocol rule (latest session when omitted; transparently unpacks archived sessions; exits non-zero for non-zero steps, missing bundles, or conflicting flags) |
 | `run --sandbox [MODE] [session]` | Show or update session sandbox mode (`off`, `strict`, `nonet`) in `<session>/0` (inspecting archived sessions in memory and unpacking on update) |
 | `run --clean [opts] [session...]` | Pack sessions (including `<step>/reply.raw` and `<session>/chat.json`) into `<base_dir>/archive/<session>.tar.gz` and remove unpacked directories (`--keep N`, `--older-than DAYS`, `--max-size MB`, `--all`, `--yes`, or named sessions), or permanently delete sessions and/or matching archives with `--purge` |
 | `run --start [-p TEXT] [--session NAME]` | Start session from `stdin` context bundle or rule-only on TTY into `<session>/0` |
@@ -320,6 +320,7 @@ run --bundle-plan s1 --json
 run --show s1 --part 1
 run --show s1/0 --part 2
 run --show s1 --system
+run --show s1 --system --transport api_tool
 run --show s1 --user
 ```
 
