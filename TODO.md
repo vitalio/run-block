@@ -1,3 +1,11 @@
+### 🔎 [REVIEW] F155: Document the proposed step outcome in AGENTS.md and show it in step cards
+
+> - **Note:** Documented proposed outcome, added status hint and reasoning card test
+
+Problem: F148 added the `proposed` outcome to `STEP_OUTCOMES` (`src/session_meta.py`), but the AGENTS.md "Step outcomes & artifacts" invariant still lists only ok/failed/syntax-error/not-run/aborted/saved, and `format_step_status()` returns a bare `proposed` with no hint in `--show` block rows (empty summary column). Impact: invariant drift for agents and an unclear status for humans inspecting proposed steps. Also add a test that `--reasoning` renders in the START STEP card.
+
+---
+
 ### 🎯 [NEXT] F158: Make the large-output warning threshold a byte setting
 
 - Bump: `MINOR`
@@ -6,12 +14,6 @@
 - Acceptance criteria:
   - Payloads above the setting show the same red confirmation as before, smaller ones do not; the default keeps today behavior; invalid values fall back to the default.
   - `--config` lists the new key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
-### 🎯 [NEXT] F155: Document the proposed step outcome in AGENTS.md and show it in step cards
-
-Problem: F148 added the `proposed` outcome to `STEP_OUTCOMES` (`src/session_meta.py`), but the AGENTS.md "Step outcomes & artifacts" invariant still lists only ok/failed/syntax-error/not-run/aborted/saved, and `format_step_status()` returns a bare `proposed` with no hint in `--show` block rows (empty summary column). Impact: invariant drift for agents and an unclear status for humans inspecting proposed steps. Also add a test that `--reasoning` renders in the START STEP card.
 
 ---
 
