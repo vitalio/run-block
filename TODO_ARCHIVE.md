@@ -1,3 +1,29 @@
+### ✅ [DONE] F149: Add --json step execution, --json-out, --expect-sha256, and executed-script hashes
+
+> - **Depends on:** `F148`
+> - **Note:** 2026-12-24, Reviewed: all acceptance criteria met incl. edited-script json-out test; build and 426 tests pass
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/cli.py`, `src/runner.py` (`run_script()`, `_StepExecution`), `src/ui_prompt.py` (`confirm_execution()`), `src/fix.py`, `src/safety.py` (`run_approve_cmd()`).
+- Implement ADR 0005 sections 4 and 5 execution:
+  - `run [--headless -y] [--json[=stream]] <session>/<step> [--expect-sha256 H]` with the script-source table (`proposed` from `block.sh`, `script_conflict`, `empty_script`, `step_not_proposed`) and `sha256_mismatch` (exit `2`, `meta.json` unchanged).
+  - Persist `proposed_sha256`, `script_sha256` (bytes handed to the shell, before instrumentation), and `edited` in `<step>/meta.json`; re-evaluate syntax and `findings` after `e(dit)`.
+  - Result document: `step`, `outcome`, `exit_code`, `duration_ms`, hashes, `findings`, `tool_result` built from `step_payload()`.
+  - `--json-out PATH` writes the same document atomically on exit in interactive mode, including `not-run` / `aborted` with a `NOT RUN` `tool_result` on reject, abort, and `Ctrl+C`.
+  - `RUN_BLOCK_APPROVE_CMD` still gates headless runs (`reject` yields `NOT RUN`).
+- Acceptance criteria:
+  - Tests cover headless success, failure, and syntax error, hash mismatch, `stdin` conflict, interactive `--json-out` for run, edit, reject, and abort, `Bundle-Pre-Run` / `Bundle-Post-Run` failures, and equality of `tool_result` with the clipboard payload.
+  - Default interactive cards are unchanged.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Review (85825b5 — changes requested):
+  - Delivered & verified: `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass (425 tests). `--json`, `--json=stream`, `--json-out`, `--expect-sha256`, the script-source table (`script_conflict`, `empty_script`, `step_not_proposed`), `sha256_mismatch` with `meta.json` unchanged, `proposed_sha256` / `script_sha256` / `edited` in `meta.json`, reject/abort/Ctrl+C `NOT RUN` results, Pre-/Post-Run failures, and `tool_result` equal to `step_payload()` are implemented and tested. Keep all of it.
+  - To fix:
+    1. `tests/test_json_api.py`: the acceptance criteria require interactive `--json-out` coverage for edit, but no test sets `edited` to true. Only `assertFalse(doc["edited"])` exists. Add a test where the script is changed after `START STEP` loads it (for example via a `confirm_execution()` / `run_script()` edit stub). It must assert `edited: true`, that `script_sha256` differs from `proposed_sha256`, and that `--json-out` shows the `syntax_ok` and `findings` of the edited script.
+    2. If the edited-script test shows that `script_sha256`, `syntax_ok`, or `findings` do not match the edited text (`step_result_doc()` re-analyzes the script file on disk), fix `src/json_api.py` / `src/runner.py` so they do.
+
+---
+
 ### ✅ [DONE] F148: Add run --propose, --reject, reasoning flags, and script hashes
 
 > - **Depends on:** `F144`
@@ -466,26 +492,7 @@
 
 ---
 
-### ✅ [DONE] F137: Extract secret scanning, OS sandbox builder, and --fix AST validator from safety.py
-
-> - **Depends on:** `B38`, `F135`
-> - **Note:** 2026-12-22, verified b6a17f1: secret scanning, scrub_child_env, and OS sandbox builder extracted into src/sandbox.py; --fix AST validation and SAFE_FIX_BUILTINS moved into src/fix.py; 366 tests pass
-
-- Bump: `PATCH`
-- Extract secret/credential scanning, child environment scrubbing, and OS sandbox command construction from `src/safety.py` into `src/sandbox.py` (placed immediately after `session_meta.py` and before `safety.py` in `MODULE_ORDER` in `build.py`):
-  - Move `CREDENTIAL_PATH_PATTERN`, `CREDENTIAL_PATH_RE`, `SECRET_ENV_RE`, `CONTENT_SECRET_RULES`, `_SECRET_ASSIGN_RE`, `_SECRET_PLACEHOLDER_RE`, `scan_content_secrets()`, `scrub_child_env()`, `detect_sandbox_backend()`, `_sandbox_protected_subpaths()`, and `build_sandbox_exec()` into `src/sandbox.py`, keeping `CREDENTIAL_PATH_PATTERN` as the single source of truth shared with `RISK_RULES` (`"secrets-exposure"`) in `src/safety.py`.
-- Relocate `--fix` Python AST validation and safe execution builtins from `src/safety.py` into `src/fix.py`:
-  - Move `SAFE_FIX_BUILTINS`, `FORBIDDEN_FIX_CALLS`, and `validate_fix_ast()` into `src/fix.py` alongside `cmd_fix()`, preserving all top-level attributes on the assembled `./run` script.
-- Split unit tests along the extracted module boundaries:
-  - Add `tests/test_sandbox.py` covering `scan_content_secrets()`, `scrub_child_env()`, `detect_sandbox_backend()`, and `build_sandbox_exec()` (`bwrap` and `sandbox-exec` mount/mask ordering, moving `TestSandboxMounts` and sandbox/env-scrubbing assertions out of `tests/test_safety.py`).
-  - Add direct unit tests for `validate_fix_ast()` and `SAFE_FIX_BUILTINS` in `tests/test_fix.py` (forbidding imports, `global`/`nonlocal`/class/`async def` statements, `_`/dunder attributes, dunder names, and `FORBIDDEN_FIX_CALLS`).
-- Acceptance criteria:
-  - `src/sandbox.py` owns secret scanning, `scrub_child_env()`, and OS sandbox construction (`MODULE_ORDER`: `session_meta.py -> sandbox.py -> safety.py`), and `src/fix.py` owns `SAFE_FIX_BUILTINS`, `FORBIDDEN_FIX_CALLS`, and `validate_fix_ast()`, with zero duplicate definitions across `src/`.
-  - All top-level symbols on assembled `./run` and all CLI, sandbox, `--fix`, and secret-scanning behaviors remain backward-compatible.
-  - `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F137: Extract secret scanning, OS sandbox builder, and --fix AST validator from safety.py — *2026-12-22, verified b6a17f1: secret scanning, scrub_child_env, and OS sandbox builder extracted into src/sandbox.py; --fix AST validation and SAFE_FIX_BUILTINS moved into src/fix.py; 366 tests pass* · depends: `B38`, `F135`
 - ✅ [DONE] F135: Color-grade bold token counts in inline card Stats rows — *2026-12-22, Verified inline card Stats: bold color-graded token spans across thresholds and wraps, removal of whole-row large-output bolding, bright=True invariance, and unit test coverage* · depends: `F131`, `B40`, `B41`, `B42 -> B43`
 - ✅ [DONE] B43: Clamp non-interactive NOT RUN and SYNTAX ERROR card headers to card width — *2026-12-22, Verified non-interactive NOT RUN and SYNTAX ERROR inline card header clamping via card_cols() max_width and TestRunner path/height parity regression tests.* · depends: `B42`
 - ✅ [DONE] B42: Close urllib.error.HTTPError in fetch_remote_script on --update HTTP failures — *2026-12-22, Verified lazy urllib.error import, HTTPError stream closure in fetch_remote_script(), and offline HTTP 4xx/5xx ResourceWarning regression tests in TestCli.*
