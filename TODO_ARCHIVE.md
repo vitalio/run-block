@@ -1,3 +1,16 @@
+### ✅ [DONE] F158: Make the large-output warning threshold a byte setting
+
+> - **Note:** 2026-12-24, Review passed: setting, allowlist, label and tests verified; build and 415 tests pass
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/ui.py` (`LARGE_OUTPUT_WARN_BYTES`), `src/ui_prompt.py` (`LARGE_OUTPUT_WARN_LABEL`), `src/ui_dialogue.py`, `src/ui_ribbon.py`, `src/config.py`, `src/header.py`, `README.md`, `tests/test_ui_dialogue.py`, `tests/test_ui_prompt.py`.
+- Turn the hard-coded `LARGE_OUTPUT_WARN_BYTES` into the setting `large_output_bytes` (`RUN_BLOCK_LARGE_OUTPUT_BYTES`, default `100000`, allowed in `PROJECT_SETTING_ALLOWLIST`). The unit is bytes of the outbound payload (`step_payload()` / `clipboard_payload()`), so no token estimation is involved. The warning keeps requiring an explicit `y`; the label shows the configured size.
+- Acceptance criteria:
+  - Payloads above the setting show the same red confirmation as before, smaller ones do not; the default keeps today behavior; invalid values fall back to the default.
+  - `--config` lists the new key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning
 
 > - **Depends on:** `F153`
@@ -293,24 +306,7 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 
 ---
 
-### ✅ [DONE] D9: Design machine-readable --json runner contract and extract built-in LLM API client
-
-> - **Depends on:** `F79`, `F83`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36 -> F106`, `F137 -> B44 -> B45 -> F139 -> F136 -> F141`, `F139 -> F140`, `F142`
-> - **Note:** 2026-12-24
-
-- Author an ADR under `docs/adr/` (superseding the in-process LLM transport and model-invoked `--done` sections of `docs/adr/0001-built-in-api-agent-mode.md`) scoping `run` strictly as a zero-dependency single-file session ledger, static risk scanner (`src/safety.py`, `src/shell_lex.py`), OS sandbox executor (`bwrap` / `sandbox-exec` in `src/sandbox.py`), clipboard handler, and lightweight `i(nfo)` bundle/step inspector, while delegating LLM API loops and rich fullscreen TUI frontends to external tools (including the `zcode pi` + `tmux` `select-window` + Unix-socket host broker tracked in `~/infra/TODO.md`) over a machine-readable CLI and filesystem contract.
-- Define the `--json` / NDJSON CLI contract across `src/cli.py`, `src/runner.py`, `src/bundle.py`, `src/session_meta.py`, `src/fix.py`, `src/sandbox.py`, `src/safety.py`, and `src/inspect_cmd.py`:
-  - `run --start --json [-p TEXT] [--session NAME] [--sandbox MODE] [--force]`: ingest `Bundle-Protocol: 1` `stdin` into `<session>/0` (running `Bundle-Post-Run` and persisting `bundle_plan` `[system]`/`[user]` `"scope"` part offsets from `F106`) and emit JSON (`session`, `session_dir`, `workdir`, `sandbox`, `next_step`, `headers`, `bundle_plan`).
-  - Pre-flight analysis vs candidate step materialization: keep stateless `run --plan < script.sh` intact for stdin-only JSON risk/syntax analysis, and define session-bound candidate step materialization (`"outcome": "proposed"` under `<session>/<step>/` with `block.sh` or `fix.py`, `plan.md` reasoning, syntax/`validate_fix_ast()` validation, and `src/safety.py` findings) for two-phase `propose -> approve/reject -> execute` control without parsing TUI frames.
-  - Headless and interactive broker step execution (`<session>/<step>`, `--fix`, `--retry`): support `run --headless -y [--json] <session>/<step>` for non-interactive drivers (running `Bundle-Pre-Run`, `scrub_child_env()`, and `Bundle-Post-Run`, persisting `<step>/out` and `<step>/out.ansi`, and emitting structured JSON with `step`, `outcome`, `exit_code`, `duration_ms`, and formatted `[<session>/<step>]` LLM payload), AND define how an external host broker invokes an interactive `START STEP` / `END STEP` card (preserving `src/safety.py` warnings, `e(dit)`, `i(nfo)`, and terminal scrollback) while capturing a structured `tool_result` payload (`[<session>/<step>] START ... END` or explicit `NOT RUN` on reject/abort) without screen-scraping.
-  - Archive-aware session inspection and completion (`F123`): define `run --list [--archive] [--filter TEXT] [session] --json`, `run --show [session[/step]] [--part N | --script | --out] --json` (reading or transparently restoring `<base_dir>/archive/<session>.tar.gz` archives), and `run --done [session] [-m NOTE] --json` supporting full `completed_report` persistence (for external drivers/brokers handling `[<session>] DONE` model replies, since models never invoke `--done` inside scripts) plus deferred/opt-out `auto_archive` control (`--no-archive` or explicit archive action) so external drivers and TUI frontends can flush final `<session>/chat.json` telemetry or keep an active view open before `<session>/` is packed into `archive/<session>.tar.gz`.
-- Define the extraction and cleanup sequence to decompose into follow-up `F*`/`B*` tasks in `TODO.md` once the ADR is approved:
-  - Remove built-in HTTP/SSE LLM provider transport, model profile/role routing (`-P`/`--profile`, `RUN_BLOCK_MODEL*`, `RUN_BLOCK_CACHE`, `RUN_BLOCK_COMPACT_TOKENS`, `persist_session_profile()`), and `chat.json` compaction code (`src/agent.py`, `tests/test_agent.py`, and model profile/compaction settings in `src/config.py`), explicitly decide whether to retain `agents/run-api.md` / `EMBEDDED_RULE_API` (or a standalone tool-protocol template) and expose it via `split_bundle_by_scope()` / `run --show [<session>[/0]] --system` so external tool-calling clients such as `zcode pi` do not duplicate the protocol text, decide whether `RUN_BLOCK_APPROVE_CMD` / `approve_cmd` remains a local `START STEP` pre-execution hook or moves out with external autopilot loops (`src/config.py`, `src/ui_prompt.py`), and decouple `src/ui_ribbon.py`, `src/ui_sections.py`, `src/ui_prompt.py`, `src/cli.py`, `src/bundle.py`, `src/header.py`, `AGENTS.md`, and `README.md` from `src/agent.py` while retaining pure `Bundle-Protocol: 1` `"scope"` `[system]`/`[user]` part classification in `src/bundle_plan.py` and `src/bundle_view.py` (`F106`), optional zero-dependency read-only `<session>/chat.json` inspection if kept for `i(nfo)`, and `scrub_child_env()` (`src/sandbox.py`) stripping provider and cloud secret environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`).
-  - Freeze the built-in `run -i` / `i(nfo)` fullscreen inspector (`src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`) at its current lightweight zero-dependency bundle, step, and output inspection scope.
-- Reuse `split_bundle_by_scope()` in `src/bundle_plan.py` and `run --show [<session>[/0]] --system|--user` from `F142` after removing `src/agent.py`; keep the `zcode pi` extension, Unix-socket host broker, and `tmux` two-window `select-window` switching (`0:pi` <-> `1:run` with persistent inline card scrollback) in `~/infra`, leaving `F143` separate.
-
----
-
+- ✅ [DONE] D9: Design machine-readable --json runner contract and extract built-in LLM API client — *2026-12-24* · depends: `F79`, `F83`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36 -> F106`, `F137 -> B44 -> B45 -> F139 -> F136 -> F141`, `F139 -> F140`, `F142`
 - ✅ [DONE] F145: Require brief run-block intent in model reasoning (embedded rules) — *2026-12-24, Review passed: both embedded rules carry the intent-in-reasoning requirement, covered by a unit test; build check and 386 tests pass*
 - ✅ [DONE] B49: Reject inapplicable execution flags on read-only inspection commands — *2026-12-24, Verified: inspection commands reject -y/--yes/--headless/--sandbox forms before/after target; headless passed explicitly; tests pass*
 - ✅ [DONE] B48: Reject unknown options in run --retry and run --fix — *2026-12-24, Review passed: dash-prefixed tokens rejected for --retry and --fix before lookup/stdin read; regression tests cover -x, --bogus, --, -; build check and 383 tests pass*
