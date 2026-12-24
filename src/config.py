@@ -155,6 +155,7 @@ _SETTING_SPECS: dict[str, tuple] = {
     "max_fix_attempts": ("RUN_BLOCK_MAX_FIX_ATTEMPTS", "2", _norm_fix_attempts, False),
     "max_state_mb": ("RUN_BLOCK_MAX_STATE_MB", "100", _norm_nonneg_float, False),
     "auto_archive": ("RUN_BLOCK_AUTO_ARCHIVE", "true", _norm_bool, False),
+    "auto_append": ("RUN_BLOCK_AUTO_APPEND", "true", _norm_bool, False),
     "bundle_max_tokens": ("RUN_BLOCK_BUNDLE_MAX_TOKENS", "100000", _norm_nonneg_int, False),
     "fragment_max_tokens": ("RUN_BLOCK_FRAGMENT_MAX_TOKENS", "20000", _norm_nonneg_int, False),
     "update_url": ("RUN_BLOCK_UPDATE_URL", DEFAULT_UPDATE_URL, _norm_text, False),
@@ -175,6 +176,7 @@ PROJECT_SETTING_ALLOWLIST = frozenset({
     "max_fix_attempts",
     "max_state_mb",
     "auto_archive",
+    "auto_append",
     "bundle_max_tokens",
     "fragment_max_tokens",
     "card_min_cols",
@@ -479,3 +481,8 @@ def no_clipboard() -> bool:
 def auto_archive_enabled() -> bool:
     """Whether completed sessions are automatically archived into <base_dir>/archive/."""
     return get_setting("auto_archive")[0] == "true"
+
+
+def auto_append_enabled() -> bool:
+    """Whether a block whose step label already exists is appended as the next free step without asking."""
+    return get_setting("auto_append")[0] == "true"

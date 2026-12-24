@@ -30,6 +30,7 @@ _CACHED_MTIME_NS: int = -1
 
 _TRACKED_ENV_KEYS = (
     "RUN_BLOCK_NO_CLIPBOARD",
+    "RUN_BLOCK_AUTO_APPEND",
     "RUN_BLOCK_CLIPBOARD",
     "RUN_BLOCK_CONFIRM",
     "RUN_BLOCK_CONFIG",
@@ -99,6 +100,7 @@ class RunBlockTestCase(unittest.TestCase):
         if sys.argv:
             sys.argv[0] = str(SCRIPT)
         os.environ["RUN_BLOCK_NO_CLIPBOARD"] = "1"
+        os.environ["RUN_BLOCK_AUTO_APPEND"] = "0"  # keep the Append / Overwrite dialogue unless a test opts in
         os.environ["NO_COLOR"] = "1"
         os.environ.pop("IN_RUN_BLOCK", None)
         os.environ.pop("RUN_BLOCK_PARENT_SESSION", None)

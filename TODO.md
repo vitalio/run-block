@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F160: Auto-append conflicting step when reopening a session
+### 🔎 [REVIEW] F160: Auto-append conflicting step when reopening a session
 
 > - **Depends on:** `F159`
+> - **Note:** Auto-append conflicting step on reopened sessions via auto_append setting
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/runner.py` (`_detect_step_conflict()`, `_resolve_step_conflict()`), `src/ui_dialogue.py`, `src/config.py`, `src/header.py`, `README.md`, tests.

@@ -154,6 +154,7 @@ variables override `.run-block.json` and `config.json` values:
 | `RUN_BLOCK_MAX_FIX_ATTEMPTS` | `2` | Max consecutive failed `--fix` attempts per base step before requiring `<session>/<step+1>` |
 | `RUN_BLOCK_MAX_STATE_MB` | `100` | Warn on `stderr` when total session state size exceeds this threshold in MB (`0` disables) |
 | `RUN_BLOCK_AUTO_ARCHIVE` | `true` | Automatically pack completed sessions into `<base_dir>/archive/<session>.tar.gz` upon `run --done`, `[<session>] DONE` replies, or exiting the fullscreen TUI after completion (`0`/`false` disables; also `auto_archive` in `config.json` / `.run-block.json`) |
+| `RUN_BLOCK_AUTO_APPEND` | `true` | When a block targets a step label that already exists (reopened session), append it as the next free step without asking; `0`/`false` restores the Append / Overwrite dialogue and the `NOT RUN` result without a TTY (also `auto_append` in `config.json` / `.run-block.json`) |
 | `RUN_BLOCK_SHELL` | `bash` | Shell binary (`bash` or POSIX `sh`) |
 | `RUN_BLOCK_EDITOR` | `auto` | Override the external editor command for `E` / `Ctrl-E`, `START SESSION` `p(rompt)`, `m(eta)`, and `e(dit)` outside `Prompt` inside `i(nfo)` (`auto` uses `VISUAL` / `EDITOR`); `+<line>` is passed to `vi`, `vim`, `nvim`, `view`, `nano`, and `emacs` |
 | `VISUAL` / `EDITOR` | `vim`/`less`/`nano` | Terminal editor/viewer for `E` / `Ctrl-E`, `START SESSION` `p(rompt)`, `m(eta)`, and `e(dit)` outside `Prompt` inside `i(nfo)` |
@@ -421,7 +422,7 @@ Every setting resolves from the environment first, then the project
   permissions; an empty value unsets the key.
 - **Project config**: `.run-block.json` in the working directory may set only
   non-privileged keys: `clipboard`, `token_stats`, `progress`, `pager`,
-  `max_fix_attempts`, `max_state_mb`, `auto_archive`, `bundle_max_tokens`,
+  `max_fix_attempts`, `max_state_mb`, `auto_archive`, `auto_append`, `bundle_max_tokens`,
   `fragment_max_tokens`, `card_min_cols`, and `large_output_bytes`. Hooks, commands, safety
   switches, `auto_confirm_*` settings, sandbox, paths, and the update URL are ignored and listed by `run --config`.
 - **Invalid JSON** in either file fails with an explicit error.
