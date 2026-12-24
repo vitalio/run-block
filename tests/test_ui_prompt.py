@@ -500,6 +500,87 @@ class TestUiPrompt(RunBlockTestCase):
             with self.subTest(card=name):
                 self.assertIn("... +", small)
 
+    def _auto_confirm_start(self, script_text, env, tty_input="n\n", **kw):
+        sdir = self.tmp / "s1"
+        if not sdir.is_dir():
+            sdir = self.mod.start_session("s1")
+        block = sdir / "1" / "block.sh"
+        block.parent.mkdir(parents=True, exist_ok=True)
+        block.write_text(script_text, encoding="utf-8")
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        tty_w = io.StringIO()
+        tty_w.close = lambda: None  # type: ignore[method-assign]
+        with unittest.mock.patch.dict(os.environ, env), \
+             unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO(tty_input))), \
+             unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 30))), \
+             unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+            result = self.mod.confirm_execution("s1/1", script_text, script_path=block, **kw)
+        return result, tty_w.getvalue()
+
+    def test_start_step_auto_confirm_start_and_allow(self):
+        clean, push = "echo hi\n", "git push origin main\n"
+        on = {"RUN_BLOCK_AUTO_CONFIRM_START": "clean"}
+        cases = [
+            ("default keeps prompt", clean, {}, (False, "USER_ABORTED")),
+            ("clean starts", clean, on, (True, "")),
+            ("finding needs y", push, on, (False, "USER_ABORTED")),
+            ("allow alone keeps Enter", push, {"RUN_BLOCK_AUTO_CONFIRM_ALLOW": "git-push"}, (False, "USER_ABORTED")),
+            ("allow + clean starts", push, {**on, "RUN_BLOCK_AUTO_CONFIRM_ALLOW": "git-push"}, (True, "")),
+            ("other category stays blocking", push, {**on, "RUN_BLOCK_AUTO_CONFIRM_ALLOW": "git-history"}, (False, "USER_ABORTED")),
+        ]
+        for name, script, env, expected in cases:
+            with self.subTest(name):
+                result, tty_out = self._auto_confirm_start(script, env)
+                self.assertEqual(result, expected)
+                self.assertEqual(tty_out.count("╭─ START STEP "), 1)
+        with self.subTest("allowed finding Enter confirms"):
+            result, _ = self._auto_confirm_start(push, {"RUN_BLOCK_AUTO_CONFIRM_ALLOW": "git-push"}, tty_input="\n")
+            self.assertEqual(result, (True, ""))
+        with self.subTest("unicode-spoof never allowed"):
+            env = {**on, "RUN_BLOCK_AUTO_CONFIRM_ALLOW": "git-push,unicode-spoof"}
+            result, _ = self._auto_confirm_start("echo \u202ehi\n", env)
+            self.assertEqual(result, (False, "USER_ABORTED"))
+        with self.subTest("conflict never auto-starts"):
+            conflict = {"reason": "s1/1 already exists", "append_label": "s1/2", "allow_overwrite": True, "copy_path": None}
+            result, _ = self._auto_confirm_start(clean, on, conflict=conflict)
+            self.assertEqual(result, (False, ""))
+        with self.subTest("auto_yes unchanged"):
+            result, _ = self._auto_confirm_start(push, on, auto_yes=True)
+            self.assertEqual(result, (True, ""))
+
+    def test_end_step_auto_confirm_end_bytes_and_min_rule(self):
+        out = Path(self.tmp) / "e" / "out"
+        out.parent.mkdir(parents=True)
+        out.write_text("x" * 100 + "\n", encoding="utf-8")
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        cases = [
+            ("default off", {}, False),
+            ("within limit", {"RUN_BLOCK_AUTO_CONFIRM_END_BYTES": "101"}, True),
+            ("above limit", {"RUN_BLOCK_AUTO_CONFIRM_END_BYTES": "100"}, False),
+            ("min with large_output_bytes", {
+                "RUN_BLOCK_AUTO_CONFIRM_END_BYTES": "1000", "RUN_BLOCK_LARGE_OUTPUT_BYTES": "50"}, False),
+            ("large limit above end limit", {
+                "RUN_BLOCK_AUTO_CONFIRM_END_BYTES": "1000", "RUN_BLOCK_LARGE_OUTPUT_BYTES": "5000"}, True),
+        ]
+        for name, env, copied in cases:
+            with self.subTest(name):
+                tty_w = io.StringIO()
+                tty_w.close = lambda: None  # type: ignore[method-assign]
+                with unittest.mock.patch.dict(os.environ, env), \
+                     unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
+                     unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["pbcopy"], "pbcopy")), \
+                     unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO("n\n"))), \
+                     unittest.mock.patch.object(self.mod, "copy_file_to_clipboard", return_value=True) as mock_copy, \
+                     unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 30))), \
+                     unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+                    result = self.mod.offer_clipboard_copy("s1/1", out, rc=0)
+                self.assertEqual(result, "copy" if copied else "skip")
+                self.assertEqual(mock_copy.called, copied)
+                self.assertEqual(tty_w.getvalue().count("╭─ END STEP "), 1)
+
     def test_start_step_dialogue_decision_and_pasted_reply_queue(self):
         sdir = self.mod.start_session("s1")
         block = sdir / "1" / "block.sh"

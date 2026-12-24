@@ -163,6 +163,9 @@ variables override `.run-block.json` and `config.json` values:
 | `RUN_BLOCK_CONFIG` | `XDG_CONFIG_HOME/run-block/config.json` | User config file path |
 | `RUN_BLOCK_CARD_MIN_COLS` | `80` | Minimum fullscreen TUI card width (at least 20); the card ribbon shows `max(1, (cols + 1) // (N + 1))` cards side by side (also `card_min_cols` in `config.json` / `.run-block.json`) |
 | `RUN_BLOCK_LARGE_OUTPUT_BYTES` | `100000` | Outbound payload size in bytes above which copying asks for an explicit `y` (positive integer; invalid values use the default; also `large_output_bytes` in `config.json` / `.run-block.json`) |
+| `RUN_BLOCK_AUTO_CONFIRM_START` | `off` | `clean` starts `START STEP` without the Enter press when it has no blocking safety findings (the card is still rendered); never for step conflicts or syntax errors (also `auto_confirm_start` in `config.json`) |
+| `RUN_BLOCK_AUTO_CONFIRM_ALLOW` | *(none)* | Comma-separated risk categories (for example `git-history,git-push`) whose findings stay visible on the card but no longer need an explicit `y`; with `auto_confirm_start=clean` such a step also starts without Enter. `unicode-spoof` is never allowed and unknown names fail in `--config`. Unlike `RUN_BLOCK_SAFETY_DISABLE`, findings are not hidden (also `auto_confirm_allow` in `config.json`) |
+| `RUN_BLOCK_AUTO_CONFIRM_END_BYTES` | `0` | Confirm the `END STEP` output handoff automatically when the payload (output plus `prompt.md`) is at most this many bytes (`0` = off). The effective limit is `min(this, RUN_BLOCK_LARGE_OUTPUT_BYTES)`, so the explicit `y` for large output stays. Also applies with `--json-out`, which shows the same `END STEP` prompt (also `auto_confirm_end_bytes` in `config.json`) |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY` | *(none)* | Provider API keys, never exported to steps |
 
 ### Variables Exported to Step Processes
@@ -420,7 +423,7 @@ Every setting resolves from the environment first, then the project
   non-privileged keys: `clipboard`, `token_stats`, `progress`, `pager`,
   `max_fix_attempts`, `max_state_mb`, `auto_archive`, `bundle_max_tokens`,
   `fragment_max_tokens`, `card_min_cols`, and `large_output_bytes`. Hooks, commands, safety
-  switches, sandbox, paths, and the update URL are ignored and listed by `run --config`.
+  switches, `auto_confirm_*` settings, sandbox, paths, and the update URL are ignored and listed by `run --config`.
 - **Invalid JSON** in either file fails with an explicit error.
 
 Step environments never contain `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,

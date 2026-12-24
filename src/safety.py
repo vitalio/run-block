@@ -79,6 +79,11 @@ RISK_RULES: list[tuple[str, str, re.Pattern[str]]] = [
 ]
 
 
+def known_risk_categories() -> frozenset:
+    """Built-in and currently active custom risk category names."""
+    return frozenset(cat for cat, _, _ in RISK_RULES) | frozenset(cat for cat, _, _ in get_active_risk_rules())
+
+
 def get_active_risk_rules() -> list[tuple[str, str, re.Pattern[str]]]:
     raw_dis, _ = get_setting("safety_disable")
     disabled: set[str] = {

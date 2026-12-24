@@ -73,6 +73,34 @@ class TestConfigSettings(RunBlockTestCase):
                 os.environ["RUN_BLOCK_LARGE_OUTPUT_BYTES"] = bogus
                 self.assertEqual(self.mod.get_setting("large_output_bytes"), ("5000", "project"))
 
+    def test_auto_confirm_settings_defaults_validation_and_project_isolation(self):
+        self.assertEqual(self.mod.get_setting("auto_confirm_start"), ("off", "default"))
+        self.assertFalse(self.mod.auto_confirm_start())
+        self.assertEqual(self.mod.auto_confirm_allow(), frozenset())
+        self.assertEqual(self.mod.auto_confirm_end_bytes(), 0)
+        self._write_json(
+            self.proj / ".run-block.json",
+            {"auto_confirm_start": "clean", "auto_confirm_allow": "git-push", "auto_confirm_end_bytes": 10},
+        )
+        self.assertFalse(self.mod.auto_confirm_start())
+        self.assertEqual(self.mod.auto_confirm_allow(), frozenset())
+        self.assertEqual(self.mod.auto_confirm_end_bytes(), 0)
+        os.environ["RUN_BLOCK_AUTO_CONFIRM_START"] = "clean"
+        self.assertTrue(self.mod.auto_confirm_start())
+        os.environ["RUN_BLOCK_AUTO_CONFIRM_START"] = "yes"
+        self.assertFalse(self.mod.auto_confirm_start())
+        os.environ["RUN_BLOCK_AUTO_CONFIRM_ALLOW"] = "Git-Push, git-history,git-push"
+        self.assertEqual(self.mod.auto_confirm_allow(), frozenset({"git-push", "git-history"}))
+        os.environ["RUN_BLOCK_AUTO_CONFIRM_ALLOW"] = "git-push,unicode-spoof"
+        self.assertEqual(self.mod.auto_confirm_allow(), frozenset())
+        os.environ["RUN_BLOCK_AUTO_CONFIRM_END_BYTES"] = "500"
+        os.environ["RUN_BLOCK_LARGE_OUTPUT_BYTES"] = "200"
+        self.assertEqual(self.mod.auto_confirm_end_bytes(), 200)
+        os.environ["RUN_BLOCK_LARGE_OUTPUT_BYTES"] = "1000"
+        self.assertEqual(self.mod.auto_confirm_end_bytes(), 500)
+        os.environ["RUN_BLOCK_AUTO_CONFIRM_END_BYTES"] = "-5"
+        self.assertEqual(self.mod.auto_confirm_end_bytes(), 0)
+
     def test_project_config_ignores_privileged_keys(self):
         self._write_json(
             self.proj / ".run-block.json",
