@@ -1,7 +1,7 @@
-### 🎯 [NEXT] F152: Remove model profile settings, deprecate -P/--profile, and finalize secret scrubbing
+### 🔎 [REVIEW] F152: Remove model profile settings, deprecate -P/--profile, and finalize secret scrubbing
 
 > - **Depends on:** `F151`
-> - **Note:** changes requested: --help lost rows for still-supported options
+> - **Note:** Restored dropped --help rows with help test; scrub test now uses SCRUBBED_ENV_VARS
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/config.py` (`RUN_BLOCK_MODEL*`, `RUN_BLOCK_CACHE`, `RUN_BLOCK_COMPACT_TOKENS`, profile and role settings), `src/session_meta.py` (`persist_session_profile()`), `src/cli.py`, `src/sandbox.py` (`scrub_child_env()`), `src/header.py`.
