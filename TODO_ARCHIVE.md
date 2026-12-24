@@ -1,3 +1,21 @@
+### ✅ [DONE] F148: Add run --propose, --reject, reasoning flags, and script hashes
+
+> - **Depends on:** `F144`
+> - **Note:** 2026-12-24, review passed: propose/reject/reasoning verified, 415 tests and build check pass
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/cli.py`, `src/runner.py` (`cmd_normal()`), `src/fix.py` (`cmd_fix()`, `validate_fix_ast()`), `src/safety.py` (`analyze_script()`), `src/session_meta.py`.
+- Implement ADR 0005 section 4 proposal and rejection:
+  - `run --propose --json [--session S] [--fix-target REF] [--reasoning TEXT | --reasoning-file PATH] [--transport api_tool] < script` materializes the next step (`block.sh` or `fix.py`, `plan.md`, `meta.json` with `"outcome": "proposed"` and `proposed_sha256`) and returns `step`, `proposed_sha256`, `plan`, `findings`.
+  - `run --reject <session>/<step> [-m REASON] --json` moves only `proposed` steps to `not-run`; any other state returns `step_not_proposed` with the current outcome and mutates nothing; the result carries `tool_result` `[<session>/<step>] NOT RUN: ...`.
+  - `--reasoning` / `--reasoning-file` also work on normal and `--fix` steps and render in `START STEP`.
+- Acceptance criteria:
+  - Tests cover propose for bash and `--fix` steps, syntax and AST failures, `findings`, reasoning persistence, reject of `proposed`, and `step_not_proposed` for executed, rejected, and missing steps.
+  - `--plan` stays stateless and unchanged.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F144: Add common --json envelope, session --json commands, --no-archive, and ext/ artifacts for external brokers
 
 > - **Depends on:** `B50`
@@ -468,27 +486,7 @@
 
 ---
 
-### ✅ [DONE] F135: Color-grade bold token counts in inline card Stats rows
-
-> - **Depends on:** `F131`, `B40`, `B41`, `B42 -> B43`
-> - **Note:** 2026-12-22, Verified inline card Stats: bold color-graded token spans across thresholds and wraps, removal of whole-row large-output bolding, bright=True invariance, and unit test coverage
-
-- Bump: `MINOR`
-- Update inline card `Stats:` token styling in `src/ui.py` (`_kv_line_colors()`, `_colorize_kv_line()`, `_colorize_kv_lines()`, `_build_end_step_lines()`) while keeping fullscreen `bright=True` header callers (`src/ui_info.py`, `src/ui_viewers.py`, `src/ui_sections.py`) unchanged:
-  - **Key & non-token segments:** keep the `Stats:` header key dim (`_KEY_COLOR = "\x1b[2m"`) and render all non-token segments of the `Stats:` value (`<N> chars`, `<duration>`, `(<N> parts)`, `(edited)`, and ` · ` separators) in normal unbolded default foreground text across all inline cards (`START SESSION`, `START STEP`, `END STEP`, `SYNTAX ERROR`, `NOT RUN`).
-  - **Remove large-output whole-row bolding:** remove `_bold_stats_header_lines()`, the now-unused `_BOLD_STYLE = "\x1b[1m"` constant, and the `len(out_bytes) > LARGE_OUTPUT_WARN_BYTES` call in `_build_end_step_lines()` (introduced in `F131`), keeping `LARGE_OUTPUT_WARN_BYTES = 100_000` solely for outbound large-output copy/send warnings and confirmations (`src/ui_dialogue.py`, `src/ui_prompt.py`, `src/ui_ribbon.py`).
-  - **Always-bold color-graded token span:** when `_use_color()` is enabled (`bright=False`), render only the token span (`~<lo>–<hi> tokens` or `~<n> tokens`) always bold and color-graded by the parsed displayed upper token estimate (`parsed_hi` from `<hi>` or `<n>`, where `10.0k` parses to `10_000`, `10.1k` to `10_100`, `30.0k` to `30_000`, `1.0M` to `1_000_000`, so `_phase_stats_line()`, `stats_line()`, and preformatted `stats: str` callers of `build_box_body_lines()`, `format_clipboard_box()`, `format_info_box()`, `_colorize_kv_line()`, and `_colorize_kv_lines()` share a single render-time rule and displayed labels like `10.0k` or `30.0k` never mismatch their color):
-    - `parsed_hi <= 10_000` (`<= 10.0k`; `_human_tok()` formats raw `10_000..10_049` as `10.0k`): bold green (`\x1b[1;32m`);
-    - `10_000 < parsed_hi <= 30_000` (`10.1k .. 30.0k`; `_human_tok()` formats raw `10_050..30_049` in this band): bold yellow (`\x1b[1;33m`);
-    - `parsed_hi > 30_000` (`>= 30.1k`; `_human_tok()` formats raw `>= 30_050` as `>= 30.1k`): bold red (`\x1b[1;31m`).
-  - **Wrapped continuation lines:** handle both pre-wrapped `Stats:` continuation lines produced by `format_session_header_lines()` (`val` + `cont_vals` in `_colorize_kv_lines()`, including when `~... tokens` splits across lines) and post-colorization wrapping in `_wrap_box_line()` on narrow cards (`MAX_CARD_COLS = 70` or narrower terminals) so bold+color SGR applies strictly to the token span without bleeding into adjacent segments or dropping across line wraps, and emit zero ANSI codes when `_use_color()` is false (`NO_COLOR` or non-TTY).
-- Acceptance criteria:
-  - Inline card `Stats:` rows across `START SESSION`, `START STEP`, `END STEP`, `SYNTAX ERROR`, and `NOT RUN` keep `Stats:` dim gray, render non-token segments as normal unbolded default text (even when `END STEP` output exceeds `100_000` bytes), and render the `~... tokens` span always bold in green (`parsed_hi <= 10_000` / `<= 10.0k`), yellow (`10_000 < parsed_hi <= 30_000` / `10.1k..30.0k`), or red (`parsed_hi > 30_000` / `>= 30.1k`), including when wrapped across continuation lines.
-  - Fullscreen `bright=True` `_colorize_kv_line()` rendering and `NO_COLOR` / non-TTY plain-text output remain unaffected, `_bold_stats_header_lines()` and `_BOLD_STYLE` are removed from `src/ui.py`, and `LARGE_OUTPUT_WARN_BYTES = 100_000` remains intact for outbound copy/send guards.
-  - Existing colored `Stats:` assertions in `tests/test_ui.py` (`END STEP`, `SYNTAX ERROR`, `NOT RUN` KV color tests and the `F131` large-output `Stats:` test) are updated, and unit tests in `tests/test_ui.py` cover all three color thresholds (range and single-value token spans), all inline card kinds, `> 100_000`-byte `END STEP` output, wrapped `Stats:` continuation lines splitting the token span, `bright=True` invariance, and `NO_COLOR=1`, passing `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests`.
-
----
-
+- ✅ [DONE] F135: Color-grade bold token counts in inline card Stats rows — *2026-12-22, Verified inline card Stats: bold color-graded token spans across thresholds and wraps, removal of whole-row large-output bolding, bright=True invariance, and unit test coverage* · depends: `F131`, `B40`, `B41`, `B42 -> B43`
 - ✅ [DONE] B43: Clamp non-interactive NOT RUN and SYNTAX ERROR card headers to card width — *2026-12-22, Verified non-interactive NOT RUN and SYNTAX ERROR inline card header clamping via card_cols() max_width and TestRunner path/height parity regression tests.* · depends: `B42`
 - ✅ [DONE] B42: Close urllib.error.HTTPError in fetch_remote_script on --update HTTP failures — *2026-12-22, Verified lazy urllib.error import, HTTPError stream closure in fetch_remote_script(), and offline HTTP 4xx/5xx ResourceWarning regression tests in TestCli.*
 - ✅ [DONE] B41: Fix macOS CI test failures (TMPDIR paths, Bash 3.2 cmdsub comments) and HTTPError cleanup — *2026-12-22, Verified macOS symlinked/long TMPDIR path bounding, START SESSION card clamping and KV continuation alignment, Bash 3.2 cmdsub comment compatibility, and HTTPError cleanup*

@@ -1,21 +1,3 @@
-### 🔎 [REVIEW] F148: Add run --propose, --reject, reasoning flags, and script hashes
-
-> - **Depends on:** `F144`
-> - **Note:** Added --propose, --reject, and --reasoning flags; script hashes for execution remain with follow-up tasks
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/cli.py`, `src/runner.py` (`cmd_normal()`), `src/fix.py` (`cmd_fix()`, `validate_fix_ast()`), `src/safety.py` (`analyze_script()`), `src/session_meta.py`.
-- Implement ADR 0005 section 4 proposal and rejection:
-  - `run --propose --json [--session S] [--fix-target REF] [--reasoning TEXT | --reasoning-file PATH] [--transport api_tool] < script` materializes the next step (`block.sh` or `fix.py`, `plan.md`, `meta.json` with `"outcome": "proposed"` and `proposed_sha256`) and returns `step`, `proposed_sha256`, `plan`, `findings`.
-  - `run --reject <session>/<step> [-m REASON] --json` moves only `proposed` steps to `not-run`; any other state returns `step_not_proposed` with the current outcome and mutates nothing; the result carries `tool_result` `[<session>/<step>] NOT RUN: ...`.
-  - `--reasoning` / `--reasoning-file` also work on normal and `--fix` steps and render in `START STEP`.
-- Acceptance criteria:
-  - Tests cover propose for bash and `--fix` steps, syntax and AST failures, `findings`, reasoning persistence, reject of `proposed`, and `step_not_proposed` for executed, rejected, and missing steps.
-  - `--plan` stays stateless and unchanged.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F150: Add run --show --system --transport api_tool for the tool-protocol rule
 
 > - **Depends on:** `F144`
@@ -138,6 +120,12 @@
 - Remove the one-release deprecation shims added by the profile cleanup task so `-P` / `--profile` become unknown options and legacy profile keys no longer produce warnings. Schedule for the release after the extraction major.
 - Acceptance criteria:
   - Unknown-option behavior for `-P` / `--profile` is covered; build check and unit tests pass.
+
+---
+
+### ⚪ [NEW] B51: Document the proposed step outcome in AGENTS.md
+
+AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-error", "not-run", "aborted", "saved") and omits "proposed" and `proposed_sha256`, which F148 added to `STEP_OUTCOMES` and `<step>/meta.json`. Impact: the invariant list drifts from `src/session_meta.py`.
 
 ---
 
