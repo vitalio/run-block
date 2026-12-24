@@ -12,7 +12,7 @@ rules are loaded via `.context.bundle`.
   (`<session>/1`, `<session>/2`, ...) or full model replies (`-r` / `--run`) in
   isolated subshells with syntax checks, AST/regex safety scanning, interactive
   TUI cards, fullscreen `i(nfo)` inspection, targeted `--fix` patching, and
-  clipboard or built-in API agent handoff.
+  clipboard handoff, and a machine-readable `--json` runner contract.
 - Explicit visibility & pre-execution safety: every step is parsed and
   classified for risk before running (`--plan`), rendered in an open-right
   inline `START STEP` preview card (`MAX_CARD_COLS`, `RULE_COLS`; with
@@ -82,7 +82,7 @@ rules are loaded via `.context.bundle`.
   `exit <rc> (<duration>)`, `syntax-error (exit <rc>)`, `not-run`, `aborted`, or
   `saved`.
 - Verbatim model replies & `Log` views: `cmd_run_reply()` passes the untouched
-  `run -r` / `-rc` / API reply to `cmd_normal()` / `cmd_fix()`, which persist it
+  `run -r` / `-rc` reply to `cmd_normal()` / `cmd_fix()`, which persist it
   as `<step>/reply.raw` (reset with the step artifacts, never written for manual
   blocks). The `Output Log` `Raw` tab reuses `step_payload()` /
   `clipboard_payload()` (`src/ui_prompt.py`) for the current step so it matches

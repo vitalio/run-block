@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F153: Update README, AGENTS.md, and embedded rules for the JSON runner contract
+### 🔎 [REVIEW] F153: Update README, AGENTS.md, and embedded rules for the JSON runner contract
 
 > - **Depends on:** `F152`
+> - **Note:** README/AGENTS.md already documented the JSON contract; removed remaining API-agent references
 
 - Bump: `PATCH`
 - Affected files/symbols: `README.md`, `AGENTS.md`, `agents/run.md`, `agents/run-api.md`, `src/header.py` (help tables), `docs/adr/0001-built-in-api-agent-mode.md`.
