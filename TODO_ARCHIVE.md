@@ -1,3 +1,17 @@
+### ✅ [DONE] F160: Auto-append conflicting step when reopening a session
+
+> - **Depends on:** `F159`
+> - **Note:** 2026-12-24, Review passed: auto_append setting appends conflicting step without prompt; tests, build check pass
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/runner.py` (`_detect_step_conflict()`, `_resolve_step_conflict()`), `src/ui_dialogue.py`, `src/config.py`, `src/header.py`, `README.md`, tests.
+- When a step is run on a reopened session and its label already exists (conflict), resolve it automatically as `Append as <next label>` instead of asking. If the block already targets the correct next step there is no conflict and nothing is appended. New setting `auto_append` (`RUN_BLOCK_AUTO_APPEND`, default `true`); `false` restores the current Append / Overwrite choice. Overwrite stays reachable manually.
+- Acceptance criteria:
+  - Tests: conflict + `auto_append=true` appends without a prompt; correct next step runs unchanged; `false` keeps the dialogue; `-y` path stays consistent with it.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F159: Add auto-confirm settings for START STEP and END STEP cards
 
 > - **Depends on:** `F158`, `F161`, `F162`
@@ -287,23 +301,7 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 
 ---
 
-### ✅ [DONE] B50: Parse only the cd target before compound operators in _classify_shell_stmt
-
-> - **Depends on:** `F147`
-> - **Note:** 2026-12-24, review passed: cd target split from tail, tests and build check pass
-
-- Problem: In `src/safety.py`, `_classify_shell_stmt()` matches `^cd\s+(.+)$` against the full logical line and returns early. On compound one-liners like `cd <workdir> && cmd1; cmd2`, the entire trailing command chain is captured into `cd_dirs` (showing up in `Workdir: ... (cd -> ...)` on `START STEP`) and the remaining commands on the line are skipped (`(no detected operations)`).
-- Scope: Keep the fix compact in `src/safety.py` without adding a new shell-parsing subsystem. Extract only the `cd` target before the first unquoted command separator (`&&`, `||`, `;`, `|`), apply the `resolved_cd != wdir.resolve()` check to that target alone, and classify the remaining tail on the same line.
-- Affected files: `src/safety.py` (`_classify_shell_stmt`), `tests/test_safety.py`.
-- Acceptance criteria:
-  - Compound one-liners starting with `cd <workdir> && ...` or `cd <dir>; ...` record only the actual `cd` target in `cd_dirs` (omitting it when it resolves to `Workdir`), never the trailing commands.
-  - Operations following `cd <dir> && ...` or `cd <dir>; ...` on the same line are still classified in the step summary.
-  - Change stays minimal in `src/safety.py` without duplicating `src/shell_lex.py` tokenizers.
-  - Unit tests in `tests/test_safety.py` cover `cd <workdir> && ...`, `cd <other> && ...`, and `cd <dir>; ...`.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] B50: Parse only the cd target before compound operators in _classify_shell_stmt — *2026-12-24, review passed: cd target split from tail, tests and build check pass* · depends: `F147`
 - ✅ [DONE] F147: Add e(dit) to END STEP, NOT RUN, SYNTAX ERROR and other inline cards — *2026-12-24, Review passed: e(dit) offered on END STEP/NOT RUN/SYNTAX ERROR cards when artifact exists, reuses _edit_inline, tests/docs/ADR updated; build and 394 tests pass* · depends: `F146`
 - ✅ [DONE] F146: Add e(dit) to START SESSION and START STEP inline cards — *2026-12-24, Reviewed: inline e(dit) on START STEP and START SESSION verified; build and 392 tests pass* · depends: `F145`
 - ✅ [DONE] D9: Design machine-readable --json runner contract and extract built-in LLM API client — *2026-12-24* · depends: `F79`, `F83`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36 -> F106`, `F137 -> B44 -> B45 -> F139 -> F136 -> F141`, `F139 -> F140`, `F142`
