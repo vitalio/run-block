@@ -1,24 +1,3 @@
-### 🔎 [REVIEW] F152: Remove model profile settings, deprecate -P/--profile, and finalize secret scrubbing
-
-> - **Depends on:** `F151`
-> - **Note:** Restored dropped --help rows with help test; scrub test now uses SCRUBBED_ENV_VARS
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/config.py` (`RUN_BLOCK_MODEL*`, `RUN_BLOCK_CACHE`, `RUN_BLOCK_COMPACT_TOKENS`, profile and role settings), `src/session_meta.py` (`persist_session_profile()`), `src/cli.py`, `src/sandbox.py` (`scrub_child_env()`), `src/header.py`.
-- Remove model profile, role-routing, cache, and compaction settings and the `"profile"` meta key; make `-P` / `--profile` exit `2` with a deprecation message naming the removal and the external alternative; ignore legacy `profiles`, `default_profile`, and `roles` keys in `config.json` with a warning in `--config`.
-- Keep `scrub_child_env()` stripping `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` in `off`, `nonet`, and `strict` modes.
-- Acceptance criteria:
-  - Tests cover the `-P` error, the legacy config warning, and scrubbing of every listed variable in all sandbox modes.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
-- Review (69d8758 — changes requested):
-  - Delivered & verified: profile/role/cache/compaction settings removed, `-P`/`--profile` exits 2 with message, legacy keys warned in `--config`, `SCRUBBED_ENV_VARS` covers all nine variables in all modes; build, build --check and 407 tests pass.
-  - To fix:
-    1. `src/header.py` `HELP_OPTIONS`: the commit also deleted the rows for `--sandbox [MODE]`, `--json-out PATH` and `--expect-sha256 H`. These options are still implemented (`src/cli.py`) and documented in `README.md`, so `--help` no longer lists them. Restore the three rows and add a `test_cli.py` help assertion for them.
-    2. `tests/test_sandbox.py`: `fake_providers` is now a hand-copied subset; assert against `SCRUBBED_ENV_VARS` instead.
-
----
-
 ### 🎯 [NEXT] F153: Update README, AGENTS.md, and embedded rules for the JSON runner contract
 
 > - **Depends on:** `F152`
