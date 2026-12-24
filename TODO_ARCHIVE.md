@@ -1,3 +1,19 @@
+### ✅ [DONE] B48: Reject unknown options in run --retry and run --fix
+
+> - **Note:** 2026-12-24, Review passed: dash-prefixed tokens rejected for --retry and --fix before lookup/stdin read; regression tests cover -x, --bogus, --, -; build check and 383 tests pass
+
+- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`).
+- Problem: Unlike `--info`, `--done`, `--list`, `--bundle-plan`, and `--show`, `--retry` and `--fix` do not reject unknown dash-prefixed tokens before parsing session or block references.
+- Evidence: Observed during `B47` review: `run --retry -x` and `run --retry --bogus` exit `1` with `run: no saved blocks found in ...`, and `run --fix -x` / `run --fix --bogus` exit `1` with `run: invalid block reference '-x'; expected <session>/<step> ...`, instead of printing their usage errors.
+- Impact: Option typos produce misleading filesystem or reference errors rather than clear usage diagnostics.
+
+- Acceptance criteria:
+  - `run --retry` rejects unknown dash-prefixed tokens (such as `-x`, `--bogus`, `--`, `-`) with a non-zero exit code and the `--retry` usage error before looking up sessions or saved blocks.
+  - `run --fix` rejects unknown dash-prefixed tokens (such as `-x`, `--bogus`, `--`, `-`) with a non-zero exit code and the `--fix` usage error before calling `sys.stdin.read()` or parsing block references.
+  - Regression tests in `tests/test_cli.py` cover invalid dash-prefixed options for both `--retry` and `--fix` (without waiting on `stdin` for invalid `--fix` flags).
+
+---
+
 ### ✅ [DONE] B47: Reject unknown options and duplicate scope/artifact flags in run --show
 
 > - **Note:** 2026-12-24, verified 147e27d: unknown dash-prefixed options and duplicate --script/--out/--system/--user flags in run --show exit 1 with the --show usage error; regression tests, build.py --check, install parity, and 382 unit tests pass
@@ -500,24 +516,7 @@
 
 ---
 
-### ✅ [DONE] B36: Normalize inline progress command width, whitespace, and multiline span suffix
-
-> - **Depends on:** `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34`
-> - **Note:** 2026-12-18, 7c1a8ff: verified inline progress whitespace collapsing, strict _hr_width display-width bounds, and multiline (... lines) truncation suffix
-
-- Bump: `PATCH`
-- Unify single-line operation description formatting across `_ProgressLineFilter._format_step_banner()` and `_ProgressLineFilter._format_step_done()` in `src/runner.py`:
-  - **Whitespace collapsing**: normalize `info["desc"]` runs of whitespace, tabs, and indentation across newlines via `re.sub(r"\s+", " ", raw_desc).strip()` instead of `.replace("\n", " ")` so multiline commands (`node -e`, `jq`, `awk`, `curl`) do not waste terminal columns on leading indentation.
-  - **Display-width single-row invariant**: size `_format_step_banner()` strictly against `_hr_width()` (accounting for the leading `▸ ` / `> ` arrow prefix) and truncate via `display_width()` / `_truncate_width()` instead of `max(40, _hr_width() - 4)` and `len(desc)`, preventing multi-row terminal wrapping on narrow terminals (`< 44` columns) or wide Unicode tokens (such as `café` or `日本語`) so `\033[1A\r\033[2K` in `_format_step_done(..., collapsed=True)` always clears the entire banner cleanly.
-  - **Multiline `(<N> lines)` truncation suffix**: when a truncated operation spans multiple script lines (`end_line > line` in `step_map[step_num]`, `N = end_line - line + 1 >= 2`) and its `desc` does not already include a line-count summary (`python` / heredoc `N lines`), preserve a trailing `... (<N> lines)` suffix whenever the available column budget fits both a non-empty command prefix and the suffix (falling back to standard `...` truncation on very narrow widths) across both `_format_step_banner()` and collapsed `_format_step_done()`.
-- Add unit tests in `tests/test_runner.py` (and update progress expectations in `tests/test_ui.py` if needed) covering multiline indentation collapsing, `... (<N> lines)` suffix preservation and narrow-width fallback, wide Unicode `display_width()` truncation, and strict `<= _hr_width()` single-row bounds.
-- Acceptance criteria:
-  - Both `_format_step_banner()` and collapsed `_format_step_done()` collapse internal whitespace runs and never exceed `_hr_width()` display columns across narrow terminals and wide Unicode characters.
-  - Truncated multiline non-`python`/non-heredoc operations append `... (<N> lines)` when width permits and omit the suffix when the command fits without truncation or when `desc` already reports line count.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass cleanly.
-
----
-
+- ✅ [DONE] B36: Normalize inline progress command width, whitespace, and multiline span suffix — *2026-12-18, 7c1a8ff: verified inline progress whitespace collapsing, strict _hr_width display-width bounds, and multiline (... lines) truncation suffix* · depends: `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34`
 - ✅ [DONE] F123: Add session archiving to run --clean (with --purge for deletion) and auto-archiving on session completion — *2026-12-18, Verified session archiving in --clean/--purge, auto_archive on completion and fullscreen TUI exit, in-memory --list [--archive] and --sandbox inspection, and transparent archive restoration (9b41248)* · depends: `F126`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34`
 - ✅ [DONE] B33: Align test suite with Python rules: safe_repr override, postponed annotations, in-process CLI checks, and mirrored test files — *2026-12-18, Verified safe_repr short=True override, postponed annotations in src/header.py and tests, in-process CLI and build.py checks, unused import cleanup, and 27 mirrored test modules (320 tests passing)* · depends: `B27 -> B31 -> B32 -> B37 -> B35`
 - ✅ [DONE] B34: Mark generated single-file run executable as -diff in .gitattributes — *2026-12-18, 2243d22: verified .gitattributes run -diff rule and isolated git diff/log/show unit tests* · depends: `B27 -> B31 -> B32 -> B37 -> B35 -> B33`
