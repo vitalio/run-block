@@ -46,11 +46,11 @@ rules are loaded via `.context.bundle`.
 - Config precedence & secret isolation: resolve every setting in priority order
   `env > project .run-block.json > user config.json > default`. Filter
   repository `.run-block.json` through `PROJECT_CONFIG_ALLOWLIST` (never
-  allowing hooks, commands, safety switches, sandbox, paths, `update_url`, or
-  `profiles`); load `profiles` only from user `config.json` (`0600`); persist
-  the resolved profile name as `"profile"` in `<session>/meta.json`; and strip
-  all provider API key variables in `scrub_child_env()` across every sandbox
-  mode.
+  allowing hooks, commands, safety switches, sandbox, paths, or `update_url`);
+  keep user `config.json` at `0600`; never reintroduce model profiles (`-P`
+  exits `2`, legacy profile keys are ignored with a `--config` warning); and
+  strip `SCRUBBED_ENV_VARS` (provider and AWS credentials) in
+  `scrub_child_env()` across every sandbox mode.
 - Nested `IN_RUN_BLOCK=1` guard: inside a running step, nested step execution
   (`<session>/<step>`, `--fix`, `--retry`), session initialization (`--start` or
   piped bundle), `--clean`, `--config` mutations, and `--sandbox` mutations

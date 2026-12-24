@@ -170,7 +170,6 @@ class TestChildEnvScrubbingAndCli(RunBlockTestCase):
             "HOME": "/tmp/home",
             "OPENAI_API_KEY": "prov-openai",
             "ANTHROPIC_API_KEY": "prov-anthropic",
-            "CUSTOM_LLM_KEY": "prov-custom",
             "GITHUB_TOKEN": "gh-tok",
             "AWS_SECRET_ACCESS_KEY": "aws-sec",
             "my_app_secret": "app-sec",
@@ -179,11 +178,10 @@ class TestChildEnvScrubbingAndCli(RunBlockTestCase):
             "SSH_AGENT_PID": "4242",
         }
         snap = dict(raw_env)
-        fake_providers = frozenset({"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CUSTOM_LLM_KEY"})
-        with unittest.mock.patch.object(self.mod, "provider_secret_env_names", return_value=fake_providers):
-            off_env = self.mod.scrub_child_env(raw_env, "off")
-            strict_env = self.mod.scrub_child_env(raw_env, "strict")
-            nonet_env = self.mod.scrub_child_env(raw_env, "nonet")
+        fake_providers = frozenset({"OPENAI_API_KEY", "ANTHROPIC_API_KEY"})
+        off_env = self.mod.scrub_child_env(raw_env, "off")
+        strict_env = self.mod.scrub_child_env(raw_env, "strict")
+        nonet_env = self.mod.scrub_child_env(raw_env, "nonet")
         self.assertEqual(raw_env, snap)
         for k in fake_providers:
             self.assertNotIn(k, off_env)

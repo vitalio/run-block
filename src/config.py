@@ -37,26 +37,22 @@ CONFIG_DIR_NAME = "run-block"
 CONFIG_FILE_NAME = "config.json"
 PROJECT_CONFIG_FILE_NAME = ".run-block.json"
 
-PROVIDER_API_KEY_ENV = {
-    "anthropic": "ANTHROPIC_API_KEY",
-    "openai": "OPENAI_API_KEY",
-    "gemini": "GEMINI_API_KEY",
-    "openrouter": "OPENROUTER_API_KEY",
-    "deepseek": "DEEPSEEK_API_KEY",
-}
-GENERIC_API_KEY_ENV = "RUN_BLOCK_API_KEY"
-PROVIDER_API_KEY_ENV_VARS = (*PROVIDER_API_KEY_ENV.values(), GENERIC_API_KEY_ENV)
-ROLE_NAMES = ("plan", "design", "work", "review", "law")
-PROFILE_FIELDS = (
-    "provider", "model", "base_url", "api_key_env", "api_key_cmd",
-    "max_tokens", "thinking", "cache", "headers", "auth_header",
-)
-PROFILE_AUTH_HEADERS = ("bearer", "x-api-key")
-ROLE_FIELDS = ("profile", "mode", "max_steps")
-CACHE_MODES = ("auto", "system", "off")
-_HTTP_HEADER_NAME_RE = re.compile(r"[A-Za-z0-9!#$%&'*+.^_|~-]+")
+SCRUBBED_ENV_VARS = frozenset({
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "RUN_BLOCK_API_KEY",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+})
+# Keys of removed model/profile features; ignored in config files (warned in --config).
+LEGACY_CONFIG_KEYS = frozenset({
+    "profiles", "default_profile", "roles", "model", "cache", "compact_tokens", "max_steps",
+})
 _FALSY_TOKENS = ("0", "false", "no", "off")
-_PROFILE_NAME_RE = re.compile(r"[A-Za-z0-9_-]+")
 _SECRET_CONFIG_KEY_RE = re.compile(r"(?:^|_)(?:api_key|api_key_cmd|secret|password|token|credentials?)$", re.I)
 
 
@@ -108,11 +104,6 @@ def _norm_nonneg_float(raw: str) -> str | None:
     return str(val) if val >= 0 else None
 
 
-def _norm_cache(raw: str) -> str | None:
-    val = raw.strip().lower()
-    return val if val in CACHE_MODES else None
-
-
 CARD_MIN_COLS_FLOOR = 20
 
 
@@ -144,15 +135,11 @@ _SETTING_SPECS: dict[str, tuple] = {
     "bundle_max_tokens": ("RUN_BLOCK_BUNDLE_MAX_TOKENS", "100000", _norm_nonneg_int, False),
     "fragment_max_tokens": ("RUN_BLOCK_FRAGMENT_MAX_TOKENS", "20000", _norm_nonneg_int, False),
     "update_url": ("RUN_BLOCK_UPDATE_URL", DEFAULT_UPDATE_URL, _norm_text, False),
-    "model": ("RUN_BLOCK_MODEL", "", _norm_text, False),
-    "cache": ("RUN_BLOCK_CACHE", "auto", _norm_cache, False),
-    "compact_tokens": ("RUN_BLOCK_COMPACT_TOKENS", "120000", _norm_nonneg_int, False),
-    "max_steps": ("RUN_BLOCK_MAX_STEPS", "", _norm_nonneg_int, False),
     "card_min_cols": ("RUN_BLOCK_CARD_MIN_COLS", "80", _norm_card_cols, False),
 }
 SETTING_KEYS = tuple(_SETTING_SPECS)
 # Repository-local .run-block.json may only tune non-privileged behavior: no hooks,
-# commands, safety switches, sandbox, paths, update source, or model profiles.
+# commands, safety switches, sandbox, paths, or update source.
 PROJECT_SETTING_ALLOWLIST = frozenset({
     "clipboard",
     "token_stats",
@@ -163,13 +150,9 @@ PROJECT_SETTING_ALLOWLIST = frozenset({
     "auto_archive",
     "bundle_max_tokens",
     "fragment_max_tokens",
-    "model",
-    "cache",
-    "compact_tokens",
-    "max_steps",
     "card_min_cols",
 })
-PROJECT_CONFIG_ALLOWLIST = PROJECT_SETTING_ALLOWLIST | frozenset({"default_profile", "roles"})
+PROJECT_CONFIG_ALLOWLIST = PROJECT_SETTING_ALLOWLIST
 
 _CONFIG_JSON_CACHE: dict[str, tuple[tuple[int, int, int], dict[str, object]]] = {}
 _PROJECT_ROOT_CACHE: dict[tuple[str, str], Path] = {}
@@ -294,226 +277,26 @@ def effective_settings() -> list[tuple[str, str, str]]:
     return [(key, *get_setting(key)) for key in SETTING_KEYS]
 
 
-def config_profiles() -> dict[str, dict[str, object]]:
-    """Returns named model profiles from the user config only (never from .run-block.json)."""
-    raw = user_config().get("profiles")
-    if not isinstance(raw, dict):
-        return {}
-    return {
-        str(name): {k: v for k, v in entry.items() if k in PROFILE_FIELDS}
-        for name, entry in raw.items()
-        if isinstance(entry, dict)
-    }
-
-
-def _role_field(role: str, field: str) -> tuple[object, str | None]:
-    for source, data in _config_layers("roles"):
-        roles = data.get("roles")
-        entry = roles.get(role) if isinstance(roles, dict) else None
-        if isinstance(entry, dict) and entry.get(field) not in (None, ""):
-            return entry[field], source
-    return None, None
-
-
-def config_roles() -> dict[str, dict[str, tuple[object, str]]]:
-    out: dict[str, dict[str, tuple[object, str]]] = {}
-    for role in ROLE_NAMES:
-        fields: dict[str, tuple[object, str]] = {}
-        for field in ROLE_FIELDS:
-            val, src = _role_field(role, field)
-            if src is not None:
-                fields[field] = (val, src)
-        if fields:
-            out[role] = fields
-    return out
-
-
-def _role_env_suffix(role: str) -> str:
-    return re.sub(r"[^A-Z0-9]+", "_", role.upper())
-
-
-def _profile_selector(role: str | None, override: str | None) -> tuple[str, str] | None:
-    if override is not None and override.strip():
-        return override.strip(), "cli"
-    if role:
-        raw = os.environ.get(f"RUN_BLOCK_MODEL_{_role_env_suffix(role)}", "").strip()
-        if raw:
-            return raw, "env"
-    model, model_src = get_setting("model")
-    if model and model_src == "env":
-        return model, "env"
-    if role:
-        val, src = _role_field(role, "profile")
-        if isinstance(val, str) and val.strip() and src is not None:
-            return val.strip(), src
-    if model:
-        return model, model_src
-    for source, data in _config_layers("default_profile"):
-        val = data.get("default_profile")
-        if isinstance(val, str) and val.strip():
-            return val.strip(), source
-    return None
-
-
-def resolve_profile(role: str | None = None, override: str | None = None) -> dict[str, object] | None:
-    """Resolves the active model profile: CLI > RUN_BLOCK_MODEL_<ROLE> > RUN_BLOCK_MODEL >
-    roles.<role>.profile > model > default_profile. Returns None when nothing is configured and
-    raises ValueError for an unknown profile name."""
-    role_n = (role or "").strip().lower() or None
-    selected = _profile_selector(role_n, override)
-    if selected is None:
-        return None
-    name, source = selected
-    profiles = config_profiles()
-    if name in profiles:
-        fields = dict(profiles[name])
-    else:
-        provider, sep, model_id = name.partition(":")
-        if not sep or provider not in PROVIDER_API_KEY_ENV or not model_id.strip():
-            raise ValueError(
-                f"unknown model profile {name!r} (define profiles.{name} in {config_file_path()} "
-                f"or use <provider>:<model> with provider in {', '.join(PROVIDER_API_KEY_ENV)})"
-            )
-        fields = {"provider": provider, "model": model_id.strip()}
-    resolved: dict[str, object] = {"name": name, "source": source, **fields}
-    cache_val, cache_src = get_setting("cache")
-    prof_cache_raw = _config_scalar(fields.get("cache"))
-    prof_cache = _norm_cache(prof_cache_raw) if prof_cache_raw is not None else None
-    resolved["cache"] = cache_val if cache_src == "env" or prof_cache is None else prof_cache
-    role_steps: str | None = None
-    if role_n:
-        resolved["role"] = role_n
-        mode, _ = _role_field(role_n, "mode")
-        if mode is not None:
-            resolved["mode"] = str(mode)
-        raw_steps = _config_scalar(_role_field(role_n, "max_steps")[0])
-        role_steps = _norm_nonneg_int(raw_steps) if raw_steps is not None else None
-    steps_val, steps_src = get_setting("max_steps")
-    resolved["max_steps"] = steps_val if steps_src == "env" or role_steps is None else role_steps
-    return resolved
-
-
-def resolve_api_key(profile: dict[str, object]) -> str | None:
-    """Resolves a provider API key in parent memory: api_key_env, api_key_cmd, provider env, RUN_BLOCK_API_KEY."""
-    env_name = profile.get("api_key_env")
-    if isinstance(env_name, str) and env_name.strip():
-        val = os.environ.get(env_name.strip(), "").strip()
-        if val:
-            return val
-    cmd = profile.get("api_key_cmd")
-    if isinstance(cmd, str) and cmd.strip():
-        try:
-            r = subprocess.run(
-                shlex.split(cmd),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                timeout=30,
-                check=False,
-            )
-        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
-            raise ValueError(f"api_key_cmd failed: {exc}") from None
-        if r.returncode != 0:
-            raise ValueError(f"api_key_cmd exited with status {r.returncode}")
-        val = r.stdout.strip()
-        if val:
-            return val
-    provider = profile.get("provider")
-    provider_env = PROVIDER_API_KEY_ENV.get(provider) if isinstance(provider, str) else None
-    for name in (provider_env, GENERIC_API_KEY_ENV):
-        if name:
-            val = os.environ.get(name, "").strip()
-            if val:
-                return val
-    return None
-
-
-def profile_headers(profile: dict[str, object]) -> dict[str, str]:
-    """Returns validated custom HTTP headers of a profile (empty when unset)."""
-    raw = profile.get("headers")
-    if raw in (None, ""):
-        return {}
-    if not isinstance(raw, dict):
-        raise ValueError("profile headers must be a JSON object of header names to string values")
-    out: dict[str, str] = {}
-    for name, value in raw.items():
-        if (
-            not isinstance(name, str)
-            or not _HTTP_HEADER_NAME_RE.fullmatch(name)
-            or not isinstance(value, str)
-            or "\r" in value
-            or "\n" in value
-        ):
-            raise ValueError(
-                f"invalid profile header {name!r}: names must be HTTP tokens and values single-line strings"
-            )
-        out[name] = value
-    return out
-
-
-def profile_auth_header(profile: dict[str, object], provider: str) -> str:
-    """Returns the API key header style: auth_header, else x-api-key for Anthropic and bearer otherwise."""
-    raw = profile.get("auth_header")
-    if raw in (None, ""):
-        return "x-api-key" if provider == "anthropic" else "bearer"
-    style = str(raw).strip().lower()
-    if style not in PROFILE_AUTH_HEADERS:
-        raise ValueError(f"invalid auth_header {raw!r} (expected one of: {', '.join(PROFILE_AUTH_HEADERS)})")
-    return style
-
-
-def provider_secret_env_names() -> frozenset[str]:
-    """Provider API key variables always stripped from child step environments."""
-    names = set(PROVIDER_API_KEY_ENV_VARS)
-    for entry in config_profiles().values():
-        env_name = entry.get("api_key_env")
-        if isinstance(env_name, str) and env_name.strip():
-            names.add(env_name.strip())
-    return frozenset(names)
+def legacy_config_keys() -> list[str]:
+    """Returns removed model-profile keys still present in the user config.json (ignored)."""
+    return sorted(k for k in user_config() if k in LEGACY_CONFIG_KEYS)
 
 
 def redact_config_value(key: str, value: object) -> object:
-    if isinstance(value, dict) and key.rsplit(".", 1)[-1] == "headers":
-        return {name: "<redacted>" for name in value}
     if value not in (None, "") and _SECRET_CONFIG_KEY_RE.search(key):
         return "<redacted>"
     return value
 
 
-def _config_key_path(key: str) -> list[str]:
-    parts = key.strip().split(".")
-    if len(parts) == 1 and (parts[0] in _SETTING_SPECS or parts[0] == "default_profile"):
-        return parts
-    if (
-        len(parts) == 3
-        and parts[0] == "profiles"
-        and _PROFILE_NAME_RE.fullmatch(parts[1])
-        and parts[2] in PROFILE_FIELDS
-    ):
-        return parts
-    if len(parts) == 3 and parts[0] == "roles" and parts[1] in ROLE_NAMES and parts[2] in ROLE_FIELDS:
-        return parts
-    raise ValueError(
-        f"unknown config key: {key} (expected a setting, default_profile, "
-        "profiles.<name>.<field>, or roles.<role>.<field>)"
-    )
+def _config_key_path(key: str) -> str:
+    name = key.strip()
+    if name not in _SETTING_SPECS:
+        raise ValueError(f"unknown config key: {key} (expected one of the settings listed by --config)")
+    return name
 
 
 def get_config_value(key: str) -> tuple[object, str]:
-    parts = _config_key_path(key)
-    if len(parts) == 1 and parts[0] in _SETTING_SPECS:
-        return get_setting(parts[0])
-    if parts[0] == "default_profile":
-        for source, data in _config_layers("default_profile"):
-            if data.get("default_profile") not in (None, ""):
-                return data["default_profile"], source
-        return None, "default"
-    if parts[0] == "profiles":
-        val = config_profiles().get(parts[1], {}).get(parts[2])
-        return (val, "config") if val is not None else (None, "default")
-    val, src = _role_field(parts[1], parts[2])
-    return val, src or "default"
+    return get_setting(_config_key_path(key))
 
 
 def _parse_config_value(raw: str) -> object:
@@ -521,19 +304,6 @@ def _parse_config_value(raw: str) -> object:
     if text in ("true", "false", "null") or re.fullmatch(r"-?\d+(?:\.\d+)?", text):
         return json.loads(text)
     return raw
-
-
-def _parse_profile_field(key: str, field: str, raw_value: str) -> object:
-    if field == "auth_header":
-        return profile_auth_header({"auth_header": raw_value.strip()}, "")
-    try:
-        headers = json.loads(raw_value)
-    except ValueError:
-        raise ValueError(
-            f"invalid value for {key}: expected a JSON object of header names to string values"
-        ) from None
-    profile_headers({"headers": headers})
-    return headers
 
 
 def write_user_config(data: dict[str, object]) -> Path:
@@ -552,29 +322,17 @@ def write_user_config(data: dict[str, object]) -> Path:
 
 def set_config_value(key: str, raw_value: str) -> Path:
     """Sets (or with an empty/null value removes) a key in the user config.json (mode 0600)."""
-    parts = _config_key_path(key)
+    name = _config_key_path(key)
     value = _parse_config_value(raw_value) if raw_value.strip() else None
-    if value is not None and parts[0] == "profiles" and parts[2] in ("headers", "auth_header"):
-        value = _parse_profile_field(key, parts[2], raw_value)
-    if value is not None and len(parts) == 1 and parts[0] in _SETTING_SPECS:
+    if value is not None:
         scalar = _config_scalar(value)
-        if scalar is None or _SETTING_SPECS[parts[0]][2](scalar) is None:
+        if scalar is None or _SETTING_SPECS[name][2](scalar) is None:
             raise ValueError(f"invalid value for {key}: {raw_value!r}")
     data = json.loads(json.dumps(user_config()))
-    chain: list[dict[str, object]] = [data]
-    for part in parts[:-1]:
-        child = chain[-1].get(part)
-        if not isinstance(child, dict):
-            child = {}
-            chain[-1][part] = child
-        chain.append(child)
     if value is None:
-        chain[-1].pop(parts[-1], None)
-        for depth in range(len(parts) - 1, 0, -1):
-            if not chain[depth]:
-                chain[depth - 1].pop(parts[depth - 1], None)
+        data.pop(name, None)
     else:
-        chain[-1][parts[-1]] = value
+        data[name] = value
     return write_user_config(data)
 
 

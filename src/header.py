@@ -85,7 +85,7 @@ HELP_INSPECT_COMMANDS = (
 )
 
 HELP_CONFIG_COMMANDS = (
-    ("--config [KEY[=VAL] | opts]", "Show settings with sources, profiles, and roles; get/set KEY[=VALUE] in config.json (KEY= unsets), open in editor (--edit), or print path (--path)"),
+    ("--config [KEY[=VAL] | opts]", "Show settings with sources; get/set KEY[=VALUE] in config.json (KEY= unsets), open in editor (--edit), or print path (--path)"),
     ("--sandbox [MODE] [session]", "Show or set session sandbox mode (off, strict, nonet)"),
     ("--clean [opts] [session...]", "Archive sessions in {base_dir} or delete with --purge (--keep N, --older-than DAYS, --max-size MB, --all)"),
     ("--update [--check | --force]", "Self-update {prog} from GitHub (vitalio/run-block) or check for a newer version (--check)"),
@@ -105,10 +105,6 @@ HELP_OPTIONS = (
     ("-y, --yes", "Auto-confirm START STEP and reopen a completed session (keeps TUI cards and clipboard prompts)"),
     ("--headless", "Non-interactive headless mode without TUI boxes or prompts (same as RUN_BLOCK_HEADLESS=1)"),
     ("-p, --prompt TEXT", "Embed repeatable prompt text into the started session bundle (===== Prompt =====)"),
-    ("-P, --profile NAME", "Model profile for the started session (overrides role routing and default_profile; saved in meta.json)"),
-    ("--sandbox [MODE]", "Set the sandbox mode for the run or started session (off, strict, nonet); bare flag means strict"),
-    ("--json-out PATH", "Interactive <session>/<step>: on exit atomically write the --json result document to PATH (also for reject, abort, Ctrl+C)"),
-    ("--expect-sha256 H", "Abort with sha256_mismatch (exit 2, nothing changed) unless the script about to run has SHA-256 H"),
     ("-V, --version", "Print version and exit 0"),
     ("-h, --help", "Print this usage and exit 0"),
 )
@@ -116,8 +112,6 @@ HELP_OPTIONS = (
 HELP_ENV = (
     ("RUN_BLOCK_AUTO_ARCHIVE=1|0", "Auto-archive completed sessions into {base_dir}/archive/ (default 1)"),
     ("RUN_BLOCK_CONFIG=PATH", "User config file (default: XDG_CONFIG_HOME/run-block/config.json)"),
-    ("RUN_BLOCK_MODEL[_<ROLE>]=NAME", "Model profile (or <provider>:<model>) for all sessions or one role"),
-    ("RUN_BLOCK_CACHE=auto|system|off", "Prompt cache breakpoint mode for API sessions"),
     ("RUN_BLOCK_CARD_MIN_COLS=N", "Minimum fullscreen card width; cards side by side = (cols+1)//(N+1) (default 80)"),
     ("RUN_BLOCK_CWD=auto|cwd|PATH", "Working directory (auto prefers piped/session Workdir, project root, or $PWD)"),
     ("RUN_BLOCK_PAGER=cat|inherit", "Non-interactive pager for child steps (PAGER, GIT_PAGER, GH_PAGER, MANPAGER, ...; inherit/off keeps parent env)"),

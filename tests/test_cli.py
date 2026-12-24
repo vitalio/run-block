@@ -35,7 +35,7 @@ class TestCli(RunBlockTestCase):
         self.assertIn("Usage:", r.stdout)
         self.assertIn("--plan", r.stdout)
         self.assertIn("--config", r.stdout)
-        self.assertIn("-P, --profile NAME", r.stdout)
+        self.assertNotIn("--profile", r.stdout)
         self.assertNotIn("--agents", r.stdout)
         self.assertIn("--start", r.stdout)
         self.assertNotIn("--init-start", r.stdout)
@@ -215,53 +215,56 @@ class TestCli(RunBlockTestCase):
         for assignment in (
             "pager=less",
             "max_fix_attempts=4",
-            "profiles.deep.provider=anthropic",
-            "profiles.deep.model=opus-x",
-            "profiles.deep.api_key_cmd=pass show llm/anthropic",
-            "default_profile=deep",
-            "roles.plan.max_steps=5",
+            "approve_cmd=pass show secret",
         ):
             with self.subTest(assignment=assignment):
                 self._assert_ok(self._run(["--config", assignment]))
         self.assertEqual(cfg.stat().st_mode & 0o777, 0o600)
         data = json.loads(cfg.read_text(encoding="utf-8"))
         self.assertEqual(data["max_fix_attempts"], 4)
-        self.assertEqual(data["roles"], {"plan": {"max_steps": 5}})
+        self.assertEqual(data["approve_cmd"], "pass show secret")
         r_get = self._run(["--config", "pager"])
         self._assert_ok(r_get)
         self.assertEqual(r_get.stdout, "less\n")
-        r_secret = self._run(["--config", "profiles.deep.api_key_cmd"])
-        self._assert_ok(r_secret)
-        self.assertEqual(r_secret.stdout, "<redacted>\n")
         r_all = self._run(["--config"])
         self._assert_ok(r_all)
         self.assertRegex(r_all.stdout, r"pager +less  \(config\)")
         self.assertRegex(r_all.stdout, r"shell +bash  \(default\)")
-        self.assertIn("deep *  provider=anthropic", r_all.stdout)
-        self.assertIn("api_key_cmd=<redacted>", r_all.stdout)
-        self.assertNotIn("pass show", r_all.stdout)
-        self.assertIn("plan  max_steps=5 (config)", r_all.stdout)
-        self.assertIn("Active profile: deep (config)", r_all.stdout)
+        self.assertNotIn("Profiles:", r_all.stdout)
+        self.assertNotIn("Warning", r_all.stdout)
         self._assert_ok(self._run(["--config", "pager="]))
-        self._assert_ok(self._run(["--config", "roles.plan.max_steps="]))
+        self._assert_ok(self._run(["--config", "approve_cmd="]))
         data = json.loads(cfg.read_text(encoding="utf-8"))
         self.assertNotIn("pager", data)
-        self.assertNotIn("roles", data)
-        r_dp = self._run(["--config", "default_profile"])
-        self._assert_ok(r_dp)
-        self.assertEqual(r_dp.stdout, "deep\n")
+        self.assertNotIn("approve_cmd", data)
+
+    def test_config_cli_warns_about_legacy_profile_keys(self):
+        cfg = self._config_env()
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text(json.dumps({
+            "pager": "less",
+            "profiles": {"deep": {"provider": "anthropic", "model": "o"}},
+            "default_profile": "deep",
+            "roles": {"plan": {"profile": "deep"}},
+        }), encoding="utf-8")
+        r = self._run(["--config"])
+        self._assert_ok(r)
+        self.assertIn("ignored legacy keys", r.stdout)
+        self.assertIn("default_profile, profiles, roles", r.stdout)
+        self.assertRegex(r.stdout, r"pager +less  \(config\)")
+        self.assertNotIn("Active profile", r.stdout)
 
     def test_config_cli_rejects_invalid_and_nested_mutations(self):
         self._config_env()
         bad_cases = (
             (["--config", "bogus=1"], 1, "unknown config key"),
-            (["--config", "profiles.x.colour=red"], 1, "unknown config key"),
-            (["--config", "roles.chef.profile=x"], 1, "unknown config key"),
+            (["--config", "profiles.x.model=red"], 1, "unknown config key"),
+            (["--config", "default_profile=x"], 1, "unknown config key"),
             (["--config", "max_fix_attempts=abc"], 1, "invalid value"),
             (["--config", "a", "b"], 1, "usage:"),
             (["--config", "--bogus"], 1, "usage:"),
             (["--config", "-p", "x"], 1, "cannot be used"),
-            (["--config", "default_profile"], 1, "is not set"),
+            (["--config", "model"], 1, "unknown config key"),
         )
         for args, exp_rc, needle in bad_cases:
             with self.subTest(args=args):
@@ -289,33 +292,25 @@ class TestCli(RunBlockTestCase):
         self.assertEqual(r_bad.returncode, 1)
         self.assertIn("invalid config file", r_bad.stderr)
 
-    def test_profile_flag_persists_resolved_profile_in_session_meta(self):
-        cfg = self._config_env()
-        cfg.parent.mkdir(parents=True, exist_ok=True)
-        cfg.write_text(json.dumps({
-            "profiles": {"deep": {"provider": "anthropic", "model": "o"}, "fast": {"provider": "openai", "model": "g"}},
-            "roles": {"plan": {"profile": "fast"}},
-        }), encoding="utf-8")
+    def test_profile_flag_is_removed_and_exits_2(self):
+        self._config_env()
         bundle = "Role: plan\n\nhello\n"
-        self._assert_ok(self._run(["-P", "deep", "--session", "s5"], input=bundle))
-        self.assertEqual(json.loads((self.tmp / "s5" / "meta.json").read_text(encoding="utf-8"))["profile"], "deep")
-        self._assert_ok(self._run(["--session", "s6"], input=bundle))
-        self.assertEqual(json.loads((self.tmp / "s6" / "meta.json").read_text(encoding="utf-8"))["profile"], "fast")
-        self._assert_ok(self._run(["--profile=anthropic:claude-x", "--start", "--session", "s7"], input=bundle))
-        self.assertEqual(
-            json.loads((self.tmp / "s7" / "meta.json").read_text(encoding="utf-8"))["profile"], "anthropic:claude-x"
-        )
-        bad_cases = (
-            (["-P", "missing", "--session", "s8"], "unknown model profile"),
-            (["-P", "deep", "--list"], "only supported when starting a session"),
-            (["--profile"], "requires an argument"),
-        )
-        for args, needle in bad_cases:
+        for args in (
+            ["-P", "deep", "--session", "s5"],
+            ["--profile", "deep", "--start", "--session", "s5"],
+            ["--profile=anthropic:claude-x", "--session", "s5"],
+            ["-P", "deep", "--list"],
+            ["--profile"],
+        ):
             with self.subTest(args=args):
                 r = self._run(args, input=bundle)
-                self.assertEqual(r.returncode, 1, msg=r.stdout + r.stderr)
-                self.assertIn(needle, r.stderr)
-        self.assertFalse((self.tmp / "s8").exists())
+                self.assertEqual(r.returncode, 2, msg=r.stdout + r.stderr)
+                self.assertIn("was removed", r.stderr)
+                self.assertIn("--json", r.stderr)
+        self.assertFalse((self.tmp / "s5").exists())
+        self._assert_ok(self._run(["--session", "s6"], input=bundle))
+        meta = json.loads((self.tmp / "s6" / "meta.json").read_text(encoding="utf-8"))
+        self.assertNotIn("profile", meta)
 
     def test_done_cli_flags_and_help(self):
         r = self._run([str(SCRIPT), "-h"])
@@ -381,7 +376,7 @@ class TestCli(RunBlockTestCase):
         env_idx = readme_md.index("### Environment")
         tui_idx = readme_md.index("## Interactive TUI & Keyboard Shortcuts")
         ref_idx = readme_md.index("## Step Artifacts & `--fix` Diagnostics")
-        cfg_idx = readme_md.index("## Configuration Files & Model Profiles")
+        cfg_idx = readme_md.index("## Configuration Files")
         self.assertLess(qs_idx, cli_idx)
         self.assertLess(cli_idx, opts_idx)
         self.assertLess(opts_idx, env_idx)

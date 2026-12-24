@@ -184,44 +184,17 @@ def _extract_prompt_args(argv: list[str]) -> tuple[list[str], list[str]]:
 
 
 _START_FLAGS = ("--start", "--session", "--force")
-_START_NEUTRAL_FLAGS = ("-y", "--yes", "--headless", "--sandbox")
 
 
-def _extract_profile_arg(argv: list[str]) -> tuple[list[str], str | None]:
-    prog = prog_name()
-    rest: list[str] = []
-    profile: str | None = None
-    i = 0
-    while i < len(argv):
-        a = argv[i]
-        if a in ("-P", "--profile"):
-            if i + 1 >= len(argv) or not argv[i + 1].strip():
-                raise SystemExit(f"{prog}: {a} requires an argument")
-            profile = argv[i + 1].strip()
-            i += 2
-        elif a.startswith("--profile="):
-            val = a.split("=", 1)[1].strip()
-            if not val:
-                raise SystemExit(f"{prog}: --profile requires an argument")
-            profile = val
-            i += 1
-        else:
-            rest.append(a)
-            i += 1
-    return rest, profile
-
-
-def _is_session_start_args(args: list[str], prompt_args: list[str]) -> bool:
-    if any(a in _START_FLAGS or a.startswith("--session=") for a in args):
-        return True
-    rest = [
-        a
-        for a in args
-        if a not in _START_NEUTRAL_FLAGS and not a.startswith("--sandbox=") and a.lower() not in SANDBOX_MODE_TOKENS
-    ]
-    if not rest:
-        return True
-    return bool(prompt_args) and all(re.fullmatch(r"s\d+", a) for a in rest)
+def _reject_profile_arg(argv: list[str]) -> None:
+    for a in argv:
+        if a in ("-P", "--profile") or a.startswith("--profile="):
+            sys.stderr.write(
+                f"{prog_name()}: {a.split('=', 1)[0]} was removed: model profiles and the built-in API "
+                "client are gone; use an external frontend over the --json contract "
+                "(see docs/adr/0005-json-runner-contract-and-api-client-extraction.md)\n"
+            )
+            raise SystemExit(2)
 
 
 def _format_config_value(value: object) -> str:
@@ -245,33 +218,9 @@ def _config_overview_lines() -> list[str]:
     for key, value, source in rows:
         shown = _format_config_value(redact_config_value(key, value)) or '""'
         lines.append(f"  {key:<{width}}  {shown}  ({source})")
-    try:
-        active = resolve_profile()
-        active_err = ""
-    except ValueError as exc:
-        active, active_err = None, str(exc)
-    lines += ["", "Profiles:"]
-    profiles = config_profiles()
-    if not profiles:
-        lines.append("  (none)")
-    for name, entry in profiles.items():
-        mark = " *" if active is not None and active.get("name") == name else ""
-        fields = " ".join(f"{k}={_format_config_value(redact_config_value(k, v))}" for k, v in entry.items())
-        lines.append(f"  {name}{mark}  {fields}".rstrip())
-    lines += ["", "Roles:"]
-    roles = config_roles()
-    if not roles:
-        lines.append("  (none)")
-    for role, fields_map in roles.items():
-        parts = " ".join(f"{f}={_format_config_value(v)} ({src})" for f, (v, src) in fields_map.items())
-        lines.append(f"  {role}  {parts}")
-    lines.append("")
-    if active is not None:
-        lines.append(f"Active profile: {active['name']} ({active['source']})")
-    elif active_err:
-        lines.append(f"Active profile: error: {active_err}")
-    else:
-        lines.append("Active profile: (none)")
+    legacy = legacy_config_keys()
+    if legacy:
+        lines += ["", f"Warning: ignored legacy keys in {cfg}: {', '.join(legacy)} (model profiles were removed)"]
     return lines
 
 
@@ -546,7 +495,6 @@ def _json_doc(
     prompt_args: list[str],
     prog: str,
     sandbox_override: str | None,
-    profile: str | None,
     reasoning: str | None = None,
 ) -> dict[str, object]:
     cmd = args[0]
@@ -557,7 +505,7 @@ def _json_doc(
         ref, reason = _parse_reject_args(args[1:], prog)
         return reject_doc(ref, reason)
     if cmd == "--start":
-        return start_doc(args[1:], sandbox_override, prompt_args, profile)
+        return start_doc(args[1:], sandbox_override, prompt_args)
     if prompt_args:
         raise SystemExit(f"{prog}: -p/--prompt cannot be used with {cmd} --json")
     if cmd in ("--list", "-l"):
@@ -592,19 +540,9 @@ def main(argv: list[str] | None = None) -> int:
                 has_bare_sandbox_flag = True
 
     args, prompt_args = _extract_prompt_args(raw_args)
-    args, profile_arg = _extract_profile_arg(args)
+    _reject_profile_arg(args)
     args, reasoning = _extract_reasoning_args(args, prog)
     args, expect_sha, json_out, json_stream = _extract_step_opts(args, prog)
-    if profile_arg is not None:
-        if not _is_session_start_args(args, prompt_args):
-            raise SystemExit(
-                f"{prog}: -P/--profile is only supported when starting a session "
-                f"(usage: <command> | {prog} [--start] -P NAME)"
-            )
-        try:
-            resolve_profile(override=profile_arg)
-        except ValueError as exc:
-            raise SystemExit(f"{prog}: {exc}") from None
 
     if args and args[0] == "--config":
         if prompt_args:
@@ -688,7 +626,7 @@ def main(argv: list[str] | None = None) -> int:
     json_mode = bool(args) and args[0] in JSON_COMMANDS and "--json" in args[1:]
     if json_mode:
         args = [a for a in args if a != "--json"]
-        return run_json(lambda: _json_doc(args, prompt_args, prog, sandbox_override, profile_arg, reasoning))
+        return run_json(lambda: _json_doc(args, prompt_args, prog, sandbox_override, reasoning))
     step_args = [a for a in args if a != "--json"]
     is_step_ref = len(step_args) == 1 and "/" in step_args[0] and not step_args[0].startswith("-")
     if (expect_sha or json_out or json_stream) and not is_step_ref:
@@ -710,10 +648,10 @@ def main(argv: list[str] | None = None) -> int:
     step_opts = {"expect": expect_sha, "json_out": json_out, "strict": json_out is not None} if is_step_ref else None
     if headless_flag:
         return _run_with_headless_env(
-            lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag, reasoning=reasoning, step_opts=step_opts)
+            lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, headless=headless_flag, reasoning=reasoning, step_opts=step_opts)
         )
     try:
-        rc = _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag, reasoning=reasoning, step_opts=step_opts)
+        rc = _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, headless=headless_flag, reasoning=reasoning, step_opts=step_opts)
         while (pasted := take_pasted_reply()) is not None:
             rc = cmd_run_reply(pasted[0], reply_text=pasted[1], sandbox_override=sandbox_override)
             _consume_open_info()
@@ -742,7 +680,6 @@ def _dispatch_cli(
     sandbox_override: str | None,
     has_start_opt: bool,
     has_bare_sandbox_flag: bool,
-    profile: str | None = None,
     headless: bool = False,
     reasoning: str | None = None,
     step_opts: dict[str, object] | None = None,
@@ -754,7 +691,7 @@ def _dispatch_cli(
                 if prompt_args:
                     _reject_prompt_for("--sandbox", f"{prog} --sandbox [off|strict|nonet] [session]")
                 return cmd_sandbox([sandbox_override])
-        return cmd_start([], sandbox_override=sandbox_override, prompt=prompt_args, profile=profile)
+        return cmd_start([], sandbox_override=sandbox_override, prompt=prompt_args)
 
     if args[0] in ("--propose", "--reject"):
         raise SystemExit(f"{prog}: {args[0]} requires --json")
@@ -843,7 +780,7 @@ def _dispatch_cli(
         return cmd_uninstall(purge=purge)
 
     if args[0] == "--start":
-        return cmd_start(args[1:], sandbox_override=sandbox_override, prompt=prompt_args, profile=profile)
+        return cmd_start(args[1:], sandbox_override=sandbox_override, prompt=prompt_args)
 
     if args[0] in ("-r", "--run", "-c", "--clipboard") or args[0].startswith("--run="):
         run_usage = f"{prog} --run [-c] [-y] [session]"
@@ -887,12 +824,12 @@ def _dispatch_cli(
         )
 
     if args[0] in ("--session", "--force") or args[0].startswith("--session="):
-        return cmd_start(args, sandbox_override=sandbox_override, prompt=prompt_args, profile=profile)
+        return cmd_start(args, sandbox_override=sandbox_override, prompt=prompt_args)
 
     if prompt_args:
         if len(args) == 1 and "/" in args[0] and not args[0].startswith("-"):
             _reject_prompt_for(args[0], f"{prog} [-y] <session>/<step>")
-        return cmd_start(args, sandbox_override=sandbox_override, prompt=prompt_args, profile=profile)
+        return cmd_start(args, sandbox_override=sandbox_override, prompt=prompt_args)
 
     if len(args) != 1 or args[0].startswith("-"):
         raise SystemExit(
