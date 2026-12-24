@@ -790,7 +790,6 @@ _SESSION_STATE_KEYS = (
     "completed_report",
     "stats",
     "usage",
-    "profile",
 )
 _STAT_COUNTERS = ("steps", "ok", "failed", "fix", "renumbered", "duration_ms")
 

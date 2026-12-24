@@ -65,8 +65,7 @@ def scan_content_secrets(text: str) -> list[dict[str, object]]:
 
 
 def scrub_child_env(env: dict[str, str], sandbox_mode: str) -> dict[str, str]:
-    provider_keys = provider_secret_env_names()
-    cleaned = {k: v for k, v in env.items() if k not in provider_keys}
+    cleaned = {k: v for k, v in env.items() if k not in SCRUBBED_ENV_VARS}
     norm = normalize_sandbox_mode(sandbox_mode)
     if norm == "off":
         return cleaned

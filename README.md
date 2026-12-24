@@ -73,13 +73,12 @@ run --show s1 --part 1
 run --done s1 -m "Completed feature and tests"
 ```
 
-Configure persistent settings and model profiles (`--config`, `-P`):
+Configure persistent settings (`--config`):
 
 ```bash
 run --config
 run --config pager=less
-run --config profiles.opus.provider=anthropic
-todo F1 -B | context | run -P opus
+run --config max_fix_attempts=3
 ```
 
 ## CLI Reference
@@ -111,7 +110,7 @@ todo F1 -B | context | run -P opus
 | `run --sandbox [MODE] [session]` | Show or update session sandbox mode (`off`, `strict`, `nonet`) in `<session>/0` (inspecting archived sessions in memory and unpacking on update) |
 | `run --clean [opts] [session...]` | Pack sessions (including `<step>/reply.raw`) into `<base_dir>/archive/<session>.tar.gz` and remove unpacked directories (`--keep N`, `--older-than DAYS`, `--max-size MB`, `--all`, `--yes`, or named sessions), or permanently delete sessions and/or matching archives with `--purge` |
 | `run --start [-p TEXT] [--session NAME]` | Start session from `stdin` context bundle or rule-only on TTY into `<session>/0` |
-| `run --config [KEY[=VALUE] \| --edit \| --path]` | Show effective settings with their sources, profiles, roles, and the active profile (secrets redacted); print one key, set it in `config.json` (`0600`; `KEY=` unsets; rejected inside a running block), open `config.json` in the configured editor (`--edit`), or print its path (`--path`) |
+| `run --config [KEY[=VALUE] \| --edit \| --path]` | Show effective settings with their sources and a warning for ignored legacy model-profile keys (secrets redacted); print one key, set it in `config.json` (`0600`; `KEY=` unsets; rejected inside a running block), open `config.json` in the configured editor (`--edit`), or print its path (`--path`) |
 | `run --update [--check \| --force]` | Self-update `run` from GitHub (`vitalio/run-block`) or check for a newer version (`--check`) |
 | `run --uninstall [--purge]` | Remove installed `run` binary (`--purge` also removes the state directory) |
 | `run -V`, `--version` | Print version and exit `0` |
@@ -126,7 +125,6 @@ todo F1 -B | context | run -P opus
 | `-y`, `--yes` | Auto-confirm `START STEP` and reopen a completed session (keeps TUI cards and clipboard prompts) |
 | `--headless` | Non-interactive headless mode without TUI boxes or prompts (same as `RUN_BLOCK_HEADLESS=1`) |
 | `-p`, `--prompt TEXT` | Embed repeatable prompt text into the started session bundle (`===== Prompt =====`) |
-| `-P`, `--profile NAME` | Model profile (or `<provider>:<model>`) for the started session; overrides role routing and `default_profile` and is saved in `<session>/meta.json` |
 | `--sandbox [MODE]` | Set the sandbox mode for the run or started session (`off`, `strict`, `nonet`); bare flag means `strict` |
 | `--json-out PATH` | Write the `--json` result document of an interactive `<session>/<step>` run to `PATH` atomically on exit |
 | `--expect-sha256 H` | Abort with `sha256_mismatch` (exit `2`) unless the script about to run has SHA-256 `H` |
@@ -162,13 +160,8 @@ variables override `.run-block.json` and `config.json` values:
 | `RUN_BLOCK_SAFETY_RULES` | *(none)* | Semicolon-separated `<cat>=<regex>` rules |
 | `RUN_BLOCK_UPDATE_URL` | GitHub `main/run` | Override remote script URL used by `--update [--check]` |
 | `RUN_BLOCK_CONFIG` | `XDG_CONFIG_HOME/run-block/config.json` | User config file path |
-| `RUN_BLOCK_MODEL` | *(none)* | Model profile name (or `<provider>:<model>`) for all sessions |
-| `RUN_BLOCK_MODEL_<ROLE>` | *(none)* | Model profile for one role (`PLAN`, `DESIGN`, `WORK`, `REVIEW`, `LAW`) |
-| `RUN_BLOCK_CACHE` | `auto` | Prompt cache breakpoint mode for API sessions (`auto`, `system`, `off`) |
-| `RUN_BLOCK_COMPACT_TOKENS` | `120000` | Prompt context threshold for API history compaction (uncached input plus cache reads and writes, so OpenAI cached tokens are not counted twice) |
-| `RUN_BLOCK_MAX_STEPS` | *(none)* | Step limit for API autopilot sessions |
 | `RUN_BLOCK_CARD_MIN_COLS` | `80` | Minimum fullscreen TUI card width (at least 20); the card ribbon shows `max(1, (cols + 1) // (N + 1))` cards side by side (also `card_min_cols` in `config.json` / `.run-block.json`) |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY` | *(none)* | Provider API keys, read only by `run` and never exported to steps |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY` | *(none)* | Provider API keys, never exported to steps |
 
 ### Variables Exported to Step Processes
 
@@ -406,7 +399,7 @@ run --show s1 --user
   wrappers and fence debris, and recover a missing terminator before a closing
   fence.
 
-## Configuration Files & Model Profiles
+## Configuration Files
 
 Every setting resolves from the environment first, then the project
 `.run-block.json`, then the user `config.json`, then the built-in default;
@@ -416,62 +409,26 @@ Every setting resolves from the environment first, then the project
 - **User config**: `XDG_CONFIG_HOME/run-block/config.json` (default
   `~/.config/run-block/config.json`), or `RUN_BLOCK_CONFIG=PATH` when set.
   Keys are the lowercase setting names (`pager`,
-  `max_fix_attempts`, `approve_cmd`, ...) plus `default_profile`, `profiles`,
-  and `roles`. `run --config KEY=VALUE` writes the file with `0600`
+  `max_fix_attempts`, `approve_cmd`, ...). `run --config KEY=VALUE` writes the file with `0600`
   permissions; an empty value unsets the key.
 - **Project config**: `.run-block.json` in the working directory may set only
   non-privileged keys: `clipboard`, `token_stats`, `progress`, `pager`,
   `max_fix_attempts`, `max_state_mb`, `auto_archive`, `bundle_max_tokens`,
-  `fragment_max_tokens`, `model`, `cache`, `compact_tokens`, `max_steps`,
-  `card_min_cols`, `default_profile`, and `roles`. Hooks, commands, safety
-  switches, sandbox, paths, the update URL, and `profiles` (including
-  `api_key_cmd`) are ignored and listed by `run --config`.
+  `fragment_max_tokens`, and `card_min_cols`. Hooks, commands, safety
+  switches, sandbox, paths, and the update URL are ignored and listed by `run --config`.
 - **Invalid JSON** in either file fails with an explicit error.
 
-```json
-{
-  "pager": "cat",
-  "default_profile": "fast",
-  "profiles": {
-    "fast": {"provider": "openai", "model": "gpt-4.1-mini"},
-    "deep": {"provider": "anthropic", "model": "claude-opus-4",
-             "api_key_cmd": "pass show llm/anthropic", "cache": "system"}
-  },
-  "roles": {"plan": {"profile": "deep", "mode": "interactive", "max_steps": 40}}
-}
-```
+Model profiles were removed. `-P` / `--profile` exits `2`; use an external
+frontend over the `--json` contract
+(`docs/adr/0005-json-runner-contract-and-api-client-extraction.md`). The
+legacy `config.json` keys `profiles`, `default_profile`, `roles`, `model`,
+`cache`, `compact_tokens`, and `max_steps` are ignored, and `run --config`
+warns about them.
 
-Profile fields: `provider`, `model`, `base_url`, `api_key_env`,
-`api_key_cmd`, `max_tokens`, `thinking`, `cache`, `headers`, `auth_header`.
-Role fields (roles `plan`, `design`, `work`, `review`, `law`): `profile`,
-`mode`, `max_steps`.
-
-The active profile is the first one found in this order: `-P`/`--profile
-NAME`, `RUN_BLOCK_MODEL_<ROLE>`, `RUN_BLOCK_MODEL`, `roles.<role>.profile`
-(role from the session `Role:` header), `model`, `default_profile`. A name
-that is not a configured profile must be `<provider>:<model>` with provider
-`anthropic`, `openai`, `gemini`, `openrouter`, or `deepseek`. The resolved
-name is saved as `"profile"` in `<session>/meta.json` when a session starts.
-Environment values of `RUN_BLOCK_CACHE` and `RUN_BLOCK_MAX_STEPS` override
-the profile `cache` and role `max_steps` fields.
-
-API keys are resolved only inside the `run` process (`api_key_env`,
-`api_key_cmd`, the provider variable, then `RUN_BLOCK_API_KEY`). Provider key
-variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
-`OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY`, and every
-profile `api_key_env`) are always removed from step environments, in every
-sandbox mode.
-
-Enterprise gateways and cloud proxies (LiteLLM, Cloudflare AI Gateway,
-Portkey, GCP Vertex AI) are reached through `base_url`: a base ending in
-`/v1`, `/openai`, or `/openapi` (Vertex `.../endpoints/openapi`) gets
-`/chat/completions` appended, any other base gets `/v1/chat/completions`
-(Anthropic: `/v1/messages`). `auth_header` sends the API key as `x-api-key`
-or `Authorization: Bearer` (`"x-api-key"` or `"bearer"`; default `x-api-key`
-for `anthropic` and `bearer` otherwise). `headers` adds custom HTTP headers
-that override the defaults: a JSON object of single-line strings, set with
-`run --config 'profiles.gw.headers={"X-Org": "acme"}'`; `run --config`
-redacts header values.
+Step environments never contain `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`,
+`RUN_BLOCK_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, or
+`AWS_SESSION_TOKEN`, in every sandbox mode.
 
 ## License
 
