@@ -1,10 +1,10 @@
-### 🎯 [NEXT] F158: Switch the large-output warning threshold to a 30k-token estimate
+### 🎯 [NEXT] F158: Make the large-output warning threshold a byte setting
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/ui.py` (`LARGE_OUTPUT_WARN_BYTES`), `src/ui_prompt.py` (`LARGE_OUTPUT_WARN_LABEL`), `src/ui_dialogue.py`, `src/ui_ribbon.py`, `src/config.py`, `src/header.py`, `README.md`, `tests/test_ui_dialogue.py`, `tests/test_ui_prompt.py`.
-- Replace the fixed 100 000-byte red warning for outbound copies with a token budget: new setting `large_output_tokens` (`RUN_BLOCK_LARGE_OUTPUT_TOKENS`, default `30000`, allowed in `PROJECT_SETTING_ALLOWLIST`). Reuse the existing token estimator that backs `bundle_max_tokens` / `fragment_max_tokens`; do not add a tokenizer dependency. The warning label shows tokens instead of KB.
+- Turn the hard-coded `LARGE_OUTPUT_WARN_BYTES` into the setting `large_output_bytes` (`RUN_BLOCK_LARGE_OUTPUT_BYTES`, default `100000`, allowed in `PROJECT_SETTING_ALLOWLIST`). The unit is bytes of the outbound payload (`step_payload()` / `clipboard_payload()`), so no token estimation is involved. The warning keeps requiring an explicit `y`; the label shows the configured size.
 - Acceptance criteria:
-  - Copies whose estimated tokens exceed the setting show the same red confirmation as before; smaller ones do not; `0` disables only the threshold if that matches `bundle_max_tokens` semantics.
+  - Payloads above the setting show the same red confirmation as before, smaller ones do not; the default keeps today behavior; invalid values fall back to the default.
   - `--config` lists the new key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
 ---
@@ -54,16 +54,20 @@ Problem: F148 added the `proposed` outcome to `STEP_OUTCOMES` (`src/session_meta
 
 ---
 
-### 🎯 [NEXT] F159: Add auto_confirm setting for START STEP and output copy prompts
+### 🎯 [NEXT] F159: Add auto-confirm settings for START STEP and END STEP cards
 
 > - **Depends on:** `F158`
 
 - Bump: `MINOR`
-- Affected files/symbols: `src/config.py` (`_SETTING_SPECS`; keep it out of `PROJECT_SETTING_ALLOWLIST`), `src/header.py`, `src/ui_prompt.py` (`confirm_execution()`, `offer_clipboard_copy()`), `src/runner.py`, `README.md`, `tests/test_ui_prompt.py`, `tests/test_cli.py`.
-- Today only the per-invocation `-y` / `--yes` flag and `RUN_BLOCK_APPROVE_CMD` skip the prompts; no persistent setting exists. Add `auto_confirm` (`RUN_BLOCK_AUTO_CONFIRM`, values `off` (default) and `safe`). In `safe` mode, prompts that are normally accepted with plain Enter are accepted automatically (START STEP and the output copy offer) while the TUI cards still render.
-- Never auto-confirm when any of these holds: `scan_script_risks()` findings exist, a step conflict exists, the script has a syntax error, or the outbound payload exceeds `large_output_tokens` (`F158` threshold). Those keep the explicit `y` prompt.
+- Affected files/symbols: `src/config.py` (`_SETTING_SPECS`; keep all new keys out of `PROJECT_SETTING_ALLOWLIST`), `src/header.py`, `src/ui_prompt.py` (`confirm_execution()`, `offer_clipboard_copy()` and the END STEP flow), `src/safety.py` (risk category names), `src/runner.py`, `README.md`, `tests/test_ui_prompt.py`, `tests/test_cli.py`.
+- Today only the per-invocation `-y` / `--yes` flag and `RUN_BLOCK_APPROVE_CMD` skip the prompts; no persistent setting exists. Add three independent settings (env, user config; default keeps current behavior):
+  - `auto_confirm_start` (`RUN_BLOCK_AUTO_CONFIRM_START`, `off` | `clean`, default `off`): with `clean`, START STEP with no safety findings starts without the Enter press; the card is still rendered.
+  - `auto_confirm_allow` (`RUN_BLOCK_AUTO_CONFIRM_ALLOW`, comma-separated risk categories such as `git-history,git-push`, default empty): findings in listed categories are still shown on the card but no longer require an explicit `y`; with `auto_confirm_start=clean` such a step also starts without Enter. Unknown names fail explicitly in `--config`. `unicode-spoof` can never be allowed. This differs from `safety_disable`, which hides the category entirely.
+  - `auto_confirm_end_bytes` (`RUN_BLOCK_AUTO_CONFIRM_END_BYTES`, integer, `0` = off, default `0`): END STEP output handoff is confirmed automatically when the payload is at most this many bytes; larger payloads keep the manual prompt, and above `large_output_bytes` (`F158`) the explicit `y` stays. The effective limit is `min(auto_confirm_end_bytes, large_output_bytes)`.
+- Never auto-confirm START STEP when: a finding outside `auto_confirm_allow` exists, a step conflict exists, or the script has a syntax error.
+- Verify and document whether the END STEP prompt exists in `--json-out` mode (`run_step_json_out()`, `strict`) and apply the end budget there as well.
 - Acceptance criteria:
-  - Each exclusion above is covered by a test; default `off` leaves current behavior unchanged; `-y` semantics are unchanged.
+  - Tests cover each setting, every exclusion above, the `min()` rule, and unchanged behavior with defaults and with `-y`.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
 ---
