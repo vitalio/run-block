@@ -1,7 +1,7 @@
 ### 🔎 [REVIEW] F174: Remove in-place fullscreen execution and live step state
 
 > - **Depends on:** `D13`
-> - **Note:** Removed in-place fullscreen execution, live step state, and the executor/wake plumbing; the view hands decisions to the inline cards
+> - **Note:** Removed in-place fullscreen execution and stale RUNNING remnants
 
 Implements `docs/adr/0004-two-card-tui-layout.md` (revised) and the superseded `docs/adr/0003-in-place-fullscreen-execution.md`.
 
@@ -12,6 +12,13 @@ Acceptance criteria:
 - Inline `START STEP` / `END STEP` behavior and `--json` output are unchanged.
 - Dead tests removed together with the code; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` are green.
 - `AGENTS.md` bullet "In-place fullscreen execution" is removed and the editor/dialogue bullets no longer mention execution.
+
+- Review (6dca3bf — changes requested):
+  - Delivered & verified: live/executor/wake/Stop-SIGINT plumbing removed from src and tests; build, build --check and 431 unit tests green; AGENTS.md in-place bullet removed; inline runs unchanged.
+  - To fix:
+    1. `src/ui_layout.py` (card header segment styling, `seg.startswith("RUNNING")` branch) is dead: no RUNNING status exists any more; remove it.
+    2. `README.md` ribbon shortcuts row (`1`..`9`, `Tab`...) still says "these keys also work while a step runs, and a pasted or executed step appends its card and focuses it"; drop the running/executed wording.
+    3. Re-run `python3 build.py && python3 build.py --check` and the unit tests.
 
 ---
 
