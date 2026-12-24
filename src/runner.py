@@ -1817,11 +1817,52 @@ def read_step_stdin(ref: str, *, strict: bool = False) -> str:
     if sys.stdin.isatty():
         if strict:
             return ""
-        session, step = parse_ref(ref, allow_fix_step=False)
+        session, step = parse_ref(ref, allow_fix_step=True)
         _, outcome = _step_state(ensure_base() / session, step)
         if outcome == "proposed":
             return ""
     return sys.stdin.read()
+
+
+def _resolve_fix_source(
+    sdir: Path, step: str, payload: str, *, strict: bool, expect_sha256: str | None
+) -> tuple[str, str | None]:
+    """Pick the effective patch of `run --fix <session>/<step>`; returns (fix_code, proposed fix_target or None).
+
+    A proposed fix step runs its own fix.py; any other step is the patch target (legacy stdin patch).
+    """
+    label = f"{sdir.name}/{step}"
+    exists, outcome = _step_state(sdir, step)
+    fix_path = _step_dir(sdir, step) / "fix.py"
+    fix_target: str | None = None
+    effective = payload
+    if outcome == "proposed" and fix_path.is_file():
+        disk = fix_path.read_text(encoding="utf-8")
+        if payload.strip() and payload != disk:
+            raise StepSourceError(
+                "script_conflict", f"stdin differs from the proposed fix of {label}", {"outcome": outcome}
+            )
+        fix_target = str(read_step_meta(_step_dir(sdir, step)).get("fix_target") or "")
+        if not fix_target:
+            raise StepSourceError("step_not_proposed", f"step {label} has no fix_target", {"outcome": outcome})
+        effective = disk
+    elif strict:
+        if exists:
+            raise StepSourceError(
+                "step_not_proposed",
+                f"step {label} is not a proposed fix (current outcome: {outcome})",
+                {"outcome": outcome},
+            )
+        raise StepSourceError("not_found", f"no proposed fix step {label}")
+    if expect_sha256 is not None:
+        actual = _sha256_text(effective)
+        if actual != expect_sha256.strip().lower():
+            raise StepSourceError(
+                "sha256_mismatch",
+                f"fix of {label} has sha256 {actual}, expected {expect_sha256.strip().lower()}",
+                {"expected": expect_sha256.strip().lower(), "actual": actual},
+            )
+    return effective, fix_target
 
 
 def _resolve_step_source(
