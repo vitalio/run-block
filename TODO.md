@@ -1,17 +1,3 @@
-### 🔎 [REVIEW] F153: Update README, AGENTS.md, and embedded rules for the JSON runner contract
-
-> - **Depends on:** `F152`
-> - **Note:** README/AGENTS.md already documented the JSON contract; removed remaining API-agent references
-
-- Bump: `PATCH`
-- Affected files/symbols: `README.md`, `AGENTS.md`, `agents/run.md`, `agents/run-api.md`, `src/header.py` (help tables), `docs/adr/0001-built-in-api-agent-mode.md`.
-- Document the `--json` contract, `--propose` / `--reject` / `--json-out` / `--expect-sha256`, `ext/`, and migration notes in `README.md` (Commands, Options, Environment tables matching `--help`); remove API-agent sections from `README.md` and `AGENTS.md`; keep both embedded rules aligned on step numbering, `--fix`, and the `[<session>] DONE` marker.
-- Acceptance criteria:
-  - `--help` and `README.md` list the same commands, flags, and environment variables; no stale `-P`, `RUN_BLOCK_MODEL*`, `--continue`, or `--step` references remain.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### ⚪ [NEW] D6: Design session execution policies and post-step revert guards
 
 > - **Depends on:** `D4`, `F114`
