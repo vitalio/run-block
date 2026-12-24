@@ -185,6 +185,16 @@ class StartAbort(Exception):
         self.rc = rc
 
 
+class StartCancelled(Exception):
+    """Session start cancelled at the START SESSION card; the session directory is kept."""
+
+    def __init__(self, sdir: Path) -> None:
+        super().__init__(f"session {sdir.name} start cancelled")
+        self.sdir = sdir
+        self.message = f"session {sdir.name} start cancelled"
+        self.rc = 130
+
+
 def start_session_from_input(
     argv: list[str],
     stdin_text: str | None = None,
@@ -193,7 +203,7 @@ def start_session_from_input(
 ) -> Path:
     prog = prog_name()
     start_usage = (
-        f"{prog}: usage: <command> | {prog} [--start] [-p TEXT] [--session NAME] [--sandbox [MODE]] [--force]"
+        f"{prog}: usage: <command> | {prog} [--start] [-p TEXT] [--session NAME] [--sandbox [MODE]] [--force] [--confirm]"
     )
     force = False
     session_arg: str | None = None
@@ -209,6 +219,8 @@ def start_session_from_input(
         a = argv[i]
         if a == "--force":
             force = True
+            i += 1
+        elif a == "--confirm":
             i += 1
         elif a == "--sandbox":
             if i + 1 < len(argv) and not argv[i + 1].startswith("-"):
@@ -295,11 +307,29 @@ def cmd_start(
     except StartAbort as exc:
         sys.stderr.write(f"{prog_name()}: {exc.message}\n")
         return exc.rc
-    render_start_session_card(sdir)
+    try:
+        render_start_session_card(sdir, confirm="--confirm" in argv)
+    except StartCancelled as exc:
+        sys.stderr.write(f"{prog_name()}: {exc.message}\n")
+        return exc.rc
     return 0
 
 
-def render_start_session_card(sdir: Path, *, offer_copy: bool = True) -> None:
+def render_start_session_card(sdir: Path, *, offer_copy: bool = True, confirm: bool = False) -> None:
+    """Render the START SESSION card; with `confirm` on a terminal, q/Ctrl+C/EOF raise StartCancelled."""
+    confirm = confirm and offer_copy and not in_run_block() and sys.stdout.isatty()
+    try:
+        proceed = _render_start_card(sdir, offer_copy=offer_copy, confirm=confirm)
+    except KeyboardInterrupt:
+        if not confirm:
+            raise
+        proceed = False
+    if not proceed:
+        mark_session_cancelled(sdir)
+        raise StartCancelled(sdir)
+
+
+def _render_start_card(sdir: Path, *, offer_copy: bool, confirm: bool) -> bool:
     session_name = sdir.name
     bundle_path = sdir / "0"
     body_lines = [f"Bundle: {bundle_path}"]
@@ -311,7 +341,11 @@ def render_start_session_card(sdir: Path, *, offer_copy: bool = True) -> None:
         and clipboard_mode() == "prompt"
         and clipboard_command(bundle_path) is not None
     ):
-        offer_clipboard_copy(label0, bundle_path, rc=0, title_kind="START SESSION", extra_lines=body_lines, sdir=sdir)
+        action = offer_clipboard_copy(
+            label0, bundle_path, rc=0, title_kind="START SESSION", extra_lines=body_lines, sdir=sdir,
+            confirm=confirm,
+        )
+        return action != "cancel"
     else:
         full_body = build_box_body_lines(
             bundle_path,
@@ -325,8 +359,14 @@ def render_start_session_card(sdir: Path, *, offer_copy: bool = True) -> None:
         )
         sys.stdout.write(format_info_box("START SESSION", full_body) + "\n")
         sys.stdout.flush()
+        action = None
         if offer_copy and not in_run_block():
-            offer_clipboard_copy(label0, bundle_path, rc=0, title_kind="START SESSION", extra_lines=body_lines, sdir=sdir)
+            action = offer_clipboard_copy(
+                label0, bundle_path, rc=0, title_kind="START SESSION", extra_lines=body_lines, sdir=sdir
+            )
+        if confirm and action != "cancel":
+            return confirm_start_continue()
+        return action != "cancel"
 
 
 def refresh_bundle_meta(bundle_path: Path) -> None:

@@ -56,7 +56,7 @@ HELP_USAGE = (
 HELP_SESSION_COMMANDS = (
     ("{prog}", "Start a rule-only session on TTY stdin (or read a bundle from piped stdin)"),
     ("<command> | {prog}", "Start a new session from a stdin context bundle into {base_dir}/<session>/0"),
-    ("--start [opts]", "Start a session from stdin or rule-only on TTY (--session NAME, --force)"),
+    ("--start [opts]", "Start a session from stdin or rule-only on TTY (--session NAME, --force, --confirm)"),
     ("[-y] <session>/<step>", "Run the block from stdin (-y/--yes: auto-confirm START STEP and reopen a completed session)"),
     ("-r | --run [-c] [-y] [sess]", "Run full model reply from clipboard (-c), editor (TTY), or stdin with step inference"),
     ("--fix [-y] <session>/<ref>", "Patch <ref> script via Python on stdin and run as <ref>_N"),
@@ -108,6 +108,7 @@ HELP_OPTIONS = (
     ("-p, --prompt TEXT", "Embed repeatable prompt text into the started session bundle (===== Prompt =====)"),
     ("--sandbox [MODE]", "Set the sandbox mode for the run or started session (off, strict, nonet); bare flag means strict"),
     ("--json-out PATH", "Interactive <session>/<step>: on exit atomically write the --json result document to PATH (also for reject, abort, Ctrl+C); with --start: render START SESSION, then write the start document"),
+    ("--confirm", "With --start: ask at the START SESSION card (Enter continues; q, Ctrl+C, EOF cancel with exit 130, error code cancelled)"),
     ("--expect-sha256 H", "Abort with sha256_mismatch (exit 2, nothing changed) unless the script about to run has SHA-256 H"),
     ("-V, --version", "Print version and exit 0"),
     ("-h, --help", "Print this usage and exit 0"),

@@ -126,6 +126,7 @@ class TestCli(RunBlockTestCase):
             "--update [--check | --force]",
             "--sandbox [MODE]",
             "--json-out PATH",
+            "--confirm",
             "--expect-sha256 H",
             "-r",
             "--run",

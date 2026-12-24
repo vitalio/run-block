@@ -1,21 +1,7 @@
-### 🎯 [NEXT] B56: Remove internal tool and company references from the tree; keep run-block abstract
-
-Problem: `docs/adr/0005-json-runner-contract-and-api-client-extraction.md` names an internal agent extension and host path (two occurrences, in the Context and Consequences/ownership sections). `run-block` must stay a generic tool and never name internal tools, hosts, home-directory paths, or the owning company.
-
-Affected: `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`, `AGENTS.md`, `TODO.md`, `TODO_ARCHIVE.md`, any other tracked file found by the scan.
-- Replace each reference with neutral wording (for example "an external frontend extension", "an external broker") or drop the sentence; keep the contract details.
-- Edit backlog text only through `todo` (`--edit`, `--append`); if an archived card cannot be edited that way, reword the offending sentence in the smallest possible change and re-run `todo --check`.
-- Add a rule to `AGENTS.md`: the repository, docs, tests, task text, and commit messages stay tool-agnostic and never name internal tools, hosts, home-directory paths, or the owning company; a case-insensitive scan against a local denylist is part of verification. The rule must not list the forbidden names.
-
-Acceptance criteria:
-- `git grep -i -f <denylist>` over all tracked files finds nothing; the denylist is a local file kept outside the repository (for example under `$XDG_CONFIG_HOME`), and `AGENTS.md` describes the scan without the names.
-- `todo --check` and the test suite pass.
-
----
-
-### 🎯 [NEXT] F172: Add run --start --confirm: confirmation at START SESSION card and cancelled start result
+### 🔎 [REVIEW] F172: Add run --start --confirm: confirmation at START SESSION card and cancelled start result
 
 > - **Depends on:** `F171`
+> - **Note:** Added --start --confirm with cancelled result
 
 Affected: `src/cli.py` (`_START_FLAGS`, argument parsing), `src/bundle.py` (`start_session_from_input` flag parsing, `cmd_start`, `render_start_session_card`, cancel signalling distinct from the pre-write `StartAbort`), `src/json_api.py` (`start_doc`, `run_start_json_out`), `src/ui_prompt.py` (`offer_clipboard_copy`), `src/header.py` (flag help and flag table), `tests/`.
 
@@ -28,6 +14,21 @@ Acceptance criteria:
 - Tests: default `--start` unchanged; `--confirm` + Enter gives `ok: true`, exit 0; `q`, Ctrl+C, EOF give `ok: false`, code `cancelled`, exit 130, marker present, later step refused; no terminal means no prompt.
 - `--json-out` document is valid JSON on every path.
 - `--help` and the flag table document `--confirm`; embedded rules `agents/run.md` and `agents/run-api.md` untouched.
+
+---
+
+### 🎯 [NEXT] B56: Remove internal tool and company references from the tree; keep run-block abstract
+
+Problem: `docs/adr/0005-json-runner-contract-and-api-client-extraction.md` names an internal agent extension and host path (two occurrences, in the Context and Consequences/ownership sections). `run-block` must stay a generic tool and never name internal tools, hosts, home-directory paths, or the owning company.
+
+Affected: `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`, `AGENTS.md`, `TODO.md`, `TODO_ARCHIVE.md`, any other tracked file found by the scan.
+- Replace each reference with neutral wording (for example "an external frontend extension", "an external broker") or drop the sentence; keep the contract details.
+- Edit backlog text only through `todo` (`--edit`, `--append`); if an archived card cannot be edited that way, reword the offending sentence in the smallest possible change and re-run `todo --check`.
+- Add a rule to `AGENTS.md`: the repository, docs, tests, task text, and commit messages stay tool-agnostic and never name internal tools, hosts, home-directory paths, or the owning company; a case-insensitive scan against a local denylist is part of verification. The rule must not list the forbidden names.
+
+Acceptance criteria:
+- `git grep -i -f <denylist>` over all tracked files finds nothing; the denylist is a local file kept outside the repository (for example under `$XDG_CONFIG_HOME`), and `AGENTS.md` describes the scan without the names.
+- `todo --check` and the test suite pass.
 
 ---
 

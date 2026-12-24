@@ -516,6 +516,7 @@ def run_start_json_out(
     doc: dict[str, object] = {}
     pending: BaseException | None = None
     rc = 0
+    confirm = "--confirm" in argv
     try:
         doc = start_doc(argv, sandbox_override, prompt)
     except (JsonError, SystemExit) as exc:
@@ -524,7 +525,11 @@ def run_start_json_out(
         sys.stderr.write(f"{prog_name()}: {err.message}\n")
     if err is None:
         try:
-            render_card(Path(str(doc["session_dir"])))
+            render_card(Path(str(doc["session_dir"])), confirm=confirm)
+        except StartCancelled as exc:
+            err = JsonError("cancelled", exc.message, exc.rc, {"session": exc.sdir.name})
+            rc = err.rc
+            sys.stderr.write(f"{prog_name()}: {err.message}\n")
         except (KeyboardInterrupt, SystemExit) as exc:
             pending = exc
     payload, _ = json_envelope(doc, err)

@@ -127,6 +127,7 @@ run --config max_fix_attempts=3
 | `--headless` | Non-interactive headless mode without TUI boxes or prompts (same as `RUN_BLOCK_HEADLESS=1`) |
 | `-p`, `--prompt TEXT` | Embed repeatable prompt text into the started session bundle (`===== Prompt =====`) |
 | `--sandbox [MODE]` | Set the sandbox mode for the run or started session (`off`, `strict`, `nonet`); bare flag means `strict` |
+| `--confirm` | With `--start`, ask for confirmation at the `START SESSION` card (`Enter` continues; `q`, `Ctrl+C`, EOF cancel: the session directory is kept with a `cancelled` marker, exit `130`; with `--json-out` the document is `ok: false`, error code `cancelled`). With clipboard mode `prompt` the question is the offer menu, otherwise it follows the card; without a terminal nothing is asked |
 | `--json-out PATH` | Write the `--json` result document of an interactive `<session>/<step>` run to `PATH` atomically on exit; with `--start`, render the `START SESSION` card as usual, then write the `--start --json` document (or the error envelope, exit `1`/`2` as for `--json`) to `PATH`, also when the card handoff is declined |
 | `--expect-sha256 H` | Abort with `sha256_mismatch` (exit `2`) unless the script about to run has SHA-256 `H` |
 | `-V`, `--version` | Print version and exit `0` |
