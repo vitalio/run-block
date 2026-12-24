@@ -127,7 +127,7 @@ run --config max_fix_attempts=3
 | `--headless` | Non-interactive headless mode without TUI boxes or prompts (same as `RUN_BLOCK_HEADLESS=1`) |
 | `-p`, `--prompt TEXT` | Embed repeatable prompt text into the started session bundle (`===== Prompt =====`) |
 | `--sandbox [MODE]` | Set the sandbox mode for the run or started session (`off`, `strict`, `nonet`); bare flag means `strict` |
-| `--json-out PATH` | Write the `--json` result document of an interactive `<session>/<step>` run to `PATH` atomically on exit |
+| `--json-out PATH` | Write the `--json` result document of an interactive `<session>/<step>` run to `PATH` atomically on exit; with `--start`, render the `START SESSION` card as usual, then write the `--start --json` document (or the error envelope, exit `1`/`2` as for `--json`) to `PATH`, also when the card handoff is declined |
 | `--expect-sha256 H` | Abort with `sha256_mismatch` (exit `2`) unless the script about to run has SHA-256 `H` |
 | `-V`, `--version` | Print version and exit `0` |
 | `-h`, `--help` | Print usage help and exit `0` |

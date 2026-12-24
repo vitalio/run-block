@@ -501,3 +501,29 @@ def run_step_json_out(ref: str, json_out: str | None, run_fn) -> int:
     if pending is not None:
         raise pending
     return rc
+
+
+def run_start_json_out(
+    argv: list[str], sandbox_override: str | None, prompt: list[str], json_out: str, render_card,
+) -> int:
+    """Start a session, render the START SESSION card, then write the start document to `json_out`."""
+    err: JsonError | None = None
+    doc: dict[str, object] = {}
+    pending: BaseException | None = None
+    rc = 0
+    try:
+        doc = start_doc(argv, sandbox_override, prompt)
+    except (JsonError, SystemExit) as exc:
+        err = exc if isinstance(exc, JsonError) else _json_error_from_exit(exc)
+        rc = err.rc
+        sys.stderr.write(f"{prog_name()}: {err.message}\n")
+    if err is None:
+        try:
+            render_card(Path(str(doc["session_dir"])))
+        except (KeyboardInterrupt, SystemExit) as exc:
+            pending = exc
+    payload, _ = json_envelope(doc, err)
+    write_json_out(Path(json_out), payload)
+    if pending is not None:
+        raise pending
+    return rc

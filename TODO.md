@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F165: Add run --start --json-out PATH: render START SESSION card and write the start document
+### 🔎 [REVIEW] F165: Add run --start --json-out PATH: render START SESSION card and write the start document
 
 > - **Depends on:** `B54`
+> - **Note:** Added --start --json-out PATH
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/cli.py`, `src/bundle.py` (`cmd_start()`, `render_start_session_card()`), `src/json_api.py` (`start_doc()`), `README.md`, tests.

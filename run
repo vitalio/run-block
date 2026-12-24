@@ -107,7 +107,7 @@ HELP_OPTIONS = (
     ("--headless", "Non-interactive headless mode without TUI boxes or prompts (same as RUN_BLOCK_HEADLESS=1)"),
     ("-p, --prompt TEXT", "Embed repeatable prompt text into the started session bundle (===== Prompt =====)"),
     ("--sandbox [MODE]", "Set the sandbox mode for the run or started session (off, strict, nonet); bare flag means strict"),
-    ("--json-out PATH", "Interactive <session>/<step>: on exit atomically write the --json result document to PATH (also for reject, abort, Ctrl+C)"),
+    ("--json-out PATH", "Interactive <session>/<step>: on exit atomically write the --json result document to PATH (also for reject, abort, Ctrl+C); with --start: render START SESSION, then write the start document"),
     ("--expect-sha256 H", "Abort with sha256_mismatch (exit 2, nothing changed) unless the script about to run has SHA-256 H"),
     ("-V, --version", "Print version and exit 0"),
     ("-h, --help", "Print this usage and exit 0"),
@@ -23653,6 +23653,32 @@ def run_step_json_out(ref: str, json_out: str | None, run_fn) -> int:
     return rc
 
 
+def run_start_json_out(
+    argv: list[str], sandbox_override: str | None, prompt: list[str], json_out: str, render_card,
+) -> int:
+    """Start a session, render the START SESSION card, then write the start document to `json_out`."""
+    err: JsonError | None = None
+    doc: dict[str, object] = {}
+    pending: BaseException | None = None
+    rc = 0
+    try:
+        doc = start_doc(argv, sandbox_override, prompt)
+    except (JsonError, SystemExit) as exc:
+        err = exc if isinstance(exc, JsonError) else _json_error_from_exit(exc)
+        rc = err.rc
+        sys.stderr.write(f"{prog_name()}: {err.message}\n")
+    if err is None:
+        try:
+            render_card(Path(str(doc["session_dir"])))
+        except (KeyboardInterrupt, SystemExit) as exc:
+            pending = exc
+    payload, _ = json_envelope(doc, err)
+    write_json_out(Path(json_out), payload)
+    if pending is not None:
+        raise pending
+    return rc
+
+
 def parse_version_from_source(source: str) -> str | None:
     m = re.search(r'^VERSION\s*=\s*["\x27]([^"\x27]+)["\x27]', source, flags=re.MULTILINE)
     return m.group(1) if m else None
@@ -24269,6 +24295,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     json_mode = bool(args) and args[0] in JSON_COMMANDS and "--json" in args[1:]
     if json_mode:
+        if json_out:
+            raise SystemExit(f"{prog}: --json-out cannot be combined with --json (usage: {prog} --start --json-out PATH)")
         args = [a for a in args if a != "--json"]
         return run_json(lambda: _json_doc(args, prompt_args, prog, sandbox_override, reasoning))
     step_args = [a for a in args if a != "--json"]
@@ -24277,10 +24305,11 @@ def main(argv: list[str] | None = None) -> int:
         len(step_args) == 2 and step_args[0] == "--fix" and "/" in step_args[1] and not step_args[1].startswith("-")
     )
     is_step_ref = is_plain_ref or is_fix_ref
-    if (expect_sha or json_out or json_stream) and not is_step_ref:
+    is_start_out = bool(json_out) and bool(args) and args[0] == "--start" and not (expect_sha or json_stream)
+    if (expect_sha or json_out or json_stream) and not (is_step_ref or is_start_out):
         raise SystemExit(
             f"{prog}: --expect-sha256, --json-out, and --json=stream apply only to <session>/<step> "
-            f"(usage: {prog} [--headless -y] [--json[=stream]] [--json-out PATH] [--fix] <session>/<step> [--expect-sha256 H])"
+            f"(--json-out also to --start) (usage: {prog} [--headless -y] [--json[=stream]] [--json-out PATH] [--fix] <session>/<step> [--expect-sha256 H])"
         )
     if is_step_ref and "--json" in args:
         step_ref = step_args[-1]
@@ -24296,6 +24325,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
     step_opts = {"expect": expect_sha, "json_out": json_out, "strict": json_out is not None} if is_step_ref else None
+    if is_start_out:
+        step_opts = {"json_out": json_out}
     if headless_flag:
         return _run_with_headless_env(
             lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, headless=headless_flag, reasoning=reasoning, step_opts=step_opts)
@@ -24430,6 +24461,11 @@ def _dispatch_cli(
         return cmd_uninstall(purge=purge)
 
     if args[0] == "--start":
+        start_out = (step_opts or {}).get("json_out")
+        if start_out:
+            return run_start_json_out(
+                args[1:], sandbox_override, prompt_args, str(start_out), render_start_session_card
+            )
         return cmd_start(args[1:], sandbox_override=sandbox_override, prompt=prompt_args)
 
     if args[0] in ("-r", "--run", "-c", "--clipboard") or args[0].startswith("--run="):
