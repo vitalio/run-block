@@ -1,3 +1,17 @@
+### ✅ [DONE] F165: Add run --start --json-out PATH: render START SESSION card and write the start document
+
+> - **Depends on:** `B54`
+> - **Note:** 2026-12-24, Reviewed: --start --json-out renders card then writes start doc/error envelope atomically, also on declined card; tests, build check pass
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/cli.py`, `src/bundle.py` (`cmd_start()`, `render_start_session_card()`), `src/json_api.py` (`start_doc()`), `README.md`, tests.
+- Today `run --start` renders the card but returns nothing machine-readable, and `run --start --json` returns the document without the card. Add `--json-out PATH` for `--start`: render the interactive card as usual, then atomically write the same `start_doc()` document to PATH (also when the user declines the card handoff; start errors write the error envelope, exit codes `0` / `1` / `2`). External brokers use it to bind a session after the human confirmed `START SESSION`.
+- Acceptance criteria:
+  - Default `run --start` and `--start --json` output is unchanged; `--json-out` without `--start` keeps its current usage error.
+  - Tests cover success, start error, and declined card; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] B54: Strip shell redirections from the cd target in BLOCK PLAN and START STEP Workdir line
 
 > - **Note:** 2026-12-24, Review passed: redirections stripped from cd target; build, check and 424 tests pass
@@ -267,20 +281,7 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 
 ---
 
-### ✅ [DONE] F150: Add run --show --system --transport api_tool for the tool-protocol rule
-
-> - **Depends on:** `F144`
-> - **Note:** 2026-12-24, Verified: tool-protocol swap, default, archived and --transport validation covered; build and 426 tests pass
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/inspect_cmd.py` (`_show_bundle_scope()`), `src/bundle_plan.py` (`split_bundle_by_scope()`), `src/header.py` (`EMBEDDED_RULE_API`, `HELP_INSPECT_COMMANDS`), `agents/run-api.md`, `README.md`.
-- Make `run --show [<session>[/0]] --system --transport api_tool` return the `[system]` scope with the `vitalio/run-block:run` Bash rule swapped for `EMBEDDED_RULE_API` via `split_bundle_by_scope()` rule-text parameters, independent of `src/agent.py`; keep `agents/run.md` the default; reword `agents/run-api.md` as a transport-neutral tool-protocol template.
-- Acceptance criteria:
-  - Tests cover the swap, the default (no swap), archived sessions, and rejection of `--transport` without `--system`.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F150: Add run --show --system --transport api_tool for the tool-protocol rule — *2026-12-24, Verified: tool-protocol swap, default, archived and --transport validation covered; build and 426 tests pass* · depends: `F144`
 - ✅ [DONE] F149: Add --json step execution, --json-out, --expect-sha256, and executed-script hashes — *2026-12-24, Reviewed: all acceptance criteria met incl. edited-script json-out test; build and 426 tests pass* · depends: `F148`
 - ✅ [DONE] F148: Add run --propose, --reject, reasoning flags, and script hashes — *2026-12-24, review passed: propose/reject/reasoning verified, 415 tests and build check pass* · depends: `F144`
 - ✅ [DONE] F144: Add common --json envelope, session --json commands, --no-archive, and ext/ artifacts for external brokers — *2026-12-24, Review passed: envelope, session --json commands, --no-archive, --report-file and ext/ round trip verified; build and 403 tests pass* · depends: `B50`
