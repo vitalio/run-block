@@ -1,23 +1,3 @@
-### 🔎 [REVIEW] F143: Compress _scan_shell() and summarize_script_actions() heuristics
-
-> - **Depends on:** `F141`
-> - **Note:** Net -301 lines across src/shell_lex.py and src/safety.py (3085 -> 2784); _split_leading_env_prefix removed
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/shell_lex.py` (`_scan_shell()`, `_iter_logical_lines()`, `instrument_script_for_progress()`, variable/array/`for`/`cd` helpers), `src/safety.py` (`summarize_script_actions()`, `_split_leading_env_prefix_details()`, `_split_leading_env_prefix()`), `tests/test_shell_lex.py`, `tests/test_safety.py`.
-- Audit and shrink the largest remaining heuristic functions after `F141` (`src/shell_lex.py` ~1,670L led by `_scan_shell()` at ~660L; `src/safety.py` ~1,387L led by `summarize_script_actions()` at ~605L) while keeping `run` strictly zero-dependency (no third-party Bash parser libraries) and preserving the `AGENTS.md` anti-complexity constraint (advisory triage only; OS isolation stays in `src/sandbox.py`):
-  - Simplify redundant state flags, unused branches, and helper layers inside `_scan_shell()` and surrounding token/variable helpers in `src/shell_lex.py` without re-introducing global mutable caches or speculative Bash grammar emulation.
-  - Deduplicate repetitive branches inside `summarize_script_actions()` and `_split_leading_env_prefix_details()` in `src/safety.py`, and remove or consolidate `_split_leading_env_prefix()` (currently only called by `tests/test_safety.py:827`) if redundant.
-  - Preserve `B39` / `B45` summary contracts, `F141` fail-closed risk triage, `< 50 ms` deep-nesting scaling, and Bash 3.2+ compatibility.
-- Acceptance criteria:
-  - Meaningful net line reduction across `src/shell_lex.py` + `src/safety.py` (set a concrete target when promoting from `HOLD` after profiling hotspots) with zero new external dependencies.
-  - Zero regressions to `summarize_script_actions()`, `_split_leading_env_prefix_details()`, `scan_script_risks()`, or `instrument_script_for_progress()`, with `_split_leading_env_prefix()` either removed or justified.
-  - `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -m unittest discover -s tests` pass on Bash 3.2+.
-
-- Target (agreed when promoting): net reduction of at least 300 lines across `src/shell_lex.py` + `src/safety.py` (about 10%), measured before/after with `wc -l`. Run before the git-history risk category task so both edits to `src/safety.py` do not collide.
-
----
-
 ### 🎯 [NEXT] F158: Make the large-output warning threshold a byte setting
 
 - Bump: `MINOR`
@@ -122,6 +102,12 @@
 - Remove the one-release deprecation shims added by the profile cleanup task so `-P` / `--profile` become unknown options and legacy profile keys no longer produce warnings. Schedule for the release after the extraction major.
 - Acceptance criteria:
   - Unknown-option behavior for `-P` / `--profile` is covered; build check and unit tests pass.
+
+---
+
+### ⚪ [NEW] F162: Summary drops operations after a leading set/echo/printf in a chained line
+
+Problem: `summarize_script_actions()` shows `(no detected operations)` for lines such as `set -e; git status`, `echo a; rm -rf x`, and `cd D && set -e; python3 build.py`. `_classify_shell_stmt()` in `src/safety.py` returns early on `^set\s+[+-][A-Za-z]` and `^(?:echo|printf)\b` for the whole statement, so every clause after the first `;` or `&&` is skipped. Reproduced identically on the build before F143, so it is not a regression. Impact: the START STEP preview under-reports operations; `scan_script_risks()` still flags destructive commands, so only the summary is affected. Fix idea: split the statement into clauses before applying the skip rules.
 
 ---
 

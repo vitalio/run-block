@@ -1,3 +1,23 @@
+### ✅ [DONE] F143: Compress _scan_shell() and summarize_script_actions() heuristics
+
+> - **Depends on:** `F141`
+> - **Note:** 2026-12-24, Review pass: net -301 lines (3085 -> 2784), helper removed, build and 412 tests pass; F162 recorded for pre-existing summary gap
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/shell_lex.py` (`_scan_shell()`, `_iter_logical_lines()`, `instrument_script_for_progress()`, variable/array/`for`/`cd` helpers), `src/safety.py` (`summarize_script_actions()`, `_split_leading_env_prefix_details()`, `_split_leading_env_prefix()`), `tests/test_shell_lex.py`, `tests/test_safety.py`.
+- Audit and shrink the largest remaining heuristic functions after `F141` (`src/shell_lex.py` ~1,670L led by `_scan_shell()` at ~660L; `src/safety.py` ~1,387L led by `summarize_script_actions()` at ~605L) while keeping `run` strictly zero-dependency (no third-party Bash parser libraries) and preserving the `AGENTS.md` anti-complexity constraint (advisory triage only; OS isolation stays in `src/sandbox.py`):
+  - Simplify redundant state flags, unused branches, and helper layers inside `_scan_shell()` and surrounding token/variable helpers in `src/shell_lex.py` without re-introducing global mutable caches or speculative Bash grammar emulation.
+  - Deduplicate repetitive branches inside `summarize_script_actions()` and `_split_leading_env_prefix_details()` in `src/safety.py`, and remove or consolidate `_split_leading_env_prefix()` (currently only called by `tests/test_safety.py:827`) if redundant.
+  - Preserve `B39` / `B45` summary contracts, `F141` fail-closed risk triage, `< 50 ms` deep-nesting scaling, and Bash 3.2+ compatibility.
+- Acceptance criteria:
+  - Meaningful net line reduction across `src/shell_lex.py` + `src/safety.py` (set a concrete target when promoting from `HOLD` after profiling hotspots) with zero new external dependencies.
+  - Zero regressions to `summarize_script_actions()`, `_split_leading_env_prefix_details()`, `scan_script_risks()`, or `instrument_script_for_progress()`, with `_split_leading_env_prefix()` either removed or justified.
+  - `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -m unittest discover -s tests` pass on Bash 3.2+.
+
+- Target (agreed when promoting): net reduction of at least 300 lines across `src/shell_lex.py` + `src/safety.py` (about 10%), measured before/after with `wc -l`. Run before the git-history risk category task so both edits to `src/safety.py` do not collide.
+
+---
+
 ### ✅ [DONE] F156: Execute proposed fix steps and write --json-out for --fix
 
 > - **Depends on:** `F155`
@@ -301,39 +321,7 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 
 ---
 
-### ✅ [DONE] F140: Expand inline cards to full terminal width by default with optional MAX_CARD_COLS cap
-
-> - **Depends on:** `F139`
-> - **Note:** 2026-12-24, verified: a792de1 full-width inline cards and 96d91b9 README.md/ADR 0004 sync pass build check and 381 tests; two non-blocking test style notes left as-is
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/ui.py` (`MAX_CARD_COLS`, `card_cols()`, `rule_cols()`, `format_safety_box()`), `src/ui_prompt.py` (`_format_closing_status()`), `docs/adr/0004-two-card-tui-layout.md`, `AGENTS.md`, `tests/test_ui.py`, `tests/test_ui_prompt.py`.
-- Use full terminal width by default for inline cards (`START SESSION`, `START STEP`, `END STEP`, `END SESSION`, `STEP ALREADY EXISTS`, `SESSION COMPLETED`, `CLEAN SESSIONS`, `NOT RUN`, `SYNTAX ERROR`) while allowing a quick in-code fixed-width cap via `MAX_CARD_COLS`:
-  - Change `MAX_CARD_COLS: int | None = None` in `src/ui.py` (default `None` for full terminal width; setting a positive integer such as `70` restores a fixed column cap) without adding new CLI flags, environment variables, or user config keys, and leave fullscreen TUI `card_min_cols` untouched.
-  - Update `card_cols(term_cols)` in `src/ui.py` to return `max(1, cols)` when `MAX_CARD_COLS is None` and `max(1, min(cols, MAX_CARD_COLS))` when `MAX_CARD_COLS` is an integer.
-  - Keep `RULE_COLS = 48` and `rule_cols()` unchanged for top and bottom horizontal rules, and pass raw `term_cols` (rather than `card_cols(term_cols)`) from `format_safety_box()` into `_render_block()` (matching `format_clipboard_box()`) so `rule_cols()` stays independent of `MAX_CARD_COLS`.
-  - Replace the `cols = MAX_CARD_COLS` fallback on `StopIteration` in `_format_closing_status()` (`src/ui_prompt.py`) with `80` (matching `_term_size()`) so `MAX_CARD_COLS = None` never passes `None` into `card_cols()`.
-  - Sync `docs/adr/0004-two-card-tui-layout.md` (`Inline cards`) and `AGENTS.md` to document `MAX_CARD_COLS: int | None = None` alongside unchanged `RULE_COLS = 48`, open-right borders, and non-`SIGWINCH` inline prompt behavior.
-- Acceptance criteria:
-  - With default `MAX_CARD_COLS = None`, inline cards wrap body, prompt, and closing status rows to `term_cols - 2` content columns across wide terminals instead of capping at `70` columns, while top and bottom rules remain `min(term_cols, RULE_COLS)` (`48`) and open-right borders draw no right wall or right corners.
-  - When `MAX_CARD_COLS` is set to a positive integer `N` (e.g. `70`) in `src/ui.py`, `card_cols(term_cols)` caps inline card width at `min(term_cols, N)` while `rule_cols(term_cols)` continues using `min(term_cols, RULE_COLS)`.
-  - `_format_closing_status()` handles `term_cols=None` fallback cleanly when `MAX_CARD_COLS` is `None`.
-  - Covered by unit tests in `tests/test_ui.py` and `tests/test_ui_prompt.py` (testing both `MAX_CARD_COLS = None` and integer `MAX_CARD_COLS` override), `AGENTS.md` and `docs/adr/0004-two-card-tui-layout.md` are updated, and `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
-- Review (a792de1 — changes requested):
-  - Delivered & verified:
-    - `src/ui.py` (`MAX_CARD_COLS: int | None = None`, `card_cols()`, `rule_cols()`, `format_safety_box()`) defaults inline cards to full terminal width (`max(1, cols)`) while preserving integer capping (`max(1, min(cols, MAX_CARD_COLS))`), keeping `RULE_COLS = 48` independent by passing raw `term_cols` to `_render_block()` (matching `format_clipboard_box()`), and leaving `card_min_cols` untouched.
-    - `src/ui_prompt.py` (`_format_closing_status()`) replaces the `StopIteration` fallback from `MAX_CARD_COLS` to `80` so `MAX_CARD_COLS = None` never passes `None` into `card_cols()`.
-    - `docs/adr/0004-two-card-tui-layout.md` (`Inline cards`) and `AGENTS.md` accurately document `MAX_CARD_COLS: int | None = None`, unchanged `RULE_COLS = 48`, open-right borders, and non-`SIGWINCH` inline prompt behavior.
-    - `tests/test_ui.py` (`test_inline_card_open_right_borders_and_width_caps`, `test_step_cards_cap_width_and_render_phase_sections`), `tests/test_ui_prompt.py` (`test_closing_status_fallback_and_optional_card_cap`), and `tests/test_runner.py` (passing `term_cols=100` to `_assert_inline_status()`) cover both `MAX_CARD_COLS = None` and integer caps (`40`, `50`, `70`) plus `StopIteration` fallback.
-    - Verification passed on Python 3.9.6: `bash -n install.sh`, `ast.parse` on modified Python files, `python3 build.py --check`, and `python3 -m unittest discover -s tests` (`Ran 381 tests in 26.438s`, `OK`). No `MAX_CARD_COLS` CLI flag, environment variable, or config key was added.
-    - Manual checks confirmed `card_cols(120)`/`card_cols(30)`/`rule_cols(120)` across `MAX_CARD_COLS` values `None`, `70`, `40`, `0`, and `-5`, and confirmed `format_safety_box()`, `format_prompt_box()`, and `format_info_box()` expand up to `120` columns while keeping top/bottom rules at `48` columns.
-  - To fix:
-    1. **Medium — User-facing documentation drift in `README.md:178` (`Interactive TUI & Keyboard Shortcuts`):** `README.md` still states inline cards "wrap long lines at up to 70 columns behind an open-right `│ ` left bar (top and bottom rules are at most 48 columns wide; no right border is drawn)", left over from `739123e` (`F130`). `a792de1` reversed that default to full terminal width (`MAX_CARD_COLS: int | None = None`), so `README.md` directly contradicts the implemented behavior, `AGENTS.md`, and `docs/adr/0004-two-card-tui-layout.md`. Update `README.md:177-181` to state that inline TUI cards use the full terminal width by default (with optional in-code `MAX_CARD_COLS` cap in `src/ui.py`) while keeping `48`-column rules, open-right borders, and non-`SIGWINCH` behavior documented accurately, and re-run `python3 build.py --check`.
-    2. **Informational (non-blocking notes):** `tests/test_ui.py:971` retains the method name `test_step_cards_cap_width_and_render_phase_sections` after changing its assertion to `160`; `tests/test_ui.py:1882-1883` has an extra blank line before `test_colorize_bundle_lines_styles_system_and_user_group_rows`; and `docs/adr/0004-two-card-tui-layout.md:4-5` still lists its prior revision metadata (`2026-12-12`, `F125`/`F128`/`F126`).
-
----
-
+- ✅ [DONE] F140: Expand inline cards to full terminal width by default with optional MAX_CARD_COLS cap — *2026-12-24, verified: a792de1 full-width inline cards and 96d91b9 README.md/ADR 0004 sync pass build check and 381 tests; two non-blocking test style notes left as-is* · depends: `F139`
 - ✅ [DONE] F141: Simplify shell_lex.py and fail-closed python -c risk scanning — *2026-12-24, Verified remote-exec -c revert, AGENTS.md advisory boundaries, valid Bash 3.2 fail-closed fixtures (51/51 pass bash -n), negative echo/grep checks, build check, and 380 passing tests* · depends: `F136`
 - ✅ [DONE] F142: Add --system and --user bundle split output to run --show — *2026-12-24, verified: split_bundle_by_scope() extracted to src/bundle_plan.py with default Bash-rule preservation and no EMBEDDED_RULE_API ref, split_bundle_for_api() delegates cleanly, run --show [<session>[/0]] --system|--user outputs raw scope text for active/archived sessions with help and README docs, build check and 380 tests pass (892d72b)*
 - ✅ [DONE] F136: Extract compact shell lexer and simplify static python -c risk scanning — *2026-12-23, Verified 375f8ea (Bash 3.2 case syntax test fix); 378 tests, build --check, and install.sh pass* · depends: `B38`, `F135 -> F137 -> B44 -> B45 -> F139`
