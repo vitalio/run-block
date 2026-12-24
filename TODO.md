@@ -1,17 +1,3 @@
-### 🔎 [REVIEW] F160: Auto-append conflicting step when reopening a session
-
-> - **Depends on:** `F159`
-> - **Note:** Auto-append conflicting step on reopened sessions via auto_append setting
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/runner.py` (`_detect_step_conflict()`, `_resolve_step_conflict()`), `src/ui_dialogue.py`, `src/config.py`, `src/header.py`, `README.md`, tests.
-- When a step is run on a reopened session and its label already exists (conflict), resolve it automatically as `Append as <next label>` instead of asking. If the block already targets the correct next step there is no conflict and nothing is appended. New setting `auto_append` (`RUN_BLOCK_AUTO_APPEND`, default `true`); `false` restores the current Append / Overwrite choice. Overwrite stays reachable manually.
-- Acceptance criteria:
-  - Tests: conflict + `auto_append=true` appends without a prompt; correct next step runs unchanged; `false` keeps the dialogue; `-y` path stays consistent with it.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### ⚪ [NEW] D4: Design workspace state fingerprinting and drift detection across steps
 
 > - **Depends on:** `F92`, `F93`, `D9`
