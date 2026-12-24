@@ -1,7 +1,7 @@
-### 🔎 [REVIEW] F159: Add auto-confirm settings for START STEP and END STEP cards
+### 🎯 [NEXT] F159: Add auto-confirm settings for START STEP and END STEP cards
 
 > - **Depends on:** `F158`, `F161`, `F162`
-> - **Note:** Added auto_confirm_start, auto_confirm_allow, auto_confirm_end_bytes settings
+> - **Note:** changes requested: missing tests for syntax-error exclusion and --json-out END budget
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/config.py` (`_SETTING_SPECS`; keep all new keys out of `PROJECT_SETTING_ALLOWLIST`), `src/header.py`, `src/ui_prompt.py` (`confirm_execution()`, `offer_clipboard_copy()` and the END STEP flow), `src/safety.py` (risk category names), `src/runner.py`, `README.md`, `tests/test_ui_prompt.py`, `tests/test_cli.py`.
@@ -14,6 +14,12 @@
 - Acceptance criteria:
   - Tests cover each setting, every exclusion above, the `min()` rule, and unchanged behavior with defaults and with `-y`.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Review (e84a21d — changes requested):
+  - Delivered & verified: three settings in `src/config.py` (kept out of `PROJECT_SETTING_ALLOWLIST`), `--config` validation of unknown categories in `src/cli.py`, `confirm_execution()` auto-start and `offer_clipboard_copy()` END budget with the `min()` rule, README/help entries; build, `--check` and 418 unit tests pass.
+  - To fix:
+    1. `tests/test_runner.py` (or `tests/test_ui_prompt.py`): add a test that a script with a syntax error is never auto-started with `auto_confirm_start=clean` (syntax validation runs before `confirm_execution()` in `src/runner.py`), as required by "every exclusion above".
+    2. `tests/test_json_api.py`: add a test covering `--json-out` with `RUN_BLOCK_AUTO_CONFIRM_END_BYTES` (END STEP budget applied, large_output_bytes cap kept) so the README claim "Also applies with --json-out" is verified, not just asserted.
 
 ---
 
