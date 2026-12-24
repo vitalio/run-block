@@ -1,3 +1,20 @@
+### ✅ [DONE] F163: Refresh ADR 0005 wording after profile shim removal
+
+> - **Note:** 2026-12-24, review passed: ADR 0005 section 7 refreshed, no stale MAJOR/deprecation claims; build check and 422 tests pass
+
+Update `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`, section 7 (Extraction and compatibility), the "breaking change: `MAJOR` release" bullet, and keep Consequences consistent.
+
+- Replace the `MAJOR` claim with: the removal shipped as a breaking `MINOR` release, since the project stays on `0.x` (see `AGENTS.md` version line).
+- Replace the deprecation-error and `--config` warning wording for `-P` / `--profile` and the legacy `profiles`, `default_profile`, `roles` keys with a statement that the shims are removed. The flag is now an unknown option, and legacy keys are no longer special-cased.
+- Drop the "A later task drops the deprecated flag handling" sentence.
+- Keep the ADR in English and do not change the other sections.
+
+Acceptance criteria:
+- `grep -n "MAJOR\|deprecat" docs/adr/0005-*.md` finds no stale claims.
+- `python3 build.py --check` and `python3 -m unittest discover -s tests` still pass.
+
+---
+
 ### ✅ [DONE] F160: Auto-append conflicting step when reopening a session
 
 > - **Depends on:** `F159`
@@ -281,26 +298,7 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 
 ---
 
-### ✅ [DONE] F144: Add common --json envelope, session --json commands, --no-archive, and ext/ artifacts for external brokers
-
-> - **Depends on:** `B50`
-> - **Note:** 2026-12-24, Review passed: envelope, session --json commands, --no-archive, --report-file and ext/ round trip verified; build and 403 tests pass
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`), `src/inspect_cmd.py` (`cmd_list()`, `cmd_show()`, `cmd_done()`), `src/bundle.py`, `src/session_meta.py`, `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`.
-- Implement the ADR 0005 envelope and session commands without changing default human-readable output:
-  - Add a single record builder (derived from `<session>/meta.json` and `<step>/meta.json`) and the envelope `{"schema": 1, "ok": ..., "error": {"code", "message"}}` with exit codes `0` / `1` / `2`, diagnostics on `stderr`.
-  - `run --start --json` returns `session`, `session_dir`, `workdir`, `sandbox`, `next_step`, `headers`, `bundle_plan`.
-  - `run --list [--archive] [--filter TEXT] [session] --json` and `run --show [session[/step]] [--part N | --script | --out | --system | --user] --json` read active sessions and archives in memory or restore them transparently.
-  - `run --done [session] [-m NOTE] [--report-file PATH] [--no-archive] --json` persists the full `completed_report`; `--no-archive` skips `auto_archive` so `run --clean <session>` can pack the session later.
-  - Preserve `<session>/ext/<tool>/` files through archiving and restoration.
-- Acceptance criteria:
-  - Default interactive `run` output and cards are unchanged.
-  - Unit tests cover the envelope, error codes, and `--json` schemas for `--start`, `--list`, `--show`, and `--done` (active and archived sessions, `--no-archive`, `ext/` round trip).
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F144: Add common --json envelope, session --json commands, --no-archive, and ext/ artifacts for external brokers — *2026-12-24, Review passed: envelope, session --json commands, --no-archive, --report-file and ext/ round trip verified; build and 403 tests pass* · depends: `B50`
 - ✅ [DONE] B50: Parse only the cd target before compound operators in _classify_shell_stmt — *2026-12-24, review passed: cd target split from tail, tests and build check pass* · depends: `F147`
 - ✅ [DONE] F147: Add e(dit) to END STEP, NOT RUN, SYNTAX ERROR and other inline cards — *2026-12-24, Review passed: e(dit) offered on END STEP/NOT RUN/SYNTAX ERROR cards when artifact exists, reuses _edit_inline, tests/docs/ADR updated; build and 394 tests pass* · depends: `F146`
 - ✅ [DONE] F146: Add e(dit) to START SESSION and START STEP inline cards — *2026-12-24, Reviewed: inline e(dit) on START STEP and START SESSION verified; build and 392 tests pass* · depends: `F145`

@@ -1,20 +1,3 @@
-### 🔎 [REVIEW] F163: Refresh ADR 0005 wording after profile shim removal
-
-> - **Note:** reviewing: ADR 0005 wording refreshed
-
-Update `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`, section 7 (Extraction and compatibility), the "breaking change: `MAJOR` release" bullet, and keep Consequences consistent.
-
-- Replace the `MAJOR` claim with: the removal shipped as a breaking `MINOR` release, since the project stays on `0.x` (see `AGENTS.md` version line).
-- Replace the deprecation-error and `--config` warning wording for `-P` / `--profile` and the legacy `profiles`, `default_profile`, `roles` keys with a statement that the shims are removed. The flag is now an unknown option, and legacy keys are no longer special-cased.
-- Drop the "A later task drops the deprecated flag handling" sentence.
-- Keep the ADR in English and do not change the other sections.
-
-Acceptance criteria:
-- `grep -n "MAJOR\|deprecat" docs/adr/0005-*.md` finds no stale claims.
-- `python3 build.py --check` and `python3 -m unittest discover -s tests` still pass.
-
----
-
 ### 🎯 [NEXT] F165: Add run --start --json-out PATH: render START SESSION card and write the start document
 
 - Bump: `MINOR`
