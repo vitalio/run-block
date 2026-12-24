@@ -1,6 +1,18 @@
+### 🎯 [NEXT] B54: Strip shell redirections from the cd target in BLOCK PLAN and START STEP Workdir line
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/safety.py` (`_split_cd_tail()`, `_classify_shell_stmt()` cd branch), `tests/test_safety.py`, `tests/test_ui.py`.
+- Bug: for `cd /path 2>/dev/null && pwd` the cd target becomes `/path 2>/dev/null`, so it never equals Workdir and `START STEP` renders `Workdir: /path  (cd -> /path 2>/dev/null)`. B50 split only at `&&`, `||`, `;`, `|` and left redirections in the target.
+- Cut unquoted redirection words (`2>/dev/null`, `>f`, `>>f`, `&>f`, `2>&1`, `<f`) off the cd argument; keep the redirection text out of `cd_dirs`, and keep classifying the real tail as before.
+- Acceptance criteria:
+  - `cd <Workdir> 2>/dev/null && pwd` yields no `cd_dirs`, so the Workdir line has no `(cd -> ...)` suffix; `cd /other 2>/dev/null` yields `cd_dirs == ["/other"]`; quoted `cd "a 2>b"` is unchanged.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### 🎯 [NEXT] F165: Add run --start --json-out PATH: render START SESSION card and write the start document
 
-> - **Depends on:** `F168`
+> - **Depends on:** `B54`
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/cli.py`, `src/bundle.py` (`cmd_start()`, `render_start_session_card()`), `src/json_api.py` (`start_doc()`), `README.md`, tests.
