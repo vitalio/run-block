@@ -375,8 +375,8 @@ run --show s1 --user
   failure message shown by `--show`, and `meta.json` stores the structured
   outcome (`ok`, `failed`, `syntax-error`, `not-run`, `aborted`, `saved`), exit
   code, duration, optional `fix_target`, and model `reasoning` (also saved to
-  `plan.md`). Steps created from a model reply (`run -r`, `run -rc`, or an API
-  turn) also keep the untouched reply text in `reply.raw`.
+  `plan.md`). Steps created from a model reply (`run -r` or `run -rc`) also
+  keep the untouched reply text in `reply.raw`.
 - **Error summary & syntax context**: `END STEP` extracts its `Error:` summary
   line from the last meaningful line of `out` (preferring the last `Traceback`
   exception line when output ends with a generic test-runner summary tail). Both
