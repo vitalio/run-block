@@ -1,3 +1,24 @@
+### ✅ [DONE] F152: Remove model profile settings, deprecate -P/--profile, and finalize secret scrubbing
+
+> - **Depends on:** `F151`
+> - **Note:** 2026-12-24, Review passed: profile settings removed, -P exits 2, legacy keys warned, scrubbing verified in all modes, help rows restored; 407 tests pass
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/config.py` (`RUN_BLOCK_MODEL*`, `RUN_BLOCK_CACHE`, `RUN_BLOCK_COMPACT_TOKENS`, profile and role settings), `src/session_meta.py` (`persist_session_profile()`), `src/cli.py`, `src/sandbox.py` (`scrub_child_env()`), `src/header.py`.
+- Remove model profile, role-routing, cache, and compaction settings and the `"profile"` meta key; make `-P` / `--profile` exit `2` with a deprecation message naming the removal and the external alternative; ignore legacy `profiles`, `default_profile`, and `roles` keys in `config.json` with a warning in `--config`.
+- Keep `scrub_child_env()` stripping `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` in `off`, `nonet`, and `strict` modes.
+- Acceptance criteria:
+  - Tests cover the `-P` error, the legacy config warning, and scrubbing of every listed variable in all sandbox modes.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Review (69d8758 — changes requested):
+  - Delivered & verified: profile/role/cache/compaction settings removed, `-P`/`--profile` exits 2 with message, legacy keys warned in `--config`, `SCRUBBED_ENV_VARS` covers all nine variables in all modes; build, build --check and 407 tests pass.
+  - To fix:
+    1. `src/header.py` `HELP_OPTIONS`: the commit also deleted the rows for `--sandbox [MODE]`, `--json-out PATH` and `--expect-sha256 H`. These options are still implemented (`src/cli.py`) and documented in `README.md`, so `--help` no longer lists them. Restore the three rows and add a `test_cli.py` help assertion for them.
+    2. `tests/test_sandbox.py`: `fake_providers` is now a hand-copied subset; assert against `SCRUBBED_ENV_VARS` instead.
+
+---
+
 ### ✅ [DONE] F151: Remove the built-in LLM API client and decouple the UI and CLI from src/agent.py
 
 > - **Depends on:** `F149`, `F150`
@@ -432,28 +453,7 @@
 
 ---
 
-### ✅ [DONE] F139: Raise inline Stats yellow-to-red token color threshold from 30k to 50k
-
-> - **Depends on:** `F135`, `F137 -> B44 -> B45`
-> - **Note:** 2026-12-22, Verified 50k yellow-to-red inline Stats token color threshold (_STATS_TOK_MID_MAX = 50_000), preserved LARGE_OUTPUT_WARN_BYTES, Parts, bright=True, and NO_COLOR/non-TTY invariants, and passed 372 unit tests and build check.
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/ui.py` (`_STATS_TOK_LOW_MAX`, `_STATS_TOK_MID_MAX`, `_stats_token_color()`), `tests/test_ui.py` (`test_stats_token_color_grading_across_cards_and_wraps()`).
-- Raise the inline card `Stats:` yellow-to-red token threshold `_STATS_TOK_MID_MAX` in `src/ui.py` from `30_000` to `50_000` while keeping `_STATS_TOK_LOW_MAX = 10_000`:
-  1. **Token color-grading bands (`src/ui.py`)**:
-     - Keep `parsed_hi <= 10_000` (`<= 10.0k`) bold green (`_STATS_TOK_LOW_COLOR = "\x1b[1;32m"`).
-     - Expand bold yellow (`_STATS_TOK_MID_COLOR = "\x1b[1;33m"`) to `10_000 < parsed_hi <= 50_000` (`10.1k .. 50.0k`).
-     - Render bold red (`_STATS_TOK_HIGH_COLOR = "\x1b[1;31m"`) for `parsed_hi > 50_000` (`>= 50.1k`).
-     - Keep `LARGE_OUTPUT_WARN_BYTES = 100_000` (outbound clipboard copy warnings/confirmations), `Parts` table fragment highlight thresholds (`HEAVY_ACCENT_TOK = 3000`, `HEAVY_WARN_TOK = 10000` in `src/bundle_view.py`), fullscreen `bright=True` `_colorize_kv_line()` / `_colorize_kv_lines()` invariance, and `NO_COLOR` / non-TTY plain-text output unchanged.
-  2. **Unit tests (`tests/test_ui.py`)**:
-     - Update `test_stats_token_color_grading_across_cards_and_wraps()` for the `50_000` (`50.0k` / `50.1k`) yellow-to-red cutoff across single-value and range spans, exact `_phase_stats_line()` byte-length rounding boundaries around `10.0k`/`10.1k` and `50.0k`/`50.1k`, wrapped continuation splits (`mid_range`), `NOT RUN` red-tier fixture (`> 50.0k` tokens), and `> 100_000`-byte `END STEP` outputs (verifying `100_001`-byte and `120_000`-byte outputs grade yellow while `> 50.0k`-token outputs grade red, including narrow 40-column wraps).
-- Acceptance criteria:
-  - Inline card `Stats:` token spans across `START SESSION`, `START STEP`, `END STEP`, `SYNTAX ERROR`, and `NOT RUN` render bold green for `parsed_hi <= 10_000` (`<= 10.0k`), bold yellow for `10_000 < parsed_hi <= 50_000` (`10.1k..50.0k`), and bold red for `parsed_hi > 50_000` (`>= 50.1k`), including when wrapped across continuation lines.
-  - `LARGE_OUTPUT_WARN_BYTES = 100_000`, `Parts` table thresholds, fullscreen `bright=True` rendering, and `NO_COLOR` / non-TTY plain-text output remain unchanged.
-  - Updated unit tests in `tests/test_ui.py` cover all three threshold bands, exact rounding boundaries, wrapped token spans, and `> 100_000`-byte `END STEP` yellow and red outputs, and `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F139: Raise inline Stats yellow-to-red token color threshold from 30k to 50k — *2026-12-22, Verified 50k yellow-to-red inline Stats token color threshold (_STATS_TOK_MID_MAX = 50_000), preserved LARGE_OUTPUT_WARN_BYTES, Parts, bright=True, and NO_COLOR/non-TTY invariants, and passed 372 unit tests and build check.* · depends: `F135`, `F137 -> B44 -> B45`
 - ✅ [DONE] B45: Show executed command first in Script summaries for inline env assignments and env wrappers — *2026-12-22, verified quote-aware leading env/wrapper splitting, unquoted parameter expansions, numeric/named FD redirection guards, \*_CWD continuations/unsets, env -u identifier validation, core-command summary tags, and 372 passing unit tests* · depends: `F137 -> B44`
 - ✅ [DONE] B44: Fix NOT RUN clipboard handoff, multiline box wrapping, and --fix backslash-anchor diagnostics — *2026-12-22, verified a3f30c1: single-card NOT RUN clipboard handoff with optional r(epair) in cmd_fix and resolvable-session cmd_run_reply split_err routing, embedded newline splitting across inline box rendering and line-by-line anchor previews, and --fix backslash-collapse guard with raw-string hints* · depends: `F137`
 - ✅ [DONE] F137: Extract secret scanning, OS sandbox builder, and --fix AST validator from safety.py — *2026-12-22, verified b6a17f1: secret scanning, scrub_child_env, and OS sandbox builder extracted into src/sandbox.py; --fix AST validation and SAFE_FIX_BUILTINS moved into src/fix.py; 366 tests pass* · depends: `B38`, `F135`
