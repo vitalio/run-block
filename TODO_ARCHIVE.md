@@ -1,3 +1,19 @@
+### ✅ [DONE] F173: Publish with a history free of internal references
+
+> - **Depends on:** `B56`
+> - **Note:** 2026-12-24, History rewritten with tags preserved: denylist scans of all commits, diffs, and tags are clean; authors unified; tests and todo --check pass. Old history kept in a local mirror backup; not pushed.
+
+Problem: earlier commits (including one whose subject line and others whose diffs name an internal tool) contain references removed from the tree, so pushing the current history to a public remote would expose them. Rewriting or pushing is decided and approved by the user at that time.
+
+Target: a repository history in which no commit message, diff, tag, or author field matches the local denylist described in `AGENTS.md`, for example a fresh history started from the cleaned tree or a filtered rewrite; the old history is kept as a local backup outside the repository.
+
+Acceptance criteria:
+- `git log --all -p` and `git log --all --format=%B%an%ae` piped through `grep -i -f <denylist>` print nothing.
+- `todo --check` and the test suite pass on the rewritten history.
+- Author identity matches the intended public owner.
+
+---
+
 ### ✅ [DONE] B56: Remove internal tool and company references from the tree; keep run-block abstract
 
 > - **Note:** 2026-12-24, Reviewed: denylist scan of tracked files is clean, ADR neutralized, AGENTS.md rule and verification added; todo --check, build --check and 441 tests pass. Note: older commit message 33c7839 still names a tool (history rewrite not done).
@@ -290,19 +306,7 @@ Problem: `summarize_script_actions()` shows `(no detected operations)` for lines
 
 ---
 
-### ✅ [DONE] B53: Roll the version back to the 0.x line
-
-> - **Note:** 2026-12-24, Pass: VERSION, src/header.py placeholder and built run agree on 0.62.0; no 1.x strings; build --check and 412 tests pass. Note: local/remote v1.0.0 and v1.0.1 tags still exist (owner-approved deletion not performed)
-
-- Bump: `MINOR` (computed from the reset base below)
-- Affected files/symbols: `VERSION`, `src/header.py` (`VERSION`), built `run`, `README.md` and `install.sh` if they mention `1.x`.
-- The `1.0.0` / `1.0.1` releases were cut by mistake: the project is still in active development and stays on `0.x`. Reset the `VERSION` base to the last `0.x` release (`v0.61.0`) so the next release continues the `0.x` line and carries all changes made since.
-- Acceptance criteria:
-  - `VERSION` and `VERSION` in `src/header.py` and the built `run` agree and have major `0`; no `1.x` version strings remain in docs or scripts.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] B53: Roll the version back to the 0.x line — *2026-12-24, Pass: VERSION, src/header.py placeholder and built run agree on 0.62.0; no 1.x strings; build --check and 412 tests pass. Note: local/remote v1.0.0 and v1.0.1 tags still exist (owner-approved deletion not performed)*
 - ✅ [DONE] F143: Compress _scan_shell() and summarize_script_actions() heuristics — *2026-12-24, Review pass: net -301 lines (3085 -> 2784), helper removed, build and 412 tests pass; F162 recorded for pre-existing summary gap* · depends: `F141`
 - ✅ [DONE] F156: Execute proposed fix steps and write --json-out for --fix — *2026-12-24, Review passed: build check and 411 tests OK; --fix runs proposed fix steps with --json, --json-out, --expect-sha256* · depends: `F155`
 - ✅ [DONE] F155: Document the proposed step outcome in AGENTS.md and show it in step cards — *2026-12-24, Review passed: AGENTS.md lists proposed outcome, format_step_status labels it, START STEP reasoning test added; build and 408 tests OK*
