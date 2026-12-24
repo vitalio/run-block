@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from helpers import RunBlockTestCase
@@ -433,6 +435,36 @@ class JsonStepExecutionTests(RunBlockTestCase):
         self.assertEqual(doc["outcome"], "aborted")
         self.assertEqual(doc["exit_code"], 130)
         self.assertEqual(doc["tool_result"], "[s1/2] NOT RUN: aborted by user")
+
+    def test_json_out_edited_script_hashes_and_findings(self):
+        self._start()
+        prop = self._propose()
+        script = self.tmp / "s1" / "1" / "block.sh"
+        edited_text = "echo edited\nrm -rf build-dir\n"
+
+        def _edit(label, text, **kwargs):
+            script.write_text(edited_text, encoding="utf-8")
+            return True, ""
+
+        out = self.tmp / "edited.json"
+        with unittest.mock.patch.object(self.mod, "confirm_execution", side_effect=_edit), \
+             unittest.mock.patch.object(self.mod, "offer_clipboard_copy"):
+            proc = self._run(["--json-out", str(out), "s1/1"], input="")
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        doc = json.loads(out.read_text(encoding="utf-8"))
+        self.assertTrue(doc["edited"])
+        self.assertEqual(doc["proposed_sha256"], prop["proposed_sha256"])
+        self.assertEqual(doc["script_sha256"], hashlib.sha256(edited_text.encode("utf-8")).hexdigest())
+        self.assertNotEqual(doc["script_sha256"], doc["proposed_sha256"])
+        self.assertTrue(doc["syntax_ok"])
+        plan = self.mod.analyze_script(
+            edited_text, work_dir=self.mod.get_work_dir(self.tmp / "s1"), label="s1/1",
+            mounts=self.mod.get_session_mounts(self.tmp / "s1"),
+        )
+        self.assertEqual(doc["findings"], list(plan.get("findings") or []))
+        self.assertIn("edited", doc["tool_result"])
+        meta = self._meta()
+        self.assertEqual((meta["edited"], meta["script_sha256"]), (True, doc["script_sha256"]))
 
     def test_json_step_flags_require_step_ref(self):
         proc = self._run(["--expect-sha256", "abc", "--list"])
