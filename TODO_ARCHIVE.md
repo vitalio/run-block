@@ -1,3 +1,17 @@
+### ✅ [DONE] F171: Mark a session as cancelled: cancelled marker, --list/--clean handling, step refusal
+
+> - **Note:** 2026-12-24, Review passed: marker, list/JSON, step refusal verified; build, 434 tests, todo --check OK
+
+Affected: `src/session_meta.py` (new `mark_session_cancelled(sdir)` writing a `cancelled` marker file in the session directory, like the step-level `aborted` marker), `src/json_api.py` (`session_record` exposes the cancelled state), `src/inspect_cmd.py` / `src/session_meta.py` (`--list` shows the session as cancelled; `--clean` packs or removes it like an aborted one), `src/runner.py` (running a step on a cancelled session is refused with exit 2 and a clear message, no `SESSION COMPLETED` prompt), `tests/test_session_meta.py`, `tests/test_runner.py`, `tests/test_cli.py`.
+
+Acceptance criteria:
+- The marker is created only by `mark_session_cancelled`; the session directory is kept.
+- `--list` and `--list --json` report a cancelled session; `--clean` handles it like an aborted one.
+- `<session>/<step>`, `--fix` and `--retry` on a cancelled session exit 2 without creating a step.
+- Sessions without the marker behave exactly as before.
+
+---
+
 ### ✅ [DONE] B55: Handle leading and attached redirections in the cd target
 
 > - **Note:** 2026-12-24, Reviewed: redirections stripped via unquoted-position regex; acceptance cases covered; build and 432 tests pass
@@ -275,14 +289,7 @@ Problem: F148 added the `proposed` outcome to `STEP_OUTCOMES` (`src/session_meta
 
 ---
 
-### ✅ [DONE] F157: Remove stale chat.json fixtures from archive tests
-
-> - **Note:** 2026-12-24, Verified: chat.json fixtures and unused meter limit removed, build check and 407 tests pass
-
-tests/test_inspect_cmd.py (around lines 505-569) and tests/test_cli.py (around lines 1279-1341) still create and assert chat.json as a session archive member, although chat.json is no longer produced or read. Also src/ui_ribbon.py and src/ui_sections.py pass a hardcoded limit of 0 to the context meter, a placeholder left after the compaction threshold was removed. Impact: tests describe a removed artifact; low severity.
-
----
-
+- ✅ [DONE] F157: Remove stale chat.json fixtures from archive tests — *2026-12-24, Verified: chat.json fixtures and unused meter limit removed, build check and 407 tests pass*
 - ❌ [CANCELED] B51: Document the proposed step outcome in AGENTS.md — *2026-12-24, Duplicate of F155*
 - ✅ [DONE] F153: Update README, AGENTS.md, and embedded rules for the JSON runner contract — *2026-12-24, Review passed: README/AGENTS.md document the JSON runner contract; stale API-agent references removed; build and 407 tests pass* · depends: `F152`
 - ✅ [DONE] F152: Remove model profile settings, deprecate -P/--profile, and finalize secret scrubbing — *2026-12-24, Review passed: profile settings removed, -P exits 2, legacy keys warned, scrubbing verified in all modes, help rows restored; 407 tests pass* · depends: `F151`
