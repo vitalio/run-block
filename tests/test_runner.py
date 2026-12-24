@@ -1251,6 +1251,36 @@ class TestStepExecution(RunBlockTestCase):
                 self.assertEqual((calls[-1]["auto_start"], calls[-1]["auto_yes"]), (held, not held))
         self.mod._ALT_SCREEN.update(held=False, closer=None)
 
+    def test_auto_append_moves_conflicting_step_to_next_label_without_prompt(self):
+        sdir = self.mod.start_session("s1")
+        (sdir / "1").mkdir()
+        (sdir / "1" / "block.sh").write_text("echo old\n", encoding="utf-8")
+        for setting, expect_prompt in (("1", False), ("0", True)):
+            with self.subTest(auto_append=setting), \
+                 unittest.mock.patch.dict(os.environ, {"RUN_BLOCK_AUTO_APPEND": setting}):
+                fake_stdout = io.StringIO()
+                fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+                calls: list[tuple[tuple, dict]] = []
+                with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+                     unittest.mock.patch.object(self.mod, "_resolve_step_conflict", return_value=("cancel", "")) as resolve, \
+                     unittest.mock.patch.object(self.mod, "run_script", side_effect=lambda *a, **k: calls.append((a, k)) or 0), \
+                     unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+                    rc = self.mod.cmd_normal("s1/1", "echo new\n")
+                self.assertEqual(resolve.called, expect_prompt)
+                self.assertEqual(rc, 2 if expect_prompt else 0)
+                if not expect_prompt:
+                    self.assertEqual(calls[-1][0][0], "s1/2")
+
+    def test_auto_append_leaves_correct_next_step_untouched(self):
+        sdir = self.mod.start_session("s1")
+        (sdir / "1").mkdir()
+        (sdir / "1" / "block.sh").write_text("echo old\n", encoding="utf-8")
+        calls: list[tuple] = []
+        with unittest.mock.patch.dict(os.environ, {"RUN_BLOCK_AUTO_APPEND": "1"}), \
+             unittest.mock.patch.object(self.mod, "run_script", side_effect=lambda *a, **k: calls.append(a) or 0):
+            self.assertEqual(self.mod.cmd_normal("s1/2", "echo next\n"), 0)
+        self.assertEqual(calls[-1][0], "s1/2")
+
     def test_run_script_in_place_run_offers_inline_end_card_unless_pasted(self):
         script, out = self._step("echo inplace\n")
         reasons = iter(["", self.mod.PASTE_HANDOFF])

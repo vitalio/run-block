@@ -115,6 +115,7 @@ HELP_OPTIONS = (
 
 HELP_ENV = (
     ("RUN_BLOCK_AUTO_ARCHIVE=1|0", "Auto-archive completed sessions into {base_dir}/archive/ (default 1)"),
+    ("RUN_BLOCK_AUTO_APPEND=1|0", "Append a block with an existing step label as the next step (default 1)"),
     ("RUN_BLOCK_AUTO_CONFIRM_START=off|clean", "Start START STEP without Enter when it has no blocking findings (default off)"),
     ("RUN_BLOCK_AUTO_CONFIRM_ALLOW=CATS", "Comma-separated risk categories that no longer need an explicit y (default none)"),
     ("RUN_BLOCK_AUTO_CONFIRM_END_BYTES=N", "Auto-confirm END STEP handoff up to N bytes, capped by large_output_bytes (0 = off)"),
