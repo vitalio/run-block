@@ -55,6 +55,17 @@ class TestRunner(RunBlockTestCase):
         self.assertIn("Hint: check that every heredoc terminator", out)
         self.assertLess(out.index("Context (line"), out.index("END (syntax error"))
 
+    def test_syntax_error_never_auto_starts_with_auto_confirm_start(self):
+        env = {"RUN_BLOCK_AUTO_CONFIRM_START": "clean"}
+        with unittest.mock.patch.dict(os.environ, env), \
+             unittest.mock.patch.object(self.mod, "confirm_execution", return_value=(True, "")) as confirm, \
+             contextlib.redirect_stdout(io.StringIO()):
+            rc = self.mod.cmd_normal("s1/1", "if true; then\n")
+        self.assertNotEqual(rc, 0)
+        confirm.assert_not_called()
+        out = (self.tmp / "s1/1/out").read_text(encoding="utf-8")
+        self.assertIn("END (syntax error", out)
+
     def test_syntax_error_does_not_run(self):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
