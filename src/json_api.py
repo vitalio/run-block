@@ -80,7 +80,7 @@ def run_json(build_doc, start_event: dict[str, object] | None = None) -> int:
 def step_record(stem: str, meta: dict[str, object]) -> dict[str, object]:
     rec: dict[str, object] = {"step": stem, **_step_outcome_from_meta(meta)}
     rec["status"] = _step_status_from_meta(meta)
-    for key in ("proposed_sha256", "script_sha256", "edited"):
+    for key in ("fix_target", "proposed_sha256", "script_sha256", "edited"):
         if key in meta:
             rec[key] = meta[key]
     return rec
@@ -443,6 +443,23 @@ def step_run_doc(
     return step_result_doc(f"{session}/{step}")
 
 
+def fix_run_doc(
+    ref: str, auto_yes: bool, sandbox_override: str | None, reasoning: str | None, expect: str | None
+) -> dict[str, object]:
+    """Headless --json execution of a proposed fix step (`--fix <session>/<fix_step>`)."""
+    if in_run_block():
+        raise JsonError("nested", f"fix step {ref} cannot run from inside a running block")
+    session, step = parse_ref(ref, allow_fix_step=True)
+    try:
+        cmd_fix(
+            ref, read_step_stdin(ref, strict=True), auto_yes=True, sandbox_override=sandbox_override,
+            reasoning=reasoning, cli_source=True, strict=True, expect_sha256=expect,
+        )
+    except StepSourceError as exc:
+        raise _source_error(exc) from None
+    return step_result_doc(f"{session}/{step}")
+
+
 def write_json_out(path: Path, payload: dict[str, object]) -> None:
     """Atomically write the result document (sibling temporary file, then rename)."""
     path = Path(path)
@@ -459,7 +476,7 @@ def write_json_out(path: Path, payload: dict[str, object]) -> None:
 
 def run_step_json_out(ref: str, json_out: str | None, run_fn) -> int:
     """Run an interactive step; on exit write its result document to `json_out` (reject, abort, Ctrl+C too)."""
-    session, step = parse_ref(ref, allow_fix_step=False)
+    session, step = parse_ref(ref, allow_fix_step=True)
     label = f"{session}/{step}"
     err: JsonError | None = None
     pending: BaseException | None = None

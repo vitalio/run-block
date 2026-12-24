@@ -938,6 +938,8 @@ def write_step_meta(
     prev = read_step_meta(step_dir)
     if reasoning is None and isinstance(prev.get("reasoning"), str):
         reasoning = str(prev["reasoning"])
+    if not fix_target and isinstance(prev.get("fix_target"), str):
+        fix_target = str(prev["fix_target"])
     if proposed_sha256 is None and isinstance(prev.get("proposed_sha256"), str):
         proposed_sha256 = str(prev["proposed_sha256"])
     meta_file = step_dir / "meta.json"
