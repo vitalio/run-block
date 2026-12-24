@@ -1,3 +1,49 @@
+### 🎯 [NEXT] F171: Mark a session as cancelled: cancelled marker, --list/--clean handling, step refusal
+
+> - **Note:** Prerequisite of F170
+
+Affected: `src/session_meta.py` (new `mark_session_cancelled(sdir)` writing a `cancelled` marker file in the session directory, like the step-level `aborted` marker), `src/json_api.py` (`session_record` exposes the cancelled state), `src/inspect_cmd.py` / `src/session_meta.py` (`--list` shows the session as cancelled; `--clean` packs or removes it like an aborted one), `src/runner.py` (running a step on a cancelled session is refused with exit 2 and a clear message, no `SESSION COMPLETED` prompt), `tests/test_session_meta.py`, `tests/test_runner.py`, `tests/test_cli.py`.
+
+Acceptance criteria:
+- The marker is created only by `mark_session_cancelled`; the session directory is kept.
+- `--list` and `--list --json` report a cancelled session; `--clean` handles it like an aborted one.
+- `<session>/<step>`, `--fix` and `--retry` on a cancelled session exit 2 without creating a step.
+- Sessions without the marker behave exactly as before.
+
+---
+
+### 🎯 [NEXT] F172: Add run --start --confirm: confirmation at START SESSION card and cancelled start result
+
+> - **Depends on:** `F171`
+
+Affected: `src/cli.py` (`_START_FLAGS`, argument parsing), `src/bundle.py` (`start_session_from_input` flag parsing, `cmd_start`, `render_start_session_card`, cancel signalling distinct from the pre-write `StartAbort`), `src/json_api.py` (`start_doc`, `run_start_json_out`), `src/ui_prompt.py` (`offer_clipboard_copy`), `src/header.py` (flag help and flag table), `tests/`.
+
+Behaviour:
+- Opt-in `--confirm`; without it the card, clipboard offer, exit codes and json documents are unchanged.
+- With a terminal: `Enter` continues, `q`, Ctrl+C and EOF cancel. In clipboard mode `prompt` the confirmation is merged into the existing offer menu; in `auto` and `never` it is asked after the card. Without a terminal no prompt is shown and the start proceeds.
+- Cancel calls `mark_session_cancelled` (keeps the session directory) and exits 130. With `--json-out PATH` the document is written atomically with `ok: false`, error code `cancelled` and the session name, then exit 130; Ctrl+C at the card never yields `ok: true`.
+
+Acceptance criteria:
+- Tests: default `--start` unchanged; `--confirm` + Enter gives `ok: true`, exit 0; `q`, Ctrl+C, EOF give `ok: false`, code `cancelled`, exit 130, marker present, later step refused; no terminal means no prompt.
+- `--json-out` document is valid JSON on every path.
+- `--help` and the flag table document `--confirm`; embedded rules `agents/run.md` and `agents/run-api.md` untouched.
+
+---
+
+### 🎯 [NEXT] F170: Cancel a session start from the START SESSION card (--start --confirm)
+
+> - **Depends on:** `F171`, `F172`
+
+Terminal task: opt-in `run --start --confirm` lets a wrapping launcher learn that the operator abandoned the session at the START SESSION card.
+
+Delivered by the prerequisites: the session `cancelled` marker with `--list`/`--clean` handling and step refusal, and the `--confirm` flag with the confirmation prompt, exit 130 and the `cancelled` json document.
+
+Remaining here: document the flag and the `cancelled` marker in `README.md`, add the cross-file invariant to `AGENTS.md`, and run `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` green.
+
+Acceptance criteria: both prerequisites done; `README.md` and `AGENTS.md` updated; embedded rules untouched; verification green.
+
+---
+
 ### ⚪ [NEW] D4: Design workspace state fingerprinting and drift detection across steps
 
 > - **Depends on:** `F92`, `F93`, `D9`, `F168`
