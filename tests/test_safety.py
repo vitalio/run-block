@@ -78,6 +78,38 @@ class TestSafety(RunBlockTestCase):
                 if not expected:
                     self.assertEqual(texts, [])
 
+    def test_git_history_category(self):
+        flagged = [
+            "git commit -m x", "git -C /tmp/r commit -m x", "git add . && git commit -m x",
+            "git tag v1", "git tag -a v1 -m x", "git merge topic", "git cherry-pick abc",
+            "git revert HEAD", "git am p.patch", "git stash", "git notes add -m x",
+            "git replace a b", "git reflog expire --all", "git gc --prune=now",
+            "git update-ref -d refs/x", "git symbolic-ref HEAD refs/heads/x",
+            "git branch topic", "git branch -m a b", "git branch -d a", "git switch -c topic",
+            "git checkout -b topic", "git -c user.name=x commit -m x",
+        ]
+        silent = [
+            "git log --oneline", "git status", "git diff", "git branch", "git branch --list",
+            "git branch -a", "git tag", "git tag -l", "git tag --list 'v*'", "git commit-tree HEAD^{tree}",
+            "git show HEAD",
+        ]
+        for line in flagged:
+            with self.subTest(line=line):
+                cats = [f["category"] for f in self.mod.scan_script_risks(line)]
+                self.assertIn("git-history", cats)
+        for line in silent:
+            with self.subTest(line=line):
+                self.assertEqual(self.mod.scan_script_risks(line), [])
+        for line, cat in (("git push origin main", "git-push"), ("git branch -D x", "git-destructive")):
+            with self.subTest(line=line):
+                cats = [f["category"] for f in self.mod.scan_script_risks(line)]
+                self.assertEqual(cats, [cat])
+        os.environ["RUN_BLOCK_SAFETY_DISABLE"] = "git-history"
+        try:
+            self.assertEqual(self.mod.scan_script_risks("git commit -m x"), [])
+        finally:
+            os.environ.pop("RUN_BLOCK_SAFETY_DISABLE", None)
+
     def test_custom_safety_rules_and_disable(self):
         os.environ["RUN_BLOCK_SAFETY_DISABLE"] = "external-write"
         os.environ["RUN_BLOCK_SAFETY_RULES"] = r"prod-db=\bpsql\b.*prod; privilege-system=\bsudo\s+reboot\b"

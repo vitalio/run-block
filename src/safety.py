@@ -13,6 +13,18 @@ RISK_RULES: list[tuple[str, str, re.Pattern[str]]] = [
         re.compile(r"\bgit\s+(?:-C\s+\S+\s+)*push\b"),
     ),
     (
+        "git-history",
+        "Git history change",
+        re.compile(
+            r"\bgit\s+(?:(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace)\s+\S+|--?[A-Za-z][\w=./-]*)\s+)*"
+            r"(?:(?:commit|merge|cherry-pick|revert|am|stash|notes|replace|update-ref|symbolic-ref)(?![\w-])"
+            r"|reflog\s+expire\b|gc\s+[^\n]*--prune\b"
+            r"|switch\s+(?:[^\n]*\s)?-[cC]\b|checkout\s+(?:[^\n]*\s)?-[bB]\b"
+            r"|tag\s+(?!-[lnv]|--(?:list|verify|contains|points-at|merged|no-merged|sort)\b)[^\s;&|]"
+            r"|branch\s+(?:-[mMcCdDfut]\b|--(?:move|copy|delete|force|track|set-upstream-to|unset-upstream)\b|[^-\s;&|]))"
+        ),
+    ),
+    (
         "net-write",
         "network or remote file write",
         re.compile(
@@ -1028,6 +1040,7 @@ def scan_script_risks(script_text: str) -> list[dict[str, object]]:
     active_rules = get_active_risk_rules()
     active_cats = {cat for cat, _, _ in active_rules}
     git_dest_pat = next((pat for cat, _, pat in active_rules if cat == "git-destructive"), None)
+    prior_pats = {cat: pat for cat, _, pat in active_rules if cat in ("git-destructive", "git-push")}
     findings: list[dict[str, object]] = []
     py_eof_token: str | None = None
     py_buf: list[str] = []
@@ -1149,6 +1162,11 @@ def scan_script_risks(script_text: str) -> list[dict[str, object]]:
                 target_line = cmd_view
             if category == "git-push" and "git-destructive" in matched_shell_cats and git_dest_pat is not None:
                 target_line = git_dest_pat.sub("", target_line)
+            if category == "git-history":
+                for prior_cat in ("git-destructive", "git-push"):
+                    prior_pat = prior_pats.get(prior_cat)
+                    if prior_cat in matched_shell_cats and prior_pat is not None:
+                        target_line = prior_pat.sub("", target_line)
             if pat.search(target_line):
                 matched_shell_cats.add(category)
                 _append_shell_finding(idx, category, desc, stripped)
