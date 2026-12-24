@@ -1,3 +1,23 @@
+### ✅ [DONE] F146: Add e(dit) to START SESSION and START STEP inline cards
+
+> - **Depends on:** `F145`
+> - **Note:** 2026-12-24, Reviewed: inline e(dit) on START STEP and START SESSION verified; build and 392 tests pass
+
+- Affected files/symbols: `src/ui_prompt.py` (`confirm_execution()`, `offer_clipboard_copy()` for `START SESSION`, `_build_prompt_yes_no_suffix()`, `_on_start_step_edit`, `_on_clip_edit`, `open_script_in_editor()`), `src/ui_editor.py` (`_ExternalEditorScreen`), `README.md`, `docs/adr/0004-two-card-tui-layout.md`.
+- Inline `START STEP` gains `e(dit)`: opens the step script (`block.sh` / `fix.py`) in the external editor (`resolve_editor_command()`); on return the card is redrawn with syntax, safety findings, summary, and `(edited)` stats recomputed, and the `*.orig` backup is kept as for in-TUI edits.
+- Inline `START SESSION` gains `e(dit)`: opens the bundle `<session>/0` raw content in the external editor, then refreshes bundle meta (`refresh_bundle_meta()`) and redraws the card.
+- `prompt.md` is never part of this raw view; it stays reachable only via `p(rompt)`.
+
+- Bump: MINOR
+- Acceptance criteria:
+  - `e` / `e(dit)` is shown and handled on inline `START STEP` and `START SESSION`, and does not break `y`/`n`/`i`/`p`/copy keys.
+  - Editing the script re-validates syntax and re-scans risks before the next confirmation; an edit that breaks syntax is reported like in-TUI edits.
+  - Without a TTY or under `IN_RUN_BLOCK=1` behavior is unchanged.
+  - Tests in `tests/test_ui_prompt.py` cover key handling, redraw after edit, and editor failure.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] D9: Design machine-readable --json runner contract and extract built-in LLM API client
 
 > - **Depends on:** `F79`, `F83`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36 -> F106`, `F137 -> B44 -> B45 -> F139 -> F136 -> F141`, `F139 -> F140`, `F142`
@@ -467,26 +487,7 @@
 
 ---
 
-### ✅ [DONE] B40: Preserve vertical tree continuation bars across wrapped multi-line rows
-
-> - **Depends on:** `B39`
-> - **Note:** 2026-12-21, Verified vertical tree continuation bars and dim SGR styling across wrapped operation, box, and bundle table rows
-
-- Bump: `PATCH`
-- Fix missing vertical tree trunk connectors (`│` in UTF-8, `|` in ASCII fallback) on wrapped 2-line and multi-line tree rows across `src/ui.py` and `src/bundle_view.py`:
-  - **Problem**: `_wrap_labeled_items()` in `src/ui.py` computes `sub_indent = " " * len(prefix)` for all items, replacing non-final child branch markers (`├─ ` / `|- `) with spaces on continuation rows (`wrapped[1:]`). When a non-final sub-operation wraps onto a second (or subsequent) line in inline `START STEP` (`format_safety_box()`, `max_lines=2`) or fullscreen `i(nfo)` / `Script` plan previews (`_format_info_plan_section()` in `src/ui_info.py`), the vertical trunk `│` (`|`) disappears between sibling `├─` / `└─` nodes. Direct tree-row wrapping in `_detect_box_hanging_indent()` / `_wrap_box_line()` (`src/ui.py`) and narrow bundle-table wrapping in `_render_bundle_table()` (`src/bundle_view.py`) likewise replace active tree connectors with spaces, and `_colorize_operation_lines()` / `_colorize_bundle_lines()` do not style continuation trunk bars with `_KEY_COLOR`.
-  - **`_wrap_labeled_items()` (`src/ui.py`)**: when `sub_marker` is `"├─ "` or `"|- "` (`is_last_sub == False`), emit `"│  "` or `"|  "` in the `sub_marker` column of `sub_indent` across all continuation lines while keeping pure spaces for final children (`"└─ "` / `"\x60- "`) and non-tree items (`sub_marker == ""`).
-  - **`_detect_box_hanging_indent()` & `_wrap_box_line()` (`src/ui.py`)**: for tree rows matched by `_BOX_TAG_ITEM_RE`, `_BOX_TREE_ITEM_RE`, or pre-wrapped continuation rows with leading `│` / `|` trunk columns, build `sub_indent` of matching display width by preserving existing `│` / `|` trunk columns, converting `├─` -> `│ ` and `|-` -> `| `, and converting `└─` / `"\x60- "` and non-tree prefix tokens (step numbers, `[tag]`, table metrics) to spaces (styling continuation bars with `_KEY_COLOR` only when the input line already carries ANSI SGR, and preserving narrow-width fallbacks when `max_width - indent_w < 8`).
-  - **`_render_bundle_table()` (`src/bundle_view.py`)**: when a row carries a non-empty `tree_prefix` (`_tree_connector()`), preserve active ancestor `│  ` / `|  ` columns and convert `├─ ` -> `│  ` (`|- ` -> `|  `, `└─ ` / `"\x60- "` -> `"   "`) in the `tree_prefix` portion of `sub_indent` after blanking `cols_prefix` to spaces so wrapped `SOURCE` descriptions in `format_bundle_parts_lines()`, `START SESSION`, and `--bundle-plan` keep unbroken tree trunks.
-  - **ANSI coloring (`src/ui.py`: `_colorize_operation_lines()`, `_colorize_bundle_lines()`)**: on wrapped continuation rows containing vertical tree trunk bars (`│` / `|`), style the trunk bar(s) with `_KEY_COLOR` (`\x1b[2m`) matching first-line `├─ ` / `└─ ` connectors, apply the tag's regular `body_col` (or `_colorize_python_op_rest()` for `[python]`) strictly to the continuation description text, preserve existing plain-space continuation coloring for non-tree rows, and emit zero ANSI codes when `_use_color()` is false (`NO_COLOR` or non-TTY).
-- Acceptance criteria:
-  - 2-line and multi-line `├─` (`|-`) child operations in `START STEP` (`format_safety_box()`) and `i(nfo)` (`_format_info_plan_section()`, `build_step_sections()`) render `│` (`|`) aligned beneath `├─` (`|-`) on every continuation line, while `└─` (`"\x60- "`) final children and top-level numbered steps indent continuation lines with spaces only.
-  - Direct `_wrap_box_line()` wrapping of tree rows (including re-wrapping continuation rows and updating existing tree hanging-indent assertions in `tests/test_ui.py`) and narrow `format_bundle_parts_lines()` tree rows preserve active `│` (`|`) trunk columns across wrapped lines without exceeding `max_width`.
-  - With color enabled, continuation `│` (`|`) bars render in `_KEY_COLOR` (`\x1b[2m`) without bleeding tag `body_col` onto the trunk or dropping tag tint on the continuation description; with `NO_COLOR=1` or non-TTY output, zero ANSI escapes are emitted.
-  - Unit tests in `tests/test_ui.py` and `tests/test_bundle_plan.py` (or `tests/test_bundle_view.py`) cover 2-line and >2-line `├─` vs `└─` items, UTF-8 and ASCII fallback modes, ANSI coloring (`[read]`, `[write]`, `[python]`) and `NO_COLOR=1`, `_wrap_box_line()` tree wrapping, and narrow wrapped bundle tree rows, passing `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests`.
-
----
-
+- ✅ [DONE] B40: Preserve vertical tree continuation bars across wrapped multi-line rows — *2026-12-21, Verified vertical tree continuation bars and dim SGR styling across wrapped operation, box, and bundle table rows* · depends: `B39`
 - ✅ [DONE] B39: Disambiguate unnumbered function-body operations in START STEP preview numbering — *2026-12-21, Verified operation_items step/child classification, non-tree function-body rendering and directory grouping across START STEP and i(nfo), and unit test coverage (330224c)* · depends: `B38`
 - ✅ [DONE] B38: Skip shell function bodies and compound blocks in progress instrumentation — *2026-12-21, Verified array-literal compound depth tracking, double-quoted cmdsub case/backtick/comment lexing, += and multi-assign sh_vars resolution, post-run _pre_text filtering, and dead-symbol cleanup (4b48595)*
 - ✅ [DONE] F106: Add model-order (system/user) view mode and interactive toggle to --bundle-plan and START SESSION info — *2026-12-20, verified: scope-ordered <session>/0 assembly with ===== Session ===== anchoring, clean-bundle streaming and headerless body decoy guards, --bundle-plan --order/--tree CLI, and Step 0 o(rder) live toggle with synchronized Part log and viewer navigation* · depends: `F102`, `F108`, `F126`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36`
