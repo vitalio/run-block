@@ -1,3 +1,17 @@
+### 🔎 [REVIEW] F161: Require explicit confirmation for Git history-changing commands
+
+> - **Depends on:** `F143`, `B52`
+> - **Note:** Added git-history risk category
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/safety.py` (`RISK_RULES`, `summarize_script_actions()`), `agents/run.md` and `agents/run-api.md` only if wording needs it, `README.md`, `tests/test_safety.py`.
+- `git commit` currently matches no `RISK_RULES` entry, so START STEP is accepted with Enter. Add a category `git-history` ("Git history change") requiring explicit `y`, matching `git` (including `-C <dir>` and other leading global options) followed by any history-affecting subcommand: `commit`, `tag` (create), `merge`, `cherry-pick`, `revert`, `am`, `stash`, `notes`, `replace`, `reflog expire`, `gc --prune`, `update-ref`, `symbolic-ref`, `branch` (create/rename/delete), `switch -c`, `checkout -b`. Read-only forms (`git log`, `git status`, `git diff`, `git branch --list`, `git tag -l`) stay silent. Existing `git-destructive` and `git-push` categories keep priority. Keep matching coarse and fail-closed per the shell-analysis constraints in `AGENTS.md`; do not grow the lexer.
+- Acceptance criteria:
+  - Tests cover each listed command, `git -C` prefix, a chained `git add && git commit`, and read-only forms staying clean; the category is disableable via `safety_disable`.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### 🎯 [NEXT] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning
 
 > - **Depends on:** `F153`
@@ -20,19 +34,6 @@
 - Acceptance criteria:
   - Payloads above the setting show the same red confirmation as before, smaller ones do not; the default keeps today behavior; invalid values fall back to the default.
   - `--config` lists the new key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
-### 🎯 [NEXT] F161: Require explicit confirmation for Git history-changing commands
-
-> - **Depends on:** `F143`, `B52`
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/safety.py` (`RISK_RULES`, `summarize_script_actions()`), `agents/run.md` and `agents/run-api.md` only if wording needs it, `README.md`, `tests/test_safety.py`.
-- `git commit` currently matches no `RISK_RULES` entry, so START STEP is accepted with Enter. Add a category `git-history` ("Git history change") requiring explicit `y`, matching `git` (including `-C <dir>` and other leading global options) followed by any history-affecting subcommand: `commit`, `tag` (create), `merge`, `cherry-pick`, `revert`, `am`, `stash`, `notes`, `replace`, `reflog expire`, `gc --prune`, `update-ref`, `symbolic-ref`, `branch` (create/rename/delete), `switch -c`, `checkout -b`. Read-only forms (`git log`, `git status`, `git diff`, `git branch --list`, `git tag -l`) stay silent. Existing `git-destructive` and `git-push` categories keep priority. Keep matching coarse and fail-closed per the shell-analysis constraints in `AGENTS.md`; do not grow the lexer.
-- Acceptance criteria:
-  - Tests cover each listed command, `git -C` prefix, a chained `git add && git commit`, and read-only forms staying clean; the category is disableable via `safety_disable`.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
 ---
 
