@@ -90,9 +90,13 @@ class TestConfigSettings(RunBlockTestCase):
         self.assertFalse(self.mod.auto_confirm_start())
         self.assertEqual(self.mod.auto_confirm_allow(), frozenset())
         self.assertEqual(self.mod.auto_confirm_end_bytes(), 0)
+        self.assertFalse(self.mod.auto_confirm_reopen())
+        os.environ["RUN_BLOCK_AUTO_CONFIRM_REOPEN"] = "on"
+        self.assertTrue(self.mod.auto_confirm_reopen())
+        os.environ.pop("RUN_BLOCK_AUTO_CONFIRM_REOPEN")
         self._write_json(
             self.proj / ".run-block.json",
-            {"auto_confirm_start": "clean", "auto_confirm_allow": "git-push", "auto_confirm_end_bytes": 10},
+            {"auto_confirm_start": "clean", "auto_confirm_allow": "git-push", "auto_confirm_end_bytes": 10, "auto_confirm_reopen": "on"},
         )
         self.assertFalse(self.mod.auto_confirm_start())
         self.assertEqual(self.mod.auto_confirm_allow(), frozenset())

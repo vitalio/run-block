@@ -1640,7 +1640,7 @@ def _guard_completed_session(
     if not is_session_completed(sdir):
         return None
     session = sdir.name
-    if auto_yes or headless:
+    if auto_yes or headless or auto_confirm_reopen():
         clear_session_completed(sdir)
         return None
     rc = 2

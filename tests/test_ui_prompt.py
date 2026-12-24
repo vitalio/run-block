@@ -1342,6 +1342,24 @@ class TestUiPrompt(RunBlockTestCase):
         self.assertEqual(sink.read_bytes(), out_p.read_bytes())
         self.assertFalse(self.mod.copy_file_to_clipboard(cmd, self.tmp / "missing"))
 
+    def test_auto_confirm_reopen_clears_completed_without_prompt(self):
+        os.environ["RUN_BLOCK_AUTO_ARCHIVE"] = "0"
+        self.addCleanup(os.environ.pop, "RUN_BLOCK_AUTO_ARCHIVE", None)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_normal("s1/1", "echo one\n"), 0)
+            self.assertEqual(self.mod.cmd_done("s1"), 0)
+        sdir = self.tmp / "s1"
+        self.assertTrue(self.mod.is_session_completed(sdir))
+        args = ("s1/2", sdir, "2", sdir / "2" / "out", False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod._guard_completed_session(*args), 2)
+            self.assertEqual(self.mod.cmd_done("s1"), 0)
+        self.assertTrue(self.mod.is_session_completed(sdir))
+        os.environ["RUN_BLOCK_AUTO_CONFIRM_REOPEN"] = "on"
+        self.addCleanup(os.environ.pop, "RUN_BLOCK_AUTO_CONFIRM_REOPEN", None)
+        self.assertIsNone(self.mod._guard_completed_session(*args))
+        self.assertFalse(self.mod.is_session_completed(sdir))
+
     def test_auto_yes_keeps_interactive_tui_cards_while_headless_suppresses_them(self):
         class _Tty(io.StringIO):
             def isatty(self):

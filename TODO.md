@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F166: Add auto_confirm_reopen setting to skip the Reopen session question
+### 🔎 [REVIEW] F166: Add auto_confirm_reopen setting to skip the Reopen session question
 
 > - **Depends on:** `F164`
+> - **Note:** Added auto_confirm_reopen setting
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/runner.py` (completed-session reopen check before `prompt_yes_no_box("SESSION COMPLETED", ...)`), `src/config.py` (`_SETTING_SPECS`; not in `PROJECT_SETTING_ALLOWLIST`), `src/header.py`, `README.md`, tests.

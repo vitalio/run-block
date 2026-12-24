@@ -251,6 +251,7 @@ class TestCli(RunBlockTestCase):
             (["--config", "auto_confirm_allow=git-push,bogus-cat"], 1, "unknown risk category"),
             (["--config", "auto_confirm_allow=unicode-spoof"], 1, "invalid value"),
             (["--config", "auto_confirm_start=maybe"], 1, "invalid value"),
+            (["--config", "auto_confirm_reopen=maybe"], 1, "invalid value"),
             (["--config", "a", "b"], 1, "usage:"),
             (["--config", "--bogus"], 1, "usage:"),
             (["--config", "-p", "x"], 1, "cannot be used"),
