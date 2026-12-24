@@ -3690,7 +3690,9 @@ RISK_RULES: list[tuple[str, str, re.Pattern[str]]] = [
         "Git history change",
         re.compile(
             r"\bgit\s+(?:(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace)\s+\S+|--?[A-Za-z][\w=./-]*)\s+)*"
-            r"(?:(?:commit|merge|cherry-pick|revert|am|stash|notes|replace|update-ref|symbolic-ref)(?![\w-])"
+            r"(?:(?:commit|merge|cherry-pick|revert|am|replace|update-ref|symbolic-ref)(?![\w-])"
+            r"|stash(?![\w-])(?!\s+(?:list|show)(?![\w-]))"
+            r"|notes\s+(?:(?:-[^\s]+|--ref[=\s]\S+)\s+)*(?:add|append|edit|remove|prune|merge|copy)(?![\w-])"
             r"|reflog\s+expire\b|gc\s+[^\n]*--prune\b"
             r"|switch\s+(?:[^\n]*\s)?-[cC]\b|checkout\s+(?:[^\n]*\s)?-[bB]\b"
             r"|tag\s+(?!-[lnv]|--(?:list|verify|contains|points-at|merged|no-merged|sort)\b)[^\s;&|]"
