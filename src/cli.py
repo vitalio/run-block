@@ -364,6 +364,80 @@ def _parse_list_args(argv: list[str], usage: str) -> tuple[str | None, str | Non
     return session, query, archive_only
 
 
+def _show_usage(prog: str) -> str:
+    return f"{prog} --show [session[/step]] [--part N | --script | --out | --system | --user] [--json]"
+
+
+def _parse_show_args(argv: list[str], usage: str) -> tuple[str | None, int | None, str | None]:
+    show_only_tokens = ("--script", "--out", "--system", "--user")
+    only_flags = [a for a in argv if a in show_only_tokens]
+    show_args = [a for a in argv if a not in show_only_tokens]
+    show_rest, show_part = parse_part_option(show_args, usage)
+    if (
+        len(show_rest) > 1
+        or any(a.startswith("-") for a in show_rest)
+        or len(only_flags) > 1
+        or (only_flags and show_part is not None)
+    ):
+        raise SystemExit(f"{prog_name()}: usage: {usage}")
+    return (show_rest[0] if show_rest else None), show_part, (only_flags[0][2:] if only_flags else None)
+
+
+def _parse_done_args(argv: list[str], usage: str) -> tuple[str | None, str | None, str | None, bool]:
+    prog = prog_name()
+    note: str | None = None
+    session: str | None = None
+    report: str | None = None
+    no_archive = False
+    j = 0
+    while j < len(argv):
+        tok = argv[j]
+        if tok in ("-m", "--report-file"):
+            if j + 1 >= len(argv):
+                raise SystemExit(f"{prog}: {tok} requires an argument")
+            if tok == "-m":
+                note = argv[j + 1]
+            else:
+                try:
+                    report = Path(argv[j + 1]).read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError) as exc:
+                    raise SystemExit(f"{prog}: cannot read report file {argv[j + 1]!r}: {exc}") from None
+            j += 2
+        elif tok == "--no-archive":
+            no_archive = True
+            j += 1
+        elif tok.startswith("-") or session is not None:
+            raise SystemExit(f"{prog}: usage: {usage}")
+        else:
+            session = tok
+            j += 1
+    return session, note, report, no_archive
+
+
+def _json_doc(
+    args: list[str],
+    prompt_args: list[str],
+    prog: str,
+    sandbox_override: str | None,
+    profile: str | None,
+) -> dict[str, object]:
+    cmd = args[0]
+    if cmd == "--start":
+        return start_doc(args[1:], sandbox_override, prompt_args, profile)
+    if prompt_args:
+        raise SystemExit(f"{prog}: -p/--prompt cannot be used with {cmd} --json")
+    if cmd in ("--list", "-l"):
+        usage = f"{prog} --list [--archive] [session | --filter TEXT] [--json]"
+        session, query, archive_only = _parse_list_args(args[1:], usage)
+        return list_doc(session, query, archive_only)
+    if cmd == "--show":
+        ref, part, only = _parse_show_args(args[1:], _show_usage(prog))
+        return show_doc(ref, part, only)
+    usage = f"{prog} --done [-y] [session] [-m NOTE] [--report-file PATH] [--no-archive] [--json]"
+    session, note, report, no_archive = _parse_done_args(args[1:], usage)
+    return done_doc(session, note, report, no_archive)
+
+
 _INSPECTION_COMMANDS = ("--show", "--list", "-l", "--info", "-i")
 
 
@@ -471,6 +545,10 @@ def main(argv: list[str] | None = None) -> int:
             filtered.append(a)
             i += 1
     args = filtered
+    json_mode = bool(args) and args[0] in JSON_COMMANDS and "--json" in args[1:]
+    if json_mode:
+        args = [a for a in args if a != "--json"]
+        return run_json(lambda: _json_doc(args, prompt_args, prog, sandbox_override, profile_arg))
     if headless_flag:
         return _run_with_headless_env(
             lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag)
@@ -539,32 +617,20 @@ def _dispatch_cli(
         return cmd_clean(args[1:], auto_yes=auto_yes)
 
     if args[0] in ("--list", "-l"):
-        list_usage = f"{prog} --list [--archive] [session | --filter TEXT]"
+        list_usage = f"{prog} --list [--archive] [session | --filter TEXT] [--json]"
         if prompt_args:
             _reject_prompt_for(args[0], list_usage)
         list_session, list_query, list_archive = _parse_list_args(args[1:], list_usage)
         return cmd_list(list_session, query=list_query, archive_only=list_archive)
 
     if args[0] == "--done":
-        done_usage = f"{prog} --done [-y] [session] [-m NOTE]"
+        done_usage = f"{prog} --done [-y] [session] [-m NOTE] [--report-file PATH] [--no-archive] [--json]"
         if prompt_args:
             _reject_prompt_for("--done", done_usage)
-        done_note: str | None = None
-        done_session: str | None = None
-        j = 1
-        while j < len(args):
-            tok = args[j]
-            if tok == "-m":
-                if j + 1 >= len(args):
-                    raise SystemExit(f"{prog}: -m requires an argument")
-                done_note = args[j + 1]
-                j += 2
-            elif tok.startswith("-") or done_session is not None:
-                raise SystemExit(f"{prog}: usage: {done_usage}")
-            else:
-                done_session = tok
-                j += 1
-        return cmd_done(done_session, note=done_note, auto_yes=auto_yes)
+        done_session, done_note, done_report, done_no_archive = _parse_done_args(args[1:], done_usage)
+        return cmd_done(
+            done_session, note=done_note, auto_yes=auto_yes, report=done_report, no_archive=done_no_archive
+        )
 
     if args[0] in ("-i", "--info"):
         info_usage = f"{prog} --info [session[/step]]"
@@ -575,25 +641,11 @@ def _dispatch_cli(
         return cmd_info_view(args[1] if len(args) == 2 else None)
 
     if args[0] == "--show":
-        show_usage = f"{prog} --show [session[/step]] [--part N | --script | --out | --system | --user]"
+        show_usage = _show_usage(prog)
         if prompt_args:
             _reject_prompt_for("--show", show_usage)
-        show_only_tokens = ("--script", "--out", "--system", "--user")
-        only_flags = [a for a in args[1:] if a in show_only_tokens]
-        show_args = [a for a in args[1:] if a not in show_only_tokens]
-        show_rest, show_part = parse_part_option(show_args, show_usage)
-        if (
-            len(show_rest) > 1
-            or any(a.startswith("-") for a in show_rest)
-            or len(only_flags) > 1
-            or (only_flags and show_part is not None)
-        ):
-            raise SystemExit(f"{prog}: usage: {show_usage}")
-        return cmd_show(
-            show_rest[0] if show_rest else None,
-            part=show_part,
-            only=only_flags[0][2:] if only_flags else None,
-        )
+        show_ref, show_part, show_only = _parse_show_args(args[1:], show_usage)
+        return cmd_show(show_ref, part=show_part, only=show_only)
 
     if args[0] == "--retry":
         if prompt_args:
