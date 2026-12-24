@@ -1,6 +1,6 @@
 ### 🔎 [REVIEW] F163: Refresh ADR 0005 wording after profile shim removal
 
-> - **Note:** ADR 0005 wording refreshed
+> - **Note:** reviewing: ADR 0005 wording refreshed
 
 Update `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`, section 7 (Extraction and compatibility), the "breaking change: `MAJOR` release" bullet, and keep Consequences consistent.
 
@@ -12,6 +12,28 @@ Update `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`, sectio
 Acceptance criteria:
 - `grep -n "MAJOR\|deprecat" docs/adr/0005-*.md` finds no stale claims.
 - `python3 build.py --check` and `python3 -m unittest discover -s tests` still pass.
+
+---
+
+### 🎯 [NEXT] F165: Add run --start --json-out PATH: render START SESSION card and write the start document
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/cli.py`, `src/bundle.py` (`cmd_start()`, `render_start_session_card()`), `src/json_api.py` (`start_doc()`), `README.md`, tests.
+- Today `run --start` renders the card but returns nothing machine-readable, and `run --start --json` returns the document without the card. Add `--json-out PATH` for `--start`: render the interactive card as usual, then atomically write the same `start_doc()` document to PATH (also when the user declines the card handoff; start errors write the error envelope, exit codes `0` / `1` / `2`). External brokers use it to bind a session after the human confirmed `START SESSION`.
+- Acceptance criteria:
+  - Default `run --start` and `--start --json` output is unchanged; `--json-out` without `--start` keeps its current usage error.
+  - Tests cover success, start error, and declined card; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] F164: Add handoff=tool setting: model-oriented card labels without clipboard use
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/ui.py` (`_clipboard_prompt_line()`, `format_clipboard_box()`), `src/ui_prompt.py` (`offer_clipboard_copy()`), `src/ui_dialogue.py`, `src/ui_ribbon.py`, `src/bundle.py` (`render_start_session_card()`), `src/config.py` (`_SETTING_SPECS`), `src/header.py`, `README.md`, tests.
+- Add setting `handoff` (`RUN_BLOCK_HANDOFF`, `clipboard` | `tool`, default `clipboard`, not in `PROJECT_SETTING_ALLOWLIST`). With `tool`, END STEP and START SESSION cards replace `Copy to clipboard?` with a model-oriented prompt (for example `Send output to model?`), TUI buttons are renamed the same way, and no clipboard command is looked up or run (no `xclip` requirement); `n`, `p(rompt)`, `e(dit)`, `i(nfo)`, `r(epair)`, the large-output confirmation, and the `auto_confirm_end_bytes` budget keep working; `clipboard=never` semantics are unchanged.
+- Acceptance criteria:
+  - Default output is unchanged; with `tool` no clipboard process is spawned (tests stub the clipboard command and assert no call).
+  - `--config` lists the key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
 ---
 
