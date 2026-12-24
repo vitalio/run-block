@@ -1,6 +1,7 @@
-### 🎯 [NEXT] B50: Parse only the cd target before compound operators in _classify_shell_stmt
+### 🔎 [REVIEW] B50: Parse only the cd target before compound operators in _classify_shell_stmt
 
 > - **Depends on:** `F147`
+> - **Note:** cd target split from compound tail
 
 - Problem: In `src/safety.py`, `_classify_shell_stmt()` matches `^cd\s+(.+)$` against the full logical line and returns early. On compound one-liners like `cd <workdir> && cmd1; cmd2`, the entire trailing command chain is captured into `cd_dirs` (showing up in `Workdir: ... (cd -> ...)` on `START STEP`) and the remaining commands on the line are skipped (`(no detected operations)`).
 - Scope: Keep the fix compact in `src/safety.py` without adding a new shell-parsing subsystem. Extract only the `cd` target before the first unquoted command separator (`&&`, `||`, `;`, `|`), apply the `resolved_cd != wdir.resolve()` check to that target alone, and classify the remaining tail on the same line.

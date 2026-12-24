@@ -4415,6 +4415,24 @@ def _is_valid_core_cmd(cand: str) -> bool:
     return _LEADING_FD_REDIR_RE.match(cand) is None
 
 
+def _split_cd_tail(arg: str) -> tuple[str, str]:
+    """Splits a cd argument at the first unquoted `&&`, `||`, `;` or `|`."""
+    i = 0
+    n = len(arg)
+    while i < n:
+        ch = arg[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch in ("'", '"', "`") or (ch == chr(36) and i + 1 < n and arg[i + 1] in ("'", "{", "(")):
+            i = _skip_shell_atom(arg, i)
+            continue
+        if ch in ";|" or (ch == "&" and arg[i + 1:i + 2] == "&"):
+            return arg[:i].strip(), arg[i:].lstrip(";|& \t")
+        i += 1
+    return arg.strip(), ""
+
+
 def _split_leading_env_prefix_details(stmt: str) -> tuple[list[str], str, tuple[str, str] | None]:
     orig = stmt.strip()
     if not orig or orig.startswith("#"):
@@ -4933,7 +4951,8 @@ def summarize_script_actions(
             return
         m_cd = re.match(r"^cd\s+(.+)$", st_code)
         if m_cd:
-            expanded_targets = _expand_sh_vars(m_cd.group(1), sh_vars)
+            cd_arg, cd_tail = _split_cd_tail(m_cd.group(1))
+            expanded_targets = _expand_sh_vars(cd_arg, sh_vars)
             if len(expanded_targets) > 1:
                 cur_group_dir = ", ".join(expanded_targets)
                 for t in expanded_targets:
@@ -4950,6 +4969,8 @@ def summarize_script_actions(
                         cur_group_dir = ""
                 except Exception:
                     _add_unique(cd_dirs, raw_target)
+            if cd_tail:
+                _classify_shell_stmt(cd_tail, line_no, end_no, in_func=in_func)
             return
         env_items, core_cmd, cwd_assign = _split_leading_env_prefix_details(st)
         op_desc = _format_env_op_desc(core_cmd, env_items)
