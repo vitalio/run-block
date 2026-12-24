@@ -1,3 +1,16 @@
+### 🎯 [NEXT] B53: Roll the version back to the 0.x line
+
+> - **Note:** Owner approved deleting the v1.0.0 and v1.0.1 tags and their GitHub Releases
+
+- Bump: `MINOR` (computed from the reset base below)
+- Affected files/symbols: `VERSION`, `src/header.py` (`VERSION`), built `run`, `README.md` and `install.sh` if they mention `1.x`.
+- The `1.0.0` / `1.0.1` releases were cut by mistake: the project is still in active development and stays on `0.x`. Reset the `VERSION` base to the last `0.x` release (`v0.61.0`) so the next release continues the `0.x` line and carries all changes made since.
+- Acceptance criteria:
+  - `VERSION` and `VERSION` in `src/header.py` and the built `run` agree and have major `0`; no `1.x` version strings remain in docs or scripts.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### 🎯 [NEXT] B52: Summary drops operations after a leading set/echo/printf in a chained line
 
 Problem: `summarize_script_actions()` shows `(no detected operations)` for lines such as `set -e; git status`, `echo a; rm -rf x`, and `cd D && set -e; python3 build.py`. `_classify_shell_stmt()` in `src/safety.py` returns early on `^set\s+[+-][A-Za-z]` and `^(?:echo|printf)\b` for the whole statement, so every clause after the first `;` or `&&` is skipped. Reproduced identically on the build before F143, so it is not a regression. Impact: the START STEP preview under-reports operations; `scan_script_risks()` still flags destructive commands, so only the summary is affected. Fix idea: split the statement into clauses before applying the skip rules.
@@ -69,9 +82,9 @@ Problem: `summarize_script_actions()` shows `(no detected operations)` for lines
 
 > - **Depends on:** `F153`
 
-- Bump: `MAJOR`
+- Bump: `MINOR`
 - Affected files/symbols: `src/cli.py`, `src/config.py`, `src/header.py`, `README.md`, tests.
-- Remove the one-release deprecation shims added by the profile cleanup task so `-P` / `--profile` become unknown options and legacy profile keys no longer produce warnings. Schedule for the release after the extraction major.
+- Remove the one-release deprecation shims added by the profile cleanup task so `-P` / `--profile` become unknown options and legacy profile keys no longer produce warnings. The project stays on the `0.x` line, so this breaking change ships as a `MINOR` release.
 - Acceptance criteria:
   - Unknown-option behavior for `-P` / `--profile` is covered; build check and unit tests pass.
 
