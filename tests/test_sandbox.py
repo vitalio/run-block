@@ -168,17 +168,15 @@ class TestChildEnvScrubbingAndCli(RunBlockTestCase):
         raw_env = {
             "PATH": "/usr/bin",
             "HOME": "/tmp/home",
-            "OPENAI_API_KEY": "prov-openai",
-            "ANTHROPIC_API_KEY": "prov-anthropic",
             "GITHUB_TOKEN": "gh-tok",
-            "AWS_SECRET_ACCESS_KEY": "aws-sec",
             "my_app_secret": "app-sec",
             "DB_PASSWD": "db-pw",
             "SSH_AUTH_SOCK": "/tmp/agent.sock",
             "SSH_AGENT_PID": "4242",
         }
+        raw_env.update({k: "secret-" + k for k in self.mod.SCRUBBED_ENV_VARS})
         snap = dict(raw_env)
-        fake_providers = frozenset({"OPENAI_API_KEY", "ANTHROPIC_API_KEY"})
+        fake_providers = self.mod.SCRUBBED_ENV_VARS
         off_env = self.mod.scrub_child_env(raw_env, "off")
         strict_env = self.mod.scrub_child_env(raw_env, "strict")
         nonet_env = self.mod.scrub_child_env(raw_env, "nonet")
