@@ -614,6 +614,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     json_mode = bool(args) and args[0] in JSON_COMMANDS and "--json" in args[1:]
     if json_mode:
+        if json_out:
+            raise SystemExit(f"{prog}: --json-out cannot be combined with --json (usage: {prog} --start --json-out PATH)")
         args = [a for a in args if a != "--json"]
         return run_json(lambda: _json_doc(args, prompt_args, prog, sandbox_override, reasoning))
     step_args = [a for a in args if a != "--json"]
@@ -622,10 +624,11 @@ def main(argv: list[str] | None = None) -> int:
         len(step_args) == 2 and step_args[0] == "--fix" and "/" in step_args[1] and not step_args[1].startswith("-")
     )
     is_step_ref = is_plain_ref or is_fix_ref
-    if (expect_sha or json_out or json_stream) and not is_step_ref:
+    is_start_out = bool(json_out) and bool(args) and args[0] == "--start" and not (expect_sha or json_stream)
+    if (expect_sha or json_out or json_stream) and not (is_step_ref or is_start_out):
         raise SystemExit(
             f"{prog}: --expect-sha256, --json-out, and --json=stream apply only to <session>/<step> "
-            f"(usage: {prog} [--headless -y] [--json[=stream]] [--json-out PATH] [--fix] <session>/<step> [--expect-sha256 H])"
+            f"(--json-out also to --start) (usage: {prog} [--headless -y] [--json[=stream]] [--json-out PATH] [--fix] <session>/<step> [--expect-sha256 H])"
         )
     if is_step_ref and "--json" in args:
         step_ref = step_args[-1]
@@ -641,6 +644,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
     step_opts = {"expect": expect_sha, "json_out": json_out, "strict": json_out is not None} if is_step_ref else None
+    if is_start_out:
+        step_opts = {"json_out": json_out}
     if headless_flag:
         return _run_with_headless_env(
             lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, headless=headless_flag, reasoning=reasoning, step_opts=step_opts)
@@ -775,6 +780,11 @@ def _dispatch_cli(
         return cmd_uninstall(purge=purge)
 
     if args[0] == "--start":
+        start_out = (step_opts or {}).get("json_out")
+        if start_out:
+            return run_start_json_out(
+                args[1:], sandbox_override, prompt_args, str(start_out), render_start_session_card
+            )
         return cmd_start(args[1:], sandbox_override=sandbox_override, prompt=prompt_args)
 
     if args[0] in ("-r", "--run", "-c", "--clipboard") or args[0].startswith("--run="):

@@ -519,6 +519,49 @@ class JsonStepExecutionTests(RunBlockTestCase):
                 self.assertEqual(tty_w.getvalue().count("╭─ END STEP "), 1)
                 self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["outcome"], "ok")
 
+    def test_start_json_out(self):
+        out = self.tmp / "start.json"
+        proc = self._run(["--start", "--json-out", str(out), "--session", "s1"], input="hello bundle\n")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertIn("START SESSION", proc.stdout)
+        doc = json.loads(out.read_text(encoding="utf-8"))
+        self.assertTrue(doc["ok"])
+        self.assertEqual(doc["session"], "s1")
+        self.assertEqual(doc["next_step"], 1)
+        self.assertEqual([p.name for p in self.tmp.glob(".start.json.*")], [])
+        # a second start of the same session reports the error envelope
+        proc = self._run(["--start", "--json-out", str(out), "--session", "s1"], input="x\n")
+        self.assertEqual(proc.returncode, 2, msg=proc.stderr)
+        doc = json.loads(out.read_text(encoding="utf-8"))
+        self.assertFalse(doc["ok"])
+        self.assertIn("code", doc["error"])
+        self.assertNotIn("START SESSION", proc.stdout)
+
+    def test_start_json_out_usage(self):
+        out = self.tmp / "x.json"
+        proc = self._run(["--start", "--json", "--json-out", str(out)], input="x\n")
+        self.assertEqual(proc.returncode, 1, msg=proc.stderr)
+        self.assertFalse(out.exists())
+        proc = self._run(["--json-out", str(out), "--session", "s9"], input="x\n")
+        self.assertEqual(proc.returncode, 1, msg=proc.stderr)
+        self.assertFalse(out.exists())
+
+    def test_start_json_out_declined_card(self):
+        out = self.tmp / "declined.json"
+        for exc in (SystemExit(0), KeyboardInterrupt()):
+            name = f"d{type(exc).__name__.lower()}"
+
+            def card(_sdir, exc=exc):
+                raise exc
+
+            with self.subTest(exc=type(exc).__name__):
+                with unittest.mock.patch.object(self.mod.sys, "stdin", io.StringIO("body\n")):
+                    with self.assertRaises(type(exc)):
+                        self.mod.run_start_json_out(["--session", name], None, [], str(out), card)
+                doc = json.loads(out.read_text(encoding="utf-8"))
+                self.assertTrue(doc["ok"])
+                self.assertEqual(doc["session"], name)
+
     def test_json_out_reject_and_abort(self):
         self._start()
         self._propose()
