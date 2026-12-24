@@ -599,13 +599,13 @@ class TestBundlePlan(RunBlockTestCase):
         self.assertEqual(default_split["system"], sys_prefix)
         self.assertEqual(default_split["user"], "===== Session =====\n" + usr_suffix.rstrip("\n"))
 
-        # Explicit rule swap matches split_bundle_for_api()
+        # Explicit rule swap matches the api_tool transport split
         swapped_split = self.mod.split_bundle_by_scope(
             sdir,
             bash_rule_text=bash_rule,
             api_rule_text=api_rule,
         )
-        api_split = self.mod.split_bundle_for_api(sdir)
+        api_split = self.mod.split_bundle_scope_for_transport(sdir, "api_tool")
         self.assertEqual(swapped_split, api_split)
         self.assertTrue(swapped_split["swapped_embedded_rule"])
 

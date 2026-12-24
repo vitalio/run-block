@@ -66,8 +66,8 @@ rules are loaded via `.context.bundle`.
   completes the session via `run -r` or `Paste from clipboard`, storing the
   preceding prose as `completed_report` for the `END SESSION` card and the
   `DONE` ribbon mark. When `auto_archive` (`RUN_BLOCK_AUTO_ARCHIVE`, default
-  `true`) is enabled, completed sessions are packed (with `reply.raw` and
-  `chat.json`) into `<base_dir>/archive/<session>.tar.gz` after `END SESSION`
+  `true`) is enabled, completed sessions are packed (with `reply.raw`)
+  into `<base_dir>/archive/<session>.tar.gz` after `END SESSION`
   or leaving fullscreen TUI; `--list [--archive]` and read-only `--sandbox`
   read archives in memory, while `-i`, `--show`, `--retry`, `--sandbox <mode>`,
   and step execution unpack them on access.
