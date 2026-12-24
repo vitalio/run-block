@@ -1956,6 +1956,17 @@ def cmd_normal(
             sdir, label, step_num, script_path, out_path, check_previous=renumbered_from is None
         )
     )
+    if conflict is not None and conflict.get("allow_overwrite") and auto_append_enabled():
+        # Reopened session: the label is taken, so the block moves to the next free step without asking.
+        next_label = str(conflict["append_label"])
+        renumbered_from = label
+        payload = _rewrite_script_step_header(payload, label, next_label)
+        label = next_label
+        step = label.split("/", 1)[1]
+        step_dir = _step_dir(sdir, step)
+        script_path = _find_step_script(sdir, step)
+        out_path = step_dir / "out"
+        conflict = None
     if conflict is not None:
         if not (sys.stdout.isatty() and not no_clipboard() and not headless):
             return not_run_exit(

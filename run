@@ -115,6 +115,7 @@ HELP_OPTIONS = (
 
 HELP_ENV = (
     ("RUN_BLOCK_AUTO_ARCHIVE=1|0", "Auto-archive completed sessions into {base_dir}/archive/ (default 1)"),
+    ("RUN_BLOCK_AUTO_APPEND=1|0", "Append a block with an existing step label as the next step (default 1)"),
     ("RUN_BLOCK_AUTO_CONFIRM_START=off|clean", "Start START STEP without Enter when it has no blocking findings (default off)"),
     ("RUN_BLOCK_AUTO_CONFIRM_ALLOW=CATS", "Comma-separated risk categories that no longer need an explicit y (default none)"),
     ("RUN_BLOCK_AUTO_CONFIRM_END_BYTES=N", "Auto-confirm END STEP handoff up to N bytes, capped by large_output_bytes (0 = off)"),
@@ -283,6 +284,7 @@ _SETTING_SPECS: dict[str, tuple] = {
     "max_fix_attempts": ("RUN_BLOCK_MAX_FIX_ATTEMPTS", "2", _norm_fix_attempts, False),
     "max_state_mb": ("RUN_BLOCK_MAX_STATE_MB", "100", _norm_nonneg_float, False),
     "auto_archive": ("RUN_BLOCK_AUTO_ARCHIVE", "true", _norm_bool, False),
+    "auto_append": ("RUN_BLOCK_AUTO_APPEND", "true", _norm_bool, False),
     "bundle_max_tokens": ("RUN_BLOCK_BUNDLE_MAX_TOKENS", "100000", _norm_nonneg_int, False),
     "fragment_max_tokens": ("RUN_BLOCK_FRAGMENT_MAX_TOKENS", "20000", _norm_nonneg_int, False),
     "update_url": ("RUN_BLOCK_UPDATE_URL", DEFAULT_UPDATE_URL, _norm_text, False),
@@ -303,6 +305,7 @@ PROJECT_SETTING_ALLOWLIST = frozenset({
     "max_fix_attempts",
     "max_state_mb",
     "auto_archive",
+    "auto_append",
     "bundle_max_tokens",
     "fragment_max_tokens",
     "card_min_cols",
@@ -607,6 +610,11 @@ def no_clipboard() -> bool:
 def auto_archive_enabled() -> bool:
     """Whether completed sessions are automatically archived into <base_dir>/archive/."""
     return get_setting("auto_archive")[0] == "true"
+
+
+def auto_append_enabled() -> bool:
+    """Whether a block whose step label already exists is appended as the next free step without asking."""
+    return get_setting("auto_append")[0] == "true"
 
 
 def _step_dir(sdir: Path, step: str) -> Path:
@@ -18763,6 +18771,17 @@ def cmd_normal(
             sdir, label, step_num, script_path, out_path, check_previous=renumbered_from is None
         )
     )
+    if conflict is not None and conflict.get("allow_overwrite") and auto_append_enabled():
+        # Reopened session: the label is taken, so the block moves to the next free step without asking.
+        next_label = str(conflict["append_label"])
+        renumbered_from = label
+        payload = _rewrite_script_step_header(payload, label, next_label)
+        label = next_label
+        step = label.split("/", 1)[1]
+        step_dir = _step_dir(sdir, step)
+        script_path = _find_step_script(sdir, step)
+        out_path = step_dir / "out"
+        conflict = None
     if conflict is not None:
         if not (sys.stdout.isatty() and not no_clipboard() and not headless):
             return not_run_exit(
