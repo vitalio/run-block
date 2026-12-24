@@ -1,3 +1,20 @@
+### ✅ [DONE] B56: Remove internal tool and company references from the tree; keep run-block abstract
+
+> - **Note:** 2026-12-24, Reviewed: denylist scan of tracked files is clean, ADR neutralized, AGENTS.md rule and verification added; todo --check, build --check and 441 tests pass. Note: older commit message 33c7839 still names a tool (history rewrite not done).
+
+Problem: `docs/adr/0005-json-runner-contract-and-api-client-extraction.md` names an internal agent extension and host path (two occurrences, in the Context and Consequences/ownership sections). `run-block` must stay a generic tool and never name internal tools, hosts, home-directory paths, or the owning company.
+
+Affected: `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`, `AGENTS.md`, `TODO.md`, `TODO_ARCHIVE.md`, any other tracked file found by the scan.
+- Replace each reference with neutral wording (for example "an external frontend extension", "an external broker") or drop the sentence; keep the contract details.
+- Edit backlog text only through `todo` (`--edit`, `--append`); if an archived card cannot be edited that way, reword the offending sentence in the smallest possible change and re-run `todo --check`.
+- Add a rule to `AGENTS.md`: the repository, docs, tests, task text, and commit messages stay tool-agnostic and never name internal tools, hosts, home-directory paths, or the owning company; a case-insensitive scan against a local denylist is part of verification. The rule must not list the forbidden names.
+
+Acceptance criteria:
+- `git grep -i -f <denylist>` over all tracked files finds nothing; the denylist is a local file kept outside the repository (for example under `$XDG_CONFIG_HOME`), and `AGENTS.md` describes the scan without the names.
+- `todo --check` and the test suite pass.
+
+---
+
 ### ✅ [DONE] F170: Cancel a session start from the START SESSION card (--start --confirm)
 
 > - **Depends on:** `F171`, `F172`
@@ -286,26 +303,7 @@ Problem: `summarize_script_actions()` shows `(no detected operations)` for lines
 
 ---
 
-### ✅ [DONE] F143: Compress _scan_shell() and summarize_script_actions() heuristics
-
-> - **Depends on:** `F141`
-> - **Note:** 2026-12-24, Review pass: net -301 lines (3085 -> 2784), helper removed, build and 412 tests pass; F162 recorded for pre-existing summary gap
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/shell_lex.py` (`_scan_shell()`, `_iter_logical_lines()`, `instrument_script_for_progress()`, variable/array/`for`/`cd` helpers), `src/safety.py` (`summarize_script_actions()`, `_split_leading_env_prefix_details()`, `_split_leading_env_prefix()`), `tests/test_shell_lex.py`, `tests/test_safety.py`.
-- Audit and shrink the largest remaining heuristic functions after `F141` (`src/shell_lex.py` ~1,670L led by `_scan_shell()` at ~660L; `src/safety.py` ~1,387L led by `summarize_script_actions()` at ~605L) while keeping `run` strictly zero-dependency (no third-party Bash parser libraries) and preserving the `AGENTS.md` anti-complexity constraint (advisory triage only; OS isolation stays in `src/sandbox.py`):
-  - Simplify redundant state flags, unused branches, and helper layers inside `_scan_shell()` and surrounding token/variable helpers in `src/shell_lex.py` without re-introducing global mutable caches or speculative Bash grammar emulation.
-  - Deduplicate repetitive branches inside `summarize_script_actions()` and `_split_leading_env_prefix_details()` in `src/safety.py`, and remove or consolidate `_split_leading_env_prefix()` (currently only called by `tests/test_safety.py:827`) if redundant.
-  - Preserve `B39` / `B45` summary contracts, `F141` fail-closed risk triage, `< 50 ms` deep-nesting scaling, and Bash 3.2+ compatibility.
-- Acceptance criteria:
-  - Meaningful net line reduction across `src/shell_lex.py` + `src/safety.py` (set a concrete target when promoting from `HOLD` after profiling hotspots) with zero new external dependencies.
-  - Zero regressions to `summarize_script_actions()`, `_split_leading_env_prefix_details()`, `scan_script_risks()`, or `instrument_script_for_progress()`, with `_split_leading_env_prefix()` either removed or justified.
-  - `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -m unittest discover -s tests` pass on Bash 3.2+.
-
-- Target (agreed when promoting): net reduction of at least 300 lines across `src/shell_lex.py` + `src/safety.py` (about 10%), measured before/after with `wc -l`. Run before the git-history risk category task so both edits to `src/safety.py` do not collide.
-
----
-
+- ✅ [DONE] F143: Compress _scan_shell() and summarize_script_actions() heuristics — *2026-12-24, Review pass: net -301 lines (3085 -> 2784), helper removed, build and 412 tests pass; F162 recorded for pre-existing summary gap* · depends: `F141`
 - ✅ [DONE] F156: Execute proposed fix steps and write --json-out for --fix — *2026-12-24, Review passed: build check and 411 tests OK; --fix runs proposed fix steps with --json, --json-out, --expect-sha256* · depends: `F155`
 - ✅ [DONE] F155: Document the proposed step outcome in AGENTS.md and show it in step cards — *2026-12-24, Review passed: AGENTS.md lists proposed outcome, format_step_status labels it, START STEP reasoning test added; build and 408 tests OK*
 - ✅ [DONE] F157: Remove stale chat.json fixtures from archive tests — *2026-12-24, Verified: chat.json fixtures and unused meter limit removed, build check and 407 tests pass*
