@@ -1,3 +1,11 @@
+### ✅ [DONE] F157: Remove stale chat.json fixtures from archive tests
+
+> - **Note:** 2026-12-24, Verified: chat.json fixtures and unused meter limit removed, build check and 407 tests pass
+
+tests/test_inspect_cmd.py (around lines 505-569) and tests/test_cli.py (around lines 1279-1341) still create and assert chat.json as a session archive member, although chat.json is no longer produced or read. Also src/ui_ribbon.py and src/ui_sections.py pass a hardcoded limit of 0 to the context meter, a placeholder left after the compaction threshold was removed. Impact: tests describe a removed artifact; low severity.
+
+---
+
 ### ❌ [CANCELED] B51: Document the proposed step outcome in AGENTS.md
 
 > - **Note:** 2026-12-24, Duplicate of F155
@@ -371,34 +379,7 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 
 ---
 
-### ✅ [DONE] F136: Extract compact shell lexer and simplify static python -c risk scanning
-
-> - **Depends on:** `B38`, `F135 -> F137 -> B44 -> B45 -> F139`
-> - **Note:** 2026-12-23, Verified 375f8ea (Bash 3.2 case syntax test fix); 378 tests, build --check, and install.sh pass
-
-- Bump: `PATCH`
-- Extract a compact, pure Bash quote/compound lexer, logical-line folder, pure assignment parser, and `depth == 0` progress instrumenter into `src/shell_lex.py` (placed between `sandbox.py` and `safety.py` in `MODULE_ORDER` in `build.py`), and simplify `src/safety.py` around a clean direct-AST + fail-closed `RISK_RULES` boundary:
-  - **Compact pure Bash scanner (`src/shell_lex.py`):** replace the parallel tokenizers in `src/safety.py` with a single pure stack-based scanner (without consumer-specific callbacks embedded in the core loop or duplicate lookahead loops) covering `'...'`, ANSI-C single quotes, `"..."`, backticks, `${...}` (with barrier-scoped `_has_enclosing_dq()`), linear-time memoized double-paren arithmetic-vs-subshell spans (both dollar-prefixed and bare `((cmd1); cmd2)`, preserving single/ANSI-C quoting across single-line and unclosed multiline subshells), `$(`, `(`, `{}`, `if`, `for`/`while`/`until`/`select` (including C-style `for (( ... ))`), `case`, `arr=(...)`, declaration builtins, and `func:` headers, with barrier-scoped closer recovery. Implement `_advance_quote_state()`, `_bash_compound_delta()`, `_skip_shell_atom()`, `_find_unquoted_heredoc()`, `_strip_single_quoted_literals()`, `_iter_shell_cmd_subs()` / `_has_shell_cmd_sub()`, `_consume_shell_token_end()`, and `_fold_bash_line_continuations()` as thin consumers on top of this scanner, keeping `instrument_script_for_progress()` strictly at top-level `depth == 0`.
-  - **Simplified direct-AST + fail-closed risk scanner (`src/safety.py`):**
-    - Run `_analyze_python_ast()` on `python3 - <<'PY'` heredocs and direct, self-contained `[NAME=VAL ...] [env ...] python/python3 [flags] -c <literal>` invocations (across `;`, `&&`, `||`, `|`, subshells, brace groups, and `$(...)` command substitutions) whose decoded argument parses directly via `ast.parse()`, masking cleanly parsed literal `-c` arguments so Python string constants do not double-trigger shell regexes while preserving surrounding shell risks and embedded `$(...)` / backtick command substitutions.
-    - Remove `env -S` / `--split-string` sub-shell emulation (`_classify_env_split_tokens()`), synthetic Python quote-lexer AST patching (`_advance_py_lex_state()`), and offset-mapped double-quoted backtick code splicing (`_unescape_bash_dq_with_map()`): unquote dynamic/interpolated `python -c` arguments and leave opaque wrappers (`env -S` / `--split-string`) unmasked so `RISK_RULES` (extended to cover destructive, process-exec, dynamic `eval`/`exec`/`__import__`, and network Python call patterns directly) flag risky operations fail-closed without false positives on inert expansion-scoped single quotes.
-    - Deduplicate multiline array `sh_vars` tracking across `summarize_script_actions()` and `scan_script_risks()`.
-  - **Tests & `AGENTS.md` (`tests/test_shell_lex.py`, `tests/test_safety.py`, `AGENTS.md`):**
-    - Add `tests/test_shell_lex.py` covering the unified scanner across top-level, `$(...)`, `"$(...)"`, `${...}`, arithmetic vs subshell double-paren contexts (including C-style `for (( ... ))`, `arr=(case in)`, multiline quotes/subshells, barrier-scoped quote inheritance and closer recovery, linear-time deep nesting `< 50 ms` at depth `>= 25`, `_iter_logical_lines()`, and `depth == 0` `instrument_script_for_progress()`).
-    - Simplify `tests/test_safety.py` to test direct `python -c` AST analysis, fail-closed `RISK_RULES` detection on dynamic/interpolated `python -c` and `env -S` invocations, and shared multiline array `sh_vars` resolution.
-    - Document the unified `src/shell_lex.py` lexer and the static `src/safety.py` triage vs OS `src/sandbox.py` enforcement boundary in `AGENTS.md`.
-- Acceptance criteria:
-  - `src/shell_lex.py` and `src/safety.py` cut over `1,100` lines of accidental parser/decoder complexity relative to the ~4,962-line monolith, sharing a single pure Bash quote/compound state machine with zero duplicated quote/compound tokenizers, zero `env -S` sub-shell interpreter, and zero synthetic Python AST-patching lexer.
-  - Cleanly parseable `python`/`python3` heredocs and direct/env-prefixed/chained `-c` literals undergo `_analyze_python_ast()` without false positives on inert Python strings, while dynamic/interpolated `-c` arguments, nested command substitutions, and `env -S` wrappers trigger `RISK_RULES` fail-closed.
-  - `AGENTS.md` records the unified lexer and static-vs-sandbox boundary invariants, and `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -m unittest discover -s tests` pass.
-
-- Review (`fd3cfcb` — changes requested):
-  - **Delivered & verified:** `src/shell_lex.py` (2,114 lines) and `src/safety.py` (1,710 lines) total 3,824 lines (down from ~4,962 lines); `build.py` places `shell_lex.py` between `sandbox.py` and `safety.py`; `bash -n install.sh`, `python3 build.py --check`, and `todo --check` pass.
-  - **To fix:**
-    1. **Bash 3.2 syntax failure in `tests/test_shell_lex.py` (`test_unified_compound_parity_across_top_level_cmdsub_and_dq_cmdsub`, lines 753 and 777):** The `case_arms` subtest uses Bash 4.0+ fall-through operators `;&` and `;;&` and asserts `check_script_syntax(inst, self.tmp)` passes. On macOS system Bash (`GNU bash, version 3.2.57`), `bash -n` rejects `;&` and `;;&`, causing 4 test failures (`top_level`, `unquoted_cmdsub`, `dq_cmdsub`, `arith_cmdsub`). Separate Bash 4+ `;&`/`;;&` lexer/scanner assertions from the `check_script_syntax()` check (or use Bash 3.2-compatible `;;` arms for `check_script_syntax()`), and verify `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F136: Extract compact shell lexer and simplify static python -c risk scanning — *2026-12-23, Verified 375f8ea (Bash 3.2 case syntax test fix); 378 tests, build --check, and install.sh pass* · depends: `B38`, `F135 -> F137 -> B44 -> B45 -> F139`
 - ❌ [CANCELED] B46: Scan Python AST risks on env-prefixed and env-wrapped python -c commands — *2026-12-23, Folded into F136 under simplified direct-AST + fail-closed RISK_RULES static scanner boundary* · depends: `F136`
 - ❌ [CANCELED] F138: Instrument unredirected linear compound bodies for step progress markers — *2026-12-23, Keep progress marker injection strictly at top-level depth 0; injecting printf inside compound bodies is fragile across exit codes, pipelines, and redirections* · depends: `F136 -> B46`
 - ✅ [DONE] F139: Raise inline Stats yellow-to-red token color threshold from 30k to 50k — *2026-12-22, Verified 50k yellow-to-red inline Stats token color threshold (_STATS_TOK_MID_MAX = 50_000), preserved LARGE_OUTPUT_WARN_BYTES, Parts, bright=True, and NO_COLOR/non-TTY invariants, and passed 372 unit tests and build check.* · depends: `F135`, `F137 -> B44 -> B45`
