@@ -1,3 +1,28 @@
+### ✅ [DONE] F159: Add auto-confirm settings for START STEP and END STEP cards
+
+> - **Depends on:** `F158`, `F161`, `F162`
+> - **Note:** 2026-12-24, Review passed: settings, exclusions, min() rule and json-out budget covered; build and 420 tests pass
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/config.py` (`_SETTING_SPECS`; keep all new keys out of `PROJECT_SETTING_ALLOWLIST`), `src/header.py`, `src/ui_prompt.py` (`confirm_execution()`, `offer_clipboard_copy()` and the END STEP flow), `src/safety.py` (risk category names), `src/runner.py`, `README.md`, `tests/test_ui_prompt.py`, `tests/test_cli.py`.
+- Today only the per-invocation `-y` / `--yes` flag and `RUN_BLOCK_APPROVE_CMD` skip the prompts; no persistent setting exists. Add three independent settings (env, user config; default keeps current behavior):
+  - `auto_confirm_start` (`RUN_BLOCK_AUTO_CONFIRM_START`, `off` | `clean`, default `off`): with `clean`, START STEP with no safety findings starts without the Enter press; the card is still rendered.
+  - `auto_confirm_allow` (`RUN_BLOCK_AUTO_CONFIRM_ALLOW`, comma-separated risk categories such as `git-history,git-push`, default empty): findings in listed categories are still shown on the card but no longer require an explicit `y`; with `auto_confirm_start=clean` such a step also starts without Enter. Unknown names fail explicitly in `--config`. `unicode-spoof` can never be allowed. This differs from `safety_disable`, which hides the category entirely.
+  - `auto_confirm_end_bytes` (`RUN_BLOCK_AUTO_CONFIRM_END_BYTES`, integer, `0` = off, default `0`): END STEP output handoff is confirmed automatically when the payload is at most this many bytes; larger payloads keep the manual prompt, and above `large_output_bytes` (`F158`) the explicit `y` stays. The effective limit is `min(auto_confirm_end_bytes, large_output_bytes)`.
+- Never auto-confirm START STEP when: a finding outside `auto_confirm_allow` exists, a step conflict exists, or the script has a syntax error.
+- Verify and document whether the END STEP prompt exists in `--json-out` mode (`run_step_json_out()`, `strict`) and apply the end budget there as well.
+- Acceptance criteria:
+  - Tests cover each setting, every exclusion above, the `min()` rule, and unchanged behavior with defaults and with `-y`.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Review (e84a21d — changes requested):
+  - Delivered & verified: three settings in `src/config.py` (kept out of `PROJECT_SETTING_ALLOWLIST`), `--config` validation of unknown categories in `src/cli.py`, `confirm_execution()` auto-start and `offer_clipboard_copy()` END budget with the `min()` rule, README/help entries; build, `--check` and 418 unit tests pass.
+  - To fix:
+    1. `tests/test_runner.py` (or `tests/test_ui_prompt.py`): add a test that a script with a syntax error is never auto-started with `auto_confirm_start=clean` (syntax validation runs before `confirm_execution()` in `src/runner.py`), as required by "every exclusion above".
+    2. `tests/test_json_api.py`: add a test covering `--json-out` with `RUN_BLOCK_AUTO_CONFIRM_END_BYTES` (END STEP budget applied, large_output_bytes cap kept) so the README claim "Also applies with --json-out" is verified, not just asserted.
+
+---
+
 ### ✅ [DONE] F162: Limit git-history to mutating stash/notes subcommands
 
 > - **Note:** 2026-12-24, Review passed: read-only stash/notes forms no longer flagged, mutating forms (incl. git -C) still flagged; build and tests pass
@@ -279,27 +304,7 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 
 ---
 
-### ✅ [DONE] F147: Add e(dit) to END STEP, NOT RUN, SYNTAX ERROR and other inline cards
-
-> - **Depends on:** `F146`
-> - **Note:** 2026-12-24, Review passed: e(dit) offered on END STEP/NOT RUN/SYNTAX ERROR cards when artifact exists, reuses _edit_inline, tests/docs/ADR updated; build and 394 tests pass
-
-- Affected files/symbols: `src/ui_prompt.py` (`offer_clipboard_copy()`, `_existing_step_info()`, `_redraw_box()`, `_on_clip_edit`), `src/ui.py` (inline card prompt text), `src/ui_artifacts.py`, `README.md`, `docs/adr/0004-two-card-tui-layout.md`.
-- Inline `END STEP` gains `e(dit)`: opens `<step>/out` (the content sent to the model) in the external editor, updates stats/clipboard target (`resolve_clipboard_target()`) and redraws the card.
-- Inline `NOT RUN`, `SYNTAX ERROR`, `END SESSION`, and any other inline card gain `e(dit)` opening the raw artifact that exists for that card (`out`, `reply.raw`, `block.sh`, or bundle `0`), with editing allowed, including for steps that were not run.
-- `prompt.md` is never part of the raw view; it stays reachable only via `p(rompt)`.
-- If a card has no editable artifact, `e(dit)` is not offered.
-- Reuse the editing path introduced for `START STEP` / `START SESSION`; no second editor-handoff implementation.
-
-- Bump: MINOR
-- Acceptance criteria:
-  - `e(dit)` is available on every inline card that has a backing artifact and is hidden otherwise.
-  - Edits are persisted (with `*.orig` backup) and reflected in the redrawn card and in the copied payload.
-  - Tests in `tests/test_ui_prompt.py` cover `END STEP`, `NOT RUN`, `SYNTAX ERROR`, and the no-artifact case.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F147: Add e(dit) to END STEP, NOT RUN, SYNTAX ERROR and other inline cards — *2026-12-24, Review passed: e(dit) offered on END STEP/NOT RUN/SYNTAX ERROR cards when artifact exists, reuses _edit_inline, tests/docs/ADR updated; build and 394 tests pass* · depends: `F146`
 - ✅ [DONE] F146: Add e(dit) to START SESSION and START STEP inline cards — *2026-12-24, Reviewed: inline e(dit) on START STEP and START SESSION verified; build and 392 tests pass* · depends: `F145`
 - ✅ [DONE] D9: Design machine-readable --json runner contract and extract built-in LLM API client — *2026-12-24* · depends: `F79`, `F83`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36 -> F106`, `F137 -> B44 -> B45 -> F139 -> F136 -> F141`, `F139 -> F140`, `F142`
 - ✅ [DONE] F145: Require brief run-block intent in model reasoning (embedded rules) — *2026-12-24, Review passed: both embedded rules carry the intent-in-reasoning requirement, covered by a unit test; build check and 386 tests pass*
