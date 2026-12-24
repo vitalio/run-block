@@ -1,20 +1,3 @@
-### 🎯 [NEXT] D9: Design machine-readable --json runner contract and extract built-in LLM API client
-
-> - **Depends on:** `F79`, `F83`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36 -> F106`, `F137 -> B44 -> B45 -> F139 -> F136 -> F141`, `F139 -> F140`, `F142`
-
-- Author an ADR under `docs/adr/` (superseding the in-process LLM transport and model-invoked `--done` sections of `docs/adr/0001-built-in-api-agent-mode.md`) scoping `run` strictly as a zero-dependency single-file session ledger, static risk scanner (`src/safety.py`, `src/shell_lex.py`), OS sandbox executor (`bwrap` / `sandbox-exec` in `src/sandbox.py`), clipboard handler, and lightweight `i(nfo)` bundle/step inspector, while delegating LLM API loops and rich fullscreen TUI frontends to external tools (including the `zcode pi` + `tmux` `select-window` + Unix-socket host broker tracked in `~/infra/TODO.md`) over a machine-readable CLI and filesystem contract.
-- Define the `--json` / NDJSON CLI contract across `src/cli.py`, `src/runner.py`, `src/bundle.py`, `src/session_meta.py`, `src/fix.py`, `src/sandbox.py`, `src/safety.py`, and `src/inspect_cmd.py`:
-  - `run --start --json [-p TEXT] [--session NAME] [--sandbox MODE] [--force]`: ingest `Bundle-Protocol: 1` `stdin` into `<session>/0` (running `Bundle-Post-Run` and persisting `bundle_plan` `[system]`/`[user]` `"scope"` part offsets from `F106`) and emit JSON (`session`, `session_dir`, `workdir`, `sandbox`, `next_step`, `headers`, `bundle_plan`).
-  - Pre-flight analysis vs candidate step materialization: keep stateless `run --plan < script.sh` intact for stdin-only JSON risk/syntax analysis, and define session-bound candidate step materialization (`"outcome": "proposed"` under `<session>/<step>/` with `block.sh` or `fix.py`, `plan.md` reasoning, syntax/`validate_fix_ast()` validation, and `src/safety.py` findings) for two-phase `propose -> approve/reject -> execute` control without parsing TUI frames.
-  - Headless and interactive broker step execution (`<session>/<step>`, `--fix`, `--retry`): support `run --headless -y [--json] <session>/<step>` for non-interactive drivers (running `Bundle-Pre-Run`, `scrub_child_env()`, and `Bundle-Post-Run`, persisting `<step>/out` and `<step>/out.ansi`, and emitting structured JSON with `step`, `outcome`, `exit_code`, `duration_ms`, and formatted `[<session>/<step>]` LLM payload), AND define how an external host broker invokes an interactive `START STEP` / `END STEP` card (preserving `src/safety.py` warnings, `e(dit)`, `i(nfo)`, and terminal scrollback) while capturing a structured `tool_result` payload (`[<session>/<step>] START ... END` or explicit `NOT RUN` on reject/abort) without screen-scraping.
-  - Archive-aware session inspection and completion (`F123`): define `run --list [--archive] [--filter TEXT] [session] --json`, `run --show [session[/step]] [--part N | --script | --out] --json` (reading or transparently restoring `<base_dir>/archive/<session>.tar.gz` archives), and `run --done [session] [-m NOTE] --json` supporting full `completed_report` persistence (for external drivers/brokers handling `[<session>] DONE` model replies, since models never invoke `--done` inside scripts) plus deferred/opt-out `auto_archive` control (`--no-archive` or explicit archive action) so external drivers and TUI frontends can flush final `<session>/chat.json` telemetry or keep an active view open before `<session>/` is packed into `archive/<session>.tar.gz`.
-- Define the extraction and cleanup sequence to decompose into follow-up `F*`/`B*` tasks in `TODO.md` once the ADR is approved:
-  - Remove built-in HTTP/SSE LLM provider transport, model profile/role routing (`-P`/`--profile`, `RUN_BLOCK_MODEL*`, `RUN_BLOCK_CACHE`, `RUN_BLOCK_COMPACT_TOKENS`, `persist_session_profile()`), and `chat.json` compaction code (`src/agent.py`, `tests/test_agent.py`, and model profile/compaction settings in `src/config.py`), explicitly decide whether to retain `agents/run-api.md` / `EMBEDDED_RULE_API` (or a standalone tool-protocol template) and expose it via `split_bundle_by_scope()` / `run --show [<session>[/0]] --system` so external tool-calling clients such as `zcode pi` do not duplicate the protocol text, decide whether `RUN_BLOCK_APPROVE_CMD` / `approve_cmd` remains a local `START STEP` pre-execution hook or moves out with external autopilot loops (`src/config.py`, `src/ui_prompt.py`), and decouple `src/ui_ribbon.py`, `src/ui_sections.py`, `src/ui_prompt.py`, `src/cli.py`, `src/bundle.py`, `src/header.py`, `AGENTS.md`, and `README.md` from `src/agent.py` while retaining pure `Bundle-Protocol: 1` `"scope"` `[system]`/`[user]` part classification in `src/bundle_plan.py` and `src/bundle_view.py` (`F106`), optional zero-dependency read-only `<session>/chat.json` inspection if kept for `i(nfo)`, and `scrub_child_env()` (`src/sandbox.py`) stripping provider and cloud secret environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`).
-  - Freeze the built-in `run -i` / `i(nfo)` fullscreen inspector (`src/ui_ribbon.py`, `src/ui_info.py`, `src/ui_sections.py`) at its current lightweight zero-dependency bundle, step, and output inspection scope.
-- Reuse `split_bundle_by_scope()` in `src/bundle_plan.py` and `run --show [<session>[/0]] --system|--user` from `F142` after removing `src/agent.py`; keep the `zcode pi` extension, Unix-socket host broker, and `tmux` two-window `select-window` switching (`0:pi` <-> `1:run` with persistent inline card scrollback) in `~/infra`, leaving `F143` separate.
-
----
-
 ### 🎯 [NEXT] F146: Add e(dit) to START SESSION and START STEP inline cards
 
 > - **Depends on:** `F145`
@@ -30,6 +13,115 @@
   - Editing the script re-validates syntax and re-scans risks before the next confirmation; an edit that breaks syntax is reported like in-TUI edits.
   - Without a TTY or under `IN_RUN_BLOCK=1` behavior is unchanged.
   - Tests in `tests/test_ui_prompt.py` cover key handling, redraw after edit, and editor failure.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] F144: Add common --json envelope, session --json commands, --no-archive, and ext/ artifacts for external brokers
+
+> - **Depends on:** `D9`
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`), `src/inspect_cmd.py` (`cmd_list()`, `cmd_show()`, `cmd_done()`), `src/bundle.py`, `src/session_meta.py`, `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`.
+- Implement the ADR 0005 envelope and session commands without changing default human-readable output:
+  - Add a single record builder (derived from `<session>/meta.json` and `<step>/meta.json`) and the envelope `{"schema": 1, "ok": ..., "error": {"code", "message"}}` with exit codes `0` / `1` / `2`, diagnostics on `stderr`.
+  - `run --start --json` returns `session`, `session_dir`, `workdir`, `sandbox`, `next_step`, `headers`, `bundle_plan`.
+  - `run --list [--archive] [--filter TEXT] [session] --json` and `run --show [session[/step]] [--part N | --script | --out | --system | --user] --json` read active sessions and archives in memory or restore them transparently.
+  - `run --done [session] [-m NOTE] [--report-file PATH] [--no-archive] --json` persists the full `completed_report`; `--no-archive` skips `auto_archive` so `run --clean <session>` can pack the session later.
+  - Preserve `<session>/ext/<tool>/` files through archiving and restoration.
+- Acceptance criteria:
+  - Default interactive `run` output and cards are unchanged.
+  - Unit tests cover the envelope, error codes, and `--json` schemas for `--start`, `--list`, `--show`, and `--done` (active and archived sessions, `--no-archive`, `ext/` round trip).
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] F150: Add run --show --system --transport api_tool for the tool-protocol rule
+
+> - **Depends on:** `F144`
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/inspect_cmd.py` (`_show_bundle_scope()`), `src/bundle_plan.py` (`split_bundle_by_scope()`), `src/header.py` (`EMBEDDED_RULE_API`, `HELP_INSPECT_COMMANDS`), `agents/run-api.md`, `README.md`.
+- Make `run --show [<session>[/0]] --system --transport api_tool` return the `[system]` scope with the `vitalio/run-block:run` Bash rule swapped for `EMBEDDED_RULE_API` via `split_bundle_by_scope()` rule-text parameters, independent of `src/agent.py`; keep `agents/run.md` the default; reword `agents/run-api.md` as a transport-neutral tool-protocol template.
+- Acceptance criteria:
+  - Tests cover the swap, the default (no swap), archived sessions, and rejection of `--transport` without `--system`.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] F148: Add run --propose, --reject, reasoning flags, and script hashes
+
+> - **Depends on:** `F144`
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/cli.py`, `src/runner.py` (`cmd_normal()`), `src/fix.py` (`cmd_fix()`, `validate_fix_ast()`), `src/safety.py` (`analyze_script()`), `src/session_meta.py`.
+- Implement ADR 0005 section 4 proposal and rejection:
+  - `run --propose --json [--session S] [--fix-target REF] [--reasoning TEXT | --reasoning-file PATH] [--transport api_tool] < script` materializes the next step (`block.sh` or `fix.py`, `plan.md`, `meta.json` with `"outcome": "proposed"` and `proposed_sha256`) and returns `step`, `proposed_sha256`, `plan`, `findings`.
+  - `run --reject <session>/<step> [-m REASON] --json` moves only `proposed` steps to `not-run`; any other state returns `step_not_proposed` with the current outcome and mutates nothing; the result carries `tool_result` `[<session>/<step>] NOT RUN: ...`.
+  - `--reasoning` / `--reasoning-file` also work on normal and `--fix` steps and render in `START STEP`.
+- Acceptance criteria:
+  - Tests cover propose for bash and `--fix` steps, syntax and AST failures, `findings`, reasoning persistence, reject of `proposed`, and `step_not_proposed` for executed, rejected, and missing steps.
+  - `--plan` stays stateless and unchanged.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] F149: Add --json step execution, --json-out, --expect-sha256, and executed-script hashes
+
+> - **Depends on:** `F148`
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/cli.py`, `src/runner.py` (`run_script()`, `_StepExecution`), `src/ui_prompt.py` (`confirm_execution()`), `src/fix.py`, `src/safety.py` (`run_approve_cmd()`).
+- Implement ADR 0005 sections 4 and 5 execution:
+  - `run [--headless -y] [--json[=stream]] <session>/<step> [--expect-sha256 H]` with the script-source table (`proposed` from `block.sh`, `script_conflict`, `empty_script`, `step_not_proposed`) and `sha256_mismatch` (exit `2`, `meta.json` unchanged).
+  - Persist `proposed_sha256`, `script_sha256` (bytes handed to the shell, before instrumentation), and `edited` in `<step>/meta.json`; re-evaluate syntax and `findings` after `e(dit)`.
+  - Result document: `step`, `outcome`, `exit_code`, `duration_ms`, hashes, `findings`, `tool_result` built from `step_payload()`.
+  - `--json-out PATH` writes the same document atomically on exit in interactive mode, including `not-run` / `aborted` with a `NOT RUN` `tool_result` on reject, abort, and `Ctrl+C`.
+  - `RUN_BLOCK_APPROVE_CMD` still gates headless runs (`reject` yields `NOT RUN`).
+- Acceptance criteria:
+  - Tests cover headless success, failure, and syntax error, hash mismatch, `stdin` conflict, interactive `--json-out` for run, edit, reject, and abort, `Bundle-Pre-Run` / `Bundle-Post-Run` failures, and equality of `tool_result` with the clipboard payload.
+  - Default interactive cards are unchanged.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] F151: Remove the built-in LLM API client and decouple the UI and CLI from src/agent.py
+
+> - **Depends on:** `F149`, `F150`
+
+- Bump: `MAJOR`
+- Affected files/symbols: `src/agent.py`, `tests/test_agent.py`, `src/ui_ribbon.py`, `src/ui_sections.py`, `src/ui_prompt.py`, `src/cli.py`, `src/bundle.py`, `src/header.py`, `build.py` (`MODULE_ORDER`), `src/session_meta.py`.
+- Delete the HTTP/SSE transport, `chat.json` handling and compaction, token/cache `Stats:` lines, model `Send to model` / autopilot dialogue choices, and `run --continue` / `--step` paths; keep `split_bundle_by_scope()`, `classify_bundle_parts_for_api()`, `extract_reply_block()`, and the frozen `i(nfo)` inspector without `chat.json` views.
+- Acceptance criteria:
+  - No module references `src/agent.py` symbols; `build.py` `MODULE_ORDER` is updated and the build check passes.
+  - Clipboard, `run -r`, `--json` contract, and inspector tests still pass; removed-feature tests are deleted.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] F152: Remove model profile settings, deprecate -P/--profile, and finalize secret scrubbing
+
+> - **Depends on:** `F151`
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/config.py` (`RUN_BLOCK_MODEL*`, `RUN_BLOCK_CACHE`, `RUN_BLOCK_COMPACT_TOKENS`, profile and role settings), `src/session_meta.py` (`persist_session_profile()`), `src/cli.py`, `src/sandbox.py` (`scrub_child_env()`), `src/header.py`.
+- Remove model profile, role-routing, cache, and compaction settings and the `"profile"` meta key; make `-P` / `--profile` exit `2` with a deprecation message naming the removal and the external alternative; ignore legacy `profiles`, `default_profile`, and `roles` keys in `config.json` with a warning in `--config`.
+- Keep `scrub_child_env()` stripping `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` in `off`, `nonet`, and `strict` modes.
+- Acceptance criteria:
+  - Tests cover the `-P` error, the legacy config warning, and scrubbing of every listed variable in all sandbox modes.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] F153: Update README, AGENTS.md, and embedded rules for the JSON runner contract
+
+> - **Depends on:** `F152`
+
+- Bump: `PATCH`
+- Affected files/symbols: `README.md`, `AGENTS.md`, `agents/run.md`, `agents/run-api.md`, `src/header.py` (help tables), `docs/adr/0001-built-in-api-agent-mode.md`.
+- Document the `--json` contract, `--propose` / `--reject` / `--json-out` / `--expect-sha256`, `ext/`, and migration notes in `README.md` (Commands, Options, Environment tables matching `--help`); remove API-agent sections from `README.md` and `AGENTS.md`; keep both embedded rules aligned on step numbering, `--fix`, and the `[<session>] DONE` marker.
+- Acceptance criteria:
+  - `--help` and `README.md` list the same commands, flags, and environment variables; no stale `-P`, `RUN_BLOCK_MODEL*`, `--continue`, or `--step` references remain.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
 ---
@@ -51,22 +143,6 @@
   - Edits are persisted (with `*.orig` backup) and reflected in the redrawn card and in the copied payload.
   - Tests in `tests/test_ui_prompt.py` cover `END STEP`, `NOT RUN`, `SYNTAX ERROR`, and the no-artifact case.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
-### ⚪ [NEW] F144: Add --reasoning/--transport flags, --no-archive, and minimal --json output for external brokers
-
-> - **Depends on:** `D9`
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`), `src/runner.py` (`cmd_normal()`), `src/fix.py` (`cmd_fix()`), `src/inspect_cmd.py` (`cmd_list()`, `cmd_show()`, `cmd_done()`).
-- Add opt-in external-broker integration flags without changing default interactive behavior:
-  - Pass `--reasoning TEXT` / `--reasoning-file PATH` and `--transport api_tool` into `cmd_normal()` and `cmd_fix()` so `START STEP` renders `reasoning` and persists `<step>/plan.md` without wrapping scripts in synthetic `run -r` heredocs.
-  - Add `--no-archive` to `run --done` so a host broker can inspect or flush session artifacts before packing `<base_dir>/archive/<session>.tar.gz`.
-  - Add minimal `--json` output on `--start`, `--show`, `--list`, and `--done` (session, step, outcome, exit_code, paths) while keeping human-readable output as the default.
-- Acceptance criteria:
-  - Default interactive `run` workflows and `START STEP` / `END STEP` cards remain unchanged.
-  - Unit tests cover `--reasoning` on normal and `--fix` steps, `--no-archive` on `--done`, and `--json` schemas across `--start`, `--show`, `--list`, and `--done`.
 
 ---
 
@@ -107,6 +183,18 @@
 - Explore recording explicit `parent_step` / `parent_hash` metadata for every step, `--fix` patch (`s1/1_1`), and `--retry` run in `<session>/<step>/meta.json` (`src/runner.py`) so on-disk session history forms an unambiguous DAG rather than relying solely on lexical step names, while keeping the built-in `run -i` ribbon frozen at its lightweight inspection scope and LLM conversation history decoupled per `D9`:
   - Support two distinct runner-level branching points in `<session>/<step>/meta.json` and candidate step materialization (`D9`): pre-execution branching (`parent_step = k - 1`: replacing, editing, or patching an unexecuted/proposed step against the post-`k-1` workspace state) and post-execution branching (`parent_step = k`: allocating a new branch step from a completed step `k` or after reverting to step `k`'s workspace snapshot).
   - Define how branch lineage (`parent_step`, `parent_hash`, active head vs sibling branches) is exposed in `run --list --json` and `run --show --json` (`D9`) for external drivers and TUI frontends (and rendered read-only in `--list` / `--show`), and how it is verified in `tests/test_runner.py` and `tests/test_cli.py`.
+
+---
+
+### ⚪ [NEW] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning
+
+> - **Depends on:** `F153`
+
+- Bump: `MAJOR`
+- Affected files/symbols: `src/cli.py`, `src/config.py`, `src/header.py`, `README.md`, tests.
+- Remove the one-release deprecation shims added by the profile cleanup task so `-P` / `--profile` become unknown options and legacy profile keys no longer produce warnings. Schedule for the release after the extraction major.
+- Acceptance criteria:
+  - Unknown-option behavior for `-P` / `--profile` is covered; build check and unit tests pass.
 
 ---
 
