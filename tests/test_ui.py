@@ -225,7 +225,7 @@ class TestUi(RunBlockTestCase):
                 self.assertNotIn("\x1b[2m          ", box_wrap)
                 self.assertIn("\x1b[1;31mSafety warnings (1):\x1b[0m", box_warn)
                 self.assertIn("\x1b[1;31m[fs-destructive]\x1b[0m", box_warn)
-                self.assertIn("\x1b[1;93m-> Execute this block? [y/n] · i(nfo):\x1b[0m", box_warn)
+                self.assertIn("\x1b[1;93m-> Execute this block? [y/n] · e(dit)/i(nfo):\x1b[0m", box_warn)
                 self.assertNotIn("\x1b[1;31m-> Execute this block?", box_warn)
 
                 # 3. PLAN with differing Workdir (highlighted) and no safety warnings (prompt uncolored),
@@ -293,7 +293,7 @@ class TestUi(RunBlockTestCase):
                 self.assertTrue(plain_trunc[w_idx + 1].endswith("…"))
                 self.assertFalse(plain_trunc[w_idx + 2].startswith("│          "))
                 self.assertNotIn("leaf_workdir", box_trunc)
-                self.assertIn("-> Execute this block? [Y/n] · i(nfo):", box_clean)
+                self.assertIn("-> Execute this block? [Y/n] · e(dit)/i(nfo):", box_clean)
                 self.assertNotIn("\x1b[1;31m-> Execute this block?", box_clean)
                 self.assertNotIn("\x1b[1;93m-> Execute this block?", box_clean)
         finally:
@@ -511,12 +511,12 @@ class TestUi(RunBlockTestCase):
                     "s1/1", [{"category": "net", "snippet": "curl https://example.com"}], default_yes=False
                 )
                 prompt_warn = box_warn.splitlines()[-2]
-                self.assertIn(self.mod._PROMPT_WARN_COLOR + "-> Execute this block? [y/n] · i(nfo):", prompt_warn)
+                self.assertIn(self.mod._PROMPT_WARN_COLOR + "-> Execute this block? [y/n] · e(dit)/i(nfo):", prompt_warn)
                 self.assertNotIn(self.mod._WARN_COLOR + "-> Execute this block?", prompt_warn)
 
                 box_clean, _, _ = self.mod.format_safety_box("s1/1", [], default_yes=True)
                 prompt_clean = box_clean.splitlines()[-2].split(" ", 1)[1]
-                self.assertEqual(prompt_clean, "-> Execute this block? [Y/n] · i(nfo):")
+                self.assertEqual(prompt_clean, "-> Execute this block? [Y/n] · e(dit)/i(nfo):")
                 self.assertNotIn(self.mod._PROMPT_WARN_COLOR, prompt_clean)
                 self.assertNotIn(self.mod._WARN_COLOR, prompt_clean)
         finally:
@@ -606,7 +606,7 @@ class TestUi(RunBlockTestCase):
             self.assertLessEqual(self.mod.display_width(cont), 38)
 
         pr_wrapped = self.mod._wrap_box_line(
-            "-> Execute this block? [a(ppend)/o(verwrite)/n] · i(nfo):",
+            "-> Execute this block? [a(ppend)/o(verwrite)/n] · e(dit)/i(nfo):",
             44,
         )
         self.assertGreater(len(pr_wrapped), 1)
@@ -840,7 +840,7 @@ class TestUi(RunBlockTestCase):
                     col_wrap_box, _, col_wrap_off = self.mod._render_block(
                         "START STEP",
                         ["Step: s58/1", "Workdir: /tmp/f58_proj"],
-                        prompt_line="\x1b[1;93m-> Execute this block? [y/n] · i(nfo):\x1b[0m",
+                        prompt_line="\x1b[1;93m-> Execute this block? [y/n] · e(dit)/i(nfo):\x1b[0m",
                         term_cols=36,
                     )
                     _assert_box_fits(col_wrap_box, 36, "COLOR_PROMPT@36")

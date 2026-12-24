@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F146: Add e(dit) to START SESSION and START STEP inline cards
+### 🔎 [REVIEW] F146: Add e(dit) to START SESSION and START STEP inline cards
 
 > - **Depends on:** `F145`
+> - **Note:** Inline START STEP and START SESSION cards gain e(dit)
 
 - Affected files/symbols: `src/ui_prompt.py` (`confirm_execution()`, `offer_clipboard_copy()` for `START SESSION`, `_build_prompt_yes_no_suffix()`, `_on_start_step_edit`, `_on_clip_edit`, `open_script_in_editor()`), `src/ui_editor.py` (`_ExternalEditorScreen`), `README.md`, `docs/adr/0004-two-card-tui-layout.md`.
 - Inline `START STEP` gains `e(dit)`: opens the step script (`block.sh` / `fix.py`) in the external editor (`resolve_editor_command()`); on return the card is redrawn with syntax, safety findings, summary, and `(edited)` stats recomputed, and the `*.orig` backup is kept as for in-TUI edits.
@@ -37,9 +38,25 @@
 
 ---
 
+### 🎯 [NEXT] B50: Parse only the cd target before compound operators in _classify_shell_stmt
+
+> - **Depends on:** `F147`
+
+- Problem: In `src/safety.py`, `_classify_shell_stmt()` matches `^cd\s+(.+)$` against the full logical line and returns early. On compound one-liners like `cd <workdir> && cmd1; cmd2`, the entire trailing command chain is captured into `cd_dirs` (showing up in `Workdir: ... (cd -> ...)` on `START STEP`) and the remaining commands on the line are skipped (`(no detected operations)`).
+- Scope: Keep the fix compact in `src/safety.py` without adding a new shell-parsing subsystem. Extract only the `cd` target before the first unquoted command separator (`&&`, `||`, `;`, `|`), apply the `resolved_cd != wdir.resolve()` check to that target alone, and classify the remaining tail on the same line.
+- Affected files: `src/safety.py` (`_classify_shell_stmt`), `tests/test_safety.py`.
+- Acceptance criteria:
+  - Compound one-liners starting with `cd <workdir> && ...` or `cd <dir>; ...` record only the actual `cd` target in `cd_dirs` (omitting it when it resolves to `Workdir`), never the trailing commands.
+  - Operations following `cd <dir> && ...` or `cd <dir>; ...` on the same line are still classified in the step summary.
+  - Change stays minimal in `src/safety.py` without duplicating `src/shell_lex.py` tokenizers.
+  - Unit tests in `tests/test_safety.py` cover `cd <workdir> && ...`, `cd <other> && ...`, and `cd <dir>; ...`.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### 🎯 [NEXT] F144: Add common --json envelope, session --json commands, --no-archive, and ext/ artifacts for external brokers
 
-> - **Depends on:** `D9`, `F147`
+> - **Depends on:** `B50`
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/cli.py` (`_dispatch_cli()`), `src/inspect_cmd.py` (`cmd_list()`, `cmd_show()`, `cmd_done()`), `src/bundle.py`, `src/session_meta.py`, `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`.
