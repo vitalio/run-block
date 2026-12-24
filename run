@@ -988,7 +988,21 @@ def _iter_session_scripts(sdir: Path) -> list[Path]:
     return scripts
 
 
+SESSION_CANCELLED_MARKER = "cancelled"
+
+
+def mark_session_cancelled(sdir: Path) -> None:
+    """Create the session-level ``cancelled`` marker (the session directory is kept)."""
+    (sdir / SESSION_CANCELLED_MARKER).touch(mode=0o600)
+
+
+def is_session_cancelled(sdir: Path | None) -> bool:
+    return sdir is not None and (sdir / SESSION_CANCELLED_MARKER).is_file()
+
+
 def get_session_state(sdir: Path) -> str:
+    if is_session_cancelled(sdir):
+        return "cancelled"
     if is_session_completed(sdir):
         return "done"
     if _iter_session_steps(sdir):
@@ -1749,6 +1763,7 @@ def inspect_archived_session(
     """Inspect an archived <session>.tar.gz in memory without unpacking it to disk."""
     meta: dict[str, object] = {}
     has_bundle = False
+    cancelled = False
     bundle_candidates: list[tuple[int, int, int, bool, list[str], str]] = []
     step_stems: set[str] = set()
     script_stems: set[str] = set()
@@ -1774,6 +1789,8 @@ def inspect_archived_session(
                             parsed = json.loads(f_meta.read().decode("utf-8", errors="replace"))
                         if isinstance(parsed, dict):
                             meta = parsed
+                elif len(rel) == 1 and rel[0] == SESSION_CANCELLED_MARKER and member.isfile():
+                    cancelled = True
                 elif len(rel) == 1 and rel[0] == "0" and member.isfile():
                     has_bundle = True
                     f_bun = tf.extractfile(member)
@@ -1820,6 +1837,7 @@ def inspect_archived_session(
         "mtime": mtime,
         "meta": meta,
         "completed": bool(meta.get("completed")),
+        "cancelled": cancelled,
         "has_bundle": has_bundle,
         "meta_headers": meta_items,
         "headers": headers,
@@ -18535,6 +18553,16 @@ def _guard_completed_session(
     fix_target: str | None = None,
     auto_yes: bool = False,
 ) -> int | None:
+    if is_session_cancelled(sdir):
+        step_dir = _step_dir(sdir, step_name)
+        existed = step_dir.exists()
+        rc_out = not_run_exit(
+            label, sdir, step_name, out_path, f"[{label}] NOT RUN: session {sdir.name} is cancelled",
+            rc=2, headless=headless, fix_target=fix_target,
+        )
+        if not existed:
+            shutil.rmtree(step_dir, ignore_errors=True)
+        return rc_out
     if not is_session_completed(sdir):
         return None
     session = sdir.name
@@ -21714,6 +21742,8 @@ def _archive_mtime(path: Path) -> float:
 
 
 def _done_badge(sdir: Path) -> str:
+    if is_session_cancelled(sdir):
+        return " [CANCELLED]"
     return " [DONE]" if is_session_completed(sdir) else ""
 
 
@@ -22076,6 +22106,7 @@ def cmd_list(session: str | None = None, query: str | None = None, *, archive_on
             sz = int(info.get("size") or 0)
             mt = float(info.get("mtime") or 0.0)
             completed = bool(info.get("completed"))
+            cancelled = bool(info.get("cancelled"))
             has_bundle = bool(info.get("has_bundle"))
             if steps:
                 last = f"{name}/{steps[-1]} ({_step_status_from_meta(step_metas.get(steps[-1], {}))})"
@@ -22083,7 +22114,9 @@ def cmd_list(session: str | None = None, query: str | None = None, *, archive_on
                 last = f"{name}/0 (bundle)"
             else:
                 last = "empty"
-            if completed:
+            if cancelled:
+                tail = " [CANCELLED] [ARCHIVED]"
+            elif completed:
                 tail = " [DONE] [ARCHIVED]"
             elif steps or has_bundle:
                 tail = f"  next: {name}/{_next_free_step_from_names(steps, min_step=1)} [ARCHIVED]"
@@ -23304,6 +23337,7 @@ def session_record(base: Path, name: str) -> dict[str, object]:
         meta = read_session_meta(sdir)
         headers = parse_bundle_header_items(sdir, include_transport=False)
         has_bundle = (sdir / "0").is_file()
+        cancelled = is_session_cancelled(sdir)
         size, mtime, archived = _dir_size_bytes(sdir), _session_mtime(sdir), False
     else:
         arch_path = session_archive_path(base, name)
@@ -23315,14 +23349,16 @@ def session_record(base: Path, name: str) -> dict[str, object]:
         meta = info["meta"]  # type: ignore[assignment]
         headers = info["headers"]  # type: ignore[assignment]
         has_bundle = bool(info["has_bundle"])
+        cancelled = bool(info["cancelled"])
         size, mtime, archived = int(info["size"]), float(info["mtime"]), True  # type: ignore[call-overload]
     completed = bool(meta.get("completed"))
-    open_next = not completed and (bool(names) or has_bundle)
+    open_next = not completed and not cancelled and (bool(names) or has_bundle)
     rec: dict[str, object] = {
         "session": name,
         "session_dir": str(sdir),
         "archived": archived,
         "completed": completed,
+        "cancelled": cancelled,
         "completed_at": meta.get("completed_at"),
         "completed_note": meta.get("completed_note"),
         "completed_report": meta.get("completed_report"),
@@ -23507,6 +23543,8 @@ def propose_doc(
     sdir, session = _propose_session(session)
     if fix_target is not None and not _find_fix_chain_scripts(sdir, target.split("_", 1)[0]):
         raise JsonError("not_found", f"target script {session}/{target} does not exist")
+    if is_session_cancelled(sdir):
+        raise JsonError("session_cancelled", f"session {session} is cancelled")
     if is_session_completed(sdir):
         raise JsonError("session_completed", f"session {session} is marked as completed")
     step = next_fix_step(target, sdir=sdir) if fix_target is not None else str(next_free_step(sdir))

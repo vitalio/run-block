@@ -329,7 +329,21 @@ def _iter_session_scripts(sdir: Path) -> list[Path]:
     return scripts
 
 
+SESSION_CANCELLED_MARKER = "cancelled"
+
+
+def mark_session_cancelled(sdir: Path) -> None:
+    """Create the session-level ``cancelled`` marker (the session directory is kept)."""
+    (sdir / SESSION_CANCELLED_MARKER).touch(mode=0o600)
+
+
+def is_session_cancelled(sdir: Path | None) -> bool:
+    return sdir is not None and (sdir / SESSION_CANCELLED_MARKER).is_file()
+
+
 def get_session_state(sdir: Path) -> str:
+    if is_session_cancelled(sdir):
+        return "cancelled"
     if is_session_completed(sdir):
         return "done"
     if _iter_session_steps(sdir):
@@ -1090,6 +1104,7 @@ def inspect_archived_session(
     """Inspect an archived <session>.tar.gz in memory without unpacking it to disk."""
     meta: dict[str, object] = {}
     has_bundle = False
+    cancelled = False
     bundle_candidates: list[tuple[int, int, int, bool, list[str], str]] = []
     step_stems: set[str] = set()
     script_stems: set[str] = set()
@@ -1115,6 +1130,8 @@ def inspect_archived_session(
                             parsed = json.loads(f_meta.read().decode("utf-8", errors="replace"))
                         if isinstance(parsed, dict):
                             meta = parsed
+                elif len(rel) == 1 and rel[0] == SESSION_CANCELLED_MARKER and member.isfile():
+                    cancelled = True
                 elif len(rel) == 1 and rel[0] == "0" and member.isfile():
                     has_bundle = True
                     f_bun = tf.extractfile(member)
@@ -1161,6 +1178,7 @@ def inspect_archived_session(
         "mtime": mtime,
         "meta": meta,
         "completed": bool(meta.get("completed")),
+        "cancelled": cancelled,
         "has_bundle": has_bundle,
         "meta_headers": meta_items,
         "headers": headers,

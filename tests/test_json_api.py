@@ -55,6 +55,16 @@ class JsonApiTests(RunBlockTestCase):
         self.assertEqual(doc["error"]["code"], "empty_input")
         self.assertFalse((self.tmp / "s2").exists())
 
+    def test_cancelled_session_record(self):
+        self._start("s1")
+        self._start("s2")
+        self.mod.mark_session_cancelled(self.tmp / "s1")
+        doc, _ = self._json(["--list", "--json"])
+        recs = {s["session"]: s for s in doc["sessions"]}
+        self.assertTrue(recs["s1"]["cancelled"])
+        self.assertIsNone(recs["s1"]["next_step"])
+        self.assertFalse(recs["s2"]["cancelled"])
+
     def test_list_active_archived_and_filter(self):
         self._start("s1", "alpha marker\n")
         self._start("s2", "Title: beta thing\n\nbody\n")

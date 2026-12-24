@@ -1637,6 +1637,16 @@ def _guard_completed_session(
     fix_target: str | None = None,
     auto_yes: bool = False,
 ) -> int | None:
+    if is_session_cancelled(sdir):
+        step_dir = _step_dir(sdir, step_name)
+        existed = step_dir.exists()
+        rc_out = not_run_exit(
+            label, sdir, step_name, out_path, f"[{label}] NOT RUN: session {sdir.name} is cancelled",
+            rc=2, headless=headless, fix_target=fix_target,
+        )
+        if not existed:
+            shutil.rmtree(step_dir, ignore_errors=True)
+        return rc_out
     if not is_session_completed(sdir):
         return None
     session = sdir.name

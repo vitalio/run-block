@@ -6,6 +6,8 @@ def _archive_mtime(path: Path) -> float:
 
 
 def _done_badge(sdir: Path) -> str:
+    if is_session_cancelled(sdir):
+        return " [CANCELLED]"
     return " [DONE]" if is_session_completed(sdir) else ""
 
 
@@ -368,6 +370,7 @@ def cmd_list(session: str | None = None, query: str | None = None, *, archive_on
             sz = int(info.get("size") or 0)
             mt = float(info.get("mtime") or 0.0)
             completed = bool(info.get("completed"))
+            cancelled = bool(info.get("cancelled"))
             has_bundle = bool(info.get("has_bundle"))
             if steps:
                 last = f"{name}/{steps[-1]} ({_step_status_from_meta(step_metas.get(steps[-1], {}))})"
@@ -375,7 +378,9 @@ def cmd_list(session: str | None = None, query: str | None = None, *, archive_on
                 last = f"{name}/0 (bundle)"
             else:
                 last = "empty"
-            if completed:
+            if cancelled:
+                tail = " [CANCELLED] [ARCHIVED]"
+            elif completed:
                 tail = " [DONE] [ARCHIVED]"
             elif steps or has_bundle:
                 tail = f"  next: {name}/{_next_free_step_from_names(steps, min_step=1)} [ARCHIVED]"

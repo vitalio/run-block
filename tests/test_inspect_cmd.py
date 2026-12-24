@@ -122,6 +122,38 @@ class TestInspectCmd(RunBlockTestCase):
         self.assertRegex(r_latest.stdout, r"Steps:\s+0")
         self.assertRegex(r_latest.stdout, r"Note:\s+headless note")
 
+    def test_cancelled_session_refuses_steps_and_is_listed(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.cmd_normal("s1/1", "echo one\n"), 0)
+        sdir = self.tmp / "s1"
+        self.assertFalse(self.mod.is_session_cancelled(sdir))
+        self.mod.mark_session_cancelled(sdir)
+        self.assertTrue(self.mod.is_session_cancelled(sdir))
+        self.assertEqual(self.mod.get_session_state(sdir), "cancelled")
+        fix_code = "old = 'echo one'\nnew = 'echo fixed'\nassert text.count(old) == 1\ntext = text.replace(old, new, 1)\n"
+        cases = (
+            ("run", lambda: self.mod.cmd_normal("s1/2", "echo two\n", auto_yes=True), "2"),
+            ("fix", lambda: self.mod.cmd_fix("s1/1", fix_code, auto_yes=True), "1_1"),
+            ("retry", lambda: self.mod.cmd_retry("s1/1", auto_yes=True), None),
+        )
+        for kind, call, absent in cases:
+            with self.subTest(kind=kind):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = call()
+                self.assertEqual(rc, 2, msg=buf.getvalue())
+                self.assertIn("is cancelled", re.sub(r"[│\s]+", " ", buf.getvalue()))
+                self.assertNotIn("SESSION COMPLETED", buf.getvalue())
+                if absent is not None:
+                    self.assertFalse(self.mod._step_dir(sdir, absent).exists())
+        r_list = self._run([str(SCRIPT), "--list"])
+        self._assert_ok(r_list)
+        self.assertRegex(r_list.stdout, r"s1 .*\[CANCELLED\]")
+        self.assertNotIn("next:", r_list.stdout)
+        r_clean = self._run([str(SCRIPT), "--clean", "--yes", "s1"])
+        self._assert_ok(r_clean)
+        self.assertFalse(sdir.exists())
+
     def test_completed_session_blocks_runs_until_reopened(self):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.mod.cmd_normal("s1/1", "echo one\n"), 0)

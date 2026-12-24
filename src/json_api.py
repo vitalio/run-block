@@ -96,6 +96,7 @@ def session_record(base: Path, name: str) -> dict[str, object]:
         meta = read_session_meta(sdir)
         headers = parse_bundle_header_items(sdir, include_transport=False)
         has_bundle = (sdir / "0").is_file()
+        cancelled = is_session_cancelled(sdir)
         size, mtime, archived = _dir_size_bytes(sdir), _session_mtime(sdir), False
     else:
         arch_path = session_archive_path(base, name)
@@ -107,14 +108,16 @@ def session_record(base: Path, name: str) -> dict[str, object]:
         meta = info["meta"]  # type: ignore[assignment]
         headers = info["headers"]  # type: ignore[assignment]
         has_bundle = bool(info["has_bundle"])
+        cancelled = bool(info["cancelled"])
         size, mtime, archived = int(info["size"]), float(info["mtime"]), True  # type: ignore[call-overload]
     completed = bool(meta.get("completed"))
-    open_next = not completed and (bool(names) or has_bundle)
+    open_next = not completed and not cancelled and (bool(names) or has_bundle)
     rec: dict[str, object] = {
         "session": name,
         "session_dir": str(sdir),
         "archived": archived,
         "completed": completed,
+        "cancelled": cancelled,
         "completed_at": meta.get("completed_at"),
         "completed_note": meta.get("completed_note"),
         "completed_report": meta.get("completed_report"),
@@ -299,6 +302,8 @@ def propose_doc(
     sdir, session = _propose_session(session)
     if fix_target is not None and not _find_fix_chain_scripts(sdir, target.split("_", 1)[0]):
         raise JsonError("not_found", f"target script {session}/{target} does not exist")
+    if is_session_cancelled(sdir):
+        raise JsonError("session_cancelled", f"session {session} is cancelled")
     if is_session_completed(sdir):
         raise JsonError("session_completed", f"session {session} is marked as completed")
     step = next_fix_step(target, sdir=sdir) if fix_target is not None else str(next_free_step(sdir))
