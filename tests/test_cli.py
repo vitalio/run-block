@@ -349,6 +349,15 @@ class TestCli(RunBlockTestCase):
         self._assert_ok(r_list)
         self.assertRegex(r_list.stdout, r"s1 .*\[DONE\]")
 
+    def test_retry_fix_reject_unknown_options(self):
+        for cmd, needle in (("--retry", "--retry [-y]"), ("--fix", "--fix [-y]")):
+            for tok in ("-x", "--bogus", "--", "-"):
+                with self.subTest(cmd=cmd, tok=tok):
+                    r = self._run([str(SCRIPT), cmd, tok], input="")
+                    self.assertEqual(r.returncode, 1, msg=r.stdout + r.stderr)
+                    self.assertIn("usage:", r.stderr)
+                    self.assertIn(needle, r.stderr)
+
     def test_embedded_rules_files_exist(self):
         self.assertFalse((ROOT / "src/bundles").exists())
         ab_txt = (ROOT / ".context.bundle").read_text(encoding="utf-8")

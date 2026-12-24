@@ -589,7 +589,7 @@ def _dispatch_cli(
     if args[0] == "--retry":
         if prompt_args:
             _reject_prompt_for("--retry", f"{prog} --retry [-y] [session[/step]]")
-        if len(args) > 2:
+        if len(args) > 2 or any(x.startswith("-") for x in args[1:]):
             raise SystemExit(f"{prog}: usage: {prog} --retry [-y] [session[/step]]")
         return cmd_retry(
             args[1] if len(args) == 2 else None, auto_yes=auto_yes, sandbox_override=sandbox_override
@@ -654,7 +654,7 @@ def _dispatch_cli(
     if args[0] == "--fix":
         if prompt_args:
             _reject_prompt_for("--fix", f"{prog} --fix [-y] <session>/<target>")
-        if len(args) != 2:
+        if len(args) != 2 or args[1].startswith("-"):
             raise SystemExit(f"{prog}: usage: {prog} --fix [-y] <session>/<target>")
         return cmd_fix(
             args[1], sys.stdin.read(), auto_yes=auto_yes, sandbox_override=sandbox_override
