@@ -1,3 +1,17 @@
+### ✅ [DONE] F161: Require explicit confirmation for Git history-changing commands
+
+> - **Depends on:** `F143`, `B52`
+> - **Note:** 2026-12-24, Review passed: git-history category, tests, build and 414 tests green
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/safety.py` (`RISK_RULES`, `summarize_script_actions()`), `agents/run.md` and `agents/run-api.md` only if wording needs it, `README.md`, `tests/test_safety.py`.
+- `git commit` currently matches no `RISK_RULES` entry, so START STEP is accepted with Enter. Add a category `git-history` ("Git history change") requiring explicit `y`, matching `git` (including `-C <dir>` and other leading global options) followed by any history-affecting subcommand: `commit`, `tag` (create), `merge`, `cherry-pick`, `revert`, `am`, `stash`, `notes`, `replace`, `reflog expire`, `gc --prune`, `update-ref`, `symbolic-ref`, `branch` (create/rename/delete), `switch -c`, `checkout -b`. Read-only forms (`git log`, `git status`, `git diff`, `git branch --list`, `git tag -l`) stay silent. Existing `git-destructive` and `git-push` categories keep priority. Keep matching coarse and fail-closed per the shell-analysis constraints in `AGENTS.md`; do not grow the lexer.
+- Acceptance criteria:
+  - Tests cover each listed command, `git -C` prefix, a chained `git add && git commit`, and read-only forms staying clean; the category is disableable via `safety_disable`.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] B52: Summary drops operations after a leading set/echo/printf in a chained line
 
 > - **Note:** 2026-12-24, Review passed: clauses after leading set/echo/printf are classified; tests, build and check pass
@@ -299,23 +313,7 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 
 ---
 
-### ✅ [DONE] B49: Reject inapplicable execution flags on read-only inspection commands
-
-> - **Note:** 2026-12-24, Verified: inspection commands reject -y/--yes/--headless/--sandbox forms before/after target; headless passed explicitly; tests pass
-
-- Affected files/symbols: `src/cli.py` (`main()`, `_dispatch_cli()`).
-- Problem: `main()` pre-strips `-y`, `--yes`, `--headless`, and `--sandbox [MODE]` before dispatching subcommands, so read-only commands (`--show`, `--list`, `--info`) silently ignore them instead of rejecting them (unlike `--clean`, which rejects `--sandbox`).
-- Evidence: Observed during `B47` review: `run --show s1 -y`, `run --show s1 --headless`, `run --show s1 --sandbox off`, `run --show s1 --sandbox=nonet`, `run --show --sandbox off s1`, and `run --list -y` exit `0` while silently ignoring those flags; `run --show -y` drops `-y` and fails with `no saved blocks found` instead of a usage error.
-- Impact: Misplaced execution flags or typos on inspection commands either succeed silently or fail with misleading errors.
-
-- Acceptance criteria:
-  - Read-only inspection commands (`--show`, `--list`/`-l`, and `--info`/`-i`) reject `-y`, `--yes`, `--headless`, bare `--sandbox`, `--sandbox MODE`, and `--sandbox=MODE` with a non-zero exit code and a clear usage/error message, whether passed before or after the subcommand or target.
-  - `main()` preserves whether `--headless` was passed when dispatching to `_dispatch_cli()` instead of folding it invisibly into `auto_yes`.
-  - Existing valid inspection invocations (including under `IN_RUN_BLOCK=1`) and execution commands that accept `-y`/`--headless`/`--sandbox` remain unchanged.
-  - Regression tests in `tests/test_cli.py` cover rejected execution flags on `--show`, `--list`/`-l`, and `--info`/`-i` (before and after the target, including bare `--sandbox`, `--sandbox off`, `--sandbox=nonet`, `-y`, `--yes`, and `--headless`).
-
----
-
+- ✅ [DONE] B49: Reject inapplicable execution flags on read-only inspection commands — *2026-12-24, Verified: inspection commands reject -y/--yes/--headless/--sandbox forms before/after target; headless passed explicitly; tests pass*
 - ✅ [DONE] B48: Reject unknown options in run --retry and run --fix — *2026-12-24, Review passed: dash-prefixed tokens rejected for --retry and --fix before lookup/stdin read; regression tests cover -x, --bogus, --, -; build check and 383 tests pass*
 - ✅ [DONE] B47: Reject unknown options and duplicate scope/artifact flags in run --show — *2026-12-24, verified 147e27d: unknown dash-prefixed options and duplicate --script/--out/--system/--user flags in run --show exit 1 with the --show usage error; regression tests, build.py --check, install parity, and 382 unit tests pass*
 - ✅ [DONE] F140: Expand inline cards to full terminal width by default with optional MAX_CARD_COLS cap — *2026-12-24, verified: a792de1 full-width inline cards and 96d91b9 README.md/ADR 0004 sync pass build check and 381 tests; two non-blocking test style notes left as-is* · depends: `F139`
