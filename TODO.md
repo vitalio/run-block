@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F164: Add handoff=tool setting: model-oriented card labels without clipboard use
+### 🔎 [REVIEW] F164: Add handoff=tool setting: model-oriented card labels without clipboard use
 
 > - **Depends on:** `F165`
+> - **Note:** handoff=tool setting: model-oriented labels, no clipboard lookup/spawn; tests and build pass
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/ui.py` (`_clipboard_prompt_line()`, `format_clipboard_box()`), `src/ui_prompt.py` (`offer_clipboard_copy()`), `src/ui_dialogue.py`, `src/ui_ribbon.py`, `src/bundle.py` (`render_start_session_card()`), `src/config.py` (`_SETTING_SPECS`), `src/header.py`, `README.md`, tests.

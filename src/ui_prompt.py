@@ -787,6 +787,8 @@ def resolve_clipboard_target(out_path: Path, full_output: str) -> Path:
 
 
 def clipboard_command(out_path: Path) -> tuple[list[str], str] | None:
+    if handoff_tool():
+        return [], f"handoff=tool < {out_path}"
     if shutil.which("xclip") and os.environ.get("DISPLAY"):
         return ["xclip", "-selection", "clipboard"], f"xclip -selection clipboard < {out_path}"
     if shutil.which("wl-copy") and os.environ.get("WAYLAND_DISPLAY"):
@@ -826,6 +828,8 @@ def copy_file_to_clipboard(cmd: list[str], out_path: Path, *extra_paths: Path) -
         data = clipboard_payload(out_path, *extra_paths)
     except OSError:
         return False
+    if handoff_tool():
+        return True
     return _pipe_to_clipboard(cmd, data)
 
 
@@ -916,6 +920,8 @@ def _step_prompt_extra(out_path: Path) -> tuple[Path, ...]:
 
 def _copied_status(copy_target: Path, extra: tuple[Path, ...]) -> str:
     suffix = "".join(f" + {p.name}" for p in extra)
+    if handoff_tool():
+        return f"✓ Sent {copy_target}{suffix} to model."
     return f"✓ Copied {copy_target}{suffix} to clipboard."
 
 
@@ -1377,7 +1383,7 @@ def offer_clipboard_copy(
                     else:
                         status_line = f"✗ Clipboard copy failed; run: {cmd_str}"
                 else:
-                    status_line = "Skipped clipboard copy."
+                    status_line = "Skipped model handoff." if handoff_tool() else "Skipped clipboard copy."
                     chosen_action = "skip"
                 break
             main_screen_write(

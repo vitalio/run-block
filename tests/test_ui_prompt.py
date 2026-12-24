@@ -1406,5 +1406,27 @@ class TestUiPrompt(RunBlockTestCase):
             self.assertEqual(clip_calls, [("s1/5", "SYNTAX ERROR")])
 
 
+class TestHandoffTool(RunBlockTestCase):
+    def test_tool_handoff_labels_and_no_clipboard_spawn(self):
+        import unittest.mock
+
+        out = self.tmp / "out"
+        out.write_text("hello\n", encoding="utf-8")
+        default_line = self.mod._clipboard_prompt_line("END STEP")
+        self.assertIn("Copy to clipboard?", default_line)
+        self.assertEqual(self.mod._copy_choice()[1], "Copy to clipboard")
+        os.environ["RUN_BLOCK_HANDOFF"] = "tool"
+        self.assertIn("Send output to model?", self.mod._clipboard_prompt_line("END STEP", allow_repair=True))
+        self.assertEqual(self.mod._copy_choice()[1], "Send to model")
+        self.assertEqual(self.mod._prompt_only_choice()[1], "Send prompt only")
+        with unittest.mock.patch.object(self.mod.shutil, "which", side_effect=AssertionError("lookup")), \
+             unittest.mock.patch.object(self.mod.subprocess, "run", side_effect=AssertionError("spawn")):
+            clip = self.mod.clipboard_command(out)
+            self.assertIsNotNone(clip)
+            self.assertTrue(self.mod.copy_file_to_clipboard(clip[0], out))
+            self.assertIn("to model", self.mod.copy_step_result(out))
+        self.assertFalse(self.mod.copy_file_to_clipboard(clip[0], self.tmp / "missing"))
+
+
 if __name__ == "__main__":
     unittest.main()

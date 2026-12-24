@@ -108,6 +108,11 @@ def _norm_pos_int(raw: str) -> str | None:
     return str(val) if val >= 1 else None
 
 
+def _norm_handoff(raw: str) -> str | None:
+    val = raw.strip().lower()
+    return val if val in ("clipboard", "tool") else None
+
+
 def _norm_auto_start(raw: str) -> str | None:
     val = raw.strip().lower()
     return val if val in ("off", "clean") else None
@@ -143,6 +148,7 @@ _SETTING_SPECS: dict[str, tuple] = {
     "base_dir": ("RUN_BLOCK_DIR", None, _norm_path, False),
     "work_dir": ("RUN_BLOCK_CWD", "auto", _norm_text, False),
     "clipboard": ("RUN_BLOCK_CLIPBOARD", "prompt", _norm_lower, False),
+    "handoff": ("RUN_BLOCK_HANDOFF", "clipboard", _norm_handoff, False),
     "token_stats": ("RUN_BLOCK_TOKEN_STATS", "true", _norm_bool, False),
     "progress": ("RUN_BLOCK_PROGRESS", "true", _norm_bool, False),
     "pager": ("RUN_BLOCK_PAGER", "cat", _norm_pager, False),
@@ -472,6 +478,11 @@ def clipboard_mode() -> str:
     if val in ("auto", "always"):
         return "auto"
     return "prompt"
+
+
+def handoff_tool() -> bool:
+    """True when outbound payloads go to a model through a tool bridge instead of the system clipboard."""
+    return get_setting("handoff")[0] == "tool"
 
 
 def no_clipboard() -> bool:

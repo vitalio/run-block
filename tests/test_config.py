@@ -73,6 +73,18 @@ class TestConfigSettings(RunBlockTestCase):
                 os.environ["RUN_BLOCK_LARGE_OUTPUT_BYTES"] = bogus
                 self.assertEqual(self.mod.get_setting("large_output_bytes"), ("5000", "project"))
 
+    def test_handoff_setting_default_validation_and_project_isolation(self):
+        self.assertEqual(self.mod.get_setting("handoff"), ("clipboard", "default"))
+        self.assertFalse(self.mod.handoff_tool())
+        self._write_json(self.proj / ".run-block.json", {"handoff": "tool"})
+        self.assertFalse(self.mod.handoff_tool())
+        os.environ["RUN_BLOCK_HANDOFF"] = "bogus"
+        self.assertFalse(self.mod.handoff_tool())
+        os.environ["RUN_BLOCK_HANDOFF"] = "Tool"
+        self.assertTrue(self.mod.handoff_tool())
+        self.assertIn("handoff", self.mod.SETTING_KEYS)
+        self.assertNotIn("handoff", self.mod.PROJECT_SETTING_ALLOWLIST)
+
     def test_auto_confirm_settings_defaults_validation_and_project_isolation(self):
         self.assertEqual(self.mod.get_setting("auto_confirm_start"), ("off", "default"))
         self.assertFalse(self.mod.auto_confirm_start())

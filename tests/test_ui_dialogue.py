@@ -141,7 +141,7 @@ class TestUiDialogue(RunBlockTestCase):
         self.assertEqual(frames[0].count("Exit: 3"), 1)
 
         # 4. The END STEP menu has no End session choice (models finish with a [<session>] DONE reply)
-        self.assertNotIn("done", [cid for cid, _ in self.mod.END_STEP_CHOICES])
+        self.assertNotIn("done", [cid for cid, _ in [self.mod._copy_choice(), self.mod._prompt_only_choice(), self.mod.PASTE_CHOICE]])
 
     def test_actions_dialogue_start_session_copies_bundle_in_place(self):
         sdir = self.mod.start_session("s1")

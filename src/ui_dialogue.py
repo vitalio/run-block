@@ -4,11 +4,19 @@ RUNNING_CHOICES = (("interrupt", "Stop execution (SIGINT)"),)
 LIVE_TICK_S = 0.5
 LIVE_PUMP_BUDGET_S = 0.05
 LIVE_LEAVE_HINT = "Script is running; wait for it to finish or choose Stop execution (SIGINT)"
-PROMPT_ONLY_CHOICE = ("prompt_only", "Copy prompt only")
-COPY_CHOICE = ("copy", "Copy to clipboard")
 PASTE_CHOICE = ("paste", "Paste from clipboard")
-SESSION_CHOICES = (COPY_CHOICE, PASTE_CHOICE)
-END_STEP_CHOICES = (COPY_CHOICE, PROMPT_ONLY_CHOICE, PASTE_CHOICE)
+
+
+def _prompt_only_choice() -> tuple[str, str]:
+    return ("prompt_only", "Send prompt only" if handoff_tool() else "Copy prompt only")
+
+
+def _copy_choice() -> tuple[str, str]:
+    return ("copy", "Send to model" if handoff_tool() else "Copy to clipboard")
+
+
+def _copy_existing_choice() -> tuple[str, str]:
+    return ("copy", "Send existing" if handoff_tool() else "Copy existing")
 DIALOGUE_HINT = "Left/Right Enter: choose"
 LEAVE_CONFIRM = "Leave fullscreen TUI?"
 SAFETY_CONFIRM = "Safety warning detected. Execute anyway?"
@@ -68,18 +76,18 @@ def dialogue_choices(view: InfoViewState) -> list[tuple[str, str]]:
     """Dialogue choices of the Actions panel: START SESSION copy/paste, START STEP decisions, or the END STEP
     next-step menu."""
     if view.dialogue == "session":
-        return list(SESSION_CHOICES)
+        return [_copy_choice(), PASTE_CHOICE]
     if view.dialogue == "end":
-        return list(END_STEP_CHOICES)
+        return [_copy_choice(), _prompt_only_choice(), PASTE_CHOICE]
     if view.dialogue == "running":
         return list(RUNNING_CHOICES)
     if view.dialogue != "start":
         return []
     conflict = view.conflict
     if not conflict:
-        return [("yes", "Execute script"), PROMPT_ONLY_CHOICE]
+        return [("yes", "Execute script"), _prompt_only_choice()]
     return [
-        *([("copy", "Copy existing")] if conflict.get("copy_path") else []),
+        *([_copy_existing_choice()] if conflict.get("copy_path") else []),
         ("append", f"Append as {conflict['append_label']}"),
         *([("overwrite", "Overwrite step")] if conflict.get("allow_overwrite") else []),
         ("no", "Cancel"),
