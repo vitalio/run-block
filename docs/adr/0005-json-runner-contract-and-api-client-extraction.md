@@ -56,7 +56,7 @@ An external broker runs `run [--expect-sha256 H] --json-out PATH <session>/<step
 
 - Remove `src/agent.py`, `tests/test_agent.py`, the HTTP/SSE transport, `RUN_BLOCK_MODEL*`, `RUN_BLOCK_CACHE`, `RUN_BLOCK_COMPACT_TOKENS`, `persist_session_profile()`, `chat.json` compaction, and token/cache `Stats:` lines.
 - Keep `split_bundle_by_scope()` / `classify_bundle_parts_for_api()` (`"scope"` classification), and keep `scrub_child_env()` stripping `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `RUN_BLOCK_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` in every sandbox mode.
-- This is a breaking change: `MAJOR` release. For one release `-P` / `--profile` fails with a deprecation error that names the removal and the external alternative; legacy `profiles`, `default_profile`, and `roles` keys in `config.json` are ignored with a warning in `--config`. A later task drops the deprecated flag handling.
+- The removal shipped as a breaking `MINOR` release, since the project stays on `0.x` (see `AGENTS.md`). The `-P` / `--profile` shims are removed: the flag is now an unknown option, and the legacy `profiles`, `default_profile`, and `roles` keys are no longer special-cased.
 - The `zcode pi` extension, the Unix-socket broker, and `tmux` window switching live in `~/infra`.
 
 ## Rejected Alternatives

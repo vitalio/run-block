@@ -1,4 +1,6 @@
-### 🎯 [NEXT] F163: Refresh ADR 0005 wording after profile shim removal
+### 🔎 [REVIEW] F163: Refresh ADR 0005 wording after profile shim removal
+
+> - **Note:** ADR 0005 wording refreshed
 
 Update `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`, section 7 (Extraction and compatibility), the "breaking change: `MAJOR` release" bullet, and keep Consequences consistent.
 
