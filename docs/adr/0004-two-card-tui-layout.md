@@ -118,6 +118,10 @@ fullscreen two-card view:
   screen switch; `*.orig` backup kept), after which the card is redrawn like
   after an in-TUI edit. `START SESSION` edits `0.raw`; `prompt.md` stays
   reachable only through `p(rompt)`.
+- `END STEP`, `NOT RUN`, and `SYNTAX ERROR` cards reuse the same
+  `_edit_inline()` path on their backing artifact (`out`); `e(dit)` is
+  offered only when that file exists, and the copy target is re-resolved
+  after an edit.
 
 Rejected: redrawing the inline card in place on every resize. It needs
 cursor math over wrapped rows and a `SIGWINCH` watcher in every prompt; an

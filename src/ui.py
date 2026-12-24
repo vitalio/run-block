@@ -1546,12 +1546,11 @@ def build_box_body_lines(
     return base_lines
 
 
-def _clipboard_prompt_line(title_kind: str, *, allow_repair: bool = False) -> str:
-    if title_kind.strip() == "START SESSION":
-        return "-> Copy to clipboard? [Y/n/p(rompt)/e(dit)/i(nfo)]:"
+def _clipboard_prompt_line(title_kind: str, *, allow_repair: bool = False, allow_edit: bool = False) -> str:
+    edit = "/e(dit)" if allow_edit or title_kind.strip() == "START SESSION" else ""
     if allow_repair:
-        return "-> Copy to clipboard? [Y/n/p(rompt)/r(epair)] · i(nfo):"
-    return "-> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:"
+        return f"-> Copy to clipboard? [Y/n/p(rompt){edit}/r(epair)] · i(nfo):"
+    return f"-> Copy to clipboard? [Y/n/p(rompt){edit}/i(nfo)]:"
 
 
 def format_clipboard_box(
@@ -1572,6 +1571,7 @@ def format_clipboard_box(
     term_rows: int | None = None,
     *,
     allow_repair: bool = False,
+    allow_edit: bool = False,
 ) -> tuple[str, int, int]:
     if term_cols is None or term_rows is None:
         det_cols, det_rows = _term_size()
@@ -1595,7 +1595,7 @@ def format_clipboard_box(
         bundle_details=bundle_details,
         max_width=max(24, card_cols(term_cols) - 2),
     )
-    prompt_line = _clipboard_prompt_line(title_kind, allow_repair=allow_repair)
+    prompt_line = _clipboard_prompt_line(title_kind, allow_repair=allow_repair, allow_edit=allow_edit)
     return _render_block(
         title_kind,
         body_lines,
