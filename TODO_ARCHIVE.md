@@ -1,3 +1,17 @@
+### ✅ [DONE] B52: Summary drops operations after a leading set/echo/printf in a chained line
+
+> - **Note:** 2026-12-24, Review passed: clauses after leading set/echo/printf are classified; tests, build and check pass
+
+Problem: `summarize_script_actions()` shows `(no detected operations)` for lines such as `set -e; git status`, `echo a; rm -rf x`, and `cd D && set -e; python3 build.py`. `_classify_shell_stmt()` in `src/safety.py` returns early on `^set\s+[+-][A-Za-z]` and `^(?:echo|printf)\b` for the whole statement, so every clause after the first `;` or `&&` is skipped. Reproduced identically on the build before F143, so it is not a regression. Impact: the START STEP preview under-reports operations; `scan_script_risks()` still flags destructive commands, so only the summary is affected. Fix idea: split the statement into clauses before applying the skip rules.
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/safety.py` (`_classify_shell_stmt()`, `summarize_script_actions()`), `tests/test_safety.py`.
+- Acceptance criteria:
+  - `set -e; git status`, `echo a; rm -rf x`, and `cd D && set -e; python3 build.py` list the operations of every clause after the leading `set`/`echo`/`printf`; a lone `set -e` or `echo a` still shows no operations.
+  - `scan_script_risks()` results are unchanged; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] B53: Roll the version back to the 0.x line
 
 > - **Note:** 2026-12-24, Pass: VERSION, src/header.py placeholder and built run agree on 0.62.0; no 1.x strings; build --check and 412 tests pass. Note: local/remote v1.0.0 and v1.0.1 tags still exist (owner-approved deletion not performed)
@@ -302,22 +316,7 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 
 ---
 
-### ✅ [DONE] B48: Reject unknown options in run --retry and run --fix
-
-> - **Note:** 2026-12-24, Review passed: dash-prefixed tokens rejected for --retry and --fix before lookup/stdin read; regression tests cover -x, --bogus, --, -; build check and 383 tests pass
-
-- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`).
-- Problem: Unlike `--info`, `--done`, `--list`, `--bundle-plan`, and `--show`, `--retry` and `--fix` do not reject unknown dash-prefixed tokens before parsing session or block references.
-- Evidence: Observed during `B47` review: `run --retry -x` and `run --retry --bogus` exit `1` with `run: no saved blocks found in ...`, and `run --fix -x` / `run --fix --bogus` exit `1` with `run: invalid block reference '-x'; expected <session>/<step> ...`, instead of printing their usage errors.
-- Impact: Option typos produce misleading filesystem or reference errors rather than clear usage diagnostics.
-
-- Acceptance criteria:
-  - `run --retry` rejects unknown dash-prefixed tokens (such as `-x`, `--bogus`, `--`, `-`) with a non-zero exit code and the `--retry` usage error before looking up sessions or saved blocks.
-  - `run --fix` rejects unknown dash-prefixed tokens (such as `-x`, `--bogus`, `--`, `-`) with a non-zero exit code and the `--fix` usage error before calling `sys.stdin.read()` or parsing block references.
-  - Regression tests in `tests/test_cli.py` cover invalid dash-prefixed options for both `--retry` and `--fix` (without waiting on `stdin` for invalid `--fix` flags).
-
----
-
+- ✅ [DONE] B48: Reject unknown options in run --retry and run --fix — *2026-12-24, Review passed: dash-prefixed tokens rejected for --retry and --fix before lookup/stdin read; regression tests cover -x, --bogus, --, -; build check and 383 tests pass*
 - ✅ [DONE] B47: Reject unknown options and duplicate scope/artifact flags in run --show — *2026-12-24, verified 147e27d: unknown dash-prefixed options and duplicate --script/--out/--system/--user flags in run --show exit 1 with the --show usage error; regression tests, build.py --check, install parity, and 382 unit tests pass*
 - ✅ [DONE] F140: Expand inline cards to full terminal width by default with optional MAX_CARD_COLS cap — *2026-12-24, verified: a792de1 full-width inline cards and 96d91b9 README.md/ADR 0004 sync pass build check and 381 tests; two non-blocking test style notes left as-is* · depends: `F139`
 - ✅ [DONE] F141: Simplify shell_lex.py and fail-closed python -c risk scanning — *2026-12-24, Verified remote-exec -c revert, AGENTS.md advisory boundaries, valid Bash 3.2 fail-closed fixtures (51/51 pass bash -n), negative echo/grep checks, build check, and 380 passing tests* · depends: `F136`

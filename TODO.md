@@ -1,17 +1,3 @@
-### 🔎 [REVIEW] B52: Summary drops operations after a leading set/echo/printf in a chained line
-
-> - **Note:** Summary now classifies clauses after a leading set/echo/printf
-
-Problem: `summarize_script_actions()` shows `(no detected operations)` for lines such as `set -e; git status`, `echo a; rm -rf x`, and `cd D && set -e; python3 build.py`. `_classify_shell_stmt()` in `src/safety.py` returns early on `^set\s+[+-][A-Za-z]` and `^(?:echo|printf)\b` for the whole statement, so every clause after the first `;` or `&&` is skipped. Reproduced identically on the build before F143, so it is not a regression. Impact: the START STEP preview under-reports operations; `scan_script_risks()` still flags destructive commands, so only the summary is affected. Fix idea: split the statement into clauses before applying the skip rules.
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/safety.py` (`_classify_shell_stmt()`, `summarize_script_actions()`), `tests/test_safety.py`.
-- Acceptance criteria:
-  - `set -e; git status`, `echo a; rm -rf x`, and `cd D && set -e; python3 build.py` list the operations of every clause after the leading `set`/`echo`/`printf`; a lone `set -e` or `echo a` still shows no operations.
-  - `scan_script_risks()` results are unchanged; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning
 
 > - **Depends on:** `F153`
