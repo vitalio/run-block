@@ -1,3 +1,18 @@
+### 🎯 [NEXT] F163: Refresh ADR 0005 wording after profile shim removal
+
+Update `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`, section 7 (Extraction and compatibility), the "breaking change: `MAJOR` release" bullet, and keep Consequences consistent.
+
+- Replace the `MAJOR` claim with: the removal shipped as a breaking `MINOR` release, since the project stays on `0.x` (see `AGENTS.md` version line).
+- Replace the deprecation-error and `--config` warning wording for `-P` / `--profile` and the legacy `profiles`, `default_profile`, `roles` keys with a statement that the shims are removed. The flag is now an unknown option, and legacy keys are no longer special-cased.
+- Drop the "A later task drops the deprecated flag handling" sentence.
+- Keep the ADR in English and do not change the other sections.
+
+Acceptance criteria:
+- `grep -n "MAJOR\|deprecat" docs/adr/0005-*.md` finds no stale claims.
+- `python3 build.py --check` and `python3 -m unittest discover -s tests` still pass.
+
+---
+
 ### ⚪ [NEW] D4: Design workspace state fingerprinting and drift detection across steps
 
 > - **Depends on:** `F92`, `F93`, `D9`
@@ -44,9 +59,3 @@
 
 - Explore an optional pre-flight simulation mode (`src/config.py`, `src/runner.py`) that executes a candidate block inside a temporary lightweight `git worktree` (or isolated copy) before touching the main working tree.
 - Define how actual mutated files and diff summaries are presented in inline `START STEP` (`src/ui.py`, `src/safety.py`) and returned in pre-flight / proposed-step `--json` output (`D9`), how cleanup and non-Git fallbacks behave, and how to test safely in `tests/test_runner.py` and `tests/test_safety.py`.
-
----
-
-### ⚪ [NEW] F163: Refresh ADR 0005 wording after profile shim removal
-
-docs/adr/0005-json-runner-contract-and-api-client-extraction.md still says the release is MAJOR and that -P/--profile fails with a deprecation error and legacy keys are warned about; the shims are gone and the project stays on 0.x. Update the consequences wording.
