@@ -47,6 +47,7 @@ MODULE_ORDER = [
     "inspect_cmd.py",
     "agent.py",
     "bundle.py",
+    "json_api.py",
     "cli.py",
 ]
 
