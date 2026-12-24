@@ -1,23 +1,3 @@
-### 🔎 [REVIEW] F146: Add e(dit) to START SESSION and START STEP inline cards
-
-> - **Depends on:** `F145`
-> - **Note:** Inline START STEP and START SESSION cards gain e(dit)
-
-- Affected files/symbols: `src/ui_prompt.py` (`confirm_execution()`, `offer_clipboard_copy()` for `START SESSION`, `_build_prompt_yes_no_suffix()`, `_on_start_step_edit`, `_on_clip_edit`, `open_script_in_editor()`), `src/ui_editor.py` (`_ExternalEditorScreen`), `README.md`, `docs/adr/0004-two-card-tui-layout.md`.
-- Inline `START STEP` gains `e(dit)`: opens the step script (`block.sh` / `fix.py`) in the external editor (`resolve_editor_command()`); on return the card is redrawn with syntax, safety findings, summary, and `(edited)` stats recomputed, and the `*.orig` backup is kept as for in-TUI edits.
-- Inline `START SESSION` gains `e(dit)`: opens the bundle `<session>/0` raw content in the external editor, then refreshes bundle meta (`refresh_bundle_meta()`) and redraws the card.
-- `prompt.md` is never part of this raw view; it stays reachable only via `p(rompt)`.
-
-- Bump: MINOR
-- Acceptance criteria:
-  - `e` / `e(dit)` is shown and handled on inline `START STEP` and `START SESSION`, and does not break `y`/`n`/`i`/`p`/copy keys.
-  - Editing the script re-validates syntax and re-scans risks before the next confirmation; an edit that breaks syntax is reported like in-TUI edits.
-  - Without a TTY or under `IN_RUN_BLOCK=1` behavior is unchanged.
-  - Tests in `tests/test_ui_prompt.py` cover key handling, redraw after edit, and editor failure.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F147: Add e(dit) to END STEP, NOT RUN, SYNTAX ERROR and other inline cards
 
 > - **Depends on:** `F146`
