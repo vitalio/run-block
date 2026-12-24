@@ -1,20 +1,3 @@
-### 🔎 [REVIEW] B50: Parse only the cd target before compound operators in _classify_shell_stmt
-
-> - **Depends on:** `F147`
-> - **Note:** cd target split from compound tail
-
-- Problem: In `src/safety.py`, `_classify_shell_stmt()` matches `^cd\s+(.+)$` against the full logical line and returns early. On compound one-liners like `cd <workdir> && cmd1; cmd2`, the entire trailing command chain is captured into `cd_dirs` (showing up in `Workdir: ... (cd -> ...)` on `START STEP`) and the remaining commands on the line are skipped (`(no detected operations)`).
-- Scope: Keep the fix compact in `src/safety.py` without adding a new shell-parsing subsystem. Extract only the `cd` target before the first unquoted command separator (`&&`, `||`, `;`, `|`), apply the `resolved_cd != wdir.resolve()` check to that target alone, and classify the remaining tail on the same line.
-- Affected files: `src/safety.py` (`_classify_shell_stmt`), `tests/test_safety.py`.
-- Acceptance criteria:
-  - Compound one-liners starting with `cd <workdir> && ...` or `cd <dir>; ...` record only the actual `cd` target in `cd_dirs` (omitting it when it resolves to `Workdir`), never the trailing commands.
-  - Operations following `cd <dir> && ...` or `cd <dir>; ...` on the same line are still classified in the step summary.
-  - Change stays minimal in `src/safety.py` without duplicating `src/shell_lex.py` tokenizers.
-  - Unit tests in `tests/test_safety.py` cover `cd <workdir> && ...`, `cd <other> && ...`, and `cd <dir>; ...`.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F144: Add common --json envelope, session --json commands, --no-archive, and ext/ artifacts for external brokers
 
 > - **Depends on:** `B50`
