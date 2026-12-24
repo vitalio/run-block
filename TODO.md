@@ -1,6 +1,6 @@
-### 🎯 [NEXT] F171: Mark a session as cancelled: cancelled marker, --list/--clean handling, step refusal
+### 🔎 [REVIEW] F171: Mark a session as cancelled: cancelled marker, --list/--clean handling, step refusal
 
-> - **Note:** Prerequisite of F170
+> - **Note:** Cancelled session marker with list, JSON and step refusal handling
 
 Affected: `src/session_meta.py` (new `mark_session_cancelled(sdir)` writing a `cancelled` marker file in the session directory, like the step-level `aborted` marker), `src/json_api.py` (`session_record` exposes the cancelled state), `src/inspect_cmd.py` / `src/session_meta.py` (`--list` shows the session as cancelled; `--clean` packs or removes it like an aborted one), `src/runner.py` (running a step on a cancelled session is refused with exit 2 and a clear message, no `SESSION COMPLETED` prompt), `tests/test_session_meta.py`, `tests/test_runner.py`, `tests/test_cli.py`.
 
