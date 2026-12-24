@@ -6986,7 +6986,8 @@ def build_box_body_lines(
 
 
 def _clipboard_prompt_line(title_kind: str, *, allow_repair: bool = False) -> str:
-    _ = title_kind
+    if title_kind.strip() == "START SESSION":
+        return "-> Copy to clipboard? [Y/n/p(rompt)/e(dit)/i(nfo)]:"
     if allow_repair:
         return "-> Copy to clipboard? [Y/n/p(rompt)/r(epair)] · i(nfo):"
     return "-> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:"
@@ -7393,7 +7394,7 @@ def format_session_header_lines(
     return wrapped
 
 
-START_STEP_VIEW_KEYS = "i(nfo)"
+START_STEP_VIEW_KEYS = "e(dit)/i(nfo)"
 
 
 def _safety_prompt_suffix(default_yes: bool, conflict: dict[str, object] | None = None) -> str:
@@ -13467,8 +13468,10 @@ class _SigwinchWatcher:
         self._cleanup()
 
 
-def read_clipboard_key(tty_r, *, flush: bool = True, allow_repair: bool = False) -> str:
-    """Wait for a single key: returns 'copy', 'skip', 'prompt', 'repair', 'info', or a history key."""
+def read_clipboard_key(
+    tty_r, *, flush: bool = True, allow_repair: bool = False, allow_edit: bool = False
+) -> str:
+    """Wait for a single key: returns 'copy', 'skip', 'prompt', 'repair', 'edit', 'info', or a history key."""
     if flush:
         flush_tty_input(tty_r)
 
@@ -13479,6 +13482,8 @@ def read_clipboard_key(tty_r, *, flush: bool = True, allow_repair: bool = False)
             return "info"
         if ans in ("p", "prompt"):
             return "prompt"
+        if allow_edit and ans in ("e", "edit"):
+            return "edit"
         if ans in HISTORY_KEYS:
             return HISTORY_KEYS[ans]
         return "skip" if ans in ("n", "no", "q", "quit", "esc", "\x1b") else "copy"
@@ -13502,6 +13507,8 @@ def read_clipboard_key(tty_r, *, flush: bool = True, allow_repair: bool = False)
                 return "info"
             if ch in (b"p", b"P"):
                 return "prompt"
+            if allow_edit and ch in (b"e", b"E"):
+                return "edit"
             if ch.decode("latin1").lower() in HISTORY_KEYS:
                 return HISTORY_KEYS[ch.decode("latin1").lower()]
             if ch in (b"\r", b"\n", b"y", b"Y"):
@@ -13799,6 +13806,42 @@ def _write_orig_backup_once(orig_path: Path, raw_bytes: bytes) -> None:
         f_orig.write(raw_bytes)
 
 
+def _edit_inline(target: Path, tty_r, tty_w, *, raw_source: Path | None = None) -> bool:
+    """Edit ``target`` in the external editor below an inline card; True when its content changed.
+
+    ``raw_source`` (``0.raw``) is edited instead of ``target`` and written back when it changed.
+    The ``*.orig`` backup of the pre-edit content is created before the first change.
+    """
+    try:
+        before = target.read_bytes()
+    except OSError:
+        return False
+    staged = None
+    if raw_source is not None and raw_source.is_file():
+        try:
+            staged = raw_source.read_bytes()
+        except OSError:
+            staged = None
+    with tempfile.TemporaryDirectory(prefix="run_block_edit_") as stage_dir:
+        edit_path = target
+        if staged is not None:
+            edit_path = Path(stage_dir) / target.name
+            edit_path.write_bytes(staged)
+        tty_w.write("\r\n\033[?25h")
+        tty_w.flush()
+        open_script_in_editor(edit_path, tty_r, tty_w)
+        try:
+            after = edit_path.read_bytes()
+        except OSError:
+            return False
+    if after == (staged if staged is not None else before):
+        return False
+    _write_orig_backup_once(_artifact_backup_path(target), before)
+    if staged is not None:
+        target.write_bytes(after)
+    return True
+
+
 def _is_file_edited(file_path: Path | None, orig_path: Path | None = None) -> bool:
     if file_path is None:
         return False
@@ -13878,6 +13921,7 @@ def confirm_execution(
             choice = ""
             info_extra_keys = {
                 "i": "info", "info": "info", "d": "info", "details": "info",
+                "e": "edit", "edit": "edit",
                 **HISTORY_KEYS,
             }
             if conflict is not None:
@@ -13886,6 +13930,53 @@ def confirm_execution(
                     info_extra_keys["c"] = "copy"
                 if conflict.get("allow_overwrite"):
                     info_extra_keys["o"] = "overwrite"
+            def _on_start_step_edit(_edited_path: Path) -> dict[str, object]:
+                nonlocal script_text, summary, findings, approve_decision, note, default_yes, is_edited
+                if script_path is None or not script_path.is_file():
+                    return {}
+                new_text = script_path.read_text(encoding="utf-8", errors="replace")
+                script_text = new_text
+                summary = summarize_script_actions(script_text, work_dir=wdir, mounts=mounts)
+                if orig_sandbox:
+                    summary["sandbox"] = orig_sandbox
+                findings = scan_script_risks(script_text)
+                if approve_cmd:
+                    plan_obj = analyze_script(script_text, work_dir=wdir, label=label, check_syntax=False, mounts=mounts)
+                    approve_decision, note = run_approve_cmd(
+                        approve_cmd, label, script_text, plan_obj, script_path=script_path
+                    )
+                    if approve_decision == "reject":
+                        return {"reject_msg": note or "rejected by RUN_BLOCK_APPROVE_CMD"}
+                default_yes = (len(findings) == 0 and approve_decision != "prompt")
+                is_edited = _is_file_edited(script_path, orig_path)
+                return {
+                    "summary": summary,
+                    "findings": findings,
+                    "note": note,
+                    "edited": is_edited,
+                }
+
+            def _redraw_start_box() -> None:
+                nonlocal box, rule_width, cursor_offset, bottom
+                new_cols, new_rows = _term_size()
+                up_rows = _box_rows_above_prompt(box, new_cols) + 1
+                box, rule_width, cursor_offset = format_safety_box(
+                    label,
+                    findings,
+                    default_yes=default_yes,
+                    summary=summary,
+                    note=note,
+                    script_path=script_path,
+                    edited=is_edited,
+                    term_cols=new_cols,
+                    term_rows=new_rows,
+                    reasoning=reasoning,
+                    conflict=conflict,
+                )
+                bottom = _format_bottom_rule(rule_width, border_color=border_col)
+                tty_w.write(f"\r\033[{up_rows}A\033[J{box}\r\033[1A\033[{cursor_offset}C")
+                tty_w.flush()
+
             open_info = _consume_open_info() or not box_shown or auto_start
             while True:
                 if open_info:
@@ -13900,35 +13991,23 @@ def confirm_execution(
                         flush=first_read,
                     )
                 first_read = False
+                if action == "edit":
+                    if script_path is not None and script_path.is_file():
+                        if _edit_inline(script_path, tty_r, tty_w):
+                            cb_res = _on_start_step_edit(script_path)
+                            if cb_res.get("reject_msg"):
+                                reject_msg = str(cb_res["reject_msg"])
+                                main_screen_write(
+                                    tty_w,
+                                    _format_closing_status(f"✗ {reject_msg}", bottom, border_color=border_col),
+                                )
+                                return False, reject_msg
+                        _redraw_start_box()
+                        first_read = True
+                    continue
                 if action == "info" or action in HISTORY_NAV:
                     ce_sdir = _resolve_session_dir(label, script_path)
                     ce_was_completed = is_session_completed(ce_sdir)
-
-                    def _on_start_step_edit(_edited_path: Path) -> dict[str, object]:
-                        nonlocal script_text, summary, findings, approve_decision, note, default_yes, is_edited
-                        if script_path is None or not script_path.is_file():
-                            return {}
-                        new_text = script_path.read_text(encoding="utf-8", errors="replace")
-                        script_text = new_text
-                        summary = summarize_script_actions(script_text, work_dir=wdir, mounts=mounts)
-                        if orig_sandbox:
-                            summary["sandbox"] = orig_sandbox
-                        findings = scan_script_risks(script_text)
-                        if approve_cmd:
-                            plan_obj = analyze_script(script_text, work_dir=wdir, label=label, check_syntax=False, mounts=mounts)
-                            approve_decision, note = run_approve_cmd(
-                                approve_cmd, label, script_text, plan_obj, script_path=script_path
-                            )
-                            if approve_decision == "reject":
-                                return {"reject_msg": note or "rejected by RUN_BLOCK_APPROVE_CMD"}
-                        default_yes = (len(findings) == 0 and approve_decision != "prompt")
-                        is_edited = _is_file_edited(script_path, orig_path)
-                        return {
-                            "summary": summary,
-                            "findings": findings,
-                            "note": note,
-                            "edited": is_edited,
-                        }
 
                     existing_kw = {k: v for k, v in _existing_step_info(copy_out).items() if k != "title_kind"}
                     info_state = _show_info_fullscreen(
@@ -14504,10 +14583,10 @@ def offer_clipboard_copy(
                 is_edited = _is_file_edited(edit_target, orig_path)
                 return {"edited": is_edited}
 
-            def _redraw_box() -> None:
+            def _redraw_box(extra_up: int = 0) -> None:
                 nonlocal box, rule_width, cursor_offset, bottom
                 new_cols, new_rows = _term_size()
-                up_rows = _box_rows_above_prompt(box, new_cols)
+                up_rows = _box_rows_above_prompt(box, new_cols) + extra_up
                 box, rule_width, cursor_offset = format_clipboard_box(
                     label,
                     copy_target,
@@ -14537,7 +14616,9 @@ def offer_clipboard_copy(
             first_read = True
             while True:
                 if box_shown:
-                    action = read_clipboard_key(tty_r, flush=first_read, allow_repair=allow_repair)
+                    action = read_clipboard_key(
+                        tty_r, flush=first_read, allow_repair=allow_repair, allow_edit=is_start_bundle
+                    )
                     first_read = False
                 else:
                     action = "info"
@@ -14581,6 +14662,13 @@ def offer_clipboard_copy(
                             is_edited = _is_file_edited(edit_target, orig_path)
                             _redraw_box()
                         continue
+                if action == "edit":
+                    raw_zero = resolved_sdir / "0.raw" if resolved_sdir is not None else None
+                    if _edit_inline(edit_target, tty_r, tty_w, raw_source=raw_zero):
+                        _on_clip_edit(edit_target)
+                    _redraw_box(extra_up=1)
+                    first_read = True
+                    continue
                 if action == "prompt":
                     if is_end_box:
                         edit_step_prompt(edit_target, tty_r, tty_w)
