@@ -1,3 +1,18 @@
+### ✅ [DONE] F170: Cancel a session start from the START SESSION card (--start --confirm)
+
+> - **Depends on:** `F171`, `F172`
+> - **Note:** 2026-12-24, Reviewed: README and AGENTS.md updated, embedded rules untouched, build and 441 tests green
+
+Terminal task: opt-in `run --start --confirm` lets a wrapping launcher learn that the operator abandoned the session at the START SESSION card.
+
+Delivered by the prerequisites: the session `cancelled` marker with `--list`/`--clean` handling and step refusal, and the `--confirm` flag with the confirmation prompt, exit 130 and the `cancelled` json document.
+
+Remaining here: document the flag and the `cancelled` marker in `README.md`, add the cross-file invariant to `AGENTS.md`, and run `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` green.
+
+Acceptance criteria: both prerequisites done; `README.md` and `AGENTS.md` updated; embedded rules untouched; verification green.
+
+---
+
 ### ✅ [DONE] F172: Add run --start --confirm: confirmation at START SESSION card and cancelled start result
 
 > - **Depends on:** `F171`
@@ -291,15 +306,7 @@ Problem: `summarize_script_actions()` shows `(no detected operations)` for lines
 
 ---
 
-### ✅ [DONE] F156: Execute proposed fix steps and write --json-out for --fix
-
-> - **Depends on:** `F155`
-> - **Note:** 2026-12-24, Review passed: build check and 411 tests OK; --fix runs proposed fix steps with --json, --json-out, --expect-sha256
-
-Problem: `--propose --fix-target` materializes `fix.py` with outcome `proposed`, but `run --fix` still takes the patch from stdin, and `--json` / `--json-out` / `--expect-sha256` apply only to `<session>/<step>` blocks. Impact: a driver cannot approve and execute a proposed fix step through the JSON contract.
-
----
-
+- ✅ [DONE] F156: Execute proposed fix steps and write --json-out for --fix — *2026-12-24, Review passed: build check and 411 tests OK; --fix runs proposed fix steps with --json, --json-out, --expect-sha256* · depends: `F155`
 - ✅ [DONE] F155: Document the proposed step outcome in AGENTS.md and show it in step cards — *2026-12-24, Review passed: AGENTS.md lists proposed outcome, format_step_status labels it, START STEP reasoning test added; build and 408 tests OK*
 - ✅ [DONE] F157: Remove stale chat.json fixtures from archive tests — *2026-12-24, Verified: chat.json fixtures and unused meter limit removed, build check and 407 tests pass*
 - ❌ [CANCELED] B51: Document the proposed step outcome in AGENTS.md — *2026-12-24, Duplicate of F155*
