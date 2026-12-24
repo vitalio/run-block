@@ -156,6 +156,135 @@ class JsonApiTests(RunBlockTestCase):
         self.assertIn("END SESSION", proc.stdout)
         self.assertTrue((self.tmp / "s1").is_dir())
 
+    def _meta(self, session, step):
+        return json.loads((self.tmp / session / step / "meta.json").read_text(encoding="utf-8"))
+
+    def test_propose_bash_step(self):
+        self._start()
+        doc, _ = self._json(
+            ["--propose", "--json", "--session", "s1", "--reasoning", "why", "--transport", "api_tool"],
+            input="echo hi\n",
+        )
+        import hashlib
+        self.assertEqual(doc["step"], "s1/1")
+        self.assertEqual(doc["outcome"], "proposed")
+        self.assertEqual(doc["proposed_sha256"], hashlib.sha256(b"echo hi\n").hexdigest())
+        self.assertEqual(doc["findings"], [])
+        self.assertTrue(doc["plan"]["syntax_ok"])
+        sdir = self.tmp / "s1" / "1"
+        self.assertEqual((sdir / "block.sh").read_text(encoding="utf-8"), "echo hi\n")
+        self.assertEqual((sdir / "plan.md").read_text(encoding="utf-8"), "why\n")
+        meta = self._meta("s1", "1")
+        self.assertEqual(meta["outcome"], "proposed")
+        self.assertEqual(meta["proposed_sha256"], doc["proposed_sha256"])
+        self.assertEqual(meta["reasoning"], "why")
+        self.assertEqual(meta["reply_transport"], "api_tool")
+        doc2, _ = self._json(["--propose", "--json", "--session", "s1"], input="echo two\n")
+        self.assertEqual(doc2["step"], "s1/2")
+
+    def test_propose_default_session_and_reasoning_file(self):
+        self._start()
+        rfile = self.tmp / "why.txt"
+        rfile.write_text("from file\n", encoding="utf-8")
+        doc, _ = self._json(["--propose", "--json", "--reasoning-file", str(rfile)], input="true\n")
+        self.assertEqual(doc["step"], "s1/1")
+        self.assertEqual(self._meta("s1", "1")["reasoning"], "from file")
+
+    def test_propose_findings(self):
+        self._start()
+        doc, _ = self._json(["--propose", "--json", "--session", "s1"], input="rm -rf /tmp/x\n")
+        self.assertTrue(doc["findings"])
+        self.assertEqual(doc["findings"], doc["plan"]["findings"])
+
+    def test_propose_syntax_error_materializes_nothing(self):
+        self._start()
+        doc, _ = self._json(["--propose", "--json", "--session", "s1"], input="if then\n", rc=1)
+        self.assertEqual(doc["error"]["code"], "syntax_error")
+        self.assertFalse((self.tmp / "s1" / "1").exists())
+
+    def test_propose_empty_and_unknown_session(self):
+        self._start()
+        doc, _ = self._json(["--propose", "--json", "--session", "s1"], input=" \n", rc=2)
+        self.assertEqual(doc["error"]["code"], "empty_script")
+        doc, _ = self._json(["--propose", "--json", "--session", "nope"], input="true\n", rc=2)
+        self.assertEqual(doc["error"]["code"], "not_found")
+
+    def test_propose_fix_step(self):
+        self._start()
+        self._step("s1", "1")
+        fix = "text = text.replace('hi', 'ho')\n"
+        doc, _ = self._json(["--propose", "--json", "--fix-target", "s1/1", "--reasoning", "typo"], input=fix)
+        self.assertEqual(doc["step"], "s1/1_1")
+        self.assertEqual(doc["fix_target"], "s1/1")
+        sdir = self.tmp / "s1" / "1_1"
+        self.assertEqual((sdir / "fix.py").read_text(encoding="utf-8"), fix)
+        self.assertEqual(self._meta("s1", "1_1")["fix_target"], "s1/1")
+        self.assertEqual(self._meta("s1", "1_1")["outcome"], "proposed")
+
+    def test_propose_fix_ast_failure_and_missing_target(self):
+        self._start()
+        self._step("s1", "1")
+        doc, _ = self._json(["--propose", "--json", "--fix-target", "s1/1"], input="import os\n", rc=1)
+        self.assertEqual(doc["error"]["code"], "invalid_fix")
+        self.assertFalse((self.tmp / "s1" / "1_1").exists())
+        doc, _ = self._json(["--propose", "--json", "--fix-target", "s1/7"], input="text = text\n", rc=2)
+        self.assertEqual(doc["error"]["code"], "not_found")
+
+    def test_reject_proposed_then_not_proposed(self):
+        self._start()
+        self._json(["--propose", "--json", "--session", "s1", "--reasoning", "r"], input="echo hi\n")
+        doc, _ = self._json(["--reject", "s1/1", "-m", "too risky", "--json"])
+        self.assertEqual(doc["outcome"], "not-run")
+        self.assertEqual(doc["tool_result"], "[s1/1] NOT RUN: too risky")
+        meta = self._meta("s1", "1")
+        self.assertEqual(meta["outcome"], "not-run")
+        self.assertEqual(meta["reason"], "too risky")
+        self.assertEqual(meta["reasoning"], "r")
+        self.assertIn("proposed_sha256", meta)
+        before = (self.tmp / "s1" / "1" / "meta.json").read_text(encoding="utf-8")
+        doc, _ = self._json(["--reject", "s1/1", "--json"], rc=2)
+        self.assertEqual(doc["error"]["code"], "step_not_proposed")
+        self.assertEqual(doc["error"]["outcome"], "not-run")
+        self.assertEqual((self.tmp / "s1" / "1" / "meta.json").read_text(encoding="utf-8"), before)
+
+    def test_reject_executed_and_missing_steps(self):
+        self._start()
+        self._step("s1", "1")
+        before = (self.tmp / "s1" / "1" / "meta.json").read_text(encoding="utf-8")
+        doc, _ = self._json(["--reject", "s1/1", "--json"], rc=2)
+        self.assertEqual(doc["error"]["code"], "step_not_proposed")
+        self.assertEqual(doc["error"]["outcome"], "ok")
+        self.assertEqual((self.tmp / "s1" / "1" / "meta.json").read_text(encoding="utf-8"), before)
+        doc, _ = self._json(["--reject", "s1/9", "--json"], rc=2)
+        self.assertEqual(doc["error"]["code"], "step_not_proposed")
+        self.assertIsNone(doc["error"]["outcome"])
+        self.assertFalse((self.tmp / "s1" / "9").exists())
+
+    def test_propose_and_reject_require_json_and_plan_stays_stateless(self):
+        self._start()
+        proc = self._run(["--propose"], input="true\n")
+        self.assertEqual(proc.returncode, 1, msg=proc.stderr)
+        self.assertIn("requires --json", proc.stderr + proc.stdout)
+        proc = self._run(["--plan"], input="echo hi\n")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertFalse((self.tmp / "s1" / "1").exists())
+
+    def test_reasoning_rejected_for_unrelated_commands(self):
+        proc = self._run(["--list", "--reasoning", "x"])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("--reasoning", proc.stderr)
+
+    def test_reasoning_flag_on_normal_and_fix_steps(self):
+        self._start()
+        proc = self._run(["--headless", "s1/1", "--reasoning", "say hi"], input="echo hi\n")
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        self.assertEqual(self._meta("s1", "1")["reasoning"], "say hi")
+        self.assertEqual((self.tmp / "s1" / "1" / "plan.md").read_text(encoding="utf-8"), "say hi\n")
+        fix = "text = text.replace('hi', 'ho')\n"
+        proc = self._run(["--headless", "--fix", "s1/1", "--reasoning=typo"], input=fix)
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        self.assertEqual(self._meta("s1", "1_1")["reasoning"], "typo")
+
 
 if __name__ == "__main__":
     unittest.main()

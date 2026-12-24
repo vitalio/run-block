@@ -64,6 +64,9 @@ HELP_SESSION_COMMANDS = (
     ("--done [session] [-m NOTE]", "Mark session completed and print END SESSION summary (later blocks ask to reopen)"),
     ("--done ... --no-archive", "Keep the completed session unpacked (pack later with --clean <session>)"),
     ("--done ... --report-file PATH", "Store the file text as the full completion report"),
+    ("--propose --json [opts]", "Materialize stdin as the next proposed step (--session S, --fix-target REF, --reasoning TEXT, --reasoning-file PATH, --transport api_tool)"),
+    ("--reject <ref> [-m TEXT] --json", "Move a proposed step to not-run (any other state: step_not_proposed, nothing changes)"),
+    ("--reasoning TEXT | -file PATH", "Reasoning for <session>/<step> and --fix runs (shown in START STEP, saved to plan.md)"),
     ("--start|--list|--show|--done --json", "Print one JSON envelope on stdout (exit 0 ok, 1 failed, 2 contract error)"),
 )
 

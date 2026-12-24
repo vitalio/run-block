@@ -1,12 +1,13 @@
 JSON_SCHEMA = 1
-JSON_COMMANDS = ("--start", "--list", "-l", "--show", "--done")
+JSON_COMMANDS = ("--start", "--list", "-l", "--show", "--done", "--propose", "--reject")
 
 
 class JsonError(Exception):
     """Contract error reported through the --json envelope (exit code 2 by default)."""
 
-    def __init__(self, code: str, message: str, rc: int = 2) -> None:
+    def __init__(self, code: str, message: str, rc: int = 2, extra: dict[str, object] | None = None) -> None:
         super().__init__(message)
+        self.extra = dict(extra or {})
         self.code = code
         self.message = message
         self.rc = rc
@@ -51,7 +52,7 @@ def run_json(build_doc) -> int:
         payload = {
             "schema": JSON_SCHEMA,
             "ok": False,
-            "error": {"code": err.code, "message": err.message},
+            "error": {"code": err.code, "message": err.message, **err.extra},
         }
         rc = err.rc
     out.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
@@ -62,6 +63,8 @@ def run_json(build_doc) -> int:
 def step_record(stem: str, meta: dict[str, object]) -> dict[str, object]:
     rec: dict[str, object] = {"step": stem, **_step_outcome_from_meta(meta)}
     rec["status"] = _step_status_from_meta(meta)
+    if meta.get("proposed_sha256"):
+        rec["proposed_sha256"] = meta["proposed_sha256"]
     return rec
 
 
@@ -236,3 +239,130 @@ def done_doc(
         rec["archived"] = True
         rec["archive_path"] = str(session_archive_path(base, name))
     return rec
+
+
+def _propose_session(session: str | None) -> tuple[Path, str]:
+    base = ensure_base()
+    if session is None:
+        active = [d for d in iter_active_session_dirs(base) if (d / "0").is_file()]
+        if not active:
+            raise JsonError("not_found", f"no session found in {base}")
+        sdir = max(active, key=lambda d: (_session_mtime(d), d.name))
+        return sdir, sdir.name
+    if not is_valid_session_name(session):
+        raise JsonError("usage", f"invalid session name {session!r}")
+    restore_archived_session(base, session)
+    sdir = base / session
+    if not sdir.is_dir():
+        raise JsonError("not_found", f"session {session!r} not found in {base}")
+    return sdir, session
+
+
+def propose_doc(
+    script: str,
+    session: str | None,
+    fix_target: str | None,
+    reasoning: str | None,
+    transport: str | None,
+) -> dict[str, object]:
+    """Materialize the next step as outcome 'proposed' (stateful counterpart of the stateless --plan)."""
+    if in_run_block():
+        raise JsonError("nested", "--propose cannot run from inside a running block")
+    if transport is not None and transport != "api_tool":
+        raise JsonError("usage", f"unsupported --transport {transport!r} (expected api_tool)")
+    if not script.strip():
+        raise JsonError("empty_script", "empty script on stdin")
+    if fix_target is not None:
+        ref_session, target = parse_ref(fix_target, allow_fix_step=True)
+        if session is not None and session != ref_session:
+            raise JsonError("usage", f"--session {session!r} conflicts with --fix-target {fix_target!r}")
+        session = ref_session
+    sdir, session = _propose_session(session)
+    if fix_target is not None and not _find_fix_chain_scripts(sdir, target.split("_", 1)[0]):
+        raise JsonError("not_found", f"target script {session}/{target} does not exist")
+    if is_session_completed(sdir):
+        raise JsonError("session_completed", f"session {session} is marked as completed")
+    step = next_fix_step(target, sdir=sdir) if fix_target is not None else str(next_free_step(sdir))
+    label = f"{session}/{step}"
+    if fix_target is not None:
+        ok, err = validate_fix_ast(script)
+        if not ok:
+            raise JsonError("invalid_fix", str(err), rc=1)
+        plan: dict[str, object] = {"label": label, "kind": "fix", "syntax_ok": True, "findings": []}
+        script_name = "fix.py"
+    else:
+        plan = analyze_script(
+            script, work_dir=get_work_dir(sdir), label=label, mounts=get_session_mounts(sdir)
+        )
+        if not plan.get("syntax_ok"):
+            raise JsonError("syntax_error", str(plan.get("syntax_error") or "syntax check failed"), rc=1)
+        script_name = "block.sh"
+    step_dir = _step_dir(sdir, step)
+    if step_dir.exists():
+        raise JsonError("step_exists", f"step {label} already exists")
+    step_dir.mkdir(mode=0o700, parents=True)
+    write_private(step_dir / script_name, script)
+    digest = hashlib.sha256(script.encode("utf-8")).hexdigest()
+    clean = _persist_step_reasoning(step_dir, reasoning)
+    write_step_meta(
+        step_dir,
+        duration_ms=0,
+        exit_code=0,
+        outcome="proposed",
+        fix_target=f"{session}/{target}" if fix_target is not None else None,
+        reasoning=clean,
+        reply_transport=transport,
+        proposed_sha256=digest,
+    )
+    return {
+        "session": session,
+        "step": label,
+        "outcome": "proposed",
+        "fix_target": f"{session}/{target}" if fix_target is not None else None,
+        "reasoning": clean,
+        "proposed_sha256": digest,
+        "plan": plan,
+        "findings": plan.get("findings") or [],
+    }
+
+
+def reject_doc(ref: str, reason: str | None) -> dict[str, object]:
+    """Move only a 'proposed' step to 'not-run'; any other state mutates nothing."""
+    if in_run_block():
+        raise JsonError("nested", "--reject cannot run from inside a running block")
+    session, step = parse_ref(ref, allow_fix_step=True)
+    base = ensure_base()
+    restore_archived_session(base, session)
+    sdir = base / session
+    step_dir = _step_dir(sdir, step)
+    label = f"{session}/{step}"
+    meta = read_step_meta(step_dir)
+    if not step_dir.is_dir():
+        current: object = None
+    else:
+        current = meta.get("outcome") if meta.get("outcome") in STEP_OUTCOMES else "saved"
+    if current != "proposed":
+        shown = current if current is not None else "missing"
+        raise JsonError(
+            "step_not_proposed",
+            f"step {label} is not proposed (current outcome: {shown})",
+            extra={"outcome": current},
+        )
+    note = (reason or "").strip() or "rejected"
+    tool_result = f"[{label}] NOT RUN: {note}"
+    write_private(step_dir / "out", tool_result + "\n", overwrite=True)
+    write_step_meta(
+        step_dir,
+        duration_ms=0,
+        exit_code=2,
+        outcome="not-run",
+        reason=note,
+        fix_target=str(meta["fix_target"]) if meta.get("fix_target") else None,
+        reply_transport=str(meta["reply_transport"]) if meta.get("reply_transport") else None,
+    )
+    return {
+        "session": session,
+        **step_record(step, read_step_meta(step_dir)),
+        "step": label,
+        "tool_result": tool_result,
+    }

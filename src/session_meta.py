@@ -304,7 +304,7 @@ def _session_has_bundle(session_dir: Path | None) -> bool:
 
 _STEP_DIR_RE = re.compile(r"\d+(?:_\d+)?")
 _STEP_ARTIFACTS = ("block.sh", "fix.py", "out", "error", "aborted", "meta.json")
-STEP_OUTCOMES = ("ok", "failed", "syntax-error", "not-run", "aborted", "saved")
+STEP_OUTCOMES = ("ok", "failed", "syntax-error", "not-run", "aborted", "saved", "proposed")
 
 
 def _iter_session_steps(sdir: Path) -> list[Path]:
@@ -927,6 +927,7 @@ def write_step_meta(
     reply_transport: str | None = None,
     protocol_violations: dict[str, object] | None = None,
     prompt_injection_warning: bool = False,
+    proposed_sha256: str | None = None,
 ) -> Path:
     if outcome is None:
         outcome = "ok" if exit_code == 0 else "failed"
@@ -935,6 +936,8 @@ def write_step_meta(
     prev = read_step_meta(step_dir)
     if reasoning is None and isinstance(prev.get("reasoning"), str):
         reasoning = str(prev["reasoning"])
+    if proposed_sha256 is None and isinstance(prev.get("proposed_sha256"), str):
+        proposed_sha256 = str(prev["proposed_sha256"])
     meta_file = step_dir / "meta.json"
     dur_ms = max(0, int(duration_ms))
     completed = datetime.now(timezone.utc)
@@ -964,6 +967,8 @@ def write_step_meta(
         data["protocol_violations"] = dict(protocol_violations)
     if prompt_injection_warning:
         data["prompt_injection_warning"] = True
+    if proposed_sha256:
+        data["proposed_sha256"] = str(proposed_sha256)
     if isinstance(prev.get("usage"), dict):
         data["usage"] = dict(prev["usage"])
     payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"

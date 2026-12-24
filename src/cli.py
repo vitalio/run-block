@@ -414,14 +414,103 @@ def _parse_done_args(argv: list[str], usage: str) -> tuple[str | None, str | Non
     return session, note, report, no_archive
 
 
+def _parse_propose_args(args: list[str], prog: str) -> tuple[str | None, str | None, str | None]:
+    usage = (
+        f"{prog} --propose --json [--session S] [--fix-target REF] "
+        "[--reasoning TEXT | --reasoning-file PATH] [--transport api_tool] < script"
+    )
+    opts: dict[str, str] = {}
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        name, eq, val = tok.partition("=")
+        if name in ("--session", "--fix-target", "--transport") and name not in opts:
+            if not eq:
+                if i + 1 >= len(args):
+                    raise SystemExit(f"{prog}: usage: {usage}")
+                val = args[i + 1]
+                i += 1
+            opts[name] = val
+            i += 1
+        else:
+            raise SystemExit(f"{prog}: usage: {usage}")
+    return opts.get("--session"), opts.get("--fix-target"), opts.get("--transport")
+
+
+def _parse_reject_args(args: list[str], prog: str) -> tuple[str, str | None]:
+    usage = f"{prog} --reject <session>/<step> [-m REASON] --json"
+    ref: str | None = None
+    reason: str | None = None
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == "-m" and reason is None and i + 1 < len(args):
+            reason = args[i + 1]
+            i += 2
+        elif not tok.startswith("-") and ref is None:
+            ref = tok
+            i += 1
+        else:
+            raise SystemExit(f"{prog}: usage: {usage}")
+    if ref is None:
+        raise SystemExit(f"{prog}: usage: {usage}")
+    return ref, reason
+
+
+def _extract_reasoning_args(args: list[str], prog: str) -> tuple[list[str], str | None]:
+    """Strip --reasoning TEXT / --reasoning-file PATH (also --opt=VALUE) and return the reasoning text."""
+    rest: list[str] = []
+    text: str | None = None
+    path: str | None = None
+    i = 0
+    while i < len(args):
+        name, eq, val = args[i].partition("=")
+        if name in ("--reasoning", "--reasoning-file"):
+            if not eq:
+                if i + 1 >= len(args):
+                    raise SystemExit(f"{prog}: {name} requires a value")
+                val = args[i + 1]
+                i += 1
+            if name == "--reasoning":
+                text = val
+            else:
+                path = val
+        else:
+            rest.append(args[i])
+        i += 1
+    if text is not None and path is not None:
+        raise SystemExit(f"{prog}: --reasoning and --reasoning-file are mutually exclusive")
+    if path is not None:
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise SystemExit(f"{prog}: cannot read --reasoning-file {path}: {exc}") from None
+    return rest, text
+
+
+def _reasoning_applies(args: list[str]) -> bool:
+    if not args:
+        return False
+    if args[0] in ("--propose", "--fix"):
+        return True
+    return len(args) == 1 and "/" in args[0] and not args[0].startswith("-")
+
+
 def _json_doc(
     args: list[str],
     prompt_args: list[str],
     prog: str,
     sandbox_override: str | None,
     profile: str | None,
+    reasoning: str | None = None,
 ) -> dict[str, object]:
     cmd = args[0]
+    if cmd == "--propose":
+        session, fix_target, transport = _parse_propose_args(args[1:], prog)
+        return propose_doc(sys.stdin.read(), session, fix_target, reasoning, transport)
+    if cmd == "--reject":
+        ref, reason = _parse_reject_args(args[1:], prog)
+        return reject_doc(ref, reason)
     if cmd == "--start":
         return start_doc(args[1:], sandbox_override, prompt_args, profile)
     if prompt_args:
@@ -459,6 +548,7 @@ def main(argv: list[str] | None = None) -> int:
 
     args, prompt_args = _extract_prompt_args(raw_args)
     args, profile_arg = _extract_profile_arg(args)
+    args, reasoning = _extract_reasoning_args(args, prog)
     if profile_arg is not None:
         if not _is_session_start_args(args, prompt_args):
             raise SystemExit(
@@ -545,16 +635,20 @@ def main(argv: list[str] | None = None) -> int:
             filtered.append(a)
             i += 1
     args = filtered
+    if reasoning is not None and not _reasoning_applies(args):
+        raise SystemExit(
+            f"{prog}: --reasoning/--reasoning-file apply only to <session>/<step>, --fix, and --propose"
+        )
     json_mode = bool(args) and args[0] in JSON_COMMANDS and "--json" in args[1:]
     if json_mode:
         args = [a for a in args if a != "--json"]
-        return run_json(lambda: _json_doc(args, prompt_args, prog, sandbox_override, profile_arg))
+        return run_json(lambda: _json_doc(args, prompt_args, prog, sandbox_override, profile_arg, reasoning))
     if headless_flag:
         return _run_with_headless_env(
-            lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag)
+            lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag, reasoning=reasoning)
         )
     try:
-        rc = _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag)
+        rc = _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag, reasoning=reasoning)
         while (pasted := take_pasted_reply()) is not None:
             rc = cmd_run_reply(pasted[0], reply_text=pasted[1], sandbox_override=sandbox_override)
             _consume_open_info()
@@ -585,6 +679,7 @@ def _dispatch_cli(
     has_bare_sandbox_flag: bool,
     profile: str | None = None,
     headless: bool = False,
+    reasoning: str | None = None,
 ) -> int:
 
     if not args:
@@ -594,6 +689,9 @@ def _dispatch_cli(
                     _reject_prompt_for("--sandbox", f"{prog} --sandbox [off|strict|nonet] [session]")
                 return cmd_sandbox([sandbox_override])
         return cmd_start([], sandbox_override=sandbox_override, prompt=prompt_args, profile=profile)
+
+    if args[0] in ("--propose", "--reject"):
+        raise SystemExit(f"{prog}: {args[0]} requires --json")
 
     if args[0] in _INSPECTION_COMMANDS and (auto_yes or headless or sandbox_override is not None):
         raise SystemExit(
@@ -718,7 +816,8 @@ def _dispatch_cli(
         if len(args) != 2 or args[1].startswith("-"):
             raise SystemExit(f"{prog}: usage: {prog} --fix [-y] <session>/<target>")
         return cmd_fix(
-            args[1], sys.stdin.read(), auto_yes=auto_yes, sandbox_override=sandbox_override
+            args[1], sys.stdin.read(), auto_yes=auto_yes, sandbox_override=sandbox_override,
+            reasoning=reasoning,
         )
 
     if args[0] in ("--session", "--force") or args[0].startswith("--session="):
@@ -734,7 +833,8 @@ def _dispatch_cli(
             f"{prog}: usage: {prog} [-y] <session>/<step> (or pipe bundle to '{prog}' to start a session; see --help)"
         )
     return cmd_normal(
-        args[0], sys.stdin.read(), auto_yes=auto_yes, sandbox_override=sandbox_override
+        args[0], sys.stdin.read(), auto_yes=auto_yes, sandbox_override=sandbox_override,
+        reasoning=reasoning,
     )
 
 
