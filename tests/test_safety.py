@@ -839,7 +839,7 @@ class TestMountAwareAnalysis(RunBlockTestCase):
 class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
     def test_split_leading_env_prefix_inline_assignments_and_env_wrappers(self):
         d = chr(36)
-        fn = self.mod._split_leading_env_prefix
+        fn = lambda stmt: self.mod._split_leading_env_prefix_details(stmt)[:2]
         cases = [
             ("GIT_PAGER=cat git diff", (["GIT_PAGER"], "git diff")),
             ("LC_ALL=C grep -rn 'needle' src/", (["LC_ALL"], "grep -rn 'needle' src/")),
