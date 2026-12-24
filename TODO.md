@@ -9,17 +9,6 @@
 
 ---
 
-### 🎯 [NEXT] F167: Add auto_confirm_hold_file: a file that suspends every auto-confirm
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/config.py` (`_SETTING_SPECS`; env and user config only, not in `PROJECT_SETTING_ALLOWLIST`), `src/ui_prompt.py` (`confirm_execution()`, `_end_auto_confirmed()`), `src/runner.py` (reopen check), `src/header.py`, `README.md`, tests.
-- Add `auto_confirm_hold_file` (`RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE`, path, default empty). While the file exists at the moment an auto-confirm decision is taken, all `auto_confirm_*` decisions (`start`, `allow`, `end_bytes`, `reopen`) are ignored and the normal prompts are shown; `-y` and `RUN_BLOCK_APPROVE_CMD` are unchanged. The file is checked at each decision (not once at start), and `run` never creates or deletes it.
-- Acceptance criteria:
-  - Tests cover each of the four decisions with and without the file, creating the file between START STEP and END STEP, and unchanged behavior with an empty setting.
-  - `--config` lists the key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F166: Add auto_confirm_reopen setting to skip the Reopen session question
 
 - Bump: `MINOR`
@@ -53,12 +42,25 @@
 
 ---
 
+### 🎯 [NEXT] F167: Add auto_confirm_hold_file: a file that suspends every auto-confirm
+
+> - **Depends on:** `F166`
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/config.py` (`_SETTING_SPECS`; env and user config only, not in `PROJECT_SETTING_ALLOWLIST`), `src/ui_prompt.py` (`confirm_execution()`, `_end_auto_confirmed()`), `src/runner.py` (reopen check), `src/header.py`, `README.md`, tests.
+- Add `auto_confirm_hold_file` (`RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE`, path, default empty). While the file exists at the moment an auto-confirm decision is taken, all `auto_confirm_*` decisions (`start`, `allow`, `end_bytes`, `reopen`) are ignored and the normal prompts are shown; `-y` and `RUN_BLOCK_APPROVE_CMD` are unchanged. The file is checked at each decision (not once at start), and `run` never creates or deletes it.
+- Acceptance criteria:
+  - Tests cover each of the four decisions with and without the file, creating the file between START STEP and END STEP, and unchanged behavior with an empty setting.
+  - `--config` lists the key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ⚪ [NEW] D4: Design workspace state fingerprinting and drift detection across steps
 
-> - **Depends on:** `F92`, `F93`, `D9`
+> - **Depends on:** `F92`, `F93`, `D9`, `F168`
 
 - Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py` and persisting it in `<session>/<step>/meta.json`.
-- Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in inline cards (`src/ui.py`: `START STEP` / `END STEP`) and in the `D9` `--json` runner responses (`--plan` / proposed step metadata, `--headless --json`, `--show --json`), and classified as mutating vs read-only in `src/safety.py` with test coverage in `tests/test_runner.py` and `tests/test_safety.py`.
+- Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in inline cards (`START STEP` / `END STEP`) and in the `D9` `--json` runner responses (`--plan` / proposed step metadata, `--headless --json`, `--show --json`), and classified as mutating vs read-only in `src/safety.py` with test coverage in `tests/test_runner.py` and `tests/test_safety.py`.
 
 ---
 
@@ -67,7 +69,7 @@
 > - **Depends on:** `D4`
 
 - Evaluate storing a SHA-256 digest per executed step (covering script text, exit code, output, and post-step state fingerprint from `D4`) linked via `prev_hash` in `<session>/<step>/meta.json` (`src/runner.py`) and exposed in `--list --json` and `--show --json` (`D9`).
-- Clarify protocol details for optional parent-hash anchoring in `Next-Block` headers (`agents/run.md`, preserving compatibility with external API drivers after `D9` removes `agents/run-api.md`), a `run --verify [--json] <session>` integrity check in `src/cli.py`, and test coverage in `tests/test_runner.py` and `tests/test_cli.py`.
+- Clarify protocol details for optional parent-hash anchoring in `Next-Block` headers (`agents/run.md` and `agents/run-api.md`, which stays as the tool-mode rule for wrappers that bind an external agent to `run` over the `--json` contract), a `run --verify [--json] <session>` integrity check in `src/cli.py`, and test coverage in `tests/test_runner.py` and `tests/test_cli.py`.
 
 ---
 
@@ -85,7 +87,7 @@
 
 > - **Depends on:** `D8`, `F114`
 
-- Evaluate declarative session-level execution constraints, granular per-step sandbox permissions, and network domain allowlisting on top of `Bundle-Workdir` and `Bundle-Mount` (`F114`) across `<session>/meta.json`, `context-bundle-protocol` preamble headers, inline prompts, and the `D9` `--json` runner contract (`src/bundle.py`, `src/config.py`, `src/runner.py`, `src/sandbox.py`, `src/safety.py`, `src/ui.py`, `src/cli.py`), keeping the built-in `run -i` inspector frozen per `D9`:
+- Evaluate declarative session-level execution constraints, granular per-step sandbox permissions, and network domain allowlisting on top of `Bundle-Workdir` and `Bundle-Mount` (`F114`) across `<session>/meta.json`, `context-bundle-protocol` preamble headers, inline prompts, and the `D9` `--json` runner contract (`src/bundle.py`, `src/config.py`, `src/runner.py`, `src/sandbox.py`, `src/safety.py`, `src/cli.py`), keeping the built-in `run -i` inspector frozen per `D9`:
   - Role & path write policies: support role-based allowed write globs (e.g. `role=plan` restricted to `TODO*.md`, `role=design` restricted to `docs/adr/**`, `AGENTS.md`, and `TODO*.md`, `role=review` restricted to `TODO*.md`), hard blocks on destructive patterns (`rm -rf /`, `rm -rf ~`, outside-`Workdir` deletes, `.git/hooks` or `~/.ssh` tampering), and pre-step working-tree snapshots (`git stash create`) with explicit CLI/`--json` and inline `END STEP` revert (or automatic rollback on policy violation).
   - Granular per-step sandbox elevation: building on the tool-agnostic `Bundle-Workdir` and `Bundle-Mount` file/directory mounts from `F114` (keeping `run-block` completely decoupled from external task file formats), default to `nonet` / `strict` OS-level isolation (`bwrap` / `sandbox-exec` in `src/sandbox.py`, hiding `~` and `~/.ssh` so even obfuscated Python/Node commands triggered by a prompt injection cannot exfiltrate secrets or access the network at the syscall level), surface required network access (`git push`/`pull`, `curl`) or extra directory mounts in `src/safety.py` and proposed-step `--json` findings, and let the operator or external driver grant one-step network or extra-folder access interactively in inline `START STEP` or via explicit per-step CLI flags on `run --headless` (`D9`) without disabling isolation for the rest of the session.
   - Network domain allowlist proxy (`allowed_domains`): design a lightweight stdlib-only localhost HTTP `CONNECT` / SOCKS proxy inside the parent `run` process bridged into the `nonet` / `strict` sandbox so steps can be restricted to explicit trusted domains (e.g. `github.com`, `api.github.com`, `pypi.org`) while blocking all direct outbound sockets, arbitrary domains, and DNS exfiltration.
