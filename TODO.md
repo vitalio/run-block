@@ -1,3 +1,20 @@
+### 🔎 [REVIEW] B49: Reject inapplicable execution flags on read-only inspection commands
+
+> - **Note:** Inspection commands reject -y/--headless/--sandbox
+
+- Affected files/symbols: `src/cli.py` (`main()`, `_dispatch_cli()`).
+- Problem: `main()` pre-strips `-y`, `--yes`, `--headless`, and `--sandbox [MODE]` before dispatching subcommands, so read-only commands (`--show`, `--list`, `--info`) silently ignore them instead of rejecting them (unlike `--clean`, which rejects `--sandbox`).
+- Evidence: Observed during `B47` review: `run --show s1 -y`, `run --show s1 --headless`, `run --show s1 --sandbox off`, `run --show s1 --sandbox=nonet`, `run --show --sandbox off s1`, and `run --list -y` exit `0` while silently ignoring those flags; `run --show -y` drops `-y` and fails with `no saved blocks found` instead of a usage error.
+- Impact: Misplaced execution flags or typos on inspection commands either succeed silently or fail with misleading errors.
+
+- Acceptance criteria:
+  - Read-only inspection commands (`--show`, `--list`/`-l`, and `--info`/`-i`) reject `-y`, `--yes`, `--headless`, bare `--sandbox`, `--sandbox MODE`, and `--sandbox=MODE` with a non-zero exit code and a clear usage/error message, whether passed before or after the subcommand or target.
+  - `main()` preserves whether `--headless` was passed when dispatching to `_dispatch_cli()` instead of folding it invisibly into `auto_yes`.
+  - Existing valid inspection invocations (including under `IN_RUN_BLOCK=1`) and execution commands that accept `-y`/`--headless`/`--sandbox` remain unchanged.
+  - Regression tests in `tests/test_cli.py` cover rejected execution flags on `--show`, `--list`/`-l`, and `--info`/`-i` (before and after the target, including bare `--sandbox`, `--sandbox off`, `--sandbox=nonet`, `-y`, `--yes`, and `--headless`).
+
+---
+
 ### 🎯 [NEXT] F145: Require brief run-block intent in model reasoning (embedded rules)
 
 - Affected files/symbols: `agents/run.md`, `agents/run-api.md`, generated `run` (via `build.py`), `tests/` rule-content checks.
@@ -10,21 +27,6 @@
   - `python3 build.py && python3 build.py --check` pass and the embedded rules in `run` match.
   - A unit test asserts both rules contain the intent requirement.
   - `python3 -m unittest discover -s tests` passes.
-
----
-
-### 🎯 [NEXT] B49: Reject inapplicable execution flags on read-only inspection commands
-
-- Affected files/symbols: `src/cli.py` (`main()`, `_dispatch_cli()`).
-- Problem: `main()` pre-strips `-y`, `--yes`, `--headless`, and `--sandbox [MODE]` before dispatching subcommands, so read-only commands (`--show`, `--list`, `--info`) silently ignore them instead of rejecting them (unlike `--clean`, which rejects `--sandbox`).
-- Evidence: Observed during `B47` review: `run --show s1 -y`, `run --show s1 --headless`, `run --show s1 --sandbox off`, `run --show s1 --sandbox=nonet`, `run --show --sandbox off s1`, and `run --list -y` exit `0` while silently ignoring those flags; `run --show -y` drops `-y` and fails with `no saved blocks found` instead of a usage error.
-- Impact: Misplaced execution flags or typos on inspection commands either succeed silently or fail with misleading errors.
-
-- Acceptance criteria:
-  - Read-only inspection commands (`--show`, `--list`/`-l`, and `--info`/`-i`) reject `-y`, `--yes`, `--headless`, bare `--sandbox`, `--sandbox MODE`, and `--sandbox=MODE` with a non-zero exit code and a clear usage/error message, whether passed before or after the subcommand or target.
-  - `main()` preserves whether `--headless` was passed when dispatching to `_dispatch_cli()` instead of folding it invisibly into `auto_yes`.
-  - Existing valid inspection invocations (including under `IN_RUN_BLOCK=1`) and execution commands that accept `-y`/`--headless`/`--sandbox` remain unchanged.
-  - Regression tests in `tests/test_cli.py` cover rejected execution flags on `--show`, `--list`/`-l`, and `--info`/`-i` (before and after the target, including bare `--sandbox`, `--sandbox off`, `--sandbox=nonet`, `-y`, `--yes`, and `--headless`).
 
 ---
 
