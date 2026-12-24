@@ -1,7 +1,7 @@
-### 🎯 [NEXT] F149: Add --json step execution, --json-out, --expect-sha256, and executed-script hashes
+### 🔎 [REVIEW] F149: Add --json step execution, --json-out, --expect-sha256, and executed-script hashes
 
 > - **Depends on:** `F148`
-> - **Note:** changes requested: no test covers the edited-script path
+> - **Note:** Added edited-script json-out test
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/cli.py`, `src/runner.py` (`run_script()`, `_StepExecution`), `src/ui_prompt.py` (`confirm_execution()`), `src/fix.py`, `src/safety.py` (`run_approve_cmd()`).
