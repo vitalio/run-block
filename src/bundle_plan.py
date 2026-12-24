@@ -1310,3 +1310,14 @@ def split_bundle_by_scope(
         "user_parts": user_parts,
         "swapped_embedded_rule": swapped_rule,
     }
+
+
+def split_bundle_scope_for_transport(sdir: Path, transport: str | None = None) -> dict[str, object]:
+    """Split <session>/0 by scope, swapping the embedded run rule for api_tool transport."""
+    if transport is None:
+        return split_bundle_by_scope(sdir)
+    if transport != "api_tool":
+        raise ValueError(f"unsupported transport {transport!r} (expected api_tool)")
+    _, bash_rule_text = get_embedded_block_rule()
+    _, api_rule_text = get_embedded_api_rule()
+    return split_bundle_by_scope(sdir, bash_rule_text=bash_rule_text, api_rule_text=api_rule_text)

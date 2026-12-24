@@ -690,10 +690,10 @@ def _show_bundle_part(ref: str | None, part: int) -> int:
     return 0
 
 
-def _show_bundle_scope(ref: str | None, scope: str) -> int:
+def _show_bundle_scope(ref: str | None, scope: str, transport: str | None = None) -> int:
     session, sdir, _bundle_path = _resolve_bundle_show_target(ref, f"--{scope}")
     try:
-        split = split_bundle_by_scope(sdir)
+        split = split_bundle_scope_for_transport(sdir, transport)
     except (FileNotFoundError, ValueError) as exc:
         raise SystemExit(f"{prog_name()}: {session}/0: {exc}")
     text = str(split.get(scope) or "")
@@ -708,11 +708,13 @@ def _read_step_artifact(path: Path, label: str, what: str) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 
 
-def cmd_show(ref: str | None = None, part: int | None = None, only: str | None = None) -> int:
+def cmd_show(
+    ref: str | None = None, part: int | None = None, only: str | None = None, transport: str | None = None,
+) -> int:
     if part is not None:
         return _show_bundle_part(ref, part)
     if only in ("system", "user"):
-        return _show_bundle_scope(ref, only)
+        return _show_bundle_scope(ref, only, transport)
     if ref and "/" not in ref:
         if only is None:
             return cmd_info(ref)

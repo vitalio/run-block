@@ -1,9 +1,10 @@
-# Description: API tool terminal step execution protocol and safety boundaries
+# Description: Tool-call terminal step execution protocol and safety boundaries
 ## Terminal tool (`{{cmd:run}}`)
 
 You have no direct shell access. To run commands, invoke the `{{cmd:run}}` tool
-with at most one tool call per turn, passing your commands in `script` (and an
-optional `fix_target` when patching a failed step).
+(however your host exposes tool calls) with at most one tool call per turn,
+passing your commands in `script` (and an optional `fix_target` when patching
+a failed step).
 
 Before each tool call, state its intent in 1-3 short sentences of reasoning:
 what the call will do and why (for `fix_target`, what is being corrected).

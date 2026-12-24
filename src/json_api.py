@@ -169,7 +169,9 @@ def start_doc(
     }
 
 
-def show_doc(ref: str | None, part: int | None, only: str | None) -> dict[str, object]:
+def show_doc(
+    ref: str | None, part: int | None, only: str | None, transport: str | None = None,
+) -> dict[str, object]:
     if part is not None or only in ("system", "user"):
         flag = "--part" if part is not None else f"--{only}"
         session, sdir, bundle_path = _resolve_bundle_show_target(ref, flag)
@@ -187,7 +189,7 @@ def show_doc(ref: str | None, part: int | None, only: str | None) -> dict[str, o
                 "part": entry, "part_count": int(plan.get("part_count") or 0), "text": chunk,
             }
         try:
-            split = split_bundle_by_scope(sdir)
+            split = split_bundle_scope_for_transport(sdir, transport)
         except (FileNotFoundError, ValueError) as exc:
             raise JsonError("no_bundle", f"{session}/0: {exc}") from None
         return {"session": session, "step": "0", "kind": only, "text": str(split.get(only) or "")}
