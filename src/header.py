@@ -62,6 +62,9 @@ HELP_SESSION_COMMANDS = (
     ("--fix [-y] <session>/<ref>", "Patch <ref> script via Python on stdin and run as <ref>_N"),
     ("--retry [-y] [session/step]", "Re-run the last block of a session or <session>/<step>"),
     ("--done [session] [-m NOTE]", "Mark session completed and print END SESSION summary (later blocks ask to reopen)"),
+    ("--done ... --no-archive", "Keep the completed session unpacked (pack later with --clean <session>)"),
+    ("--done ... --report-file PATH", "Store the file text as the full completion report"),
+    ("--start|--list|--show|--done --json", "Print one JSON envelope on stdout (exit 0 ok, 1 failed, 2 contract error)"),
 )
 
 HELP_INSPECT_COMMANDS = (

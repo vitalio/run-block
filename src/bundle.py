@@ -175,13 +175,23 @@ def set_session_bundle_header(sdir: Path, key: str, value: str) -> None:
         refresh_bundle_plan_meta(sdir, bundle_path)
 
 
-def cmd_start(
+class StartAbort(Exception):
+    """Session start refused before anything was written."""
+
+    def __init__(self, code: str, message: str, rc: int) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.rc = rc
+
+
+def start_session_from_input(
     argv: list[str],
     stdin_text: str | None = None,
     sandbox_override: str | None = None,
     prompt: str | list[str] | tuple[str, ...] | None = None,
     profile: str | None = None,
-) -> int:
+) -> Path:
     prog = prog_name()
     start_usage = (
         f"{prog}: usage: <command> | {prog} [--start] [-p TEXT] [-P NAME] [--session NAME] [--sandbox [MODE]] [--force]"
@@ -240,8 +250,7 @@ def cmd_start(
                 raise SystemExit(start_usage)
 
     if in_run_block():
-        sys.stderr.write(f"{prog}: cannot start a new session from inside a running block\n")
-        return 2
+        raise StartAbort("in_run_block", "cannot start a new session from inside a running block", 2)
 
     if stdin_text is None:
         if sys.stdin.isatty():
@@ -249,8 +258,7 @@ def cmd_start(
         else:
             stdin_text = sys.stdin.read()
             if not stdin_text.strip():
-                sys.stderr.write(f"{prog}: empty input on piped stdin\n")
-                return 1
+                raise StartAbort("empty_input", "empty input on piped stdin", 1)
 
     sdir = start_session(session_arg, force=force, sandbox_mode=sb_arg)
     session_name = sdir.name
@@ -275,6 +283,21 @@ def cmd_start(
         bundle_plan=bundle_plan if isinstance(bundle_plan, dict) else None,
     )
     persist_session_profile(sdir, profile)
+    return sdir
+
+
+def cmd_start(
+    argv: list[str],
+    stdin_text: str | None = None,
+    sandbox_override: str | None = None,
+    prompt: str | list[str] | tuple[str, ...] | None = None,
+    profile: str | None = None,
+) -> int:
+    try:
+        sdir = start_session_from_input(argv, stdin_text, sandbox_override, prompt, profile)
+    except StartAbort as exc:
+        sys.stderr.write(f"{prog_name()}: {exc.message}\n")
+        return exc.rc
     render_start_session_card(sdir)
     return 0
 

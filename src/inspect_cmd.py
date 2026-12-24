@@ -79,58 +79,70 @@ def render_end_session_card(sdir: Path, *, headless: bool = False) -> None:
     sys.stdout.flush()
 
 
-def cmd_done(session: str | None = None, note: str | None = None, auto_yes: bool = False) -> int:
-    headless = auto_yes or os.environ.get("RUN_BLOCK_HEADLESS") == "1"
-    base = ensure_base()
+def _done_resolve(base: Path, session: str | None) -> tuple[Path | None, str, str | None]:
+    """Resolve the session to complete; returns (dir, name, completed_when) with a time when already done."""
+    prog = prog_name()
     if session:
         if not is_valid_session_name(session):
-            raise SystemExit(f"{prog_name()}: session {session!r} not found in {base}")
-        sdir = base / session
+            raise SystemExit(f"{prog}: session {session!r} not found in {base}")
+        sdir: Path | None = base / session
         if not sdir.is_dir():
             arch_path = session_archive_path(base, session)
             if not arch_path.is_file():
-                raise SystemExit(f"{prog_name()}: session {session!r} not found in {base}")
+                raise SystemExit(f"{prog}: session {session!r} not found in {base}")
             arch_meta = _read_archived_meta(arch_path, session)
             if arch_meta.get("completed"):
-                when = arch_meta.get("completed_at") or "unknown time"
-                sys.stdout.write(f"{prog_name()}: session {session} is already marked as completed ({when})\n")
-                return 0
-            restore_archived_session(base, session)
+                return None, session, str(arch_meta.get("completed_at") or "unknown time")
+            sdir = restore_archived_session(base, session)
     else:
         parent_ref = parent_run_block_ref()
         if parent_ref is not None and (base / parent_ref[0]).is_dir():
             sdir = base / parent_ref[0]
         else:
-            found = _find_latest_session_dir()
-            if found is None:
+            sdir = _find_latest_session_dir()
+            if sdir is None:
                 archives = sorted(
                     iter_session_archives(base),
                     key=lambda item: (_archive_mtime(item[1]), item[0]),
                 )
                 if not archives:
-                    raise SystemExit(f"{prog_name()}: no sessions found in {base}")
+                    raise SystemExit(f"{prog}: no sessions found in {base}")
                 arch_name, arch_path = archives[-1]
                 arch_meta = _read_archived_meta(arch_path, arch_name)
                 if arch_meta.get("completed"):
-                    when = arch_meta.get("completed_at") or "unknown time"
-                    sys.stdout.write(f"{prog_name()}: session {arch_name} is already marked as completed ({when})\n")
-                    return 0
-                found = restore_archived_session(base, arch_name)
-                if found is None:
-                    raise SystemExit(f"{prog_name()}: no sessions found in {base}")
-            sdir = found
-    name = sdir.name
+                    return None, arch_name, str(arch_meta.get("completed_at") or "unknown time")
+                sdir = restore_archived_session(base, arch_name)
+                if sdir is None:
+                    raise SystemExit(f"{prog}: no sessions found in {base}")
+    if sdir is None:
+        raise SystemExit(f"{prog}: session {session!r} not found in {base}")
     if is_session_completed(sdir):
-        when = read_session_meta(sdir).get("completed_at") or "unknown time"
+        return sdir, sdir.name, str(read_session_meta(sdir).get("completed_at") or "unknown time")
+    return sdir, sdir.name, None
+
+
+def cmd_done(
+    session: str | None = None,
+    note: str | None = None,
+    auto_yes: bool = False,
+    *,
+    report: str | None = None,
+    no_archive: bool = False,
+) -> int:
+    headless = auto_yes or os.environ.get("RUN_BLOCK_HEADLESS") == "1"
+    sdir, name, when = _done_resolve(ensure_base(), session)
+    if when is not None:
         sys.stdout.write(f"{prog_name()}: session {name} is already marked as completed ({when})\n")
         return 0
-    set_session_completed(sdir, note=note)
+    assert sdir is not None
+    set_session_completed(sdir, note=note, report=report)
     if in_run_block() and append_deferred_card("end_session", session=name):
         sys.stdout.write(f"{prog_name()}: session {name} marked completed\n")
         sys.stdout.flush()
         return 0
     render_end_session_card(sdir, headless=headless)
-    maybe_auto_archive_session(sdir)
+    if not no_archive:
+        maybe_auto_archive_session(sdir)
     return 0
 
 

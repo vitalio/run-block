@@ -62,6 +62,9 @@ HELP_SESSION_COMMANDS = (
     ("--fix [-y] <session>/<ref>", "Patch <ref> script via Python on stdin and run as <ref>_N"),
     ("--retry [-y] [session/step]", "Re-run the last block of a session or <session>/<step>"),
     ("--done [session] [-m NOTE]", "Mark session completed and print END SESSION summary (later blocks ask to reopen)"),
+    ("--done ... --no-archive", "Keep the completed session unpacked (pack later with --clean <session>)"),
+    ("--done ... --report-file PATH", "Store the file text as the full completion report"),
+    ("--start|--list|--show|--done --json", "Print one JSON envelope on stdout (exit 0 ok, 1 failed, 2 contract error)"),
 )
 
 HELP_INSPECT_COMMANDS = (
@@ -21955,58 +21958,70 @@ def render_end_session_card(sdir: Path, *, headless: bool = False) -> None:
     sys.stdout.flush()
 
 
-def cmd_done(session: str | None = None, note: str | None = None, auto_yes: bool = False) -> int:
-    headless = auto_yes or os.environ.get("RUN_BLOCK_HEADLESS") == "1"
-    base = ensure_base()
+def _done_resolve(base: Path, session: str | None) -> tuple[Path | None, str, str | None]:
+    """Resolve the session to complete; returns (dir, name, completed_when) with a time when already done."""
+    prog = prog_name()
     if session:
         if not is_valid_session_name(session):
-            raise SystemExit(f"{prog_name()}: session {session!r} not found in {base}")
-        sdir = base / session
+            raise SystemExit(f"{prog}: session {session!r} not found in {base}")
+        sdir: Path | None = base / session
         if not sdir.is_dir():
             arch_path = session_archive_path(base, session)
             if not arch_path.is_file():
-                raise SystemExit(f"{prog_name()}: session {session!r} not found in {base}")
+                raise SystemExit(f"{prog}: session {session!r} not found in {base}")
             arch_meta = _read_archived_meta(arch_path, session)
             if arch_meta.get("completed"):
-                when = arch_meta.get("completed_at") or "unknown time"
-                sys.stdout.write(f"{prog_name()}: session {session} is already marked as completed ({when})\n")
-                return 0
-            restore_archived_session(base, session)
+                return None, session, str(arch_meta.get("completed_at") or "unknown time")
+            sdir = restore_archived_session(base, session)
     else:
         parent_ref = parent_run_block_ref()
         if parent_ref is not None and (base / parent_ref[0]).is_dir():
             sdir = base / parent_ref[0]
         else:
-            found = _find_latest_session_dir()
-            if found is None:
+            sdir = _find_latest_session_dir()
+            if sdir is None:
                 archives = sorted(
                     iter_session_archives(base),
                     key=lambda item: (_archive_mtime(item[1]), item[0]),
                 )
                 if not archives:
-                    raise SystemExit(f"{prog_name()}: no sessions found in {base}")
+                    raise SystemExit(f"{prog}: no sessions found in {base}")
                 arch_name, arch_path = archives[-1]
                 arch_meta = _read_archived_meta(arch_path, arch_name)
                 if arch_meta.get("completed"):
-                    when = arch_meta.get("completed_at") or "unknown time"
-                    sys.stdout.write(f"{prog_name()}: session {arch_name} is already marked as completed ({when})\n")
-                    return 0
-                found = restore_archived_session(base, arch_name)
-                if found is None:
-                    raise SystemExit(f"{prog_name()}: no sessions found in {base}")
-            sdir = found
-    name = sdir.name
+                    return None, arch_name, str(arch_meta.get("completed_at") or "unknown time")
+                sdir = restore_archived_session(base, arch_name)
+                if sdir is None:
+                    raise SystemExit(f"{prog}: no sessions found in {base}")
+    if sdir is None:
+        raise SystemExit(f"{prog}: session {session!r} not found in {base}")
     if is_session_completed(sdir):
-        when = read_session_meta(sdir).get("completed_at") or "unknown time"
+        return sdir, sdir.name, str(read_session_meta(sdir).get("completed_at") or "unknown time")
+    return sdir, sdir.name, None
+
+
+def cmd_done(
+    session: str | None = None,
+    note: str | None = None,
+    auto_yes: bool = False,
+    *,
+    report: str | None = None,
+    no_archive: bool = False,
+) -> int:
+    headless = auto_yes or os.environ.get("RUN_BLOCK_HEADLESS") == "1"
+    sdir, name, when = _done_resolve(ensure_base(), session)
+    if when is not None:
         sys.stdout.write(f"{prog_name()}: session {name} is already marked as completed ({when})\n")
         return 0
-    set_session_completed(sdir, note=note)
+    assert sdir is not None
+    set_session_completed(sdir, note=note, report=report)
     if in_run_block() and append_deferred_card("end_session", session=name):
         sys.stdout.write(f"{prog_name()}: session {name} marked completed\n")
         sys.stdout.flush()
         return 0
     render_end_session_card(sdir, headless=headless)
-    maybe_auto_archive_session(sdir)
+    if not no_archive:
+        maybe_auto_archive_session(sdir)
     return 0
 
 
@@ -24661,13 +24676,23 @@ def set_session_bundle_header(sdir: Path, key: str, value: str) -> None:
         refresh_bundle_plan_meta(sdir, bundle_path)
 
 
-def cmd_start(
+class StartAbort(Exception):
+    """Session start refused before anything was written."""
+
+    def __init__(self, code: str, message: str, rc: int) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.rc = rc
+
+
+def start_session_from_input(
     argv: list[str],
     stdin_text: str | None = None,
     sandbox_override: str | None = None,
     prompt: str | list[str] | tuple[str, ...] | None = None,
     profile: str | None = None,
-) -> int:
+) -> Path:
     prog = prog_name()
     start_usage = (
         f"{prog}: usage: <command> | {prog} [--start] [-p TEXT] [-P NAME] [--session NAME] [--sandbox [MODE]] [--force]"
@@ -24726,8 +24751,7 @@ def cmd_start(
                 raise SystemExit(start_usage)
 
     if in_run_block():
-        sys.stderr.write(f"{prog}: cannot start a new session from inside a running block\n")
-        return 2
+        raise StartAbort("in_run_block", "cannot start a new session from inside a running block", 2)
 
     if stdin_text is None:
         if sys.stdin.isatty():
@@ -24735,8 +24759,7 @@ def cmd_start(
         else:
             stdin_text = sys.stdin.read()
             if not stdin_text.strip():
-                sys.stderr.write(f"{prog}: empty input on piped stdin\n")
-                return 1
+                raise StartAbort("empty_input", "empty input on piped stdin", 1)
 
     sdir = start_session(session_arg, force=force, sandbox_mode=sb_arg)
     session_name = sdir.name
@@ -24761,6 +24784,21 @@ def cmd_start(
         bundle_plan=bundle_plan if isinstance(bundle_plan, dict) else None,
     )
     persist_session_profile(sdir, profile)
+    return sdir
+
+
+def cmd_start(
+    argv: list[str],
+    stdin_text: str | None = None,
+    sandbox_override: str | None = None,
+    prompt: str | list[str] | tuple[str, ...] | None = None,
+    profile: str | None = None,
+) -> int:
+    try:
+        sdir = start_session_from_input(argv, stdin_text, sandbox_override, prompt, profile)
+    except StartAbort as exc:
+        sys.stderr.write(f"{prog_name()}: {exc.message}\n")
+        return exc.rc
     render_start_session_card(sdir)
     return 0
 
@@ -24831,6 +24869,246 @@ def ensure_session_bundle(
         )
         write_private(bundle_path, str(res["full"]), overwrite=True)
     return bundle_path
+
+
+JSON_SCHEMA = 1
+JSON_COMMANDS = ("--start", "--list", "-l", "--show", "--done")
+
+
+class JsonError(Exception):
+    """Contract error reported through the --json envelope (exit code 2 by default)."""
+
+    def __init__(self, code: str, message: str, rc: int = 2) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.rc = rc
+
+
+def _json_error_from_exit(exc: SystemExit) -> JsonError:
+    if isinstance(exc.code, int):
+        return JsonError("error", f"exited with status {exc.code}")
+    msg = str(exc.code or "").strip()
+    prefix = f"{prog_name()}: "
+    if msg.startswith(prefix):
+        msg = msg[len(prefix):]
+    low = msg.lower()
+    if "not found" in low:
+        code = "not_found"
+    elif "already exists" in low:
+        code = "session_exists"
+    elif "usage" in low:
+        code = "usage"
+    else:
+        code = "invalid_request"
+    return JsonError(code, msg)
+
+
+def run_json(build_doc) -> int:
+    """Print exactly one envelope document; diagnostics and stray output go to stderr."""
+    out = sys.stdout
+    err: JsonError | None = None
+    doc: dict[str, object] = {}
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            doc = build_doc()
+    except JsonError as exc:
+        err = exc
+    except SystemExit as exc:
+        err = _json_error_from_exit(exc)
+    if err is None:
+        payload: dict[str, object] = {"schema": JSON_SCHEMA, "ok": True, **doc}
+        rc = 0
+    else:
+        sys.stderr.write(f"{prog_name()}: {err.message}\n")
+        payload = {
+            "schema": JSON_SCHEMA,
+            "ok": False,
+            "error": {"code": err.code, "message": err.message},
+        }
+        rc = err.rc
+    out.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
+    out.flush()
+    return rc
+
+
+def step_record(stem: str, meta: dict[str, object]) -> dict[str, object]:
+    rec: dict[str, object] = {"step": stem, **_step_outcome_from_meta(meta)}
+    rec["status"] = _step_status_from_meta(meta)
+    return rec
+
+
+def session_record(base: Path, name: str) -> dict[str, object]:
+    """Single record builder over <session>/meta.json and <step>/meta.json (active or archived)."""
+    sdir = base / name
+    if sdir.is_dir():
+        step_dirs = _iter_session_steps(sdir)
+        names = [d.name for d in step_dirs]
+        metas = {d.name: read_step_meta(d) for d in step_dirs}
+        meta = read_session_meta(sdir)
+        headers = parse_bundle_header_items(sdir, include_transport=False)
+        has_bundle = (sdir / "0").is_file()
+        size, mtime, archived = _dir_size_bytes(sdir), _session_mtime(sdir), False
+    else:
+        arch_path = session_archive_path(base, name)
+        if not is_valid_session_name(name) or not arch_path.is_file():
+            raise JsonError("not_found", f"session {name!r} not found in {base}")
+        info = inspect_archived_session(arch_path, name)
+        names = [str(s) for s in info["steps"]]  # type: ignore[union-attr]
+        metas = info["step_metas"]  # type: ignore[assignment]
+        meta = info["meta"]  # type: ignore[assignment]
+        headers = info["headers"]  # type: ignore[assignment]
+        has_bundle = bool(info["has_bundle"])
+        size, mtime, archived = int(info["size"]), float(info["mtime"]), True  # type: ignore[call-overload]
+    completed = bool(meta.get("completed"))
+    open_next = not completed and (bool(names) or has_bundle)
+    rec: dict[str, object] = {
+        "session": name,
+        "session_dir": str(sdir),
+        "archived": archived,
+        "completed": completed,
+        "completed_at": meta.get("completed_at"),
+        "completed_note": meta.get("completed_note"),
+        "completed_report": meta.get("completed_report"),
+        "size": size,
+        "mtime": mtime,
+        "has_bundle": has_bundle,
+        "headers": [[k, v] for k, v in headers],
+        "steps": [step_record(s, metas.get(s, {})) for s in names],
+        "next_step": _next_free_step_from_names(names, min_step=1) if open_next else None,
+    }
+    if archived:
+        rec["archive_path"] = str(session_archive_path(base, name))
+    return rec
+
+
+def list_doc(session: str | None, query: str | None, archive_only: bool) -> dict[str, object]:
+    base = ensure_base()
+    active = {} if archive_only else {d.name: d for d in iter_active_session_dirs(base)}
+    archives = dict(iter_session_archives(base))
+    if session is not None:
+        if not is_valid_session_name(session) or (session not in active and session not in archives):
+            kind = "archived session" if archive_only else "session"
+            raise JsonError("not_found", f"{kind} {session!r} not found in {base}")
+        names = [session]
+    else:
+        names = sorted(set(active) | set(archives))
+    recs = [session_record(base, n) for n in names]
+    if query is not None:
+        recs = [r for r in recs if _headers_match_query(str(r["session"]), r["headers"], query)]  # type: ignore[arg-type]
+    recs.sort(key=lambda r: (float(r["mtime"]), str(r["session"])))  # type: ignore[arg-type]
+    return {"base_dir": str(base), "archive_only": archive_only, "filter": query, "sessions": recs}
+
+
+def start_doc(
+    argv: list[str],
+    sandbox_override: str | None,
+    prompt: list[str],
+    profile: str | None,
+) -> dict[str, object]:
+    try:
+        sdir = start_session_from_input(argv, None, sandbox_override, prompt, profile)
+    except StartAbort as exc:
+        raise JsonError(exc.code, exc.message) from None
+    return {
+        "session": sdir.name,
+        "session_dir": str(sdir),
+        "workdir": str(get_work_dir(sdir)),
+        "sandbox": get_sandbox_mode(sdir),
+        "next_step": _next_free_step_from_names([], min_step=1),
+        "headers": [[k, v] for k, v in parse_bundle_header_items(sdir, include_transport=False)],
+        "bundle_plan": load_session_bundle_plan(sdir),
+    }
+
+
+def show_doc(ref: str | None, part: int | None, only: str | None) -> dict[str, object]:
+    if part is not None or only in ("system", "user"):
+        flag = "--part" if part is not None else f"--{only}"
+        session, sdir, bundle_path = _resolve_bundle_show_target(ref, flag)
+        if part is not None:
+            plan = load_session_bundle_plan(sdir, bundle_path)
+            if plan is None:
+                raise JsonError("no_bundle", f"no bundle data found for session {session!r}")
+            text = bundle_path.read_text(encoding="utf-8", errors="replace")
+            try:
+                entry, chunk = extract_bundle_part(plan, text, part)
+            except ValueError as exc:
+                raise JsonError("invalid_part", f"{session}/0: {exc}") from None
+            return {
+                "session": session, "step": "0", "kind": "part",
+                "part": entry, "part_count": int(plan.get("part_count") or 0), "text": chunk,
+            }
+        try:
+            split = split_bundle_by_scope(sdir)
+        except (FileNotFoundError, ValueError) as exc:
+            raise JsonError("no_bundle", f"{session}/0: {exc}") from None
+        return {"session": session, "step": "0", "kind": only, "text": str(split.get(only) or "")}
+    if ref and "/" not in ref and only is None:
+        return session_record(ensure_base(), ref)
+    if ref and "/" not in ref:
+        session, step = _find_latest_step(ref)
+    elif ref:
+        session, step = parse_ref(ref, allow_fix_step=True)
+    else:
+        session, step = _find_latest_step()
+    base = ensure_base()
+    restore_archived_session(base, session)
+    sdir = base / session
+    if step == "0":
+        if only is not None:
+            raise JsonError("usage", f"--{only} applies only to blocks, not to {session}/0")
+        bundle_path = sdir / "0"
+        if not bundle_path.is_file():
+            raise JsonError("not_found", f"bundle {session}/0 not found ({bundle_path})")
+        return {
+            "session": session, "step": "0", "kind": "bundle",
+            "text": bundle_path.read_text(encoding="utf-8", errors="replace"),
+        }
+    step_dir = _step_dir(sdir, step)
+    script_path = _find_step_script(sdir, step)
+    if not script_path.is_file():
+        raise JsonError("not_found", f"block {session}/{step} not found ({script_path})")
+
+    def _text(path: Path) -> str | None:
+        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+
+    if only == "script":
+        return {"session": session, "step": step, "kind": "script", "text": _text(script_path)}
+    if only == "out":
+        text = _text(step_dir / "out")
+        if text is None:
+            raise JsonError("not_found", f"output of {session}/{step} not found ({step_dir / 'out'})")
+        return {"session": session, "step": step, "kind": "out", "text": text}
+    return {
+        "session": session,
+        **step_record(step, read_step_meta(step_dir)),
+        "kind": "block",
+        "script": _text(script_path),
+        "out": _text(step_dir / "out"),
+        "error": _text(step_dir / "error"),
+    }
+
+
+def done_doc(
+    session: str | None, note: str | None, report: str | None, no_archive: bool
+) -> dict[str, object]:
+    base = ensure_base()
+    sdir, name, when = _done_resolve(base, session)
+    if when is not None:
+        rec = session_record(base, name)
+        rec["already_completed"] = True
+        return rec
+    assert sdir is not None
+    set_session_completed(sdir, note=note, report=report)
+    rec = session_record(base, name)
+    archived = False
+    if not no_archive:
+        archived = maybe_auto_archive_session(sdir) is not None
+    rec["already_completed"] = False
+    if archived:
+        rec["archived"] = True
+        rec["archive_path"] = str(session_archive_path(base, name))
+    return rec
 
 
 def parse_version_from_source(source: str) -> str | None:
@@ -25199,6 +25477,80 @@ def _parse_list_args(argv: list[str], usage: str) -> tuple[str | None, str | Non
     return session, query, archive_only
 
 
+def _show_usage(prog: str) -> str:
+    return f"{prog} --show [session[/step]] [--part N | --script | --out | --system | --user] [--json]"
+
+
+def _parse_show_args(argv: list[str], usage: str) -> tuple[str | None, int | None, str | None]:
+    show_only_tokens = ("--script", "--out", "--system", "--user")
+    only_flags = [a for a in argv if a in show_only_tokens]
+    show_args = [a for a in argv if a not in show_only_tokens]
+    show_rest, show_part = parse_part_option(show_args, usage)
+    if (
+        len(show_rest) > 1
+        or any(a.startswith("-") for a in show_rest)
+        or len(only_flags) > 1
+        or (only_flags and show_part is not None)
+    ):
+        raise SystemExit(f"{prog_name()}: usage: {usage}")
+    return (show_rest[0] if show_rest else None), show_part, (only_flags[0][2:] if only_flags else None)
+
+
+def _parse_done_args(argv: list[str], usage: str) -> tuple[str | None, str | None, str | None, bool]:
+    prog = prog_name()
+    note: str | None = None
+    session: str | None = None
+    report: str | None = None
+    no_archive = False
+    j = 0
+    while j < len(argv):
+        tok = argv[j]
+        if tok in ("-m", "--report-file"):
+            if j + 1 >= len(argv):
+                raise SystemExit(f"{prog}: {tok} requires an argument")
+            if tok == "-m":
+                note = argv[j + 1]
+            else:
+                try:
+                    report = Path(argv[j + 1]).read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError) as exc:
+                    raise SystemExit(f"{prog}: cannot read report file {argv[j + 1]!r}: {exc}") from None
+            j += 2
+        elif tok == "--no-archive":
+            no_archive = True
+            j += 1
+        elif tok.startswith("-") or session is not None:
+            raise SystemExit(f"{prog}: usage: {usage}")
+        else:
+            session = tok
+            j += 1
+    return session, note, report, no_archive
+
+
+def _json_doc(
+    args: list[str],
+    prompt_args: list[str],
+    prog: str,
+    sandbox_override: str | None,
+    profile: str | None,
+) -> dict[str, object]:
+    cmd = args[0]
+    if cmd == "--start":
+        return start_doc(args[1:], sandbox_override, prompt_args, profile)
+    if prompt_args:
+        raise SystemExit(f"{prog}: -p/--prompt cannot be used with {cmd} --json")
+    if cmd in ("--list", "-l"):
+        usage = f"{prog} --list [--archive] [session | --filter TEXT] [--json]"
+        session, query, archive_only = _parse_list_args(args[1:], usage)
+        return list_doc(session, query, archive_only)
+    if cmd == "--show":
+        ref, part, only = _parse_show_args(args[1:], _show_usage(prog))
+        return show_doc(ref, part, only)
+    usage = f"{prog} --done [-y] [session] [-m NOTE] [--report-file PATH] [--no-archive] [--json]"
+    session, note, report, no_archive = _parse_done_args(args[1:], usage)
+    return done_doc(session, note, report, no_archive)
+
+
 _INSPECTION_COMMANDS = ("--show", "--list", "-l", "--info", "-i")
 
 
@@ -25306,6 +25658,10 @@ def main(argv: list[str] | None = None) -> int:
             filtered.append(a)
             i += 1
     args = filtered
+    json_mode = bool(args) and args[0] in JSON_COMMANDS and "--json" in args[1:]
+    if json_mode:
+        args = [a for a in args if a != "--json"]
+        return run_json(lambda: _json_doc(args, prompt_args, prog, sandbox_override, profile_arg))
     if headless_flag:
         return _run_with_headless_env(
             lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag)
@@ -25374,32 +25730,20 @@ def _dispatch_cli(
         return cmd_clean(args[1:], auto_yes=auto_yes)
 
     if args[0] in ("--list", "-l"):
-        list_usage = f"{prog} --list [--archive] [session | --filter TEXT]"
+        list_usage = f"{prog} --list [--archive] [session | --filter TEXT] [--json]"
         if prompt_args:
             _reject_prompt_for(args[0], list_usage)
         list_session, list_query, list_archive = _parse_list_args(args[1:], list_usage)
         return cmd_list(list_session, query=list_query, archive_only=list_archive)
 
     if args[0] == "--done":
-        done_usage = f"{prog} --done [-y] [session] [-m NOTE]"
+        done_usage = f"{prog} --done [-y] [session] [-m NOTE] [--report-file PATH] [--no-archive] [--json]"
         if prompt_args:
             _reject_prompt_for("--done", done_usage)
-        done_note: str | None = None
-        done_session: str | None = None
-        j = 1
-        while j < len(args):
-            tok = args[j]
-            if tok == "-m":
-                if j + 1 >= len(args):
-                    raise SystemExit(f"{prog}: -m requires an argument")
-                done_note = args[j + 1]
-                j += 2
-            elif tok.startswith("-") or done_session is not None:
-                raise SystemExit(f"{prog}: usage: {done_usage}")
-            else:
-                done_session = tok
-                j += 1
-        return cmd_done(done_session, note=done_note, auto_yes=auto_yes)
+        done_session, done_note, done_report, done_no_archive = _parse_done_args(args[1:], done_usage)
+        return cmd_done(
+            done_session, note=done_note, auto_yes=auto_yes, report=done_report, no_archive=done_no_archive
+        )
 
     if args[0] in ("-i", "--info"):
         info_usage = f"{prog} --info [session[/step]]"
@@ -25410,25 +25754,11 @@ def _dispatch_cli(
         return cmd_info_view(args[1] if len(args) == 2 else None)
 
     if args[0] == "--show":
-        show_usage = f"{prog} --show [session[/step]] [--part N | --script | --out | --system | --user]"
+        show_usage = _show_usage(prog)
         if prompt_args:
             _reject_prompt_for("--show", show_usage)
-        show_only_tokens = ("--script", "--out", "--system", "--user")
-        only_flags = [a for a in args[1:] if a in show_only_tokens]
-        show_args = [a for a in args[1:] if a not in show_only_tokens]
-        show_rest, show_part = parse_part_option(show_args, show_usage)
-        if (
-            len(show_rest) > 1
-            or any(a.startswith("-") for a in show_rest)
-            or len(only_flags) > 1
-            or (only_flags and show_part is not None)
-        ):
-            raise SystemExit(f"{prog}: usage: {show_usage}")
-        return cmd_show(
-            show_rest[0] if show_rest else None,
-            part=show_part,
-            only=only_flags[0][2:] if only_flags else None,
-        )
+        show_ref, show_part, show_only = _parse_show_args(args[1:], show_usage)
+        return cmd_show(show_ref, part=show_part, only=show_only)
 
     if args[0] == "--retry":
         if prompt_args:

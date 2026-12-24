@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F144: Add common --json envelope, session --json commands, --no-archive, and ext/ artifacts for external brokers
+### 🔎 [REVIEW] F144: Add common --json envelope, session --json commands, --no-archive, and ext/ artifacts for external brokers
 
 > - **Depends on:** `B50`
+> - **Note:** Added --json envelope for --start/--list/--show/--done, --no-archive, --report-file; ext/ survives archive round trip
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/cli.py` (`_dispatch_cli()`), `src/inspect_cmd.py` (`cmd_list()`, `cmd_show()`, `cmd_done()`), `src/bundle.py`, `src/session_meta.py`, `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`.
