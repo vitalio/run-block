@@ -290,6 +290,31 @@ class RunBlockTestCase(unittest.TestCase):
             check=check,
         )
 
+    def _offer_clipboard_prompt_with(self, target, keys, stub_editor):
+        """Run the START SESSION clipboard card with ``keys`` and a custom editor stub."""
+
+        class _KeepOpenStringIO(io.StringIO):
+            def close(self) -> None:
+                pass
+
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        tty_w = _KeepOpenStringIO()
+        refresh_calls: list[Path] = []
+        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+             unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
+             unittest.mock.patch.object(self.mod, "clipboard_command", side_effect=lambda p: (["pbcopy"], f"pbcopy < {p}")), \
+             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO(keys))), \
+             unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_editor), \
+             unittest.mock.patch.object(self.mod, "refresh_bundle_meta", side_effect=lambda p: refresh_calls.append(p)), \
+             unittest.mock.patch.object(self.mod, "copy_file_to_clipboard", return_value=True) as mock_copy, \
+             unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
+             unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+            self.mod.offer_clipboard_copy(
+                "s1/0", target, rc=0, title_kind="START SESSION", extra_lines=[f"Bundle: {target}"]
+            )
+        return tty_w.getvalue(), mock_copy, refresh_calls
+
     def _offer_clipboard_prompt(self, target, keys, notes, title_kind, extra_lines=None, rc=None):
         editor_paths: list[Path] = []
         note_iter = iter(notes)

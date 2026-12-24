@@ -789,21 +789,21 @@ class TestUiPrompt(RunBlockTestCase):
 
     def test_block_plan_edit_backup_recalc_and_syntax_error(self):
         # 1. START STEP prompt shows i(nfo), keeps d(etails) as alias
-        self.assertEqual(self.mod._safety_prompt_suffix(True), "[Y/n] · i(nfo):")
-        self.assertEqual(self.mod._safety_prompt_suffix(False), "[y/n] · i(nfo):")
+        self.assertEqual(self.mod._safety_prompt_suffix(True), "[Y/n] · e(dit)/i(nfo):")
+        self.assertEqual(self.mod._safety_prompt_suffix(False), "[y/n] · e(dit)/i(nfo):")
         self.assertEqual(
             self.mod._safety_prompt_suffix(
                 False, {"append_label": "s1/9", "allow_overwrite": True, "copy_path": "/x/out"}
             ),
-            "[C(opy)/a(ppend)/o(verwrite)/n] · i(nfo):",
+            "[C(opy)/a(ppend)/o(verwrite)/n] · e(dit)/i(nfo):",
         )
         self.assertEqual(
             self.mod._safety_prompt_suffix(False, {"append_label": "s1/9", "allow_overwrite": True}),
-            "[a(ppend)/o(verwrite)/n] · i(nfo):",
+            "[a(ppend)/o(verwrite)/n] · e(dit)/i(nfo):",
         )
         self.assertEqual(
             self.mod._safety_prompt_suffix(True, {"append_label": "s1/9", "allow_overwrite": False}),
-            "[a(ppend)/n] · i(nfo):",
+            "[a(ppend)/n] · e(dit)/i(nfo):",
         )
         self.assertEqual(
             self.mod.read_confirm_key(io.StringIO("i\n"), default_yes=True, extra_keys={"i": "info", "d": "info"}),
@@ -863,8 +863,8 @@ class TestUiPrompt(RunBlockTestCase):
         self.assertEqual(tty_out.count("╭─ START STEP "), 2)
         self.assertEqual(tty_out.count("[1] Step 1: Input"), 4)
         self.assertIn("Original Plan (block.orig.sh):", tty_out)
-        self.assertIn("-> Execute this block? [Y/n] · i(nfo):", tty_out)
-        self.assertIn("-> Execute this block? [y/n] · i(nfo):", tty_out)
+        self.assertIn("-> Execute this block? [Y/n] · e(dit)/i(nfo):", tty_out)
+        self.assertIn("-> Execute this block? [y/n] · e(dit)/i(nfo):", tty_out)
         self.assertIn("Safety warnings (1):", tty_out)
         self.assertIn("[fs-destructive]", tty_out)
         self.assertIn("rm -rf /tmp/f51_danger_2", tty_out)
@@ -1037,6 +1037,117 @@ class TestUiPrompt(RunBlockTestCase):
                 self.assertIn("p(rompt)", tty_out)
                 self.assertIn("(edited)", tty_out)
                 self.assertEqual(tty_out.count("╭─ " + kind + " "), 3)
+
+    def test_start_session_inline_edit_refreshes_bundle_and_keeps_backup(self):
+        b0 = self.tmp / "s1" / "0"
+        b0.parent.mkdir(parents=True, exist_ok=True)
+        b0.write_text("Session: s1\nold\n", encoding="utf-8")
+        b0.with_name("0.raw").write_text("Session: s1\nold raw\n", encoding="utf-8")
+        seen: list[str] = []
+
+        def stub_editor(p, _r, _w):
+            seen.append(p.read_text(encoding="utf-8"))
+            p.write_text("Session: s1\nnew\n", encoding="utf-8")
+
+        with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_editor):
+            changed = self.mod._edit_inline(b0, io.StringIO(), io.StringIO(), raw_source=b0.with_name("0.raw"))
+        self.assertTrue(changed)
+        self.assertEqual(seen, ["Session: s1\nold raw\n"])
+        self.assertEqual(b0.read_text(encoding="utf-8"), "Session: s1\nnew\n")
+        self.assertEqual(b0.with_name("0.orig").read_text(encoding="utf-8"), "Session: s1\nold\n")
+
+    def test_start_session_edit_key_redraws_card_and_refreshes_meta(self):
+        b0 = self.tmp / "s1" / "0"
+        b0.parent.mkdir(parents=True, exist_ok=True)
+        b0.write_text("Session: s1\nold\n", encoding="utf-8")
+        calls: list[Path] = []
+
+        def stub_editor(p, _r, _w):
+            calls.append(p)
+            p.write_text("Session: s1\nnew\n", encoding="utf-8")
+
+        tty_out, mock_copy, refresh_calls = self._offer_clipboard_prompt_with(
+            b0, "e\n\n", stub_editor
+        )
+        self.assertEqual(calls, [b0])
+        self.assertEqual(refresh_calls, [b0])
+        self.assertEqual(tty_out.count("╭─ START SESSION "), 2)
+        self.assertIn("e(dit)", tty_out)
+        self.assertIn("(edited)", tty_out)
+        mock_copy.assert_called_once()
+
+    def test_start_session_edit_key_editor_failure_keeps_card_and_file(self):
+        b0 = self.tmp / "s1" / "0"
+        b0.parent.mkdir(parents=True, exist_ok=True)
+        b0.write_text("Session: s1\nold\n", encoding="utf-8")
+
+        def stub_editor(_p, _r, _w):
+            raise RuntimeError("no editor")
+
+        with self.assertRaises(RuntimeError):
+            self._offer_clipboard_prompt_with(b0, "e\n\n", stub_editor)
+        self.assertEqual(b0.read_text(encoding="utf-8"), "Session: s1\nold\n")
+        self.assertFalse(b0.with_name("0.orig").exists())
+
+    def test_end_step_ignores_edit_key(self):
+        f = self.tmp / "s1" / "1" / "out"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("[s1/1] START\nok\n\n[s1/1] END (exit 0)\n", encoding="utf-8")
+        self.assertEqual(self.mod.read_clipboard_key(io.StringIO("e\n"), flush=False), "copy")
+        self.assertEqual(self.mod.read_clipboard_key(io.StringIO("e\n"), flush=False, allow_edit=True), "edit")
+
+    def _confirm_with_keys(self, script_path, keys, stub_editor, script_text):
+        class _KeepOpenStringIO(io.StringIO):
+            def close(self) -> None:
+                pass
+
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        tty_w = _KeepOpenStringIO()
+        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO(keys))), \
+             unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_editor), \
+             unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((90, 24))), \
+             unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+            result = self.mod.confirm_execution("s1/1", script_text, script_path=script_path)
+        return result, tty_w.getvalue()
+
+    def test_start_step_inline_edit_rescans_risks_and_keeps_backup(self):
+        sdir = self.tmp / "s1" / "1"
+        sdir.mkdir(parents=True, exist_ok=True)
+        script = sdir / "block.sh"
+        script.write_text("echo hi\n", encoding="utf-8")
+
+        def stub_editor(p, _r, _w):
+            p.write_text("rm -rf /tmp/f146_danger\n", encoding="utf-8")
+
+        (approved, reason), out = self._confirm_with_keys(script, "e\ny\n", stub_editor, "echo hi\n")
+        self.assertTrue(approved)
+        self.assertEqual(reason, "")
+        self.assertEqual(out.count("╭─ START STEP "), 2)
+        self.assertIn("-> Execute this block? [Y/n] · e(dit)/i(nfo):", out)
+        self.assertIn("-> Execute this block? [y/n] · e(dit)/i(nfo):", out)
+        self.assertIn("Safety warnings (1):", out)
+        self.assertIn("(edited)", out)
+        self.assertEqual(script.with_name("block.orig.sh").read_text(encoding="utf-8"), "echo hi\n")
+
+    def test_start_step_inline_edit_unchanged_or_failing_editor(self):
+        sdir = self.tmp / "s1" / "1"
+        sdir.mkdir(parents=True, exist_ok=True)
+        script = sdir / "block.sh"
+        script.write_text("echo hi\n", encoding="utf-8")
+        (approved, _), out = self._confirm_with_keys(script, "e\ny\n", lambda p, r, w: None, "echo hi\n")
+        self.assertTrue(approved)
+        self.assertNotIn("(edited)", out)
+        self.assertFalse(script.with_name("block.orig.sh").exists())
+        # open_script_in_editor reports editor errors on the tty; the card survives them
+        with unittest.mock.patch.object(self.mod.subprocess, "run", side_effect=OSError("boom")):
+            (approved, _), out = self._confirm_with_keys(
+                script, "e\nn\n", self.mod.open_script_in_editor, "echo hi\n"
+            )
+        self.assertFalse(approved)
+        self.assertIn("[editor error: boom]", out)
+        self.assertEqual(script.read_text(encoding="utf-8"), "echo hi\n")
 
     def test_empty_append_to_step_output_keeps_file_and_no_backup(self):
         f = self.tmp / "s1" / "1" / "out"

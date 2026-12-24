@@ -193,9 +193,9 @@ class TestBundle(RunBlockTestCase):
                 title_kind="START SESSION",
                 extra_lines=["Session: s1", "Next-Block: s1/1", f"Bundle: {bundle_file}"],
             )
-            self.assertIn("-> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:", sb_box)
+            self.assertIn("-> Copy to clipboard? [Y/n/p(rompt)/e(dit)/i(nfo)]:", sb_box)
             self.assertNotIn("[Y/n/v(iew)]:", sb_box)
-            self.assertEqual(sb_off, len("│ -> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:"))
+            self.assertEqual(sb_off, len("│ -> Copy to clipboard? [Y/n/p(rompt)/e(dit)/i(nfo)]:"))
 
             end_box, _, _ = self.mod.format_clipboard_box("s1/1", bundle_file, title_kind="END STEP")
             self.assertIn("-> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:", end_box)
@@ -235,7 +235,7 @@ class TestBundle(RunBlockTestCase):
         self.assertEqual(edited_calls, [bundle_file])
         mock_copy.assert_called_once_with(["pbcopy"], bundle_file)
         self.assertIn("Edited prompt", bundle_file.read_text(encoding="utf-8"))
-        self.assertIn("-> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:", tty_w.getvalue())
+        self.assertIn("-> Copy to clipboard? [Y/n/p(rompt)/e(dit)/i(nfo)]:", tty_w.getvalue())
         self._assert_inline_status(tty_w.getvalue(), f"✓ Copied {bundle_file} to clipboard.")
 
         tty_w_esc = _KeepOpenStringIO()

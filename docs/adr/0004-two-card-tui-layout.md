@@ -113,6 +113,11 @@ fullscreen two-card view:
   is redrawn only after an in-place artifact edit (`edited`). Fullscreen
   views (`src/ui_info.py`, `src/ui_pager.py`, `src/ui_sections.py`,
   `src/ui_editor.py`, `src/ui_viewers.py`) keep handling `"resize"`.
+- Inline `START STEP` and `START SESSION` cards offer `e(dit)`: the external
+  editor runs on the main screen below the card (`_edit_inline()`, no alternate
+  screen switch; `*.orig` backup kept), after which the card is redrawn like
+  after an in-TUI edit. `START SESSION` edits `0.raw`; `prompt.md` stays
+  reachable only through `p(rompt)`.
 
 Rejected: redrawing the inline card in place on every resize. It needs
 cursor math over wrapped rows and a `SIGWINCH` watcher in every prompt; an

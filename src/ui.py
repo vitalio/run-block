@@ -1547,7 +1547,8 @@ def build_box_body_lines(
 
 
 def _clipboard_prompt_line(title_kind: str, *, allow_repair: bool = False) -> str:
-    _ = title_kind
+    if title_kind.strip() == "START SESSION":
+        return "-> Copy to clipboard? [Y/n/p(rompt)/e(dit)/i(nfo)]:"
     if allow_repair:
         return "-> Copy to clipboard? [Y/n/p(rompt)/r(epair)] · i(nfo):"
     return "-> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:"
@@ -1954,7 +1955,7 @@ def format_session_header_lines(
     return wrapped
 
 
-START_STEP_VIEW_KEYS = "i(nfo)"
+START_STEP_VIEW_KEYS = "e(dit)/i(nfo)"
 
 
 def _safety_prompt_suffix(default_yes: bool, conflict: dict[str, object] | None = None) -> str:
