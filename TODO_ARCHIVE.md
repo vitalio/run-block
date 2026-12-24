@@ -1,3 +1,18 @@
+### ✅ [DONE] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning
+
+> - **Depends on:** `F153`
+> - **Note:** 2026-12-24, Review passed: shims removed from src/cli.py and src/config.py, README and AGENTS.md updated, unknown-option test added, build check and 413 tests pass
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/cli.py`, `src/config.py`, `src/header.py`, `README.md`, tests.
+- Remove the one-release deprecation shims added by the profile cleanup task so `-P` / `--profile` become unknown options and legacy profile keys no longer produce warnings. The project stays on the `0.x` line, so this breaking change ships as a `MINOR` release.
+- Acceptance criteria:
+  - Unknown-option behavior for `-P` / `--profile` is covered; build check and unit tests pass.
+
+- Also update `AGENTS.md` (Config precedence invariant): drop the `-P` exits `2` / legacy profile keys warning wording once the shims are removed.
+
+---
+
 ### ✅ [DONE] F161: Require explicit confirmation for Git history-changing commands
 
 > - **Depends on:** `F143`, `B52`
@@ -296,23 +311,7 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 
 ---
 
-### ✅ [DONE] F145: Require brief run-block intent in model reasoning (embedded rules)
-
-> - **Note:** 2026-12-24, Review passed: both embedded rules carry the intent-in-reasoning requirement, covered by a unit test; build check and 386 tests pass
-
-- Affected files/symbols: `agents/run.md`, `agents/run-api.md`, generated `run` (via `build.py`), `tests/` rule-content checks.
-- Add a rule to both embedded rules: before the `{{cmd:run}}` block or tool call, the model states in 1-3 short sentences what the block will do and why (for `--fix` / `fix_target`, what is being corrected). This text is what `run` shows as reasoning in `START STEP` and saves to `<step>/plan.md`.
-- Keep both rules scoped to the in-session execution protocol (no host operator flags), `<= 80` columns, and updated together.
-
-- Bump: PATCH
-- Acceptance criteria:
-  - Both `agents/run.md` and `agents/run-api.md` contain the intent-in-reasoning rule with equivalent meaning (block form vs tool form).
-  - `python3 build.py && python3 build.py --check` pass and the embedded rules in `run` match.
-  - A unit test asserts both rules contain the intent requirement.
-  - `python3 -m unittest discover -s tests` passes.
-
----
-
+- ✅ [DONE] F145: Require brief run-block intent in model reasoning (embedded rules) — *2026-12-24, Review passed: both embedded rules carry the intent-in-reasoning requirement, covered by a unit test; build check and 386 tests pass*
 - ✅ [DONE] B49: Reject inapplicable execution flags on read-only inspection commands — *2026-12-24, Verified: inspection commands reject -y/--yes/--headless/--sandbox forms before/after target; headless passed explicitly; tests pass*
 - ✅ [DONE] B48: Reject unknown options in run --retry and run --fix — *2026-12-24, Review passed: dash-prefixed tokens rejected for --retry and --fix before lookup/stdin read; regression tests cover -x, --bogus, --, -; build check and 383 tests pass*
 - ✅ [DONE] B47: Reject unknown options and duplicate scope/artifact flags in run --show — *2026-12-24, verified 147e27d: unknown dash-prefixed options and duplicate --script/--out/--system/--user flags in run --show exit 1 with the --show usage error; regression tests, build.py --check, install parity, and 382 unit tests pass*
