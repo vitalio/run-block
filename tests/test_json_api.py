@@ -366,6 +366,52 @@ class JsonStepExecutionTests(RunBlockTestCase):
         self.assertEqual(doc["outcome"], "ok")
         self.assertEqual(doc["proposed_sha256"], doc["script_sha256"])
 
+    def _propose_fix(self, fix="text = text.replace('hi', 'ho')\n"):
+        proc = self._run(["--propose", "--json", "--fix-target", "s1/1"], input=fix)
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        return json.loads(proc.stdout)
+
+    def test_proposed_fix_headless_run(self):
+        self._start()
+        self._propose("echo hi\n")
+        self._step(["--headless", "-y", "--json", "s1/1"])
+        prop = self._propose_fix()
+        doc, _ = self._step(
+            ["--headless", "-y", "--json", "--fix", "s1/1_1", "--expect-sha256", prop["proposed_sha256"]]
+        )
+        self.assertEqual((doc["step"], doc["outcome"], doc["exit_code"]), ("s1/1_1", "ok", 0))
+        self.assertEqual(doc["fix_target"], "s1/1")
+        self.assertFalse(doc["edited"])
+        self.assertIn("ho", doc["tool_result"])
+        self.assertEqual((self.tmp / "s1" / "1_1" / "block.sh").read_text(encoding="utf-8"), "echo ho\n")
+        self.assertEqual(self._meta("1_1")["outcome"], "ok")
+
+    def test_proposed_fix_source_errors(self):
+        self._start()
+        self._propose("echo hi\n")
+        self._step(["--headless", "-y", "--json", "s1/1"])
+        self._propose_fix()
+        doc, _ = self._step(["--headless", "-y", "--json", "--fix", "s1/1_1", "--expect-sha256", "0" * 64], rc=2)
+        self.assertEqual(doc["error"]["code"], "sha256_mismatch")
+        doc, _ = self._step(["--headless", "-y", "--json", "--fix", "s1/1_1"], input="text = ''\n", rc=2)
+        self.assertEqual(doc["error"]["code"], "script_conflict")
+        self.assertEqual(self._meta("1_1")["outcome"], "proposed")
+        doc, _ = self._step(["--headless", "-y", "--json", "--fix", "s1/1"], rc=2)
+        self.assertEqual((doc["error"]["code"], doc["error"]["outcome"]), ("step_not_proposed", "ok"))
+        doc, _ = self._step(["--headless", "-y", "--json", "--fix", "s1/9_1"], rc=2)
+        self.assertEqual(doc["error"]["code"], "not_found")
+
+    def test_proposed_fix_json_out(self):
+        self._start()
+        self._propose("echo hi\n")
+        self._step(["--headless", "-y", "--json", "s1/1"])
+        self._propose_fix()
+        out = self.tmp / "fix.json"
+        proc = self._run(["-y", "--json-out", str(out), "--fix", "s1/1_1"], input="")
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        doc = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual((doc["step"], doc["outcome"]), ("s1/1_1", "ok"))
+
     def test_stream_events(self):
         self._start()
         self._propose()

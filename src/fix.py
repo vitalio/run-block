@@ -558,6 +558,9 @@ def cmd_fix(
     reply_transport: str | None = None,
     protocol_violations: dict[str, object] | None = None,
     reply_raw: str | None = None,
+    cli_source: bool = False,
+    strict: bool = False,
+    expect_sha256: str | None = None,
 ) -> int:
     if in_run_block():
         return _reject_nested_step_execution(f"--fix {ref}")
@@ -565,13 +568,21 @@ def cmd_fix(
     merged_violations = _merge_protocol_violation_dicts(protocol_violations, split_meta)
     headless = os.environ.get("RUN_BLOCK_HEADLESS") == "1"
     session, target = parse_ref(ref, allow_fix_step=True)
-    target_ref = f"{session}/{target}"
-    base_step = target.split("_", 1)[0]
     base = ensure_base()
     restore_archived_session(base, session)
     sdir = base / session
+    proposed_step: str | None = None
+    if cli_source:
+        fix_code, proposed_target = _resolve_fix_source(
+            sdir, target, fix_code, strict=strict, expect_sha256=expect_sha256
+        )
+        if proposed_target is not None:
+            proposed_step = target
+            _, target = parse_ref(proposed_target, allow_fix_step=True)
+    target_ref = f"{session}/{target}"
+    base_step = target.split("_", 1)[0]
     next_seq_ref = f"{session}/{next_free_step(sdir, min_step=int(base_step) + 1)}"
-    new_step = _allocated_step or next_fix_step(target)
+    new_step = proposed_step or _allocated_step or next_fix_step(target)
     label = f"{session}/{new_step}"
     new_step_dir = _step_dir(sdir, new_step)
     fix_path = new_step_dir / "fix.py"
@@ -603,7 +614,7 @@ def cmd_fix(
     overwrite = (new_step_dir / "aborted").exists()
     if overwrite:
         _reset_fix_step(new_step_dir, fix_path, existing_script)
-    elif existing_script.exists() or fix_path.exists() or out_path.exists():
+    elif proposed_step is None and (existing_script.exists() or fix_path.exists() or out_path.exists()):
         conflict = _step_exists_conflict(label, out_path, f"{session}/{next_fix_step(target, sdir=sdir)}")
         if sys.stdout.isatty() and not no_clipboard() and not headless:
             choice, fix_code = _resolve_step_conflict(
@@ -812,8 +823,16 @@ def cmd_fix(
     _persist_step_reasoning(new_step_dir, reasoning)
     _persist_step_reply_raw(new_step_dir, reply_raw)
     script_path = new_step_dir / f"block{ext}"
-    write_private(fix_path, fix_code, overwrite=overwrite)
+    write_private(fix_path, fix_code, overwrite=overwrite or proposed_step is not None)
     write_private(script_path, chosen_new, overwrite=overwrite)
+    if proposed_step is not None:
+        # The proposal digest of a fix step covers the patched script that actually runs.
+        prev_meta = read_step_meta(new_step_dir)
+        write_step_meta(
+            new_step_dir, duration_ms=0, exit_code=0, outcome="proposed", fix_target=target_ref,
+            reply_transport=str(prev_meta.get("reply_transport") or "") or None,
+            proposed_sha256=_sha256_text(chosen_new),
+        )
     diff = "".join(
         difflib.unified_diff(
             chosen_orig.splitlines(keepends=True),

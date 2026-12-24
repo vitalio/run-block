@@ -67,6 +67,7 @@ HELP_SESSION_COMMANDS = (
     ("--propose --json [opts]", "Materialize stdin as the next proposed step (--session S, --fix-target REF, --reasoning TEXT, --reasoning-file PATH, --transport api_tool)"),
     ("--reject <ref> [-m TEXT] --json", "Move a proposed step to not-run (any other state: step_not_proposed, nothing changes)"),
     ("--headless -y [--json[=stream]] <ref>", "Run a proposed step (block.sh) or the script on stdin headlessly and print one JSON result (exit 0 ok, 1 failed step, 2 contract error; =stream adds a step_start line)"),
+    ("--fix <ref> --json | --json-out", "Run a proposed fix step (fix.py) with the same JSON result, --expect-sha256 and exit codes as steps"),
     ("--reasoning TEXT | -file PATH", "Reasoning for <session>/<step> and --fix runs (shown in START STEP, saved to plan.md)"),
     ("--start|--list|--show|--done --json", "Print one JSON envelope on stdout (exit 0 ok, 1 failed, 2 contract error)"),
 )

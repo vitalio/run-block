@@ -628,21 +628,27 @@ def main(argv: list[str] | None = None) -> int:
         args = [a for a in args if a != "--json"]
         return run_json(lambda: _json_doc(args, prompt_args, prog, sandbox_override, reasoning))
     step_args = [a for a in args if a != "--json"]
-    is_step_ref = len(step_args) == 1 and "/" in step_args[0] and not step_args[0].startswith("-")
+    is_plain_ref = len(step_args) == 1 and "/" in step_args[0] and not step_args[0].startswith("-")
+    is_fix_ref = (
+        len(step_args) == 2 and step_args[0] == "--fix" and "/" in step_args[1] and not step_args[1].startswith("-")
+    )
+    is_step_ref = is_plain_ref or is_fix_ref
     if (expect_sha or json_out or json_stream) and not is_step_ref:
         raise SystemExit(
             f"{prog}: --expect-sha256, --json-out, and --json=stream apply only to <session>/<step> "
-            f"(usage: {prog} [--headless -y] [--json[=stream]] [--json-out PATH] <session>/<step> [--expect-sha256 H])"
+            f"(usage: {prog} [--headless -y] [--json[=stream]] [--json-out PATH] [--fix] <session>/<step> [--expect-sha256 H])"
         )
     if is_step_ref and "--json" in args:
+        step_ref = step_args[-1]
         if prompt_args:
-            raise SystemExit(f"{prog}: -p/--prompt cannot be used with {step_args[0]} --json")
+            raise SystemExit(f"{prog}: -p/--prompt cannot be used with {step_ref} --json")
         if json_out:
             raise SystemExit(f"{prog}: --json-out is for interactive runs (use --json for headless results)")
+        doc_fn = fix_run_doc if is_fix_ref else step_run_doc
         return _run_with_headless_env(
             lambda: run_json(
-                lambda: step_run_doc(step_args[0], auto_yes, sandbox_override, reasoning, expect_sha),
-                start_event={"step": step_args[0]} if json_stream else None,
+                lambda: doc_fn(step_ref, auto_yes, sandbox_override, reasoning, expect_sha),
+                start_event={"step": step_ref} if json_stream else None,
             )
         )
     step_opts = {"expect": expect_sha, "json_out": json_out, "strict": json_out is not None} if is_step_ref else None
@@ -818,10 +824,21 @@ def _dispatch_cli(
             _reject_prompt_for("--fix", f"{prog} --fix [-y] <session>/<target>")
         if len(args) != 2 or args[1].startswith("-"):
             raise SystemExit(f"{prog}: usage: {prog} --fix [-y] <session>/<target>")
-        return cmd_fix(
-            args[1], sys.stdin.read(), auto_yes=auto_yes, sandbox_override=sandbox_override,
-            reasoning=reasoning,
-        )
+        fix_opts = step_opts or {}
+        fix_strict = bool(fix_opts.get("strict"))
+        fix_expect = fix_opts.get("expect")
+        fix_json_out = fix_opts.get("json_out")
+
+        def _run_fix() -> int:
+            return cmd_fix(
+                args[1], read_step_stdin(args[1], strict=fix_strict), auto_yes=auto_yes,
+                sandbox_override=sandbox_override, reasoning=reasoning, cli_source=True,
+                strict=fix_strict, expect_sha256=str(fix_expect) if fix_expect else None,
+            )
+
+        if fix_expect or fix_json_out:
+            return run_step_json_out(args[1], str(fix_json_out) if fix_json_out else None, _run_fix)
+        return _run_fix()
 
     if args[0] in ("--session", "--force") or args[0].startswith("--session="):
         return cmd_start(args, sandbox_override=sandbox_override, prompt=prompt_args)
