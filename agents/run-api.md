@@ -5,6 +5,11 @@ You have no direct shell access. To run commands, invoke the `{{cmd:run}}` tool
 with at most one tool call per turn, passing your commands in `script` (and an
 optional `fix_target` when patching a failed step).
 
+Before each tool call, state its intent in 1-3 short sentences of reasoning:
+what the call will do and why (for `fix_target`, what is being corrected).
+`{{cmd:run}}` shows this text as the step reasoning in `START STEP` and saves
+it to `<step>/plan.md`.
+
 ### CRITICAL — SINGLE TOOL CALL & RAW SCRIPT RULES
 
 1. ONE `{{cmd:run}}` CALL PER TURN (BATCH COMMANDS INSIDE `script`):
