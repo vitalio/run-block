@@ -1,3 +1,17 @@
+### ✅ [DONE] F150: Add run --show --system --transport api_tool for the tool-protocol rule
+
+> - **Depends on:** `F144`
+> - **Note:** 2026-12-24, Verified: tool-protocol swap, default, archived and --transport validation covered; build and 426 tests pass
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/inspect_cmd.py` (`_show_bundle_scope()`), `src/bundle_plan.py` (`split_bundle_by_scope()`), `src/header.py` (`EMBEDDED_RULE_API`, `HELP_INSPECT_COMMANDS`), `agents/run-api.md`, `README.md`.
+- Make `run --show [<session>[/0]] --system --transport api_tool` return the `[system]` scope with the `vitalio/run-block:run` Bash rule swapped for `EMBEDDED_RULE_API` via `split_bundle_by_scope()` rule-text parameters, independent of `src/agent.py`; keep `agents/run.md` the default; reword `agents/run-api.md` as a transport-neutral tool-protocol template.
+- Acceptance criteria:
+  - Tests cover the swap, the default (no swap), archived sessions, and rejection of `--transport` without `--system`.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F149: Add --json step execution, --json-out, --expect-sha256, and executed-script hashes
 
 > - **Depends on:** `F148`
@@ -468,30 +482,7 @@
 
 ---
 
-### ✅ [DONE] B44: Fix NOT RUN clipboard handoff, multiline box wrapping, and --fix backslash-anchor diagnostics
-
-> - **Depends on:** `F137`
-> - **Note:** 2026-12-22, verified a3f30c1: single-card NOT RUN clipboard handoff with optional r(epair) in cmd_fix and resolvable-session cmd_run_reply split_err routing, embedded newline splitting across inline box rendering and line-by-line anchor previews, and --fix backslash-collapse guard with raw-string hints
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/ui.py` (`_render_block()`, `_wrap_box_line()`, `_clipboard_prompt_line()`, `format_clipboard_box()`), `src/fix.py` (`_propose_anchor_repair()`, `_is_backslash_escape_mismatch()`, `_fix_anchor_hints()`, `cmd_fix()`), `src/ui_prompt.py` (`read_clipboard_key()`, `offer_clipboard_copy()`), `src/reply.py` (`cmd_run_reply()`), `tests/test_ui.py`, `tests/test_fix.py`, `tests/test_reply.py`.
-- Fix three bugs in `NOT RUN` and `--fix` interactive anchor handling:
-  1. **Multiline string splitting in inline boxes & anchor diff previews (`src/ui.py`, `src/fix.py`)**:
-     - Split embedded `\n` across `content_lines` and `prompt_line` in `_render_block()` (and guard `_wrap_box_line()` so `\n` is never kept as a zero-width whitespace token inside a single wrapped row), ensuring every rendered line carries the left `│ ` border and accurate display-width wrapping.
-     - Format multiline anchor diff previews line-by-line (`- <line>` for each line of `old` and `+ <line>` for each line of `window`) instead of embedding raw `\n` inside single strings.
-  2. **Backslash-unescaping mismatch guard & raw-string hints (`src/fix.py`)**:
-     - Detect when a missing `--fix` anchor `old` differs from the target script or closest match `window` due to collapsed backslashes (`\\` -> `\`, e.g. non-raw `'...\\/...'` in `RUN_FIX` patching a script containing literal `\\/`): suppress anchor auto-repair so `cmd_fix()` never patches `old` alone while leaving `new` with unescaped single backslashes, and emit an explicit `Hint:` in `_fix_anchor_hints()` to use raw Python string literals (`r'...'` / `r'''...'''`) for both `old` and `new` in `RUN_FIX`.
-  3. **Unified single-card `NOT RUN` clipboard handoff (`src/fix.py`, `src/ui_prompt.py`, `src/ui.py`, `src/reply.py`)**:
-     - Replace the standalone `prompt_yes_no_box('NOT RUN', ...)` repair prompt (which defaulted `Enter` to `N -> ✗ Canceled by user.` and exited `2` without calling `offer_clipboard_copy()`) with the standard `NOT RUN` clipboard flow: persist `<step>/out`, `<step>/fix.py`, and `meta.json` (`outcome: 'not-run'`) and call `offer_clipboard_copy()` so `clipboard=auto` copies immediately and interactive `clipboard=prompt` copies `<step>/out` on `Enter`/`y` by default while exposing an optional `r(epair)` key (`[Y/n/p(rompt)/r(epair)] · i(nfo):`) when an unambiguous, non-backslash-collapsed closest match exists (selecting `r` cleans up the `not-run` artifacts and re-runs `cmd_fix` with the repaired anchor).
-     - In `cmd_run_reply()`, when `_reassemble_split_payload_with_meta()` returns `split_err` (such as an unclosed `RUN_BLOCK` or `RUN_FIX` heredoc) and a target session can be resolved, route the error through `not_run_exit()` on the target/next step instead of printing only to `stderr`, persisting and offering clipboard copy on the first `run -rc` invocation.
-- Acceptance criteria:
-  - `_render_block()` and `_wrap_box_line()` never emit unprefixed continuation lines when input strings contain `\n`, and multiline anchor previews prefix every line with `- ` / `+ ` inside the left border.
-  - Backslash-collapsed `--fix` anchors (`\/` vs `\\/`) never offer `old`-only auto-repair and emit a dedicated raw-string (`r'...'` / `r'''...'''`) hint in `<step>/out`.
-  - Every `NOT RUN` outcome in `cmd_fix()` and resolvable-session `cmd_run_reply()` passes through `offer_clipboard_copy()` (`clipboard=auto` copies immediately; `clipboard=prompt` copies on `Enter`/`y` and supports `r(epair)` when safe).
-  - Covered by unit tests in `tests/test_ui.py`, `tests/test_fix.py`, and `tests/test_reply.py`, and `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] B44: Fix NOT RUN clipboard handoff, multiline box wrapping, and --fix backslash-anchor diagnostics — *2026-12-22, verified a3f30c1: single-card NOT RUN clipboard handoff with optional r(epair) in cmd_fix and resolvable-session cmd_run_reply split_err routing, embedded newline splitting across inline box rendering and line-by-line anchor previews, and --fix backslash-collapse guard with raw-string hints* · depends: `F137`
 - ✅ [DONE] F137: Extract secret scanning, OS sandbox builder, and --fix AST validator from safety.py — *2026-12-22, verified b6a17f1: secret scanning, scrub_child_env, and OS sandbox builder extracted into src/sandbox.py; --fix AST validation and SAFE_FIX_BUILTINS moved into src/fix.py; 366 tests pass* · depends: `B38`, `F135`
 - ✅ [DONE] F135: Color-grade bold token counts in inline card Stats rows — *2026-12-22, Verified inline card Stats: bold color-graded token spans across thresholds and wraps, removal of whole-row large-output bolding, bright=True invariance, and unit test coverage* · depends: `F131`, `B40`, `B41`, `B42 -> B43`
 - ✅ [DONE] B43: Clamp non-interactive NOT RUN and SYNTAX ERROR card headers to card width — *2026-12-22, Verified non-interactive NOT RUN and SYNTAX ERROR inline card header clamping via card_cols() max_width and TestRunner path/height parity regression tests.* · depends: `B42`
