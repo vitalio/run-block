@@ -50,8 +50,7 @@ rules are loaded via `.context.bundle`.
   `env > project .run-block.json > user config.json > default`. Filter
   repository `.run-block.json` through `PROJECT_CONFIG_ALLOWLIST` (never
   allowing hooks, commands, safety switches, sandbox, paths, or `update_url`);
-  keep user `config.json` at `0600`; never reintroduce model profiles (`-P`
-  exits `2`, legacy profile keys are ignored with a `--config` warning); and
+  keep user `config.json` at `0600`; never reintroduce model profiles; and
   strip `SCRUBBED_ENV_VARS` (provider and AWS credentials) in
   `scrub_child_env()` across every sandbox mode.
 - Nested `IN_RUN_BLOCK=1` guard: inside a running step, nested step execution

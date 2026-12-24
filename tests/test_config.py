@@ -103,7 +103,7 @@ class TestConfigSettings(RunBlockTestCase):
                     self.mod.get_setting("pager")
                 self.assertIn("invalid config file", str(cm.exception.code))
 
-    def test_removed_model_settings_and_legacy_keys_are_ignored(self):
+    def test_removed_model_settings_are_not_settings(self):
         legacy = {
             "default_profile": "fast",
             "profiles": {"fast": {"provider": "openai", "model": "gpt-x"}},
@@ -113,7 +113,6 @@ class TestConfigSettings(RunBlockTestCase):
         }
         self._write_json(self.cfg_file, legacy)
         self._write_json(self.proj / ".run-block.json", {"model": "fast", "cache": "off", "pager": "more"})
-        self.assertEqual(self.mod.legacy_config_keys(), ["compact_tokens", "default_profile", "profiles", "roles"])
         self.assertEqual(self.mod.get_setting("pager"), ("more", "project"))
         self.assertEqual(self.mod.project_config_ignored_keys(), ["cache", "model"])
         for key in ("model", "cache", "compact_tokens", "max_steps", "default_profile", "profiles.x.model"):
