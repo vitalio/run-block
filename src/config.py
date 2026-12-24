@@ -108,6 +108,25 @@ def _norm_pos_int(raw: str) -> str | None:
     return str(val) if val >= 1 else None
 
 
+def _norm_auto_start(raw: str) -> str | None:
+    val = raw.strip().lower()
+    return val if val in ("off", "clean") else None
+
+
+# Categories whose findings can never be auto-allowed.
+AUTO_CONFIRM_NEVER_CATEGORIES = frozenset({"unicode-spoof"})
+
+
+def _norm_auto_allow(raw: str) -> str | None:
+    names: list[str] = []
+    for name in re.split(r"[,\s]+", raw.strip().lower()):
+        if name in AUTO_CONFIRM_NEVER_CATEGORIES:
+            return None
+        if name and name not in names:
+            names.append(name)
+    return ",".join(names)
+
+
 CARD_MIN_COLS_FLOOR = 20
 
 
@@ -141,6 +160,9 @@ _SETTING_SPECS: dict[str, tuple] = {
     "update_url": ("RUN_BLOCK_UPDATE_URL", DEFAULT_UPDATE_URL, _norm_text, False),
     "card_min_cols": ("RUN_BLOCK_CARD_MIN_COLS", "80", _norm_card_cols, False),
     "large_output_bytes": ("RUN_BLOCK_LARGE_OUTPUT_BYTES", "100000", _norm_pos_int, False),
+    "auto_confirm_start": ("RUN_BLOCK_AUTO_CONFIRM_START", "off", _norm_auto_start, False),
+    "auto_confirm_allow": ("RUN_BLOCK_AUTO_CONFIRM_ALLOW", "", _norm_auto_allow, True),
+    "auto_confirm_end_bytes": ("RUN_BLOCK_AUTO_CONFIRM_END_BYTES", "0", _norm_nonneg_int, False),
 }
 SETTING_KEYS = tuple(_SETTING_SPECS)
 # Repository-local .run-block.json may only tune non-privileged behavior: no hooks,
@@ -417,6 +439,23 @@ def _git_toplevel_or_cwd() -> Path:
 def large_output_bytes() -> int:
     """Outbound payload size above which copying needs confirmation (large_output_bytes)."""
     return int(get_setting("large_output_bytes")[0])
+
+
+def auto_confirm_start() -> bool:
+    """Whether START STEP without blocking findings starts without Enter (auto_confirm_start=clean)."""
+    return get_setting("auto_confirm_start")[0] == "clean"
+
+
+def auto_confirm_allow() -> frozenset:
+    """Risk categories whose findings no longer require an explicit y (auto_confirm_allow)."""
+    names = get_setting("auto_confirm_allow")[0].split(",")
+    return frozenset(n for n in names if n) - AUTO_CONFIRM_NEVER_CATEGORIES
+
+
+def auto_confirm_end_bytes() -> int:
+    """END STEP payload size auto-confirmed for handoff: min(auto_confirm_end_bytes, large_output_bytes); 0 = off."""
+    limit = int(get_setting("auto_confirm_end_bytes")[0])
+    return min(limit, large_output_bytes()) if limit > 0 else 0
 
 
 def card_min_cols() -> int:
