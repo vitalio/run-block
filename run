@@ -65,6 +65,7 @@ HELP_SESSION_COMMANDS = (
     ("--done ... --no-archive", "Keep the completed session unpacked (pack later with --clean <session>)"),
     ("--done ... --report-file PATH", "Store the file text as the full completion report"),
     ("--propose --json [opts]", "Materialize stdin as the next proposed step (--session S, --fix-target REF, --reasoning TEXT, --reasoning-file PATH, --transport api_tool)"),
+    ("--reopen SESSION [-y]", "Unpack an archived session and clear its completed mark (asks unless -y, --headless or auto_confirm_reopen; --json | --json-out PATH: reopened, or declined/not_found/usage/session_cancelled)"),
     ("--reject <ref> [-m TEXT] --json", "Move a proposed step to not-run (any other state: step_not_proposed, nothing changes)"),
     ("--headless -y [--json[=stream]] <ref>", "Run a proposed step (block.sh) or the script on stdin headlessly and print one JSON result (exit 0 ok, 1 failed step, 2 contract error; =stream adds a step_start line)"),
     ("--fix <ref> --json | --json-out", "Run a proposed fix step (fix.py) with the same JSON result, --expect-sha256 and exit codes as steps"),
@@ -18313,6 +18314,40 @@ def run_script(
     return rc
 
 
+def decide_session_reopen(label: str, sdir: Path, auto_yes: bool, headless: bool) -> bool | None:
+    """Reopen a completed session: True reopened, False declined, None when no TTY allows asking."""
+    session = sdir.name
+    if auto_yes or headless or auto_confirm_reopen():
+        clear_session_completed(sdir)
+        return True
+    if not sys.stdout.isatty():
+        return None
+    meta = read_session_meta(sdir)
+
+    def _completed_lines() -> list[str]:
+        hdr = format_session_header_lines(label=label, sdir=sdir)
+        comp_lines = [f"Completed: {meta.get('completed_at') or 'unknown'}"]
+        if meta.get("completed_note"):
+            comp_lines.append(f"Note: {meta['completed_note']}")
+        return [*hdr, "", *comp_lines]
+
+    choice = prompt_yes_no_box(
+        "SESSION COMPLETED",
+        _completed_lines(),
+        f"Reopen session {session}?",
+        default_yes=False,
+        yes_status="✓ Session reopened.",
+        no_status="✗ Session stays completed.",
+        content_builder=_completed_lines,
+        label=label,
+        sdir=sdir,
+    )
+    if choice is True:
+        clear_session_completed(sdir)
+        return True
+    return False
+
+
 def _guard_completed_session(
     label: str,
     sdir: Path,
@@ -18335,36 +18370,15 @@ def _guard_completed_session(
     if not is_session_completed(sdir):
         return None
     session = sdir.name
-    if auto_yes or headless or auto_confirm_reopen():
-        clear_session_completed(sdir)
+    decision = decide_session_reopen(label, sdir, auto_yes, headless)
+    if decision:
         return None
-    rc = 2
-    reason = f"session {session} is marked as completed (pass -y/--yes to reopen and run)"
-    if sys.stdout.isatty():
-        meta = read_session_meta(sdir)
-        def _completed_lines() -> list[str]:
-            hdr = format_session_header_lines(label=label, sdir=sdir)
-            comp_lines = [f"Completed: {meta.get('completed_at') or 'unknown'}"]
-            if meta.get("completed_note"):
-                comp_lines.append(f"Note: {meta['completed_note']}")
-            return [*hdr, "", *comp_lines]
-
-        choice = prompt_yes_no_box(
-            "SESSION COMPLETED",
-            _completed_lines(),
-            f"Reopen session {session}?",
-            default_yes=False,
-            yes_status="✓ Session reopened.",
-            no_status="✗ Session stays completed.",
-            content_builder=_completed_lines,
-            label=label,
-            sdir=sdir,
-        )
-        if choice is True:
-            clear_session_completed(sdir)
-            return None
+    if decision is False:
         rc = 130
         reason = f"session {session} is marked as completed (not reopened)"
+    else:
+        rc = 2
+        reason = f"session {session} is marked as completed (pass -y/--yes to reopen and run)"
     step_dir = _step_dir(sdir, step_name)
     existed = step_dir.exists()
     rc_out = not_run_exit(
@@ -23014,7 +23028,7 @@ def ensure_session_bundle(
 
 
 JSON_SCHEMA = 1
-JSON_COMMANDS = ("--start", "--list", "-l", "--show", "--done", "--propose", "--reject")
+JSON_COMMANDS = ("--start", "--list", "-l", "--show", "--done", "--propose", "--reject", "--reopen")
 
 
 class JsonError(Exception):
@@ -23278,21 +23292,42 @@ def done_doc(
     return rec
 
 
-def _propose_session(session: str | None) -> tuple[Path, str]:
+def _propose_session(session: str | None) -> tuple[Path, str, bool]:
+    """Resolve the target session; the flag tells that it was just unpacked from the archive."""
     base = ensure_base()
     if session is None:
         active = [d for d in iter_active_session_dirs(base) if (d / "0").is_file()]
         if not active:
             raise JsonError("not_found", f"no session found in {base}")
         sdir = max(active, key=lambda d: (_session_mtime(d), d.name))
-        return sdir, sdir.name
+        return sdir, sdir.name, False
     if not is_valid_session_name(session):
         raise JsonError("usage", f"invalid session name {session!r}")
-    restore_archived_session(base, session)
     sdir = base / session
+    restored = not sdir.is_dir() and restore_archived_session(base, session) is not None
     if not sdir.is_dir():
         raise JsonError("not_found", f"session {session!r} not found in {base}")
-    return sdir, session
+    return sdir, session, restored
+
+
+def reopen_session_doc(session: str, auto_yes: bool, headless: bool) -> dict[str, object]:
+    """Restore an archived session and clear its completed mark (asking unless auto-confirmed)."""
+    if in_run_block():
+        raise JsonError("nested", "--reopen cannot run from inside a running block")
+    sdir, session, restored = _propose_session(session)
+    if is_session_cancelled(sdir):
+        raise JsonError("session_cancelled", f"session {session} is cancelled")
+    if not is_session_completed(sdir):
+        return {"session": session, "reopened": False}
+    label = f"{session}/{next_free_step(sdir)}"
+    if decide_session_reopen(label, sdir, auto_yes, headless):
+        return {"session": session, "reopened": True}
+    if restored:
+        archive_session(sdir)
+    raise JsonError(
+        "declined", f"session {session} stays completed (not reopened; pass -y/--yes to reopen)",
+        rc=1, extra={"session": session},
+    )
 
 
 def propose_doc(
@@ -23314,12 +23349,14 @@ def propose_doc(
         if session is not None and session != ref_session:
             raise JsonError("usage", f"--session {session!r} conflicts with --fix-target {fix_target!r}")
         session = ref_session
-    sdir, session = _propose_session(session)
+    sdir, session, restored = _propose_session(session)
     if fix_target is not None and not _find_fix_chain_scripts(sdir, target.split("_", 1)[0]):
         raise JsonError("not_found", f"target script {session}/{target} does not exist")
     if is_session_cancelled(sdir):
         raise JsonError("session_cancelled", f"session {session} is cancelled")
     if is_session_completed(sdir):
+        if restored:
+            archive_session(sdir)
         raise JsonError("session_completed", f"session {session} is marked as completed")
     step = next_fix_step(target, sdir=sdir) if fix_target is not None else str(next_free_step(sdir))
     label = f"{session}/{step}"
@@ -23547,6 +23584,31 @@ def run_start_json_out(
             sys.stderr.write(f"{prog_name()}: {err.message}\n")
         except (KeyboardInterrupt, SystemExit) as exc:
             pending = exc
+    payload, _ = json_envelope(doc, err)
+    write_json_out(Path(json_out), payload)
+    if pending is not None:
+        raise pending
+    return rc
+
+
+def run_reopen_json_out(session: str, json_out: str, auto_yes: bool, headless: bool) -> int:
+    """Reopen on the inherited TTY, then write the result document to `json_out`."""
+    err: JsonError | None = None
+    doc: dict[str, object] = {}
+    pending: BaseException | None = None
+    rc = 0
+    try:
+        doc = reopen_session_doc(session, auto_yes, headless)
+    except JsonError as exc:
+        err = exc
+    except SystemExit as exc:
+        err = _json_error_from_exit(exc)
+    except KeyboardInterrupt as exc:
+        err = JsonError("declined", f"session {session} stays completed (interrupted)", rc=130, extra={"session": session})
+        pending = exc
+    if err is not None:
+        rc = err.rc
+        sys.stderr.write(f"{prog_name()}: {err.message}\n")
     payload, _ = json_envelope(doc, err)
     write_json_out(Path(json_out), payload)
     if pending is not None:
@@ -23921,6 +23983,13 @@ def _parse_done_args(argv: list[str], usage: str) -> tuple[str | None, str | Non
     return session, note, report, no_archive
 
 
+def _parse_reopen_args(args: list[str], prog: str) -> str:
+    usage = f"{prog} --reopen SESSION [-y] [--headless] [--json | --json-out PATH]"
+    if len(args) != 1 or args[0].startswith("-"):
+        raise SystemExit(f"{prog}: usage: {usage}")
+    return args[0]
+
+
 def _parse_propose_args(args: list[str], prog: str) -> tuple[str | None, str | None, str | None]:
     usage = (
         f"{prog} --propose --json [--session S] [--fix-target REF] "
@@ -24042,6 +24111,8 @@ def _json_doc(
     prog: str,
     sandbox_override: str | None,
     reasoning: str | None = None,
+    auto_yes: bool = False,
+    headless: bool = False,
 ) -> dict[str, object]:
     cmd = args[0]
     if cmd == "--propose":
@@ -24054,6 +24125,8 @@ def _json_doc(
         return start_doc(args[1:], sandbox_override, prompt_args)
     if prompt_args:
         raise SystemExit(f"{prog}: -p/--prompt cannot be used with {cmd} --json")
+    if cmd == "--reopen":
+        return reopen_session_doc(_parse_reopen_args(args[1:], prog), auto_yes, headless)
     if cmd in ("--list", "-l"):
         usage = f"{prog} --list [--archive] [session | --filter TEXT] [--json]"
         session, query, archive_only = _parse_list_args(args[1:], usage)
@@ -24173,7 +24246,7 @@ def main(argv: list[str] | None = None) -> int:
         if json_out:
             raise SystemExit(f"{prog}: --json-out cannot be combined with --json (usage: {prog} --start --json-out PATH)")
         args = [a for a in args if a != "--json"]
-        return run_json(lambda: _json_doc(args, prompt_args, prog, sandbox_override, reasoning))
+        return run_json(lambda: _json_doc(args, prompt_args, prog, sandbox_override, reasoning, auto_yes, headless_flag))
     step_args = [a for a in args if a != "--json"]
     is_plain_ref = len(step_args) == 1 and "/" in step_args[0] and not step_args[0].startswith("-")
     is_fix_ref = (
@@ -24181,10 +24254,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     is_step_ref = is_plain_ref or is_fix_ref
     is_start_out = bool(json_out) and bool(args) and args[0] == "--start" and not (expect_sha or json_stream)
-    if (expect_sha or json_out or json_stream) and not (is_step_ref or is_start_out):
+    is_reopen_out = bool(json_out) and bool(args) and args[0] == "--reopen" and not (expect_sha or json_stream)
+    if (expect_sha or json_out or json_stream) and not (is_step_ref or is_start_out or is_reopen_out):
         raise SystemExit(
             f"{prog}: --expect-sha256, --json-out, and --json=stream apply only to <session>/<step> "
-            f"(--json-out also to --start) (usage: {prog} [--headless -y] [--json[=stream]] [--json-out PATH] [--fix] <session>/<step> [--expect-sha256 H])"
+            f"(--json-out also to --start and --reopen) (usage: {prog} [--headless -y] [--json[=stream]] [--json-out PATH] [--fix] <session>/<step> [--expect-sha256 H])"
         )
     if is_step_ref and "--json" in args:
         step_ref = step_args[-1]
@@ -24199,6 +24273,10 @@ def main(argv: list[str] | None = None) -> int:
                 start_event={"step": step_ref} if json_stream else None,
             )
         )
+    if is_reopen_out:
+        if prompt_args:
+            _reject_prompt_for("--reopen", f"{prog} --reopen SESSION [-y] [--headless] --json-out PATH")
+        return run_reopen_json_out(_parse_reopen_args(args[1:], prog), str(json_out), auto_yes, headless_flag)
     step_opts = {"expect": expect_sha, "json_out": json_out, "strict": json_out is not None} if is_step_ref else None
     if is_start_out:
         step_opts = {"json_out": json_out}
@@ -24251,6 +24329,18 @@ def _dispatch_cli(
 
     if args[0] in ("--propose", "--reject"):
         raise SystemExit(f"{prog}: {args[0]} requires --json")
+
+    if args[0] == "--reopen":
+        if prompt_args:
+            _reject_prompt_for("--reopen", f"{prog} --reopen SESSION [-y] [--headless] [--json | --json-out PATH]")
+        reopen_session = _parse_reopen_args(args[1:], prog)
+        try:
+            doc = reopen_session_doc(reopen_session, auto_yes, headless)
+        except JsonError as exc:
+            sys.stderr.write(f"{prog}: {exc.message}\n")
+            return exc.rc
+        sys.stdout.write(f"{prog}: session {doc['session']} " + ("reopened" if doc["reopened"] else "is not completed") + "\n")
+        return 0
 
     if args[0] in _INSPECTION_COMMANDS and (auto_yes or headless or sandbox_override is not None):
         raise SystemExit(

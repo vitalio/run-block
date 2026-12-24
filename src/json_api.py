@@ -1,5 +1,5 @@
 JSON_SCHEMA = 1
-JSON_COMMANDS = ("--start", "--list", "-l", "--show", "--done", "--propose", "--reject")
+JSON_COMMANDS = ("--start", "--list", "-l", "--show", "--done", "--propose", "--reject", "--reopen")
 
 
 class JsonError(Exception):
@@ -263,21 +263,42 @@ def done_doc(
     return rec
 
 
-def _propose_session(session: str | None) -> tuple[Path, str]:
+def _propose_session(session: str | None) -> tuple[Path, str, bool]:
+    """Resolve the target session; the flag tells that it was just unpacked from the archive."""
     base = ensure_base()
     if session is None:
         active = [d for d in iter_active_session_dirs(base) if (d / "0").is_file()]
         if not active:
             raise JsonError("not_found", f"no session found in {base}")
         sdir = max(active, key=lambda d: (_session_mtime(d), d.name))
-        return sdir, sdir.name
+        return sdir, sdir.name, False
     if not is_valid_session_name(session):
         raise JsonError("usage", f"invalid session name {session!r}")
-    restore_archived_session(base, session)
     sdir = base / session
+    restored = not sdir.is_dir() and restore_archived_session(base, session) is not None
     if not sdir.is_dir():
         raise JsonError("not_found", f"session {session!r} not found in {base}")
-    return sdir, session
+    return sdir, session, restored
+
+
+def reopen_session_doc(session: str, auto_yes: bool, headless: bool) -> dict[str, object]:
+    """Restore an archived session and clear its completed mark (asking unless auto-confirmed)."""
+    if in_run_block():
+        raise JsonError("nested", "--reopen cannot run from inside a running block")
+    sdir, session, restored = _propose_session(session)
+    if is_session_cancelled(sdir):
+        raise JsonError("session_cancelled", f"session {session} is cancelled")
+    if not is_session_completed(sdir):
+        return {"session": session, "reopened": False}
+    label = f"{session}/{next_free_step(sdir)}"
+    if decide_session_reopen(label, sdir, auto_yes, headless):
+        return {"session": session, "reopened": True}
+    if restored:
+        archive_session(sdir)
+    raise JsonError(
+        "declined", f"session {session} stays completed (not reopened; pass -y/--yes to reopen)",
+        rc=1, extra={"session": session},
+    )
 
 
 def propose_doc(
@@ -299,12 +320,14 @@ def propose_doc(
         if session is not None and session != ref_session:
             raise JsonError("usage", f"--session {session!r} conflicts with --fix-target {fix_target!r}")
         session = ref_session
-    sdir, session = _propose_session(session)
+    sdir, session, restored = _propose_session(session)
     if fix_target is not None and not _find_fix_chain_scripts(sdir, target.split("_", 1)[0]):
         raise JsonError("not_found", f"target script {session}/{target} does not exist")
     if is_session_cancelled(sdir):
         raise JsonError("session_cancelled", f"session {session} is cancelled")
     if is_session_completed(sdir):
+        if restored:
+            archive_session(sdir)
         raise JsonError("session_completed", f"session {session} is marked as completed")
     step = next_fix_step(target, sdir=sdir) if fix_target is not None else str(next_free_step(sdir))
     label = f"{session}/{step}"
@@ -532,6 +555,31 @@ def run_start_json_out(
             sys.stderr.write(f"{prog_name()}: {err.message}\n")
         except (KeyboardInterrupt, SystemExit) as exc:
             pending = exc
+    payload, _ = json_envelope(doc, err)
+    write_json_out(Path(json_out), payload)
+    if pending is not None:
+        raise pending
+    return rc
+
+
+def run_reopen_json_out(session: str, json_out: str, auto_yes: bool, headless: bool) -> int:
+    """Reopen on the inherited TTY, then write the result document to `json_out`."""
+    err: JsonError | None = None
+    doc: dict[str, object] = {}
+    pending: BaseException | None = None
+    rc = 0
+    try:
+        doc = reopen_session_doc(session, auto_yes, headless)
+    except JsonError as exc:
+        err = exc
+    except SystemExit as exc:
+        err = _json_error_from_exit(exc)
+    except KeyboardInterrupt as exc:
+        err = JsonError("declined", f"session {session} stays completed (interrupted)", rc=130, extra={"session": session})
+        pending = exc
+    if err is not None:
+        rc = err.rc
+        sys.stderr.write(f"{prog_name()}: {err.message}\n")
     payload, _ = json_envelope(doc, err)
     write_json_out(Path(json_out), payload)
     if pending is not None:

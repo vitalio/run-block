@@ -1527,6 +1527,40 @@ def run_script(
     return rc
 
 
+def decide_session_reopen(label: str, sdir: Path, auto_yes: bool, headless: bool) -> bool | None:
+    """Reopen a completed session: True reopened, False declined, None when no TTY allows asking."""
+    session = sdir.name
+    if auto_yes or headless or auto_confirm_reopen():
+        clear_session_completed(sdir)
+        return True
+    if not sys.stdout.isatty():
+        return None
+    meta = read_session_meta(sdir)
+
+    def _completed_lines() -> list[str]:
+        hdr = format_session_header_lines(label=label, sdir=sdir)
+        comp_lines = [f"Completed: {meta.get('completed_at') or 'unknown'}"]
+        if meta.get("completed_note"):
+            comp_lines.append(f"Note: {meta['completed_note']}")
+        return [*hdr, "", *comp_lines]
+
+    choice = prompt_yes_no_box(
+        "SESSION COMPLETED",
+        _completed_lines(),
+        f"Reopen session {session}?",
+        default_yes=False,
+        yes_status="✓ Session reopened.",
+        no_status="✗ Session stays completed.",
+        content_builder=_completed_lines,
+        label=label,
+        sdir=sdir,
+    )
+    if choice is True:
+        clear_session_completed(sdir)
+        return True
+    return False
+
+
 def _guard_completed_session(
     label: str,
     sdir: Path,
@@ -1549,36 +1583,15 @@ def _guard_completed_session(
     if not is_session_completed(sdir):
         return None
     session = sdir.name
-    if auto_yes or headless or auto_confirm_reopen():
-        clear_session_completed(sdir)
+    decision = decide_session_reopen(label, sdir, auto_yes, headless)
+    if decision:
         return None
-    rc = 2
-    reason = f"session {session} is marked as completed (pass -y/--yes to reopen and run)"
-    if sys.stdout.isatty():
-        meta = read_session_meta(sdir)
-        def _completed_lines() -> list[str]:
-            hdr = format_session_header_lines(label=label, sdir=sdir)
-            comp_lines = [f"Completed: {meta.get('completed_at') or 'unknown'}"]
-            if meta.get("completed_note"):
-                comp_lines.append(f"Note: {meta['completed_note']}")
-            return [*hdr, "", *comp_lines]
-
-        choice = prompt_yes_no_box(
-            "SESSION COMPLETED",
-            _completed_lines(),
-            f"Reopen session {session}?",
-            default_yes=False,
-            yes_status="✓ Session reopened.",
-            no_status="✗ Session stays completed.",
-            content_builder=_completed_lines,
-            label=label,
-            sdir=sdir,
-        )
-        if choice is True:
-            clear_session_completed(sdir)
-            return None
+    if decision is False:
         rc = 130
         reason = f"session {session} is marked as completed (not reopened)"
+    else:
+        rc = 2
+        reason = f"session {session} is marked as completed (pass -y/--yes to reopen and run)"
     step_dir = _step_dir(sdir, step_name)
     existed = step_dir.exists()
     rc_out = not_run_exit(

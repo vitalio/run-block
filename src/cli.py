@@ -365,6 +365,13 @@ def _parse_done_args(argv: list[str], usage: str) -> tuple[str | None, str | Non
     return session, note, report, no_archive
 
 
+def _parse_reopen_args(args: list[str], prog: str) -> str:
+    usage = f"{prog} --reopen SESSION [-y] [--headless] [--json | --json-out PATH]"
+    if len(args) != 1 or args[0].startswith("-"):
+        raise SystemExit(f"{prog}: usage: {usage}")
+    return args[0]
+
+
 def _parse_propose_args(args: list[str], prog: str) -> tuple[str | None, str | None, str | None]:
     usage = (
         f"{prog} --propose --json [--session S] [--fix-target REF] "
@@ -486,6 +493,8 @@ def _json_doc(
     prog: str,
     sandbox_override: str | None,
     reasoning: str | None = None,
+    auto_yes: bool = False,
+    headless: bool = False,
 ) -> dict[str, object]:
     cmd = args[0]
     if cmd == "--propose":
@@ -498,6 +507,8 @@ def _json_doc(
         return start_doc(args[1:], sandbox_override, prompt_args)
     if prompt_args:
         raise SystemExit(f"{prog}: -p/--prompt cannot be used with {cmd} --json")
+    if cmd == "--reopen":
+        return reopen_session_doc(_parse_reopen_args(args[1:], prog), auto_yes, headless)
     if cmd in ("--list", "-l"):
         usage = f"{prog} --list [--archive] [session | --filter TEXT] [--json]"
         session, query, archive_only = _parse_list_args(args[1:], usage)
@@ -617,7 +628,7 @@ def main(argv: list[str] | None = None) -> int:
         if json_out:
             raise SystemExit(f"{prog}: --json-out cannot be combined with --json (usage: {prog} --start --json-out PATH)")
         args = [a for a in args if a != "--json"]
-        return run_json(lambda: _json_doc(args, prompt_args, prog, sandbox_override, reasoning))
+        return run_json(lambda: _json_doc(args, prompt_args, prog, sandbox_override, reasoning, auto_yes, headless_flag))
     step_args = [a for a in args if a != "--json"]
     is_plain_ref = len(step_args) == 1 and "/" in step_args[0] and not step_args[0].startswith("-")
     is_fix_ref = (
@@ -625,10 +636,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     is_step_ref = is_plain_ref or is_fix_ref
     is_start_out = bool(json_out) and bool(args) and args[0] == "--start" and not (expect_sha or json_stream)
-    if (expect_sha or json_out or json_stream) and not (is_step_ref or is_start_out):
+    is_reopen_out = bool(json_out) and bool(args) and args[0] == "--reopen" and not (expect_sha or json_stream)
+    if (expect_sha or json_out or json_stream) and not (is_step_ref or is_start_out or is_reopen_out):
         raise SystemExit(
             f"{prog}: --expect-sha256, --json-out, and --json=stream apply only to <session>/<step> "
-            f"(--json-out also to --start) (usage: {prog} [--headless -y] [--json[=stream]] [--json-out PATH] [--fix] <session>/<step> [--expect-sha256 H])"
+            f"(--json-out also to --start and --reopen) (usage: {prog} [--headless -y] [--json[=stream]] [--json-out PATH] [--fix] <session>/<step> [--expect-sha256 H])"
         )
     if is_step_ref and "--json" in args:
         step_ref = step_args[-1]
@@ -643,6 +655,10 @@ def main(argv: list[str] | None = None) -> int:
                 start_event={"step": step_ref} if json_stream else None,
             )
         )
+    if is_reopen_out:
+        if prompt_args:
+            _reject_prompt_for("--reopen", f"{prog} --reopen SESSION [-y] [--headless] --json-out PATH")
+        return run_reopen_json_out(_parse_reopen_args(args[1:], prog), str(json_out), auto_yes, headless_flag)
     step_opts = {"expect": expect_sha, "json_out": json_out, "strict": json_out is not None} if is_step_ref else None
     if is_start_out:
         step_opts = {"json_out": json_out}
@@ -695,6 +711,18 @@ def _dispatch_cli(
 
     if args[0] in ("--propose", "--reject"):
         raise SystemExit(f"{prog}: {args[0]} requires --json")
+
+    if args[0] == "--reopen":
+        if prompt_args:
+            _reject_prompt_for("--reopen", f"{prog} --reopen SESSION [-y] [--headless] [--json | --json-out PATH]")
+        reopen_session = _parse_reopen_args(args[1:], prog)
+        try:
+            doc = reopen_session_doc(reopen_session, auto_yes, headless)
+        except JsonError as exc:
+            sys.stderr.write(f"{prog}: {exc.message}\n")
+            return exc.rc
+        sys.stdout.write(f"{prog}: session {doc['session']} " + ("reopened" if doc["reopened"] else "is not completed") + "\n")
+        return 0
 
     if args[0] in _INSPECTION_COMMANDS and (auto_yes or headless or sandbox_override is not None):
         raise SystemExit(
