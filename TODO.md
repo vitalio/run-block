@@ -1,17 +1,3 @@
-### 🔎 [REVIEW] F171: Mark a session as cancelled: cancelled marker, --list/--clean handling, step refusal
-
-> - **Note:** Cancelled session marker with list, JSON and step refusal handling
-
-Affected: `src/session_meta.py` (new `mark_session_cancelled(sdir)` writing a `cancelled` marker file in the session directory, like the step-level `aborted` marker), `src/json_api.py` (`session_record` exposes the cancelled state), `src/inspect_cmd.py` / `src/session_meta.py` (`--list` shows the session as cancelled; `--clean` packs or removes it like an aborted one), `src/runner.py` (running a step on a cancelled session is refused with exit 2 and a clear message, no `SESSION COMPLETED` prompt), `tests/test_session_meta.py`, `tests/test_runner.py`, `tests/test_cli.py`.
-
-Acceptance criteria:
-- The marker is created only by `mark_session_cancelled`; the session directory is kept.
-- `--list` and `--list --json` report a cancelled session; `--clean` handles it like an aborted one.
-- `<session>/<step>`, `--fix` and `--retry` on a cancelled session exit 2 without creating a step.
-- Sessions without the marker behave exactly as before.
-
----
-
 ### 🎯 [NEXT] B56: Remove internal tool and company references from the tree; keep run-block abstract
 
 Problem: `docs/adr/0005-json-runner-contract-and-api-client-extraction.md` names an internal agent extension and host path (two occurrences, in the Context and Consequences/ownership sections). `run-block` must stay a generic tool and never name internal tools, hosts, home-directory paths, or the owning company.
@@ -24,21 +10,6 @@ Affected: `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`, `AG
 Acceptance criteria:
 - `git grep -i -f <denylist>` over all tracked files finds nothing; the denylist is a local file kept outside the repository (for example under `$XDG_CONFIG_HOME`), and `AGENTS.md` describes the scan without the names.
 - `todo --check` and the test suite pass.
-
----
-
-### 🎯 [NEXT] F173: Publish with a history free of internal references
-
-> - **Depends on:** `B56`
-
-Problem: earlier commits (including one whose subject line and others whose diffs name an internal tool) contain references removed from the tree, so pushing the current history to a public remote would expose them. Rewriting or pushing is decided and approved by the user at that time.
-
-Target: a repository history in which no commit message, diff, tag, or author field matches the local denylist described in `AGENTS.md`, for example a fresh history started from the cleaned tree or a filtered rewrite; the old history is kept as a local backup outside the repository.
-
-Acceptance criteria:
-- `git log --all -p` and `git log --all --format=%B%an%ae` piped through `grep -i -f <denylist>` print nothing.
-- `todo --check` and the test suite pass on the rewritten history.
-- Author identity matches the intended public owner.
 
 ---
 
@@ -57,6 +28,21 @@ Acceptance criteria:
 - Tests: default `--start` unchanged; `--confirm` + Enter gives `ok: true`, exit 0; `q`, Ctrl+C, EOF give `ok: false`, code `cancelled`, exit 130, marker present, later step refused; no terminal means no prompt.
 - `--json-out` document is valid JSON on every path.
 - `--help` and the flag table document `--confirm`; embedded rules `agents/run.md` and `agents/run-api.md` untouched.
+
+---
+
+### 🎯 [NEXT] F173: Publish with a history free of internal references
+
+> - **Depends on:** `B56`
+
+Problem: earlier commits (including one whose subject line and others whose diffs name an internal tool) contain references removed from the tree, so pushing the current history to a public remote would expose them. Rewriting or pushing is decided and approved by the user at that time.
+
+Target: a repository history in which no commit message, diff, tag, or author field matches the local denylist described in `AGENTS.md`, for example a fresh history started from the cleaned tree or a filtered rewrite; the old history is kept as a local backup outside the repository.
+
+Acceptance criteria:
+- `git log --all -p` and `git log --all --format=%B%an%ae` piped through `grep -i -f <denylist>` print nothing.
+- `todo --check` and the test suite pass on the rewritten history.
+- Author identity matches the intended public owner.
 
 ---
 
