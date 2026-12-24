@@ -56,7 +56,7 @@ HELP_USAGE = (
 HELP_SESSION_COMMANDS = (
     ("{prog}", "Start a rule-only session on TTY stdin (or read a bundle from piped stdin)"),
     ("<command> | {prog}", "Start a new session from a stdin context bundle into {base_dir}/<session>/0"),
-    ("--start [opts]", "Start a session from stdin or rule-only on TTY (--session NAME, --force)"),
+    ("--start [opts]", "Start a session from stdin or rule-only on TTY (--session NAME, --force, --confirm)"),
     ("[-y] <session>/<step>", "Run the block from stdin (-y/--yes: auto-confirm START STEP and reopen a completed session)"),
     ("-r | --run [-c] [-y] [sess]", "Run full model reply from clipboard (-c), editor (TTY), or stdin with step inference"),
     ("--fix [-y] <session>/<ref>", "Patch <ref> script via Python on stdin and run as <ref>_N"),
@@ -108,6 +108,7 @@ HELP_OPTIONS = (
     ("-p, --prompt TEXT", "Embed repeatable prompt text into the started session bundle (===== Prompt =====)"),
     ("--sandbox [MODE]", "Set the sandbox mode for the run or started session (off, strict, nonet); bare flag means strict"),
     ("--json-out PATH", "Interactive <session>/<step>: on exit atomically write the --json result document to PATH (also for reject, abort, Ctrl+C); with --start: render START SESSION, then write the start document"),
+    ("--confirm", "With --start: ask at the START SESSION card (Enter continues; q, Ctrl+C, EOF cancel with exit 130, error code cancelled)"),
     ("--expect-sha256 H", "Abort with sha256_mismatch (exit 2, nothing changed) unless the script about to run has SHA-256 H"),
     ("-V, --version", "Print version and exit 0"),
     ("-h, --help", "Print this usage and exit 0"),
@@ -13108,13 +13109,20 @@ class _SigwinchWatcher:
 
 
 def read_clipboard_key(
-    tty_r, *, flush: bool = True, allow_repair: bool = False, allow_edit: bool = False
+    tty_r, *, flush: bool = True, allow_repair: bool = False, allow_edit: bool = False,
+    confirm: bool = False,
 ) -> str:
-    """Wait for a single key: returns 'copy', 'skip', 'prompt', 'repair', 'edit', 'info', or a history key."""
+    """Wait for a single key: returns 'copy', 'skip', 'prompt', 'repair', 'edit', 'info', or a history key.
+
+    With `confirm`, q, Esc, Ctrl+C, Ctrl+D and EOF return 'cancel' instead of 'skip'.
+    """
+    quit_action = "cancel" if confirm else "skip"
     if flush:
         flush_tty_input(tty_r)
 
     def _parse_line_ans(ans: str) -> str:
+        if confirm and ans in ("q", "quit", "esc", "\x1b"):
+            return "cancel"
         if allow_repair and ans in ("r", "repair"):
             return "repair"
         if ans in ("i", "info", "inspect", "d", "details"):
@@ -13127,19 +13135,25 @@ def read_clipboard_key(
             return HISTORY_KEYS[ans]
         return "skip" if ans in ("n", "no", "q", "quit", "esc", "\x1b") else "copy"
 
+    def _read_line_ans() -> str:
+        raw = tty_r.readline()
+        if confirm and raw == "":
+            return "cancel"
+        return _parse_line_ans(raw.strip().lower())
+
     if not HAS_PTY or termios is None or tty is None:
-        return _parse_line_ans(tty_r.readline().strip().lower())
+        return _read_line_ans()
     try:
         fd = tty_r.fileno()
         old_attrs = termios.tcgetattr(fd)
     except Exception:
-        return _parse_line_ans(tty_r.readline().strip().lower())
+        return _read_line_ans()
     try:
         tty.setraw(fd, termios.TCSANOW)
         while True:
             ch = os.read(fd, 1)
             if not ch:
-                return "skip"
+                return quit_action
             if allow_repair and ch in (b"r", b"R"):
                 return "repair"
             if ch in (b"i", b"I", b"d", b"D"):
@@ -13152,7 +13166,9 @@ def read_clipboard_key(
                 return HISTORY_KEYS[ch.decode("latin1").lower()]
             if ch in (b"\r", b"\n", b"y", b"Y"):
                 return "copy"
-            if ch in (b"n", b"N", b"q", b"Q", b"\x03", b"\x04"):
+            if ch in (b"q", b"Q", b"\x03", b"\x04"):
+                return quit_action
+            if ch in (b"n", b"N"):
                 return "skip"
             if ch == b"\x1b":
                 # Distinguish standalone Esc from multi-byte escape sequences (like arrow keys)
@@ -13160,7 +13176,7 @@ def read_clipboard_key(
                 if rlist:
                     os.read(fd, 32)
                     continue
-                return "skip"
+                return quit_action
     finally:
         try:
             termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
@@ -14175,6 +14191,27 @@ def _box_rows_above_prompt(box_text: str, term_cols: int) -> int:
     return above
 
 
+def confirm_start_continue() -> bool:
+    """Ask on the terminal whether to continue; q, Ctrl+C and EOF cancel (returns False)."""
+    try:
+        tty_w, tty_r = open_tty()
+    except OSError:
+        return True
+    with tty_w, tty_r:
+        tty_w.write("Continue? [Enter] continue, [q] cancel ")
+        tty_w.flush()
+        while True:
+            action = read_clipboard_key(tty_r, confirm=True)
+            if action == "cancel":
+                tty_w.write("\nCancelled.\n")
+                tty_w.flush()
+                return False
+            if action in ("copy", "skip"):
+                tty_w.write("\n")
+                tty_w.flush()
+                return True
+
+
 def offer_clipboard_copy(
     label: str,
     out_path: Path,
@@ -14187,6 +14224,7 @@ def offer_clipboard_copy(
     sdir: Path | None = None,
     *,
     allow_repair: bool = False,
+    confirm: bool = False,
 ) -> str | None:
     if in_run_block():
         return None
@@ -14310,7 +14348,8 @@ def offer_clipboard_copy(
                     action, auto_end = "copy", False
                 elif box_shown:
                     action = read_clipboard_key(
-                        tty_r, flush=first_read, allow_repair=allow_repair, allow_edit=allow_edit
+                        tty_r, flush=first_read, allow_repair=allow_repair, allow_edit=allow_edit,
+                        confirm=confirm,
                     )
                     first_read = False
                 else:
@@ -14374,6 +14413,10 @@ def offer_clipboard_copy(
                 if action == "repair" and allow_repair:
                     status_line = f"✓ Replaced anchor in {label}; re-running ..."
                     chosen_action = "repair"
+                    break
+                if action == "cancel":
+                    status_line = "Cancelled."
+                    chosen_action = "cancel"
                     break
                 if action == "copy":
                     copy_extra = _step_prompt_extra(edit_target) if is_end_box else ()
@@ -23074,6 +23117,16 @@ class StartAbort(Exception):
         self.rc = rc
 
 
+class StartCancelled(Exception):
+    """Session start cancelled at the START SESSION card; the session directory is kept."""
+
+    def __init__(self, sdir: Path) -> None:
+        super().__init__(f"session {sdir.name} start cancelled")
+        self.sdir = sdir
+        self.message = f"session {sdir.name} start cancelled"
+        self.rc = 130
+
+
 def start_session_from_input(
     argv: list[str],
     stdin_text: str | None = None,
@@ -23082,7 +23135,7 @@ def start_session_from_input(
 ) -> Path:
     prog = prog_name()
     start_usage = (
-        f"{prog}: usage: <command> | {prog} [--start] [-p TEXT] [--session NAME] [--sandbox [MODE]] [--force]"
+        f"{prog}: usage: <command> | {prog} [--start] [-p TEXT] [--session NAME] [--sandbox [MODE]] [--force] [--confirm]"
     )
     force = False
     session_arg: str | None = None
@@ -23098,6 +23151,8 @@ def start_session_from_input(
         a = argv[i]
         if a == "--force":
             force = True
+            i += 1
+        elif a == "--confirm":
             i += 1
         elif a == "--sandbox":
             if i + 1 < len(argv) and not argv[i + 1].startswith("-"):
@@ -23184,11 +23239,29 @@ def cmd_start(
     except StartAbort as exc:
         sys.stderr.write(f"{prog_name()}: {exc.message}\n")
         return exc.rc
-    render_start_session_card(sdir)
+    try:
+        render_start_session_card(sdir, confirm="--confirm" in argv)
+    except StartCancelled as exc:
+        sys.stderr.write(f"{prog_name()}: {exc.message}\n")
+        return exc.rc
     return 0
 
 
-def render_start_session_card(sdir: Path, *, offer_copy: bool = True) -> None:
+def render_start_session_card(sdir: Path, *, offer_copy: bool = True, confirm: bool = False) -> None:
+    """Render the START SESSION card; with `confirm` on a terminal, q/Ctrl+C/EOF raise StartCancelled."""
+    confirm = confirm and offer_copy and not in_run_block() and sys.stdout.isatty()
+    try:
+        proceed = _render_start_card(sdir, offer_copy=offer_copy, confirm=confirm)
+    except KeyboardInterrupt:
+        if not confirm:
+            raise
+        proceed = False
+    if not proceed:
+        mark_session_cancelled(sdir)
+        raise StartCancelled(sdir)
+
+
+def _render_start_card(sdir: Path, *, offer_copy: bool, confirm: bool) -> bool:
     session_name = sdir.name
     bundle_path = sdir / "0"
     body_lines = [f"Bundle: {bundle_path}"]
@@ -23200,7 +23273,11 @@ def render_start_session_card(sdir: Path, *, offer_copy: bool = True) -> None:
         and clipboard_mode() == "prompt"
         and clipboard_command(bundle_path) is not None
     ):
-        offer_clipboard_copy(label0, bundle_path, rc=0, title_kind="START SESSION", extra_lines=body_lines, sdir=sdir)
+        action = offer_clipboard_copy(
+            label0, bundle_path, rc=0, title_kind="START SESSION", extra_lines=body_lines, sdir=sdir,
+            confirm=confirm,
+        )
+        return action != "cancel"
     else:
         full_body = build_box_body_lines(
             bundle_path,
@@ -23214,8 +23291,14 @@ def render_start_session_card(sdir: Path, *, offer_copy: bool = True) -> None:
         )
         sys.stdout.write(format_info_box("START SESSION", full_body) + "\n")
         sys.stdout.flush()
+        action = None
         if offer_copy and not in_run_block():
-            offer_clipboard_copy(label0, bundle_path, rc=0, title_kind="START SESSION", extra_lines=body_lines, sdir=sdir)
+            action = offer_clipboard_copy(
+                label0, bundle_path, rc=0, title_kind="START SESSION", extra_lines=body_lines, sdir=sdir
+            )
+        if confirm and action != "cancel":
+            return confirm_start_continue()
+        return action != "cancel"
 
 
 def refresh_bundle_meta(bundle_path: Path) -> None:
@@ -23757,6 +23840,7 @@ def run_start_json_out(
     doc: dict[str, object] = {}
     pending: BaseException | None = None
     rc = 0
+    confirm = "--confirm" in argv
     try:
         doc = start_doc(argv, sandbox_override, prompt)
     except (JsonError, SystemExit) as exc:
@@ -23765,7 +23849,11 @@ def run_start_json_out(
         sys.stderr.write(f"{prog_name()}: {err.message}\n")
     if err is None:
         try:
-            render_card(Path(str(doc["session_dir"])))
+            render_card(Path(str(doc["session_dir"])), confirm=confirm)
+        except StartCancelled as exc:
+            err = JsonError("cancelled", exc.message, exc.rc, {"session": exc.sdir.name})
+            rc = err.rc
+            sys.stderr.write(f"{prog_name()}: {err.message}\n")
         except (KeyboardInterrupt, SystemExit) as exc:
             pending = exc
     payload, _ = json_envelope(doc, err)
@@ -23960,7 +24048,7 @@ def _extract_prompt_args(argv: list[str]) -> tuple[list[str], list[str]]:
     return rest, prompts
 
 
-_START_FLAGS = ("--start", "--session", "--force")
+_START_FLAGS = ("--start", "--session", "--force", "--confirm")
 
 
 def _format_config_value(value: object) -> str:
@@ -24616,7 +24704,7 @@ def _dispatch_cli(
             return run_step_json_out(args[1], str(fix_json_out) if fix_json_out else None, _run_fix)
         return _run_fix()
 
-    if args[0] in ("--session", "--force") or args[0].startswith("--session="):
+    if args[0] in ("--session", "--force", "--confirm") or args[0].startswith("--session="):
         return cmd_start(args, sandbox_override=sandbox_override, prompt=prompt_args)
 
     if prompt_args:

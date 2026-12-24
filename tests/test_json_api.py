@@ -561,7 +561,7 @@ class JsonStepExecutionTests(RunBlockTestCase):
         for exc in (SystemExit(0), KeyboardInterrupt()):
             name = f"d{type(exc).__name__.lower()}"
 
-            def card(_sdir, exc=exc):
+            def card(_sdir, confirm=False, exc=exc):
                 raise exc
 
             with self.subTest(exc=type(exc).__name__):

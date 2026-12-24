@@ -108,13 +108,20 @@ class _SigwinchWatcher:
 
 
 def read_clipboard_key(
-    tty_r, *, flush: bool = True, allow_repair: bool = False, allow_edit: bool = False
+    tty_r, *, flush: bool = True, allow_repair: bool = False, allow_edit: bool = False,
+    confirm: bool = False,
 ) -> str:
-    """Wait for a single key: returns 'copy', 'skip', 'prompt', 'repair', 'edit', 'info', or a history key."""
+    """Wait for a single key: returns 'copy', 'skip', 'prompt', 'repair', 'edit', 'info', or a history key.
+
+    With `confirm`, q, Esc, Ctrl+C, Ctrl+D and EOF return 'cancel' instead of 'skip'.
+    """
+    quit_action = "cancel" if confirm else "skip"
     if flush:
         flush_tty_input(tty_r)
 
     def _parse_line_ans(ans: str) -> str:
+        if confirm and ans in ("q", "quit", "esc", "\x1b"):
+            return "cancel"
         if allow_repair and ans in ("r", "repair"):
             return "repair"
         if ans in ("i", "info", "inspect", "d", "details"):
@@ -127,19 +134,25 @@ def read_clipboard_key(
             return HISTORY_KEYS[ans]
         return "skip" if ans in ("n", "no", "q", "quit", "esc", "\x1b") else "copy"
 
+    def _read_line_ans() -> str:
+        raw = tty_r.readline()
+        if confirm and raw == "":
+            return "cancel"
+        return _parse_line_ans(raw.strip().lower())
+
     if not HAS_PTY or termios is None or tty is None:
-        return _parse_line_ans(tty_r.readline().strip().lower())
+        return _read_line_ans()
     try:
         fd = tty_r.fileno()
         old_attrs = termios.tcgetattr(fd)
     except Exception:
-        return _parse_line_ans(tty_r.readline().strip().lower())
+        return _read_line_ans()
     try:
         tty.setraw(fd, termios.TCSANOW)
         while True:
             ch = os.read(fd, 1)
             if not ch:
-                return "skip"
+                return quit_action
             if allow_repair and ch in (b"r", b"R"):
                 return "repair"
             if ch in (b"i", b"I", b"d", b"D"):
@@ -152,7 +165,9 @@ def read_clipboard_key(
                 return HISTORY_KEYS[ch.decode("latin1").lower()]
             if ch in (b"\r", b"\n", b"y", b"Y"):
                 return "copy"
-            if ch in (b"n", b"N", b"q", b"Q", b"\x03", b"\x04"):
+            if ch in (b"q", b"Q", b"\x03", b"\x04"):
+                return quit_action
+            if ch in (b"n", b"N"):
                 return "skip"
             if ch == b"\x1b":
                 # Distinguish standalone Esc from multi-byte escape sequences (like arrow keys)
@@ -160,7 +175,7 @@ def read_clipboard_key(
                 if rlist:
                     os.read(fd, 32)
                     continue
-                return "skip"
+                return quit_action
     finally:
         try:
             termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
@@ -1175,6 +1190,27 @@ def _box_rows_above_prompt(box_text: str, term_cols: int) -> int:
     return above
 
 
+def confirm_start_continue() -> bool:
+    """Ask on the terminal whether to continue; q, Ctrl+C and EOF cancel (returns False)."""
+    try:
+        tty_w, tty_r = open_tty()
+    except OSError:
+        return True
+    with tty_w, tty_r:
+        tty_w.write("Continue? [Enter] continue, [q] cancel ")
+        tty_w.flush()
+        while True:
+            action = read_clipboard_key(tty_r, confirm=True)
+            if action == "cancel":
+                tty_w.write("\nCancelled.\n")
+                tty_w.flush()
+                return False
+            if action in ("copy", "skip"):
+                tty_w.write("\n")
+                tty_w.flush()
+                return True
+
+
 def offer_clipboard_copy(
     label: str,
     out_path: Path,
@@ -1187,6 +1223,7 @@ def offer_clipboard_copy(
     sdir: Path | None = None,
     *,
     allow_repair: bool = False,
+    confirm: bool = False,
 ) -> str | None:
     if in_run_block():
         return None
@@ -1310,7 +1347,8 @@ def offer_clipboard_copy(
                     action, auto_end = "copy", False
                 elif box_shown:
                     action = read_clipboard_key(
-                        tty_r, flush=first_read, allow_repair=allow_repair, allow_edit=allow_edit
+                        tty_r, flush=first_read, allow_repair=allow_repair, allow_edit=allow_edit,
+                        confirm=confirm,
                     )
                     first_read = False
                 else:
@@ -1374,6 +1412,10 @@ def offer_clipboard_copy(
                 if action == "repair" and allow_repair:
                     status_line = f"✓ Replaced anchor in {label}; re-running ..."
                     chosen_action = "repair"
+                    break
+                if action == "cancel":
+                    status_line = "Cancelled."
+                    chosen_action = "cancel"
                     break
                 if action == "copy":
                     copy_extra = _step_prompt_extra(edit_target) if is_end_box else ()

@@ -183,7 +183,7 @@ def _extract_prompt_args(argv: list[str]) -> tuple[list[str], list[str]]:
     return rest, prompts
 
 
-_START_FLAGS = ("--start", "--session", "--force")
+_START_FLAGS = ("--start", "--session", "--force", "--confirm")
 
 
 def _format_config_value(value: object) -> str:
@@ -839,7 +839,7 @@ def _dispatch_cli(
             return run_step_json_out(args[1], str(fix_json_out) if fix_json_out else None, _run_fix)
         return _run_fix()
 
-    if args[0] in ("--session", "--force") or args[0].startswith("--session="):
+    if args[0] in ("--session", "--force", "--confirm") or args[0].startswith("--session="):
         return cmd_start(args, sandbox_override=sandbox_override, prompt=prompt_args)
 
     if prompt_args:
