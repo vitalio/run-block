@@ -118,6 +118,11 @@ def _norm_auto_start(raw: str) -> str | None:
     return val if val in ("off", "clean") else None
 
 
+def _norm_on_off(raw: str) -> str | None:
+    val = raw.strip().lower()
+    return val if val in ("off", "on") else None
+
+
 # Categories whose findings can never be auto-allowed.
 AUTO_CONFIRM_NEVER_CATEGORIES = frozenset({"unicode-spoof"})
 
@@ -168,6 +173,7 @@ _SETTING_SPECS: dict[str, tuple] = {
     "card_min_cols": ("RUN_BLOCK_CARD_MIN_COLS", "80", _norm_card_cols, False),
     "large_output_bytes": ("RUN_BLOCK_LARGE_OUTPUT_BYTES", "100000", _norm_pos_int, False),
     "auto_confirm_start": ("RUN_BLOCK_AUTO_CONFIRM_START", "off", _norm_auto_start, False),
+    "auto_confirm_reopen": ("RUN_BLOCK_AUTO_CONFIRM_REOPEN", "off", _norm_on_off, False),
     "auto_confirm_allow": ("RUN_BLOCK_AUTO_CONFIRM_ALLOW", "", _norm_auto_allow, True),
     "auto_confirm_end_bytes": ("RUN_BLOCK_AUTO_CONFIRM_END_BYTES", "0", _norm_nonneg_int, False),
 }
@@ -452,6 +458,11 @@ def large_output_bytes() -> int:
 def auto_confirm_start() -> bool:
     """Whether START STEP without blocking findings starts without Enter (auto_confirm_start=clean)."""
     return get_setting("auto_confirm_start")[0] == "clean"
+
+
+def auto_confirm_reopen() -> bool:
+    """Whether a step run on a completed session reopens it without asking (auto_confirm_reopen=on)."""
+    return get_setting("auto_confirm_reopen")[0] == "on"
 
 
 def auto_confirm_allow() -> frozenset:
