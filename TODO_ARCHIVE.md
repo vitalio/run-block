@@ -1,3 +1,17 @@
+### ✅ [DONE] B54: Strip shell redirections from the cd target in BLOCK PLAN and START STEP Workdir line
+
+> - **Note:** 2026-12-24, Review passed: redirections stripped from cd target; build, check and 424 tests pass
+
+- Bump: `PATCH`
+- Affected files/symbols: `src/safety.py` (`_split_cd_tail()`, `_classify_shell_stmt()` cd branch), `tests/test_safety.py`, `tests/test_ui.py`.
+- Bug: for `cd /path 2>/dev/null && pwd` the cd target becomes `/path 2>/dev/null`, so it never equals Workdir and `START STEP` renders `Workdir: /path  (cd -> /path 2>/dev/null)`. B50 split only at `&&`, `||`, `;`, `|` and left redirections in the target.
+- Cut unquoted redirection words (`2>/dev/null`, `>f`, `>>f`, `&>f`, `2>&1`, `<f`) off the cd argument; keep the redirection text out of `cd_dirs`, and keep classifying the real tail as before.
+- Acceptance criteria:
+  - `cd <Workdir> 2>/dev/null && pwd` yields no `cd_dirs`, so the Workdir line has no `(cd -> ...)` suffix; `cd /other 2>/dev/null` yields `cd_dirs == ["/other"]`; quoted `cd "a 2>b"` is unchanged.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F168: Add output and prompt fields to the step JSON result
 
 > - **Note:** 2026-12-24, Review passed: output/prompt fields verified, tool_result unchanged, build and 424 tests pass
@@ -267,32 +281,7 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 
 ---
 
-### ✅ [DONE] F149: Add --json step execution, --json-out, --expect-sha256, and executed-script hashes
-
-> - **Depends on:** `F148`
-> - **Note:** 2026-12-24, Reviewed: all acceptance criteria met incl. edited-script json-out test; build and 426 tests pass
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/cli.py`, `src/runner.py` (`run_script()`, `_StepExecution`), `src/ui_prompt.py` (`confirm_execution()`), `src/fix.py`, `src/safety.py` (`run_approve_cmd()`).
-- Implement ADR 0005 sections 4 and 5 execution:
-  - `run [--headless -y] [--json[=stream]] <session>/<step> [--expect-sha256 H]` with the script-source table (`proposed` from `block.sh`, `script_conflict`, `empty_script`, `step_not_proposed`) and `sha256_mismatch` (exit `2`, `meta.json` unchanged).
-  - Persist `proposed_sha256`, `script_sha256` (bytes handed to the shell, before instrumentation), and `edited` in `<step>/meta.json`; re-evaluate syntax and `findings` after `e(dit)`.
-  - Result document: `step`, `outcome`, `exit_code`, `duration_ms`, hashes, `findings`, `tool_result` built from `step_payload()`.
-  - `--json-out PATH` writes the same document atomically on exit in interactive mode, including `not-run` / `aborted` with a `NOT RUN` `tool_result` on reject, abort, and `Ctrl+C`.
-  - `RUN_BLOCK_APPROVE_CMD` still gates headless runs (`reject` yields `NOT RUN`).
-- Acceptance criteria:
-  - Tests cover headless success, failure, and syntax error, hash mismatch, `stdin` conflict, interactive `--json-out` for run, edit, reject, and abort, `Bundle-Pre-Run` / `Bundle-Post-Run` failures, and equality of `tool_result` with the clipboard payload.
-  - Default interactive cards are unchanged.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
-- Review (85825b5 — changes requested):
-  - Delivered & verified: `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass (425 tests). `--json`, `--json=stream`, `--json-out`, `--expect-sha256`, the script-source table (`script_conflict`, `empty_script`, `step_not_proposed`), `sha256_mismatch` with `meta.json` unchanged, `proposed_sha256` / `script_sha256` / `edited` in `meta.json`, reject/abort/Ctrl+C `NOT RUN` results, Pre-/Post-Run failures, and `tool_result` equal to `step_payload()` are implemented and tested. Keep all of it.
-  - To fix:
-    1. `tests/test_json_api.py`: the acceptance criteria require interactive `--json-out` coverage for edit, but no test sets `edited` to true. Only `assertFalse(doc["edited"])` exists. Add a test where the script is changed after `START STEP` loads it (for example via a `confirm_execution()` / `run_script()` edit stub). It must assert `edited: true`, that `script_sha256` differs from `proposed_sha256`, and that `--json-out` shows the `syntax_ok` and `findings` of the edited script.
-    2. If the edited-script test shows that `script_sha256`, `syntax_ok`, or `findings` do not match the edited text (`step_result_doc()` re-analyzes the script file on disk), fix `src/json_api.py` / `src/runner.py` so they do.
-
----
-
+- ✅ [DONE] F149: Add --json step execution, --json-out, --expect-sha256, and executed-script hashes — *2026-12-24, Reviewed: all acceptance criteria met incl. edited-script json-out test; build and 426 tests pass* · depends: `F148`
 - ✅ [DONE] F148: Add run --propose, --reject, reasoning flags, and script hashes — *2026-12-24, review passed: propose/reject/reasoning verified, 415 tests and build check pass* · depends: `F144`
 - ✅ [DONE] F144: Add common --json envelope, session --json commands, --no-archive, and ext/ artifacts for external brokers — *2026-12-24, Review passed: envelope, session --json commands, --no-archive, --report-file and ext/ round trip verified; build and 403 tests pass* · depends: `B50`
 - ✅ [DONE] B50: Parse only the cd target before compound operators in _classify_shell_stmt — *2026-12-24, review passed: cd target split from tail, tests and build check pass* · depends: `F147`

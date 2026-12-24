@@ -1,17 +1,3 @@
-### 🔎 [REVIEW] B54: Strip shell redirections from the cd target in BLOCK PLAN and START STEP Workdir line
-
-> - **Note:** Strip redirections from cd target
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/safety.py` (`_split_cd_tail()`, `_classify_shell_stmt()` cd branch), `tests/test_safety.py`, `tests/test_ui.py`.
-- Bug: for `cd /path 2>/dev/null && pwd` the cd target becomes `/path 2>/dev/null`, so it never equals Workdir and `START STEP` renders `Workdir: /path  (cd -> /path 2>/dev/null)`. B50 split only at `&&`, `||`, `;`, `|` and left redirections in the target.
-- Cut unquoted redirection words (`2>/dev/null`, `>f`, `>>f`, `&>f`, `2>&1`, `<f`) off the cd argument; keep the redirection text out of `cd_dirs`, and keep classifying the real tail as before.
-- Acceptance criteria:
-  - `cd <Workdir> 2>/dev/null && pwd` yields no `cd_dirs`, so the Workdir line has no `(cd -> ...)` suffix; `cd /other 2>/dev/null` yields `cd_dirs == ["/other"]`; quoted `cd "a 2>b"` is unchanged.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F165: Add run --start --json-out PATH: render START SESSION card and write the start document
 
 > - **Depends on:** `B54`
@@ -110,3 +96,9 @@
 
 - Explore an optional pre-flight simulation mode (`src/config.py`, `src/runner.py`) that executes a candidate block inside a temporary lightweight `git worktree` (or isolated copy) before touching the main working tree.
 - Define how actual mutated files and diff summaries are presented in inline `START STEP` (`src/ui.py`, `src/safety.py`) and returned in pre-flight / proposed-step `--json` output (`D9`), how cleanup and non-Git fallbacks behave, and how to test safely in `tests/test_runner.py` and `tests/test_safety.py`.
+
+---
+
+### ⚪ [NEW] B55: Handle leading and attached redirections in the cd target
+
+Problem: `_split_cd_tail()` truncates `cd 2>/dev/null /path` to an empty target (the path is lost) and leaves `cd /path>f` unstripped. Impact: rare wrong `cd_dirs` in the Workdir line and the BLOCK PLAN; advisory only.
