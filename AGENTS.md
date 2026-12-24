@@ -192,29 +192,18 @@ rules are loaded via `.context.bundle`.
   `confirm_execution()` / `offer_clipboard_copy()` open the TUI directly.
   Leaving (`q` -> `y`) prints that line and redraws the head's inline card,
   `cli.main()` releases the screen in `finally`, and `i` never leaves the TUI
-  (`docs/adr/0004-two-card-tui-layout.md`).
-- In-place fullscreen execution: `confirm_execution()` hands the
-  `run_script()` executor to the `START STEP` view; `Execute script` starts a
-  `_StepExecution(live=True)` (detached session, `stdin` from `/dev/null`, no
-  stdout echo) that `_run_sections()` pumps through
-  `_read_pager_key(wake_fd=..., timeout=...)` and turns into `END STEP` via
-  `_finish_live()`, whose `reopen` kwargs keep history navigation and the inline
-  card from re-offering the executed step. Inline and in-place runs share
-  `_StepExecution` as the single spawn/persist path; a script edited in the view
-  is re-validated for syntax and also runs in place
-  (`docs/adr/0003-in-place-fullscreen-execution.md`).
-  A conflict decided in the view runs via `run_script(auto_start=True)`, and an
-  in-place run left with `q` -> `y` continues in the inline `END STEP` card.
+  (`docs/adr/0004-two-card-tui-layout.md`). A conflict decided in the view
+  runs inline via `run_script(auto_start=True)`; the view never spawns a step.
 - Dialogue confirmations & skips (`src/ui_dialogue.py`): `START STEP` has no
   skip choice; `Copy prompt only` records `not-run` via
   `record_prompt_only_skip()` and `confirm_execution()` returns
   `PROMPT_ONLY_SKIP`, so `run_script()` neither runs nor re-records the step.
-  `Execute` with safety findings, `Stop execution (SIGINT)`, `q` / `Ctrl+C`
+  `Execute` with safety findings, `q` / `Ctrl+C`
   (`quit_key="quit"`), copies above `large_output_bytes()`, and conflict
   `Overwrite step` / `Append as` require a modal Bottom Bar confirmation
   (`view.confirm`, `footer_line(modal=...)`; `y`/`Enter` confirm, other keys
-  cancel), kept apart from expiring toasts (`TOAST_TTL_S`, monotonic deadline)
-  and background `RUNNING` progress; `Esc`, `i`, and EOF never prompt, so
+  cancel), kept apart from expiring toasts (`TOAST_TTL_S`, monotonic deadline);
+  `Esc`, `i`, and EOF never prompt, so
   line-mode input and card flows keep returning immediately.
 - Terminal colors: `<step>/out`, clipboard copies, and `tool_result` payloads
   stay free of ANSI escapes (`clean_terminal_text()`); `_StepExecution.finish()`

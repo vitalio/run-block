@@ -302,36 +302,15 @@ class TestUiSections(RunBlockTestCase):
         with unittest.mock.patch.object(self.mod, "_use_color", return_value=False), \
              unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True):
             pre, blocks, post = self.mod.term_log_parts(
-                "s1/1", sdir, None, out, op_timings=ops, failed_step=3, live=None
+                "s1/1", sdir, None, out, op_timings=ops, failed_step=3
             )
-            lines = self.mod.term_log_lines("s1/1", sdir, None, out, op_timings=ops, failed_step=3, live=None)
+            lines = self.mod.term_log_lines("s1/1", sdir, None, out, op_timings=ops, failed_step=3)
         self.assertEqual((pre, post), (["pre"], ["trail"]))
         self.assertEqual([(n, body) for n, _, body in blocks], [(1, ["a1", "a2"]), (2, []), (3, ["b1"])])
         self.assertTrue(blocks[0][1].startswith("▸ [1/3] [exec] one · ✓ "))
         self.assertTrue(blocks[2][1].startswith("▸ [3/3] [exec] three · ✗ "))
         self.assertEqual(len(lines), 8)
         self.assertEqual(sum(ln.count("[s1/1] END") + ln.count("[s1/1] START") for ln in lines), 0)
-
-    def test_term_log_parts_assign_live_tail_to_running_operation(self):
-        class _Live:
-            def live_text(self):
-                return "[s1/2] START\nx1\nlive2\n"
-
-            def live_ansi_text(self):
-                return self.live_text()
-
-            def live_operations(self):
-                return [{"step": 1, "tag": "exec", "desc": "first", "duration_ms": 3, "out_line_start": 2, "out_line_end": 2}]
-
-            def active_operation(self):
-                return {"step": 2, "tag": "exec", "desc": "second", "total": 2}
-
-        with unittest.mock.patch.object(self.mod, "_use_color", return_value=False), \
-             unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True):
-            pre, blocks, post = self.mod.term_log_parts("s1/2", None, None, None, op_timings=None, failed_step=None, live=_Live())
-        self.assertEqual((pre, post), ([], []))
-        self.assertEqual([(n, body) for n, _, body in blocks], [(1, ["x1"]), (2, ["live2"])])
-        self.assertEqual(blocks[1][1], "▸ [2/2] [exec] second · running")
 
     def test_log_tabs_are_kept_per_panel(self):
         state = self.mod.PanelState()

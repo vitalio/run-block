@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F174: Remove in-place fullscreen execution and live step state
+### 🔎 [REVIEW] F174: Remove in-place fullscreen execution and live step state
 
 > - **Depends on:** `D13`
+> - **Note:** Removed in-place fullscreen execution, live step state, and the executor/wake plumbing; the view hands decisions to the inline cards
 
 Implements `docs/adr/0004-two-card-tui-layout.md` (revised) and the superseded `docs/adr/0003-in-place-fullscreen-execution.md`.
 

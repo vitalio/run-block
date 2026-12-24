@@ -204,11 +204,10 @@ def _read_pager_key(
     tty_r,
     *,
     flush: bool = False,
-    wake_fd: int | None = None,
     timeout: float | None = None,
     quit_key: str = "back",
 ) -> str:
-    """Read one pager key; "resize" on SIGWINCH, "wake" when wake_fd is readable, "tick" when timeout elapses.
+    """Read one pager key; "resize" on SIGWINCH, "tick" when timeout elapses.
 
     Raw q / Ctrl-C return ``quit_key`` so the fullscreen step views can confirm before leaving; i returns "info"
     (fullscreen views never exit on it) and end of input returns "back".
@@ -219,7 +218,7 @@ def _read_pager_key(
         if fd is None:
             return _parse_pager_line(tty_r.readline())
         with _SigwinchWatcher() as win_fd:
-            waits = [x for x in (fd, win_fd, wake_fd) if x is not None]
+            waits = [x for x in (fd, win_fd) if x is not None]
             while True:
                 if len(waits) > 1 or timeout is not None:
                     try:
@@ -230,8 +229,6 @@ def _read_pager_key(
                         _drain_and_debounce_sigwinch(win_fd)
                         return "resize"
                     if fd not in rlist:
-                        if wake_fd is not None and wake_fd in rlist:
-                            return "wake"
                         if not rlist:
                             return "tick"
                         continue

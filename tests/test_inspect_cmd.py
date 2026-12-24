@@ -768,54 +768,7 @@ class TestInspectCmd(RunBlockTestCase):
         self.assertTrue({"s5/1/out", "s5/1/prompt.md", "s5/2/plan.md", "s5/2/reply.raw"}.issubset(names5))
         self.assertIn("NOT RUN: skipped by user", out5_txt)
 
-        # 2. START STEP -> i(nfo) -> Execute script -> Paste [<session>] DONE -> q -> y
-        s6 = self.mod.start_session("s6")
-        step6 = s6 / "1"
-        step6.mkdir()
-        script6 = step6 / "block.sh"
-        script6.write_text("echo executed_in_place_ok\n", encoding="utf-8")
-
-        tty_w6 = _KeepOpen()
-        out6 = io.StringIO()
-        out6.isatty = lambda: True  # type: ignore[method-assign]
-        keys6 = iter(["enter", "paste", "quit", "enter"])
-        done6 = "In-place execution verified.\n\n[s6] DONE: exec complete\n"
-
-        def pump_or_key(*_args, **kwargs):
-            wake_fd = kwargs.get("wake_fd")
-            if wake_fd is not None:
-                select.select([wake_fd], [], [], 2.0)
-                return "wake"
-            return next(keys6)
-
-        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-             unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
-             unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["cat"], "cat")), \
-             unittest.mock.patch.object(self.mod, "clipboard_read_command", return_value=["cat"]), \
-             unittest.mock.patch.object(self.mod, "read_clipboard_text", return_value=done6), \
-             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w6, io.StringIO("i\n"))), \
-             unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=pump_or_key), \
-             unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 40)), \
-             unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True), \
-             unittest.mock.patch.object(self.mod.sys, "stdout", out6):
-            rc6 = self.mod.run_script("s6/1", script6, step6 / "out")
-        self.assertEqual(rc6, 0)
-        self.assertIn("✓ Executed s6/1 in place (exit 0).", tty_w6.getvalue())
-        self.assertNotIn("exit None", tty_w6.getvalue())
-        self.assertIn("END SESSION", out6.getvalue())
-        self.assertIn("In-place execution verified.", out6.getvalue())
-        self.assertFalse(s6.exists())
-        arch6 = self.tmp / "archive" / "s6.tar.gz"
-        self.assertTrue(arch6.is_file())
-        with tarfile.open(arch6, "r:gz") as tf:
-            names6 = set(tf.getnames())
-            f_out6 = tf.extractfile("s6/1/out")
-            assert f_out6 is not None
-            out6_txt = f_out6.read().decode("utf-8")
-        self.assertTrue({"s6/1/out", "s6/2/plan.md", "s6/2/reply.raw"}.issubset(names6))
-        self.assertIn("executed_in_place_ok", out6_txt)
-
-        # 3. Already-completed session entering run_script does not re-render END SESSION or auto-archive
+        # 2. Already-completed session entering run_script does not re-render END SESSION or auto-archive
         s7 = self.mod.start_session("s7")
         self.mod.set_session_completed(s7, note="prior completion")
         step7 = s7 / "1"

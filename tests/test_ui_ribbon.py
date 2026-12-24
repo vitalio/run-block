@@ -78,15 +78,13 @@ class TestUiRibbon(RunBlockTestCase):
             state = self.mod.PanelState()
             columns, sel = self.mod.step_table_columns(by_name, state, 46, active_col=None)
             pills = self.mod.action_pill_rows([("copy", "Copy to clipboard")], "copy", 46)
-            empty = self.mod.step_card_empty("output", by_name, not_run=False, live=False)
+            empty = self.mod.step_card_empty("output", by_name, not_run=False)
             card = self.mod.render_step_card("output", "[3] Step 1: Output", by_name, state, columns, sel,
                                              pills, [], 50, 16, active=True, empty=empty)
-            no_run = self.mod.step_card_empty("output", by_name, not_run=True, live=False)
-            live = self.mod.step_card_empty("output", by_name, not_run=True, live=True)
-            in_empty = self.mod.step_card_empty("input", by_name, not_run=False, live=False)
+            no_run = self.mod.step_card_empty("output", by_name, not_run=True)
+            in_empty = self.mod.step_card_empty("input", by_name, not_run=False)
         self.assertEqual(empty, frozenset({"Prompt"}))
         self.assertEqual(no_run, frozenset({"Result", "Log", "Prompt"}))
-        self.assertEqual(live, frozenset())
         self.assertEqual(in_empty, frozenset({"Reasoning"}))
         self.assertEqual(len(card), 16)
         self.assertEqual({self.mod.display_width(ln) for ln in card}, {50})
@@ -102,14 +100,14 @@ class TestUiRibbon(RunBlockTestCase):
 
     def test_bundle_card_head_panels_and_render(self):
         sdir = self._session()
-        view = types.SimpleNamespace(kind="START SESSION", live=None, dialogue="session", out_path=sdir / "0")
+        view = types.SimpleNamespace(kind="START SESSION", dialogue="session", out_path=sdir / "0")
         self.assertEqual(self.mod.ribbon_head_role(view), "bundle")
         with unittest.mock.patch.object(self.mod, "_use_color", return_value=False), \
              unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True):
             state = self.mod.PanelState()
             by_name = self.mod.bundle_card_panels(sdir, "s1/0", state, 46)
             log = by_name["Bundle Log"]["subs"][0]
-            empty = self.mod.step_card_empty("bundle", by_name, not_run=False, live=False)
+            empty = self.mod.step_card_empty("bundle", by_name, not_run=False)
             columns, sel = self.mod.step_table_columns(by_name, state, 46, active_col=None)
             pills = self.mod.action_pill_rows([self.mod._copy_choice(), self.mod.PASTE_CHOICE], "copy", 46)
             card = self.mod.render_step_card("bundle", "[1] Step 0", by_name, state, columns, sel, pills, [], 50, 14,
@@ -160,7 +158,7 @@ class TestUiRibbon(RunBlockTestCase):
         self.mod.write_session_meta(sdir, [("Role", "work"), ("Task", "F126"), ("Title", "Ribbon TUI")])
         view = types.SimpleNamespace(
             kind="START STEP", label="s1/2", resolved_sdir=sdir, sandbox_mode="strict",
-            live=None, dialogue="start", out_path=None, choice="yes",
+            dialogue="start", out_path=None, choice="yes",
         )
         with unittest.mock.patch.object(self.mod, "_use_color", return_value=False), \
              unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True):
@@ -216,7 +214,7 @@ class TestUiRibbon(RunBlockTestCase):
         rib = self.mod.RibbonState()
         st = self.mod.ribbon_state_for(rib, "s_rib_ord/0", "bundle")
         self.assertEqual(st.bundle_mode, "tree")
-        view = types.SimpleNamespace(kind="START SESSION", label="s_rib_ord/0", resolved_sdir=sdir, live=None)
+        view = types.SimpleNamespace(kind="START SESSION", label="s_rib_ord/0", resolved_sdir=sdir)
 
         tree_panels = self.mod.ribbon_bundle_panels(view, rib, "s_rib_ord/0", 90)
         tree_txt = "\n".join(self.mod.ANSI_RE.sub("", ln) for ln in tree_panels["Script"]["subs"][0]["lines"])

@@ -516,7 +516,6 @@ def confirm_execution(
     auto_yes: bool = False,
     reasoning: str | None = None,
     conflict: dict[str, object] | None = None,
-    executor=None,
     auto_start: bool = False,
 ) -> tuple[bool, str]:
     if in_run_block():
@@ -676,7 +675,6 @@ def confirm_execution(
                         title_kind="START STEP",
                         history_start=action if action in HISTORY_NAV else None,
                         dialogue="start",
-                        executor=executor if conflict is None else None,
                         autostart=auto_start and conflict is None,
                         conflict=conflict,
                         choice=None,
@@ -702,7 +700,7 @@ def confirm_execution(
                             main_screen_write(
                                 tty_w,
                                 _format_closing_status(
-                                    _in_place_status(label, info_state), bottom, border_color=border_col
+                                    _fullscreen_exit_status(label, info_state), bottom, border_color=border_col
                                 ),
                             )
                         elif info_state.get("action") == "paste":
@@ -970,18 +968,11 @@ def apply_dialogue_exit(state: dict[str, object]) -> str:
     return f"✓ Pasted the next {session} block from clipboard."
 
 
-def _in_place_status(label: str, state: dict[str, object]) -> str:
-    """Inline status line after a step executed in place inside the fullscreen view."""
+def _fullscreen_exit_status(label: str, state: dict[str, object]) -> str:
+    """Inline status line after the fullscreen view handed off a paste or a prompt-only skip."""
     if state.get("action") == "paste":
         return apply_dialogue_exit(state)
-    reopen = state.get("reopen")
-    if isinstance(reopen, dict) and reopen.get("title_kind") == "NOT RUN":
-        return f"✗ Skipped {label}; copied the prompt only."
-    rc = reopen.get("rc") if isinstance(reopen, dict) else None
-    if rc is None:
-        return f"✓ Executed {label} in place."
-    mark = "✓" if rc == 0 else "✗"
-    return f"{mark} Executed {label} in place (exit {rc})."
+    return f"✗ Skipped {label}; copied the prompt only."
 
 
 def _existing_step_info(out_path: Path | None) -> dict[str, object]:

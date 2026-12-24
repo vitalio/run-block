@@ -1,9 +1,5 @@
 # Fullscreen step dialogue: Actions choices, in-place confirmations, clipboard copy/paste, prompt-only
-# skips, the large-output guard, and the in-place execution transitions (START STEP -> RUNNING -> END STEP).
-RUNNING_CHOICES = (("interrupt", "Stop execution (SIGINT)"),)
-LIVE_TICK_S = 0.5
-LIVE_PUMP_BUDGET_S = 0.05
-LIVE_LEAVE_HINT = "Script is running; wait for it to finish or choose Stop execution (SIGINT)"
+# skips, and the large-output guard.
 PASTE_CHOICE = ("paste", "Paste from clipboard")
 
 
@@ -20,7 +16,6 @@ def _copy_existing_choice() -> tuple[str, str]:
 DIALOGUE_HINT = "Left/Right Enter: choose"
 LEAVE_CONFIRM = "Leave fullscreen TUI?"
 SAFETY_CONFIRM = "Safety warning detected. Execute anyway?"
-INTERRUPT_CONFIRM = "Stop the running script (SIGINT)?"
 DELETE_CONFIRM = "Delete prompt?"
 FULLSCREEN_HANDOFF_DECISIONS = frozenset({"append", "overwrite"})
 _PAYLOAD_STATS: dict[Path, tuple[tuple[int, int, int, int], int, int]] = {}
@@ -79,8 +74,6 @@ def dialogue_choices(view: InfoViewState) -> list[tuple[str, str]]:
         return [_copy_choice(), PASTE_CHOICE]
     if view.dialogue == "end":
         return [_copy_choice(), _prompt_only_choice(), PASTE_CHOICE]
-    if view.dialogue == "running":
-        return list(RUNNING_CHOICES)
     if view.dialogue != "start":
         return []
     conflict = view.conflict
@@ -203,7 +196,6 @@ def _paste_from_clipboard(view: InfoViewState) -> dict[str, object] | None:
             view.cur_findings, view.cur_note, view.cur_edited = None, "", False
             view.allow_copy = False
             view.on_edit_callback = None
-            view.executor = None
             view.dialogue = None
             view.conflict = None
             view.choice = None
@@ -214,12 +206,7 @@ def _paste_from_clipboard(view: InfoViewState) -> dict[str, object] | None:
 
 
 def _confirm_choice(view: InfoViewState, action: str) -> None:
-    """Apply a confirmed Actions choice: interrupt the running block or copy the full step output."""
-    if action == "interrupt":
-        if view.live is not None:
-            view.live.interrupt()
-            view.status = ["✗ SIGINT sent to the running script"]
-        return
+    """Apply a confirmed Actions choice: copy the full step output."""
     if view.out_path is not None:
         view.status = [copy_step_result(view.out_path)]
     view.choice = "paste"
@@ -251,10 +238,6 @@ def _copy_bundle(view: InfoViewState) -> None:
 
 def _activate_choice(view: InfoViewState, choice: str) -> dict[str, object] | None:
     """Run a dialogue choice; returns the view result when the choice leaves the step view."""
-    if view.dialogue == "running":
-        if choice == "interrupt" and view.live is not None:
-            view.confirm = ("interrupt", INTERRUPT_CONFIRM)
-        return None
     if view.dialogue == "start":
         return {"action": "decision", "decision": choice, "edited": view.any_edited}
     if choice == "copy" and view.dialogue == "session":
@@ -280,51 +263,6 @@ def _activate_choice(view: InfoViewState, choice: str) -> dict[str, object] | No
 TOAST_TTL_S = 3.0
 
 
-def live_status_line(live) -> str:
-    """Running progress detail for the Top Bar and card header."""
-    op = live.active_operation()
-    if not op:
-        return ""
-    step_no = op.get("step")
-    total_ops = int(op.get("total") or 0)
-    frac = f"[{step_no}/{total_ops}]" if total_ops and step_no else (f"[{step_no}]" if step_no else "")
-    tag = str(op.get("tag") or "")
-    desc = str(op.get("desc") or "").replace("\n", " ").strip()
-    parts = [p for p in (frac, f"[{tag}]" if tag else "", desc) if p]
-    return " ".join(parts)
-
-
-def _pump_live(live) -> None:
-    """Read the child output that is ready now, time-boxed so keys and resizes stay responsive."""
-    deadline = time.monotonic() + LIVE_PUMP_BUDGET_S
-    while live.read_chunk() and time.monotonic() < deadline:
-        fd = live.fileno()
-        if fd is None:
-            return
-        try:
-            ready, _, _ = select.select([fd], [], [], 0)
-        except (InterruptedError, OSError):
-            return
-        if not ready:
-            return
-
-
-def _begin_live(view: InfoViewState, state: PanelState) -> bool:
-    """Start the approved step in place (script executing); False when the executor defers to the inline run."""
-    live = view.executor() if view.executor is not None else None
-    view.executor = None
-    if live is None:
-        return False
-    view.live = live
-    view.dialogue = "running"
-    view.choice = None
-    view.status = []
-    state.focus = "Actions"
-    state.fullscreen = None
-    _set_log_view(state, "output")
-    return True
-
-
 def _enter_end_step(
     view: InfoViewState,
     state: PanelState,
@@ -345,7 +283,6 @@ def _enter_end_step(
     view.cur_summary, view.cur_findings, view.cur_note, view.cur_edited = None, None, "", None
     view.allow_copy = True
     view.on_edit_callback = None
-    view.executor = None
     view.dialogue = "end"
     view.choice = choice
     view.confirm = None
@@ -369,14 +306,3 @@ def _enter_end_step(
     state.full_view = False
     _set_log_view(state, LOG_PANELS[INPUT_LOG][0])
     _set_log_view(state, "output")
-
-
-def _finish_live(view: InfoViewState, state: PanelState) -> None:
-    """Turn the finished in-place run into END STEP (step overview) with the dialogue on Copy to clipboard."""
-    live = view.live
-    view.live = None
-    live.finish()
-    _enter_end_step(
-        view, state, kind="END STEP", out=live.out_path, rc=live.rc, choice="copy",
-        duration_s=live.duration_s, op_timings=live.op_timings, failed_step=live.failed_step,
-    )
