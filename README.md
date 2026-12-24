@@ -111,7 +111,7 @@ run --config max_fix_attempts=3
 | `run --sandbox [MODE] [session]` | Show or update session sandbox mode (`off`, `strict`, `nonet`) in `<session>/0` (inspecting archived sessions in memory and unpacking on update) |
 | `run --clean [opts] [session...]` | Pack sessions (including `<step>/reply.raw`) into `<base_dir>/archive/<session>.tar.gz` and remove unpacked directories (`--keep N`, `--older-than DAYS`, `--max-size MB`, `--all`, `--yes`, or named sessions), or permanently delete sessions and/or matching archives with `--purge` |
 | `run --start [-p TEXT] [--session NAME]` | Start session from `stdin` context bundle or rule-only on TTY into `<session>/0` |
-| `run --config [KEY[=VALUE] \| --edit \| --path]` | Show effective settings with their sources and a warning for ignored legacy model-profile keys (secrets redacted); print one key, set it in `config.json` (`0600`; `KEY=` unsets; rejected inside a running block), open `config.json` in the configured editor (`--edit`), or print its path (`--path`) |
+| `run --config [KEY[=VALUE] \| --edit \| --path]` | Show effective settings with their sources (secrets redacted); print one key, set it in `config.json` (`0600`; `KEY=` unsets; rejected inside a running block), open `config.json` in the configured editor (`--edit`), or print its path (`--path`) |
 | `run --update [--check \| --force]` | Self-update `run` from GitHub (`vitalio/run-block`) or check for a newer version (`--check`) |
 | `run --uninstall [--purge]` | Remove installed `run` binary (`--purge` also removes the state directory) |
 | `run -V`, `--version` | Print version and exit `0` |
@@ -421,13 +421,6 @@ Every setting resolves from the environment first, then the project
   `fragment_max_tokens`, and `card_min_cols`. Hooks, commands, safety
   switches, sandbox, paths, and the update URL are ignored and listed by `run --config`.
 - **Invalid JSON** in either file fails with an explicit error.
-
-Model profiles were removed. `-P` / `--profile` exits `2`; use an external
-frontend over the `--json` contract
-(`docs/adr/0005-json-runner-contract-and-api-client-extraction.md`). The
-legacy `config.json` keys `profiles`, `default_profile`, `roles`, `model`,
-`cache`, `compact_tokens`, and `max_steps` are ignored, and `run --config`
-warns about them.
 
 Step environments never contain `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
 `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`,

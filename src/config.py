@@ -48,10 +48,6 @@ SCRUBBED_ENV_VARS = frozenset({
     "AWS_SECRET_ACCESS_KEY",
     "AWS_SESSION_TOKEN",
 })
-# Keys of removed model/profile features; ignored in config files (warned in --config).
-LEGACY_CONFIG_KEYS = frozenset({
-    "profiles", "default_profile", "roles", "model", "cache", "compact_tokens", "max_steps",
-})
 _FALSY_TOKENS = ("0", "false", "no", "off")
 _SECRET_CONFIG_KEY_RE = re.compile(r"(?:^|_)(?:api_key|api_key_cmd|secret|password|token|credentials?)$", re.I)
 
@@ -275,11 +271,6 @@ def get_setting(key: str, prog: str | None = None) -> tuple[str, str]:
 
 def effective_settings() -> list[tuple[str, str, str]]:
     return [(key, *get_setting(key)) for key in SETTING_KEYS]
-
-
-def legacy_config_keys() -> list[str]:
-    """Returns removed model-profile keys still present in the user config.json (ignored)."""
-    return sorted(k for k in user_config() if k in LEGACY_CONFIG_KEYS)
 
 
 def redact_config_value(key: str, value: object) -> object:

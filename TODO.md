@@ -1,3 +1,18 @@
+### 🔎 [REVIEW] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning
+
+> - **Depends on:** `F153`
+> - **Note:** Removed -P/--profile rejection and legacy profile key warning
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/cli.py`, `src/config.py`, `src/header.py`, `README.md`, tests.
+- Remove the one-release deprecation shims added by the profile cleanup task so `-P` / `--profile` become unknown options and legacy profile keys no longer produce warnings. The project stays on the `0.x` line, so this breaking change ships as a `MINOR` release.
+- Acceptance criteria:
+  - Unknown-option behavior for `-P` / `--profile` is covered; build check and unit tests pass.
+
+- Also update `AGENTS.md` (Config precedence invariant): drop the `-P` exits `2` / legacy profile keys warning wording once the shims are removed.
+
+---
+
 ### 🎯 [NEXT] F162: Limit git-history to mutating stash/notes subcommands
 
 - Bump: `PATCH`
@@ -7,20 +22,6 @@
 - Acceptance criteria:
   - Read-only stash/notes forms produce no `git-history` finding; mutating forms (also with `git -C <dir>` prefix) still do.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
-### 🎯 [NEXT] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning
-
-> - **Depends on:** `F153`
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/cli.py`, `src/config.py`, `src/header.py`, `README.md`, tests.
-- Remove the one-release deprecation shims added by the profile cleanup task so `-P` / `--profile` become unknown options and legacy profile keys no longer produce warnings. The project stays on the `0.x` line, so this breaking change ships as a `MINOR` release.
-- Acceptance criteria:
-  - Unknown-option behavior for `-P` / `--profile` is covered; build check and unit tests pass.
-
-- Also update `AGENTS.md` (Config precedence invariant): drop the `-P` exits `2` / legacy profile keys warning wording once the shims are removed.
 
 ---
 
