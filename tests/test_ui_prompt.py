@@ -679,7 +679,7 @@ class TestUiPrompt(RunBlockTestCase):
         self.assertEqual(calls, [("s1", "R1"), ("s1", "R2")])
         self.assertFalse(self.mod._consume_open_info())
 
-    def test_confirm_execution_reports_in_place_run_from_fullscreen(self):
+    def test_confirm_execution_reports_prompt_only_skip_from_fullscreen(self):
         sdir = self.mod.start_session("s1")
         step_dir = sdir / "1"
         step_dir.mkdir(parents=True)
@@ -693,12 +693,11 @@ class TestUiPrompt(RunBlockTestCase):
         tty_w = _KeepOpenStringIO()
         fake_stdout = io.StringIO()
         fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
-        executor = object()
         seen = {}
 
         def fake_fullscreen(**kwargs):
             seen.update(kwargs)
-            return {"action": "back", "edited": False, "reopen": {"rc": 0}}
+            return {"action": "back", "edited": False, "reopen": {"title_kind": "NOT RUN"}}
 
         with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
              unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO(""))), \
@@ -706,10 +705,10 @@ class TestUiPrompt(RunBlockTestCase):
              unittest.mock.patch.object(self.mod, "_show_info_fullscreen", side_effect=fake_fullscreen), \
              unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
              unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-            approved, _ = self.mod.confirm_execution("s1/1", "echo hi\n", script_path=script, executor=executor)
-        self.assertTrue(approved)
-        self.assertIs(seen["executor"], executor)
-        self.assertEqual(tty_w.getvalue().count("Executed s1/1 in place (exit 0)."), 1)
+            approved, reason = self.mod.confirm_execution("s1/1", "echo hi\n", script_path=script)
+        self.assertEqual((approved, reason), (False, self.mod.PROMPT_ONLY_SKIP))
+        self.assertNotIn("executor", seen)
+        self.assertEqual(tty_w.getvalue().count("Skipped s1/1; copied the prompt only."), 1)
 
     def test_inline_card_closing_status_wraps_within_card_width_before_bottom_rule(self):
         class _KeepOpenStringIO(io.StringIO):

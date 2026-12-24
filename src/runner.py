@@ -935,8 +935,7 @@ def _persist_step_reply_raw(step_dir: Path, reply_raw: str | None) -> None:
 class _StepExecution:
     """Child process of one step: spawn it, stream merged output through the progress filter, persist results.
 
-    The inline run echoes output to stdout; the in-place fullscreen run (``live=True``) echoes nothing,
-    detaches the child from the terminal, and lets the TUI pump ``read_chunk()`` and render ``live_text()``.
+    Output is echoed to stdout while the child runs.
     """
 
     def __init__(
@@ -958,7 +957,6 @@ class _StepExecution:
         reply_transport: str | None = None,
         protocol_violations: dict[str, object] | None = None,
         footer_on_fail: str | None = None,
-        live: bool = False,
         proposed_sha256: str | None = None,
     ) -> None:
         self.label = label
@@ -980,7 +978,6 @@ class _StepExecution:
         self.reply_transport = reply_transport
         self.protocol_violations = protocol_violations
         self.footer_on_fail = footer_on_fail
-        self.live = live
         self.headless = os.environ.get("RUN_BLOCK_HEADLESS") == "1"
         self.log_chunks: list[str] = [f"[{label}] START\n"]
         if renumbered_from:
@@ -1015,7 +1012,7 @@ class _StepExecution:
 
     def _echo(self, *chunks: str) -> None:
         text = "".join(chunks)
-        if text and not self.live:
+        if text:
             sys.stdout.write(text)
             sys.stdout.flush()
 
@@ -1027,13 +1024,12 @@ class _StepExecution:
     def _open_pty(self) -> tuple[int | None, int | None]:
         if not HAS_PTY:
             return None, None
-        if not self.live and not (sys.stdout.isatty() and not no_clipboard() and not self.headless):
+        if not (sys.stdout.isatty() and not no_clipboard() and not self.headless):
             return None, None
         master_fd: int | None = None
         slave_fd: int | None = None
         try:
-            if not self.live:
-                self._tty_in = open("/dev/tty", "rb", buffering=0)
+            self._tty_in = open("/dev/tty", "rb", buffering=0)
             master_fd, slave_fd = pty.openpty()
             attrs = termios.tcgetattr(slave_fd)
             attrs[1] &= ~termios.ONLCR
@@ -1101,10 +1097,7 @@ class _StepExecution:
         master_fd, slave_fd = self._open_pty()
         self.started = time.monotonic()
         if master_fd is not None and slave_fd is not None:
-            if self._tty_in is not None:
-                child_stdin = self._tty_in
-            else:
-                child_stdin = subprocess.DEVNULL if self.live else slave_fd
+            child_stdin = self._tty_in if self._tty_in is not None else slave_fd
             try:
                 self.proc = subprocess.Popen(
                     exec_cmd,
@@ -1114,7 +1107,6 @@ class _StepExecution:
                     stderr=slave_fd,
                     env=child_env,
                     close_fds=True,
-                    start_new_session=self.live,
                 )
             except BaseException:
                 os.close(master_fd)
@@ -1132,7 +1124,6 @@ class _StepExecution:
                 stdout=out_w,
                 stderr=out_w,
                 env=child_env,
-                start_new_session=self.live,
             )
         except BaseException:
             os.close(out_r)
@@ -1173,44 +1164,8 @@ class _StepExecution:
         else:
             self._echo(*(chunk for _, chunk in events))
 
-    def live_text(self) -> str:
-        """Captured step output so far (START line, notes, headers, and child output)."""
-        return _clean_out_text("".join(self.log_chunks))
-
-    def live_ansi_text(self) -> str:
-        """Captured step output so far with the child's SGR colors kept (TUI Log only)."""
-        return clean_terminal_text("".join(self.log_chunks), keep_sgr=True)
-
-    def live_operations(self) -> list[dict[str, object]]:
-        """Timings of the operations completed so far, positioned within ``live_text()``."""
-        if self.progress is None:
-            return []
-        return self.progress.operation_timings(total_chars=sum(len(c) for c in self.log_chunks))
-
-    def active_operation(self) -> dict[str, object] | None:
-        """Operation step currently running, as recorded in the script summary, plus the operation total."""
-        if self.progress is None or self.progress.active_step is None:
-            return None
-        info = self.progress.step_map.get(self.progress.active_step)
-        if info is None:
-            return None
-        return {**info, "total": self.progress.total_steps}
-
     def elapsed(self) -> float:
         return max(0.0, time.monotonic() - self.started) if self.started is not None else 0.0
-
-    def interrupt(self) -> None:
-        """Send SIGINT to the running child (its whole process group in the detached live mode)."""
-        proc = self.proc
-        if proc is None or proc.poll() is not None:
-            return
-        try:
-            if self.live:
-                os.killpg(proc.pid, signal.SIGINT)
-            else:
-                proc.send_signal(signal.SIGINT)
-        except OSError:
-            pass
 
     def _restore_bundle(self) -> None:
         snapshot = self._bundle_snapshot
@@ -1429,7 +1384,7 @@ def run_script(
     if clean_reasoning:
         summary_obj["reasoning"] = clean_reasoning
 
-    def _new_execution(live: bool) -> _StepExecution:
+    def _new_execution() -> _StepExecution:
         return _StepExecution(
             label,
             script_path,
@@ -1447,74 +1402,18 @@ def run_script(
             reply_transport=reply_transport,
             protocol_violations=protocol_violations,
             footer_on_fail=footer_on_fail,
-            live=live,
             proposed_sha256=proposed_sha256,
         )
 
-    in_place: list[_StepExecution] = []
-
-    def _execute_in_place() -> _StepExecution | None:
-        """Start the approved step inside the fullscreen view after re-validating syntax if edited."""
-        nonlocal script_text, summary_obj
-        if not script_path.is_file():
-            return None
-        updated_text = script_path.read_text(encoding="utf-8")
-        if updated_text != script_text:
-            chk = subprocess.run(
-                [shell_bin, "-n", str(script_path)],
-                cwd=work_dir,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                check=False,
-            )
-            if chk.returncode != 0:
-                return None
-            script_text = updated_text
-            summary_obj = summarize_script_actions(script_text, work_dir=work_dir, mounts=mounts)
-            summary_obj["sandbox"] = sandbox_mode
-            if clean_reasoning:
-                summary_obj["reasoning"] = clean_reasoning
-        aborted_marker.unlink(missing_ok=True)
-        exe_live = _new_execution(live=True)
-        in_place.append(exe_live)
-        exe_live.start()
-        return exe_live
-
     was_completed = is_session_completed(sdir)
-    try:
-        approved, abort_reason = confirm_execution(
-            label,
-            script_text,
-            summary=summary_obj,
-            script_path=script_path,
-            auto_yes=(auto_yes or headless),
-            executor=_execute_in_place,
-            auto_start=auto_start,
-        )
-    except BaseException:
-        for exe_live in in_place:
-            exe_live.interrupt()
-            exe_live.close()
-        raise
-    if in_place:
-        exe_live = in_place[0]
-        try:
-            rc = exe_live.rc if exe_live.rc is not None else exe_live.finish()
-        finally:
-            exe_live.close()
-        has_deferred = (step_dir / "deferred.json").is_file()
-        if not was_completed and is_session_completed(sdir) and not has_deferred:
-            render_end_session_card(sdir, headless=headless)
-            maybe_auto_archive_session(sdir)
-            return rc
-        if abort_reason != PASTE_HANDOFF and not headless:
-            offer_clipboard_copy(
-                label, out_path, rc=rc, duration_s=exe_live.duration_s, op_timings=exe_live.op_timings,
-                failed_step=exe_live.failed_step, sdir=sdir,
-            )
-        _render_deferred_end_sessions(sdir, step_dir, headless=headless)
-        return rc
+    approved, abort_reason = confirm_execution(
+        label,
+        script_text,
+        summary=summary_obj,
+        script_path=script_path,
+        auto_yes=(auto_yes or headless),
+        auto_start=auto_start,
+    )
     if not approved and abort_reason in (PROMPT_ONLY_SKIP, PASTE_HANDOFF):
         if not was_completed and is_session_completed(sdir) and not (step_dir / "deferred.json").is_file():
             render_end_session_card(sdir, headless=headless)
@@ -1574,7 +1473,7 @@ def run_script(
             if clean_reasoning:
                 summary_obj["reasoning"] = clean_reasoning
 
-    exe = _new_execution(live=False)
+    exe = _new_execution()
     try:
         exe.start()
         rc = exe.finish()
@@ -1999,7 +1898,7 @@ def cmd_normal(
             return 0
         else:
             return 2
-        # A conflict decided in the fullscreen view (alternate screen held) runs the step in place there.
+        # A conflict decided in the fullscreen view (alternate screen held) runs the step inline once the view is left.
         if alt_screen_held():
             auto_start = True
         else:

@@ -547,7 +547,6 @@ def cmd_info_view(ref: str | None = None) -> int:
     kwargs = history_view_kwargs(sdir, head_label)
     out_path = kwargs.get("out_path") if isinstance(kwargs.get("out_path"), Path) else None
     script_path = kwargs.get("script_path") if isinstance(kwargs.get("script_path"), Path) else None
-    in_place: list[_StepExecution] = []
     if head_label.endswith("/0"):
         dialogue: str | None = "session"
         allow_copy = True
@@ -561,7 +560,6 @@ def cmd_info_view(ref: str | None = None) -> int:
         wdir = get_work_dir(sdir)
         mounts = get_session_mounts(sdir)
         sb_mode = get_sandbox_mode(sdir)
-        shell_bin, _ = get_setting("shell")
         script_text = script_path.read_text(encoding="utf-8", errors="replace")
         summary = summarize_script_actions(script_text, work_dir=wdir, mounts=mounts)
         summary["sandbox"] = sb_mode
@@ -569,32 +567,7 @@ def cmd_info_view(ref: str | None = None) -> int:
         if reasoning:
             summary["reasoning"] = reasoning
         findings = scan_script_risks(script_text)
-
-        def _exec_head() -> _StepExecution | None:
-            if not script_path.is_file():
-                return None
-            cur_text = script_path.read_text(encoding="utf-8", errors="replace")
-            chk = subprocess.run(
-                [shell_bin, "-n", str(script_path)], cwd=wdir, stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, text=True, check=False,
-            )
-            if chk.returncode != 0:
-                return None
-            cur_sum = summarize_script_actions(cur_text, work_dir=wdir, mounts=mounts)
-            cur_sum["sandbox"] = sb_mode
-            if reasoning:
-                cur_sum["reasoning"] = reasoning
-            (script_path.parent / "aborted").unlink(missing_ok=True)
-            exe = _StepExecution(
-                head_label, script_path, script_path.parent / "out", cur_text, cur_sum,
-                work_dir=wdir, sandbox_mode=sb_mode, mounts=mounts, shell_bin=shell_bin,
-                reasoning=reasoning, live=True,
-            )
-            in_place.append(exe)
-            exe.start()
-            return exe
-
-        kwargs.update(summary=summary, findings=findings, sandbox_mode=sb_mode, executor=_exec_head)
+        kwargs.update(summary=summary, findings=findings, sandbox_mode=sb_mode)
     else:
         dialogue = None
         allow_copy = False
@@ -604,19 +577,11 @@ def cmd_info_view(ref: str | None = None) -> int:
         sys.stderr.write(f"{prog}: cannot open terminal: {exc}\n")
         return 2
     was_completed = is_session_completed(sdir)
-    try:
-        with tty_w, tty_r:
-            state = _show_info_fullscreen(
-                tty_r=tty_r, tty_w=tty_w, allow_copy=allow_copy, dialogue=dialogue,
-                focus_card=req_label if req_label != head_label else None, **kwargs,
-            )
-    finally:
-        for exe_live in in_place:
-            try:
-                if exe_live.rc is None:
-                    exe_live.finish()
-            finally:
-                exe_live.close()
+    with tty_w, tty_r:
+        state = _show_info_fullscreen(
+            tty_r=tty_r, tty_w=tty_w, allow_copy=allow_copy, dialogue=dialogue,
+            focus_card=req_label if req_label != head_label else None, **kwargs,
+        )
     if state.get("action") == "paste":
         main_screen_write(sys.stdout, apply_dialogue_exit(state) + "\n")
     elif state.get("action") == "decision" and state.get("decision") == "yes" and script_path is not None:

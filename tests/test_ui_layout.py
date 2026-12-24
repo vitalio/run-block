@@ -78,11 +78,10 @@ class TestUiLayout(RunBlockTestCase):
 
     def test_top_bar_fits_width_and_drops_trailing_pills(self):
         self._env(color=False)
-        badge = self.mod.phase_badge("END STEP", rc=0, duration_s=0.6, running_s=None)
+        badge = self.mod.phase_badge("END STEP", rc=0, duration_s=0.6)
         self.assertEqual(badge, ("● END STEP · ok 600ms", "ok"))
-        self.assertEqual(self.mod.phase_badge("END STEP", rc=3, duration_s=None, running_s=None), ("● END STEP · exit 3", "err"))
-        self.assertEqual(self.mod.phase_badge("START STEP", rc=None, duration_s=None, running_s=1.2)[0], "● RUNNING 1.2s")
-        self.assertEqual(self.mod.phase_badge("START STEP", rc=None, duration_s=None, running_s=None), ("● START STEP", "warn"))
+        self.assertEqual(self.mod.phase_badge("END STEP", rc=3, duration_s=None), ("● END STEP · exit 3", "err"))
+        self.assertEqual(self.mod.phase_badge("START STEP", rc=None, duration_s=None), ("● START STEP", "warn"))
         pills = [("s1", "accent"), ("2", "pill"), ("Title: " + "t" * 80, "pill")]
         lines = self.mod.top_bar_lines(pills, badge, "Context ~1k", 60)
         self.assertEqual(len(lines), 2)
@@ -136,17 +135,6 @@ class TestUiLayout(RunBlockTestCase):
         self.assertIn("Leave fullscreen TUI?", m_row)
         self.assertIn("[ Yes (y/Enter) ]", m_row)
         self.assertNotIn("q: quit", m_row)
-
-    def test_running_phase_badge_names_step_and_operation(self):
-        text, tone = self.mod.phase_badge(
-            "START STEP", rc=None, duration_s=None, running_s=2.0,
-            running_detail="[1/3] [exec] say hi", running_label="s1/2",
-        )
-        self.assertEqual(tone, "info")
-        self.assertEqual(text.count("RUNNING s1/2 · "), 1)
-        self.assertTrue(text.endswith(" · [1/3] [exec] say hi"))
-        bare, _ = self.mod.phase_badge("START STEP", rc=None, duration_s=None, running_s=2.0)
-        self.assertEqual(bare.count(" · "), 0)
 
     def test_render_card_paints_outer_frame_and_accents_active_divider(self):
         self._env(color=True, env={"COLORTERM": "", "TERM": "xterm"})

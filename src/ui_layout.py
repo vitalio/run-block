@@ -310,16 +310,9 @@ def phase_badge(
     *,
     rc: int | None,
     duration_s: float | None,
-    running_s: float | None,
-    running_detail: str = "",
-    running_label: str = "",
 ) -> tuple[str, str]:
-    """Phase badge text and tone: START STEP, RUNNING [<label> ·] <elapsed> [· detail], END STEP · ok|exit <rc>."""
+    """Phase badge text and tone: START STEP, END STEP · ok|exit <rc>."""
     dot = "●" if _supports_utf8() else "*"
-    if running_s is not None:
-        suffix = f" · {running_detail}" if running_detail else ""
-        lead = f"{running_label} · " if running_label else ""
-        return f"{dot} RUNNING {lead}{format_duration(running_s)}{suffix}", "info"
     if kind == "END STEP":
         status = "ok" if rc == 0 else (f"exit {rc}" if rc is not None else "done")
         dur = f" {format_duration(duration_s)}" if duration_s is not None else ""

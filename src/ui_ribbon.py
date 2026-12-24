@@ -107,10 +107,8 @@ def ribbon_panel_rows(
     return allocate_section_rows(total, specs)
 
 
-def step_card_empty(role: str, by_name: dict[str, dict[str, object]], *, not_run: bool, live: bool) -> frozenset[str]:
-    """Panels of a step card without content (never while the step runs; a NOT RUN Output has no result)."""
-    if live:
-        return frozenset()
+def step_card_empty(role: str, by_name: dict[str, dict[str, object]], *, not_run: bool) -> frozenset[str]:
+    """Panels of a step card without content (a NOT RUN Output has no result)."""
     empty = set()
     for name, (panel, col, _) in RIBBON_STEP_PANELS[role].items():
         subs = by_name[panel]["subs"] if panel in by_name else []
@@ -262,10 +260,10 @@ def _sync_step_part_logs(rib: RibbonState, label: str, role: str, *, part_mode: 
 
 
 def ribbon_head_role(view: InfoViewState) -> str:
-    """Role of the head card: Step 0 for START SESSION, Output once the step runs or finished, else Input."""
+    """Role of the head card: Step 0 for START SESSION, Output once the step finished, else Input."""
     if view.kind == "START SESSION":
         return RIBBON_BUNDLE
-    if view.live is not None or view.dialogue in ("end", "running"):
+    if view.dialogue == "end":
         return RIBBON_OUTPUT
     if view.dialogue == "start":
         return RIBBON_INPUT
@@ -453,13 +451,10 @@ def ribbon_card_panels(
 
 
 def ribbon_card_status(view: InfoViewState, label: str, role: str) -> str:
-    """Card header status of an Output card: RUNNING while the head step runs, else the recorded outcome."""
+    """Card header status of an Output card: the recorded outcome."""
     sdir = view.resolved_sdir
     if role != RIBBON_OUTPUT or sdir is None:
         return ""
-    if label == view.label and view.live is not None:
-        detail = live_status_line(view.live)
-        return f"RUNNING {format_duration(view.live.elapsed())}" + (f" · {detail}" if detail else "")
     if label == view.label and view.kind in ("END STEP", "NOT RUN") and view.rc is not None:
         outcome = "not-run" if view.kind == "NOT RUN" else ("ok" if view.rc == 0 else "failed")
         return format_step_status(outcome, view.rc, None if outcome == "not-run" else view.duration_s)
@@ -486,11 +481,6 @@ def session_panel_fields(view: InfoViewState, *, edited: bool, context: str) -> 
 
 def ribbon_workflow_status(view: InfoViewState) -> tuple[str, str]:
     """Bottom Bar right-hand session workflow status pill (yielded to 3-second action toasts when active)."""
-    if view.live is not None:
-        return phase_badge(
-            view.kind, rc=None, duration_s=None, running_s=view.live.elapsed(),
-            running_detail=live_status_line(view.live), running_label=view.label,
-        )
     sdir = view.resolved_sdir
     if sdir is not None and is_session_completed(sdir):
         return ("✓ DONE" if _supports_utf8() else "DONE"), "ok"
@@ -543,8 +533,7 @@ def render_ribbon(
                                   " · ".join(p for p in (status, stats) if p), mark)
         active = idx == active_idx
         is_head = (label, role) == rib.head
-        empty = step_card_empty(role, by_name, not_run=status == "not-run",
-                                live=label == view.label and view.live is not None)
+        empty = step_card_empty(role, by_name, not_run=status == "not-run")
         zoom = ribbon_focus_panel(role, st.focus, sub) if active and rib.zoom else None
         rendered.append(render_step_card(
             role, title, by_name, st, columns, sel, pills if is_head else [], diag if is_head else [],
@@ -569,8 +558,7 @@ def ribbon_footer_tail(
         tail.append("Enter: fullscreen")
     if role == RIBBON_BUNDLE:
         tail.append(BUNDLE_ORDER_HINT)
-    if view.live is None:
-        tail.append("q: quit")
+    tail.append("q: quit")
     tail.append(RIBBON_HINT)
     tail.extend(hint for hint, _ in actions)
     return tail
@@ -614,7 +602,6 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
     view.focus_card = None
     search = PagerSearch()
     first = True
-    follow_log = False
     panel_sig: tuple[object, ...] | None = None
     context = ""
     is_edited = False
@@ -627,15 +614,8 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         view.status = []
     if view.autostart:
         view.autostart = False
-        if not _begin_live(view, head_state):
-            return {"action": "decision", "decision": "yes", "edited": view.any_edited}
-        follow_log = True
+        return {"action": "decision", "decision": "yes", "edited": view.any_edited}
     while True:
-        if view.live is not None and view.live.fileno() is None:
-            _finish_live(view, head_state)
-            follow_log = False
-        if view.live is not None and follow_log:
-            head_state.scroll[OUTPUT_LOG] = 10**9
         cols, rows = _term_size()
         visible = ribbon_visible_count(cols, card_min_cols())
         head_role = ribbon_head_role(view)
@@ -734,7 +714,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         if state.fullscreen is None:
             state.full_view = False
         sig = (
-            view.kind, str(view.out_path), view.live is None, view.any_edited, view.cur_edited,
+            view.kind, str(view.out_path), view.any_edited, view.cur_edited,
             *(_stat_sig(f) if f is not None else None for f in (prompt_file, view.out_path, script_now)),
         )
         if sig != panel_sig:
@@ -761,7 +741,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             toast_msg = (last_st, t_tone)
         modal_msg: tuple[str, str] | None = None
         if view.confirm is not None:
-            m_tone = "err" if view.confirm[0] in ("delete", "interrupt", "safety", "decision:overwrite") else "warn"
+            m_tone = "err" if view.confirm[0] in ("delete", "safety", "decision:overwrite") else "warn"
             modal_msg = (view.confirm[1], m_tone)
         parts_on = state.focus == PARTS_PANEL and state.parts > 0
         footer_badge = toast_msg if toast_msg is not None else ribbon_workflow_status(view)
@@ -818,16 +798,10 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                 height = vp_rows
         view.tty_w.write(frame)
         view.tty_w.flush()
-        live_fd = view.live.fileno() if view.live is not None else None
         toast_left = max(0.05, toast_until - time.monotonic()) if toast_until is not None else None
-        waits = [w for w in (LIVE_TICK_S if view.live is not None else None, toast_left) if w is not None]
-        key = _read_pager_key(
-            view.tty_r, flush=first, wake_fd=live_fd, timeout=min(waits) if waits else None, quit_key="quit",
-        )
+        key = _read_pager_key(view.tty_r, flush=first, timeout=toast_left, quit_key="quit")
         first = False
-        if key in ("resize", "tick", "wake"):
-            if key == "wake" and view.live is not None:
-                _pump_live(view.live)
+        if key in ("resize", "tick"):
             continue
         if view.confirm is not None:
             pending, view.confirm = view.confirm[0], None
@@ -841,9 +815,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             elif pending.startswith("decision:"):
                 return {"action": "decision", "decision": pending.split(":", 1)[1], "edited": view.any_edited}
             elif pending == "safety":
-                if not _begin_live(view, head_state):
-                    return {"action": "decision", "decision": "yes", "edited": view.any_edited}
-                follow_log = True
+                return {"action": "decision", "decision": "yes", "edited": view.any_edited}
             else:
                 _confirm_choice(view, pending)
             continue
@@ -855,9 +827,6 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             state.fullscreen = state.focus
             state.full_view = False
             _handle_search_key(search, key, view.tty_r, view.tty_w)
-            continue
-        if view.live is not None and key in ("back", "quit"):
-            view.status = [LIVE_LEAVE_HINT]
             continue
         if act_role == RIBBON_BUNDLE and key in ("output", "order"):
             old_bmode = state.bundle_mode
@@ -916,8 +885,6 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             if picked == "yes" and view.dialogue == "start":
                 if view.cur_findings:
                     view.confirm = ("safety", SAFETY_CONFIRM)
-                elif _begin_live(view, head_state):
-                    follow_log = True
                 else:
                     return {"action": "decision", "decision": "yes", "edited": view.any_edited}
                 continue
@@ -935,8 +902,6 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             new_scroll = _apply_pager_scroll(key, state.scroll.get(act_log, 0), state.heights.get(act_log, 1))
             if new_scroll is not None:
                 state.scroll[act_log] = new_scroll
-                if act_log == OUTPUT_LOG and is_head_label:
-                    follow_log = key == "bottom"
             continue
         if parts_on and key in SCROLL_KEYS:
             tbl_h = max(1, state.heights.get(_scroll_name(state, cur), height))
@@ -991,8 +956,6 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         new_scroll = _apply_pager_scroll(key, state.scroll.get(scroll_name, 0), height)
         if new_scroll is not None:
             state.scroll[scroll_name] = new_scroll
-            if scroll_name == OUTPUT_LOG and is_head_label:
-                follow_log = key == "bottom"
         elif key in ("edit", "edit_external") and act_role == RIBBON_BUNDLE and sec_name == "Prompt":
             if target is not None:
                 rej = _reject(view, _prompt_artifact(view, target))

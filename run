@@ -7683,11 +7683,10 @@ def _read_pager_key(
     tty_r,
     *,
     flush: bool = False,
-    wake_fd: int | None = None,
     timeout: float | None = None,
     quit_key: str = "back",
 ) -> str:
-    """Read one pager key; "resize" on SIGWINCH, "wake" when wake_fd is readable, "tick" when timeout elapses.
+    """Read one pager key; "resize" on SIGWINCH, "tick" when timeout elapses.
 
     Raw q / Ctrl-C return ``quit_key`` so the fullscreen step views can confirm before leaving; i returns "info"
     (fullscreen views never exit on it) and end of input returns "back".
@@ -7698,7 +7697,7 @@ def _read_pager_key(
         if fd is None:
             return _parse_pager_line(tty_r.readline())
         with _SigwinchWatcher() as win_fd:
-            waits = [x for x in (fd, win_fd, wake_fd) if x is not None]
+            waits = [x for x in (fd, win_fd) if x is not None]
             while True:
                 if len(waits) > 1 or timeout is not None:
                     try:
@@ -7709,8 +7708,6 @@ def _read_pager_key(
                         _drain_and_debounce_sigwinch(win_fd)
                         return "resize"
                     if fd not in rlist:
-                        if wake_fd is not None and wake_fd in rlist:
-                            return "wake"
                         if not rlist:
                             return "tick"
                         continue
@@ -9229,7 +9226,7 @@ def _build_info_screen(
     )
     if top_pills is not None:
         pills = [*top_pills, *([("edited", "warn")] if is_edited else [])]
-        badge = phase_badge(kind, rc=rc, duration_s=duration_s, running_s=None)
+        badge = phase_badge(kind, rc=rc, duration_s=duration_s)
         header_rows = top_bar_lines(pills, badge, meter, cols)
     else:
         header_rows = [title_line]
@@ -9306,7 +9303,6 @@ def _show_info_view(
     dialogue: str | None = None,
     conflict: dict[str, object] | None = None,
     choice: str | None = None,
-    executor=None,
     autostart: bool = False,
     focus_card: str | None = None,
 ) -> dict[str, object]:
@@ -9340,7 +9336,6 @@ def _show_info_view(
         conflict=conflict,
         choice=choice,
         status=[],
-        executor=executor,
         autostart=autostart,
         focus_card=focus_card,
     )
@@ -9443,11 +9438,11 @@ class InfoViewState:
         'edit_target', 'rc', 'duration_s', 'op_timings', 'failed_step', 'sandbox_mode',
         'extra_lines', 'allow_copy', 'on_edit_callback', 'any_edited', 'cur_summary',
         'cur_findings', 'cur_note', 'cur_edited', 'dialogue', 'conflict', 'choice', 'status',
-        'executor', 'live', 'reopen', 'confirm', 'autostart', 'focus_card',
+        'reopen', 'confirm', 'autostart', 'focus_card',
     )
     _OPTIONAL = {
         "dialogue": None, "conflict": None, "choice": None, "status": None,
-        "executor": None, "live": None, "reopen": None, "confirm": None, "autostart": False,
+        "reopen": None, "confirm": None, "autostart": False,
         "focus_card": None,
     }
 
@@ -10395,16 +10390,9 @@ def phase_badge(
     *,
     rc: int | None,
     duration_s: float | None,
-    running_s: float | None,
-    running_detail: str = "",
-    running_label: str = "",
 ) -> tuple[str, str]:
-    """Phase badge text and tone: START STEP, RUNNING [<label> ·] <elapsed> [· detail], END STEP · ok|exit <rc>."""
+    """Phase badge text and tone: START STEP, END STEP · ok|exit <rc>."""
     dot = "●" if _supports_utf8() else "*"
-    if running_s is not None:
-        suffix = f" · {running_detail}" if running_detail else ""
-        lead = f"{running_label} · " if running_label else ""
-        return f"{dot} RUNNING {lead}{format_duration(running_s)}{suffix}", "info"
     if kind == "END STEP":
         status = "ok" if rc == 0 else (f"exit {rc}" if rc is not None else "done")
         dur = f" {format_duration(duration_s)}" if duration_s is not None else ""
@@ -10913,7 +10901,6 @@ def build_step_sections(
     extra_lines: list[str] | None,
     edited: bool | None,
     log_view: dict[str, str] | str | None = None,
-    live: object | None = None,
 ) -> list[dict[str, object]]:
     """Sections of a step view; log_view maps each Log panel to its view (a single view name selects its panel)."""
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path)
@@ -10948,9 +10935,6 @@ def build_step_sections(
     script_bytes = _read_bytes(script)
     out_bytes = _read_bytes(out_path) if has_out else b""
     out_text = _step_output_text(out_path, label) if has_out and out_path is not None else ""
-    live_data = live.live_text().encode("utf-8") if live is not None else None
-    if live_data is not None:
-        out_text = _step_output_from_text(live_data.decode("utf-8"), label)
     out_lines = [f"  {ln}" for ln in out_text.splitlines()] or ["  (empty)"]
     out_edit = out_path if has_out else None
     _, _, run_s, run_ops, _ = _resolve_step_run(
@@ -10977,13 +10961,6 @@ def build_step_sections(
             sec = _section(name, script_bytes, body or ["  (no script)"], script, full)
             in_bytes = reasoning.encode("utf-8") + script_bytes
             sections.append({**sec, "stats": (_stats_text(in_bytes) or "") if in_bytes else ""})
-        elif name == "Output" and live_data is not None:
-            live_lines = _format_breakdown_data(
-                live.live_operations(), live_data, total_ms=None, failed_step=None, max_width=cols
-            )
-            running = ["  (running; no operation has finished yet)"]
-            sec = _section(name, live_data, live_lines or running, None, out_lines, duration_s=live.elapsed())
-            sections.append({**sec, "stats": (_stats_text(live_data) or "") if live_data else ""})
         elif name == "Output":
             breakdown = _collect_step_output_breakdown(
                 label=label,
@@ -11007,7 +10984,7 @@ def build_step_sections(
             sections.append(log_view_section(
                 name, views.get(name) or LOG_PANELS[name][0], label=label, sdir=resolved_sdir, step_dir=step_dir,
                 script=script, out_path=out_edit, out_text=out_text, reasoning=reasoning,
-                op_timings=op_timings, failed_step=failed_step, live=live,
+                op_timings=op_timings, failed_step=failed_step,
             ))
         else:
             text = prompt_bytes.decode("utf-8", errors="replace")
@@ -11027,13 +11004,10 @@ def model_thinking_text(sdir: Path | None, label: str, reasoning: str) -> str:
     return reasoning
 
 
-def _step_log_lines(out_path: Path | None, live: object | None) -> tuple[list[str], list[str] | None]:
+def _step_log_lines(out_path: Path | None) -> tuple[list[str], list[str] | None]:
     """Full cleaned step log lines (START/END kept, so operation line ranges index them) and their SGR twin."""
     color_raw: str | None = None
-    if live is not None:
-        plain = live.live_text().splitlines()
-        color_raw = live.live_ansi_text() if _use_color() else None
-    elif out_path is not None and out_path.is_file():
+    if out_path is not None and out_path.is_file():
         plain = clean_terminal_text(_read_bytes(out_path).decode("utf-8", errors="replace")).splitlines()
         color_raw = fresh_out_ansi_text(out_path) if _use_color() else None
     else:
@@ -11044,19 +11018,16 @@ def _step_log_lines(out_path: Path | None, live: object | None) -> tuple[list[st
     return plain, carry_sgr_lines(color)
 
 
-def _term_op_header(op: dict[str, object], total: int, *, failed: bool, running: bool) -> str:
-    """Term log operation header: ▸ [k/N] [tag] desc · ✓|✗ <duration> (or · running)."""
+def _term_op_header(op: dict[str, object], total: int, *, failed: bool) -> str:
+    """Term log operation header: ▸ [k/N] [tag] desc · ✓|✗ <duration>."""
     utf8 = _supports_utf8()
     step_no = op.get("step")
     frac = f"[{step_no}/{total}]" if total else f"[{step_no}]"
     desc = str(op.get("desc") or "").replace("\n", " ").strip()
     head = " ".join(p for p in ("▸" if utf8 else ">", frac, f"[{op.get('tag') or 'exec'}]", desc) if p)
-    if running:
-        status = "running"
-    else:
-        mark = ("✗" if failed else "✓") if utf8 else ("x" if failed else "+")
-        dur_ms = op.get("duration_ms")
-        status = f"{mark} {format_duration(max(0.0, float(dur_ms)) / 1000.0)}" if isinstance(dur_ms, (int, float)) else mark
+    mark = ("✗" if failed else "✓") if utf8 else ("x" if failed else "+")
+    dur_ms = op.get("duration_ms")
+    status = f"{mark} {format_duration(max(0.0, float(dur_ms)) / 1000.0)}" if isinstance(dur_ms, (int, float)) else mark
     text = f"{head} · {status}"
     return theme_paint(text, "muted") if _use_color() else text
 
@@ -11069,30 +11040,20 @@ def term_log_parts(
     *,
     op_timings: list[dict[str, object]] | None,
     failed_step: int | None,
-    live: object | None,
 ) -> tuple[list[str], list[tuple[int, str, list[str]]], list[str]]:
     """Split the step log into (pre, [(op, header, lines)], post) for the Term and Part Log tabs.
 
     Operation ranges index the full log; lines between ranges stay with the preceding operation, trailing
-    lines go to the running operation (live) or to post, so no output (diagnostics, errors) is dropped.
+    lines go to post, so no output (diagnostics, errors) is dropped.
     """
-    plain, color = _step_log_lines(out_path, live)
+    plain, color = _step_log_lines(out_path)
     shown = color if color is not None else plain
-    active: dict[str, object] | None = None
-    total = 0
-    failed: int | None = None
-    if live is not None:
-        done = [x for x in live.live_operations() if isinstance(x, dict)]
-        active = live.active_operation()
-        total = int(active.get("total") or 0) if active else 0
-    else:
-        step_dir = script.parent if script is not None else (out_path.parent if out_path is not None else None)
-        _, _, _, ops, failed = _resolve_step_run(
-            step_dir, rc=None, duration_s=None, op_timings=op_timings, failed_step=failed_step
-        )
-        done = [x for x in (ops or []) if isinstance(x, dict)]
-    if script is not None:
-        total = max(total, len(_info_operation_steps(script, sdir, label)))
+    step_dir = script.parent if script is not None else (out_path.parent if out_path is not None else None)
+    _, _, _, ops, failed = _resolve_step_run(
+        step_dir, rc=None, duration_s=None, op_timings=op_timings, failed_step=failed_step
+    )
+    done = [x for x in (ops or []) if isinstance(x, dict)]
+    total = len(_info_operation_steps(script, sdir, label)) if script is not None else 0
     total = max(total, len(done))
     markers = (f"[{label}] START", f"[{label}] END")
 
@@ -11111,13 +11072,8 @@ def term_log_parts(
         if rng is not None:
             cursor = max(cursor, rng[1])
         step_no = int(op.get("step") or idx)
-        blocks.append((step_no, _term_op_header(op, total, failed=step_no == failed, running=False), body))
-    rest = take(cursor, len(plain))
-    if active is not None:
-        step_no = int(active.get("step") or len(blocks) + 1)
-        blocks.append((step_no, _term_op_header(active, total, failed=False, running=True), rest))
-        rest = []
-    return pre, blocks, rest
+        blocks.append((step_no, _term_op_header(op, total, failed=step_no == failed), body))
+    return pre, blocks, take(cursor, len(plain))
 
 
 def term_log_lines(
@@ -11128,11 +11084,10 @@ def term_log_lines(
     *,
     op_timings: list[dict[str, object]] | None,
     failed_step: int | None,
-    live: object | None,
 ) -> list[str]:
     """Term Log tab: each operation header followed by its output, like the script run in a terminal."""
     pre, blocks, post = term_log_parts(
-        label, sdir, script, out_path, op_timings=op_timings, failed_step=failed_step, live=live
+        label, sdir, script, out_path, op_timings=op_timings, failed_step=failed_step
     )
     return [*pre, *(ln for _, hdr, body in blocks for ln in (hdr, *body)), *post]
 
@@ -11161,7 +11116,6 @@ def log_view_section(
     reasoning: str,
     op_timings: list[dict[str, object]] | None = None,
     failed_step: int | None = None,
-    live: object | None = None,
 ) -> dict[str, object]:
     """Build a Log panel section for one tab: Script/Raw reply (Input Log) or Term/Raw payload (Output Log).
 
@@ -11184,10 +11138,10 @@ def log_view_section(
     titles = {key: (title, empty) for key, title, empty in LOG_VIEWS}
     title, empty = titles[mode]
     if mode == "output":
-        if out_path is not None or live is not None:
+        if out_path is not None:
             empty = "(empty)"
         raw_lines = term_log_lines(
-            label, sdir, script, out_path, op_timings=op_timings, failed_step=failed_step, live=live
+            label, sdir, script, out_path, op_timings=op_timings, failed_step=failed_step
         )
     else:
         raw_lines = data.decode("utf-8", errors="replace").splitlines()
@@ -11205,10 +11159,10 @@ def log_view_section(
         section["full_empty"] = not full_data
     elif panel == OUTPUT_LOG:
         full_raw = raw_lines if mode == "output" else term_log_lines(
-            label, sdir, script, out_path, op_timings=op_timings, failed_step=failed_step, live=live
+            label, sdir, script, out_path, op_timings=op_timings, failed_step=failed_step
         )
         section["want_lines"] = [f"  {ln}" for ln in full_raw] or ["  (empty)"]
-        section["full_empty"] = not (out_text or live is not None)
+        section["full_empty"] = not out_text
     return section
 
 
@@ -11217,7 +11171,7 @@ def part_log_section(view: InfoViewState, state: PanelState, script: Path | None
     if panel == OUTPUT_LOG:
         _, blocks, _ = term_log_parts(
             view.label, view.resolved_sdir, script, view.out_path,
-            op_timings=view.op_timings, failed_step=view.failed_step, live=view.live,
+            op_timings=view.op_timings, failed_step=view.failed_step,
         )
         found = next((b for b in blocks if b[0] == state.cursor), None)
         lines = [found[1], *found[2]] if found is not None else [f"(operation #{state.cursor} has not run)"]
@@ -11408,19 +11362,15 @@ def _dir_sig(path: Path | None) -> tuple[tuple[str, int, int], ...]:
 
 
 def _sections_key(view: InfoViewState, state: PanelState, script: Path | None, content_w: int) -> tuple[object, ...]:
-    """Cache key of the built step sections: view inputs, Log views, step files, and live output progress."""
+    """Cache key of the built step sections: view inputs, Log views, and step files."""
     step_dir = script.parent if script is not None else (view.out_path.parent if view.out_path is not None else None)
     sdir = view.resolved_sdir
     session_files = (sdir / "0", sdir / "meta.json") if sdir is not None else ()
-    live_mark: object = None
-    if view.live is not None:
-        rev = getattr(view.live, "revision", None)
-        live_mark = (rev, int(view.live.elapsed())) if rev is not None else object()
     return (
         view.kind, view.label, content_w, _use_color(), tuple(sorted(state.log_view.items())),
         state.cursor if any(m in PART_LOG_MODES for m in state.log_view.values()) else None, view.rc, view.duration_s, id(view.cur_summary),
         id(view.cur_findings), view.cur_note, view.cur_edited, view.any_edited, str(script), str(view.out_path),
-        live_mark, _dir_sig(step_dir), tuple(_stat_sig(f) for f in session_files),
+        _dir_sig(step_dir), tuple(_stat_sig(f) for f in session_files),
     )
 
 
@@ -11452,7 +11402,6 @@ def _build_view_sections(
         extra_lines=view.extra_lines,
         edited=view.cur_edited,
         log_view={p: (LOG_PANELS[p][0] if m in PART_LOG_MODES else m) for p, m in state.log_view.items()},
-        live=view.live,
     )
     part_panels = {p for p, m in state.log_view.items() if m in PART_LOG_MODES}
     return [
@@ -11575,10 +11524,8 @@ def ribbon_panel_rows(
     return allocate_section_rows(total, specs)
 
 
-def step_card_empty(role: str, by_name: dict[str, dict[str, object]], *, not_run: bool, live: bool) -> frozenset[str]:
-    """Panels of a step card without content (never while the step runs; a NOT RUN Output has no result)."""
-    if live:
-        return frozenset()
+def step_card_empty(role: str, by_name: dict[str, dict[str, object]], *, not_run: bool) -> frozenset[str]:
+    """Panels of a step card without content (a NOT RUN Output has no result)."""
     empty = set()
     for name, (panel, col, _) in RIBBON_STEP_PANELS[role].items():
         subs = by_name[panel]["subs"] if panel in by_name else []
@@ -11730,10 +11677,10 @@ def _sync_step_part_logs(rib: RibbonState, label: str, role: str, *, part_mode: 
 
 
 def ribbon_head_role(view: InfoViewState) -> str:
-    """Role of the head card: Step 0 for START SESSION, Output once the step runs or finished, else Input."""
+    """Role of the head card: Step 0 for START SESSION, Output once the step finished, else Input."""
     if view.kind == "START SESSION":
         return RIBBON_BUNDLE
-    if view.live is not None or view.dialogue in ("end", "running"):
+    if view.dialogue == "end":
         return RIBBON_OUTPUT
     if view.dialogue == "start":
         return RIBBON_INPUT
@@ -11921,13 +11868,10 @@ def ribbon_card_panels(
 
 
 def ribbon_card_status(view: InfoViewState, label: str, role: str) -> str:
-    """Card header status of an Output card: RUNNING while the head step runs, else the recorded outcome."""
+    """Card header status of an Output card: the recorded outcome."""
     sdir = view.resolved_sdir
     if role != RIBBON_OUTPUT or sdir is None:
         return ""
-    if label == view.label and view.live is not None:
-        detail = live_status_line(view.live)
-        return f"RUNNING {format_duration(view.live.elapsed())}" + (f" · {detail}" if detail else "")
     if label == view.label and view.kind in ("END STEP", "NOT RUN") and view.rc is not None:
         outcome = "not-run" if view.kind == "NOT RUN" else ("ok" if view.rc == 0 else "failed")
         return format_step_status(outcome, view.rc, None if outcome == "not-run" else view.duration_s)
@@ -11954,11 +11898,6 @@ def session_panel_fields(view: InfoViewState, *, edited: bool, context: str) -> 
 
 def ribbon_workflow_status(view: InfoViewState) -> tuple[str, str]:
     """Bottom Bar right-hand session workflow status pill (yielded to 3-second action toasts when active)."""
-    if view.live is not None:
-        return phase_badge(
-            view.kind, rc=None, duration_s=None, running_s=view.live.elapsed(),
-            running_detail=live_status_line(view.live), running_label=view.label,
-        )
     sdir = view.resolved_sdir
     if sdir is not None and is_session_completed(sdir):
         return ("✓ DONE" if _supports_utf8() else "DONE"), "ok"
@@ -12011,8 +11950,7 @@ def render_ribbon(
                                   " · ".join(p for p in (status, stats) if p), mark)
         active = idx == active_idx
         is_head = (label, role) == rib.head
-        empty = step_card_empty(role, by_name, not_run=status == "not-run",
-                                live=label == view.label and view.live is not None)
+        empty = step_card_empty(role, by_name, not_run=status == "not-run")
         zoom = ribbon_focus_panel(role, st.focus, sub) if active and rib.zoom else None
         rendered.append(render_step_card(
             role, title, by_name, st, columns, sel, pills if is_head else [], diag if is_head else [],
@@ -12037,8 +11975,7 @@ def ribbon_footer_tail(
         tail.append("Enter: fullscreen")
     if role == RIBBON_BUNDLE:
         tail.append(BUNDLE_ORDER_HINT)
-    if view.live is None:
-        tail.append("q: quit")
+    tail.append("q: quit")
     tail.append(RIBBON_HINT)
     tail.extend(hint for hint, _ in actions)
     return tail
@@ -12082,7 +12019,6 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
     view.focus_card = None
     search = PagerSearch()
     first = True
-    follow_log = False
     panel_sig: tuple[object, ...] | None = None
     context = ""
     is_edited = False
@@ -12095,15 +12031,8 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         view.status = []
     if view.autostart:
         view.autostart = False
-        if not _begin_live(view, head_state):
-            return {"action": "decision", "decision": "yes", "edited": view.any_edited}
-        follow_log = True
+        return {"action": "decision", "decision": "yes", "edited": view.any_edited}
     while True:
-        if view.live is not None and view.live.fileno() is None:
-            _finish_live(view, head_state)
-            follow_log = False
-        if view.live is not None and follow_log:
-            head_state.scroll[OUTPUT_LOG] = 10**9
         cols, rows = _term_size()
         visible = ribbon_visible_count(cols, card_min_cols())
         head_role = ribbon_head_role(view)
@@ -12202,7 +12131,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         if state.fullscreen is None:
             state.full_view = False
         sig = (
-            view.kind, str(view.out_path), view.live is None, view.any_edited, view.cur_edited,
+            view.kind, str(view.out_path), view.any_edited, view.cur_edited,
             *(_stat_sig(f) if f is not None else None for f in (prompt_file, view.out_path, script_now)),
         )
         if sig != panel_sig:
@@ -12229,7 +12158,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             toast_msg = (last_st, t_tone)
         modal_msg: tuple[str, str] | None = None
         if view.confirm is not None:
-            m_tone = "err" if view.confirm[0] in ("delete", "interrupt", "safety", "decision:overwrite") else "warn"
+            m_tone = "err" if view.confirm[0] in ("delete", "safety", "decision:overwrite") else "warn"
             modal_msg = (view.confirm[1], m_tone)
         parts_on = state.focus == PARTS_PANEL and state.parts > 0
         footer_badge = toast_msg if toast_msg is not None else ribbon_workflow_status(view)
@@ -12286,16 +12215,10 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                 height = vp_rows
         view.tty_w.write(frame)
         view.tty_w.flush()
-        live_fd = view.live.fileno() if view.live is not None else None
         toast_left = max(0.05, toast_until - time.monotonic()) if toast_until is not None else None
-        waits = [w for w in (LIVE_TICK_S if view.live is not None else None, toast_left) if w is not None]
-        key = _read_pager_key(
-            view.tty_r, flush=first, wake_fd=live_fd, timeout=min(waits) if waits else None, quit_key="quit",
-        )
+        key = _read_pager_key(view.tty_r, flush=first, timeout=toast_left, quit_key="quit")
         first = False
-        if key in ("resize", "tick", "wake"):
-            if key == "wake" and view.live is not None:
-                _pump_live(view.live)
+        if key in ("resize", "tick"):
             continue
         if view.confirm is not None:
             pending, view.confirm = view.confirm[0], None
@@ -12309,9 +12232,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             elif pending.startswith("decision:"):
                 return {"action": "decision", "decision": pending.split(":", 1)[1], "edited": view.any_edited}
             elif pending == "safety":
-                if not _begin_live(view, head_state):
-                    return {"action": "decision", "decision": "yes", "edited": view.any_edited}
-                follow_log = True
+                return {"action": "decision", "decision": "yes", "edited": view.any_edited}
             else:
                 _confirm_choice(view, pending)
             continue
@@ -12323,9 +12244,6 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             state.fullscreen = state.focus
             state.full_view = False
             _handle_search_key(search, key, view.tty_r, view.tty_w)
-            continue
-        if view.live is not None and key in ("back", "quit"):
-            view.status = [LIVE_LEAVE_HINT]
             continue
         if act_role == RIBBON_BUNDLE and key in ("output", "order"):
             old_bmode = state.bundle_mode
@@ -12384,8 +12302,6 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             if picked == "yes" and view.dialogue == "start":
                 if view.cur_findings:
                     view.confirm = ("safety", SAFETY_CONFIRM)
-                elif _begin_live(view, head_state):
-                    follow_log = True
                 else:
                     return {"action": "decision", "decision": "yes", "edited": view.any_edited}
                 continue
@@ -12403,8 +12319,6 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             new_scroll = _apply_pager_scroll(key, state.scroll.get(act_log, 0), state.heights.get(act_log, 1))
             if new_scroll is not None:
                 state.scroll[act_log] = new_scroll
-                if act_log == OUTPUT_LOG and is_head_label:
-                    follow_log = key == "bottom"
             continue
         if parts_on and key in SCROLL_KEYS:
             tbl_h = max(1, state.heights.get(_scroll_name(state, cur), height))
@@ -12459,8 +12373,6 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         new_scroll = _apply_pager_scroll(key, state.scroll.get(scroll_name, 0), height)
         if new_scroll is not None:
             state.scroll[scroll_name] = new_scroll
-            if scroll_name == OUTPUT_LOG and is_head_label:
-                follow_log = key == "bottom"
         elif key in ("edit", "edit_external") and act_role == RIBBON_BUNDLE and sec_name == "Prompt":
             if target is not None:
                 rej = _reject(view, _prompt_artifact(view, target))
@@ -12509,11 +12421,7 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
 
 
 # Fullscreen step dialogue: Actions choices, in-place confirmations, clipboard copy/paste, prompt-only
-# skips, the large-output guard, and the in-place execution transitions (START STEP -> RUNNING -> END STEP).
-RUNNING_CHOICES = (("interrupt", "Stop execution (SIGINT)"),)
-LIVE_TICK_S = 0.5
-LIVE_PUMP_BUDGET_S = 0.05
-LIVE_LEAVE_HINT = "Script is running; wait for it to finish or choose Stop execution (SIGINT)"
+# skips, and the large-output guard.
 PASTE_CHOICE = ("paste", "Paste from clipboard")
 
 
@@ -12530,7 +12438,6 @@ def _copy_existing_choice() -> tuple[str, str]:
 DIALOGUE_HINT = "Left/Right Enter: choose"
 LEAVE_CONFIRM = "Leave fullscreen TUI?"
 SAFETY_CONFIRM = "Safety warning detected. Execute anyway?"
-INTERRUPT_CONFIRM = "Stop the running script (SIGINT)?"
 DELETE_CONFIRM = "Delete prompt?"
 FULLSCREEN_HANDOFF_DECISIONS = frozenset({"append", "overwrite"})
 _PAYLOAD_STATS: dict[Path, tuple[tuple[int, int, int, int], int, int]] = {}
@@ -12589,8 +12496,6 @@ def dialogue_choices(view: InfoViewState) -> list[tuple[str, str]]:
         return [_copy_choice(), PASTE_CHOICE]
     if view.dialogue == "end":
         return [_copy_choice(), _prompt_only_choice(), PASTE_CHOICE]
-    if view.dialogue == "running":
-        return list(RUNNING_CHOICES)
     if view.dialogue != "start":
         return []
     conflict = view.conflict
@@ -12713,7 +12618,6 @@ def _paste_from_clipboard(view: InfoViewState) -> dict[str, object] | None:
             view.cur_findings, view.cur_note, view.cur_edited = None, "", False
             view.allow_copy = False
             view.on_edit_callback = None
-            view.executor = None
             view.dialogue = None
             view.conflict = None
             view.choice = None
@@ -12724,12 +12628,7 @@ def _paste_from_clipboard(view: InfoViewState) -> dict[str, object] | None:
 
 
 def _confirm_choice(view: InfoViewState, action: str) -> None:
-    """Apply a confirmed Actions choice: interrupt the running block or copy the full step output."""
-    if action == "interrupt":
-        if view.live is not None:
-            view.live.interrupt()
-            view.status = ["✗ SIGINT sent to the running script"]
-        return
+    """Apply a confirmed Actions choice: copy the full step output."""
     if view.out_path is not None:
         view.status = [copy_step_result(view.out_path)]
     view.choice = "paste"
@@ -12761,10 +12660,6 @@ def _copy_bundle(view: InfoViewState) -> None:
 
 def _activate_choice(view: InfoViewState, choice: str) -> dict[str, object] | None:
     """Run a dialogue choice; returns the view result when the choice leaves the step view."""
-    if view.dialogue == "running":
-        if choice == "interrupt" and view.live is not None:
-            view.confirm = ("interrupt", INTERRUPT_CONFIRM)
-        return None
     if view.dialogue == "start":
         return {"action": "decision", "decision": choice, "edited": view.any_edited}
     if choice == "copy" and view.dialogue == "session":
@@ -12790,51 +12685,6 @@ def _activate_choice(view: InfoViewState, choice: str) -> dict[str, object] | No
 TOAST_TTL_S = 3.0
 
 
-def live_status_line(live) -> str:
-    """Running progress detail for the Top Bar and card header."""
-    op = live.active_operation()
-    if not op:
-        return ""
-    step_no = op.get("step")
-    total_ops = int(op.get("total") or 0)
-    frac = f"[{step_no}/{total_ops}]" if total_ops and step_no else (f"[{step_no}]" if step_no else "")
-    tag = str(op.get("tag") or "")
-    desc = str(op.get("desc") or "").replace("\n", " ").strip()
-    parts = [p for p in (frac, f"[{tag}]" if tag else "", desc) if p]
-    return " ".join(parts)
-
-
-def _pump_live(live) -> None:
-    """Read the child output that is ready now, time-boxed so keys and resizes stay responsive."""
-    deadline = time.monotonic() + LIVE_PUMP_BUDGET_S
-    while live.read_chunk() and time.monotonic() < deadline:
-        fd = live.fileno()
-        if fd is None:
-            return
-        try:
-            ready, _, _ = select.select([fd], [], [], 0)
-        except (InterruptedError, OSError):
-            return
-        if not ready:
-            return
-
-
-def _begin_live(view: InfoViewState, state: PanelState) -> bool:
-    """Start the approved step in place (script executing); False when the executor defers to the inline run."""
-    live = view.executor() if view.executor is not None else None
-    view.executor = None
-    if live is None:
-        return False
-    view.live = live
-    view.dialogue = "running"
-    view.choice = None
-    view.status = []
-    state.focus = "Actions"
-    state.fullscreen = None
-    _set_log_view(state, "output")
-    return True
-
-
 def _enter_end_step(
     view: InfoViewState,
     state: PanelState,
@@ -12855,7 +12705,6 @@ def _enter_end_step(
     view.cur_summary, view.cur_findings, view.cur_note, view.cur_edited = None, None, "", None
     view.allow_copy = True
     view.on_edit_callback = None
-    view.executor = None
     view.dialogue = "end"
     view.choice = choice
     view.confirm = None
@@ -12879,17 +12728,6 @@ def _enter_end_step(
     state.full_view = False
     _set_log_view(state, LOG_PANELS[INPUT_LOG][0])
     _set_log_view(state, "output")
-
-
-def _finish_live(view: InfoViewState, state: PanelState) -> None:
-    """Turn the finished in-place run into END STEP (step overview) with the dialogue on Copy to clipboard."""
-    live = view.live
-    view.live = None
-    live.finish()
-    _enter_end_step(
-        view, state, kind="END STEP", out=live.out_path, rc=live.rc, choice="copy",
-        duration_s=live.duration_s, op_timings=live.op_timings, failed_step=live.failed_step,
-    )
 
 
 HISTORY_KEYS = {
@@ -13517,7 +13355,6 @@ def confirm_execution(
     auto_yes: bool = False,
     reasoning: str | None = None,
     conflict: dict[str, object] | None = None,
-    executor=None,
     auto_start: bool = False,
 ) -> tuple[bool, str]:
     if in_run_block():
@@ -13677,7 +13514,6 @@ def confirm_execution(
                         title_kind="START STEP",
                         history_start=action if action in HISTORY_NAV else None,
                         dialogue="start",
-                        executor=executor if conflict is None else None,
                         autostart=auto_start and conflict is None,
                         conflict=conflict,
                         choice=None,
@@ -13703,7 +13539,7 @@ def confirm_execution(
                             main_screen_write(
                                 tty_w,
                                 _format_closing_status(
-                                    _in_place_status(label, info_state), bottom, border_color=border_col
+                                    _fullscreen_exit_status(label, info_state), bottom, border_color=border_col
                                 ),
                             )
                         elif info_state.get("action") == "paste":
@@ -13971,18 +13807,11 @@ def apply_dialogue_exit(state: dict[str, object]) -> str:
     return f"✓ Pasted the next {session} block from clipboard."
 
 
-def _in_place_status(label: str, state: dict[str, object]) -> str:
-    """Inline status line after a step executed in place inside the fullscreen view."""
+def _fullscreen_exit_status(label: str, state: dict[str, object]) -> str:
+    """Inline status line after the fullscreen view handed off a paste or a prompt-only skip."""
     if state.get("action") == "paste":
         return apply_dialogue_exit(state)
-    reopen = state.get("reopen")
-    if isinstance(reopen, dict) and reopen.get("title_kind") == "NOT RUN":
-        return f"✗ Skipped {label}; copied the prompt only."
-    rc = reopen.get("rc") if isinstance(reopen, dict) else None
-    if rc is None:
-        return f"✓ Executed {label} in place."
-    mark = "✓" if rc == 0 else "✗"
-    return f"{mark} Executed {label} in place (exit {rc})."
+    return f"✗ Skipped {label}; copied the prompt only."
 
 
 def _existing_step_info(out_path: Path | None) -> dict[str, object]:
@@ -17894,8 +17723,7 @@ def _persist_step_reply_raw(step_dir: Path, reply_raw: str | None) -> None:
 class _StepExecution:
     """Child process of one step: spawn it, stream merged output through the progress filter, persist results.
 
-    The inline run echoes output to stdout; the in-place fullscreen run (``live=True``) echoes nothing,
-    detaches the child from the terminal, and lets the TUI pump ``read_chunk()`` and render ``live_text()``.
+    Output is echoed to stdout while the child runs.
     """
 
     def __init__(
@@ -17917,7 +17745,6 @@ class _StepExecution:
         reply_transport: str | None = None,
         protocol_violations: dict[str, object] | None = None,
         footer_on_fail: str | None = None,
-        live: bool = False,
         proposed_sha256: str | None = None,
     ) -> None:
         self.label = label
@@ -17939,7 +17766,6 @@ class _StepExecution:
         self.reply_transport = reply_transport
         self.protocol_violations = protocol_violations
         self.footer_on_fail = footer_on_fail
-        self.live = live
         self.headless = os.environ.get("RUN_BLOCK_HEADLESS") == "1"
         self.log_chunks: list[str] = [f"[{label}] START\n"]
         if renumbered_from:
@@ -17974,7 +17800,7 @@ class _StepExecution:
 
     def _echo(self, *chunks: str) -> None:
         text = "".join(chunks)
-        if text and not self.live:
+        if text:
             sys.stdout.write(text)
             sys.stdout.flush()
 
@@ -17986,13 +17812,12 @@ class _StepExecution:
     def _open_pty(self) -> tuple[int | None, int | None]:
         if not HAS_PTY:
             return None, None
-        if not self.live and not (sys.stdout.isatty() and not no_clipboard() and not self.headless):
+        if not (sys.stdout.isatty() and not no_clipboard() and not self.headless):
             return None, None
         master_fd: int | None = None
         slave_fd: int | None = None
         try:
-            if not self.live:
-                self._tty_in = open("/dev/tty", "rb", buffering=0)
+            self._tty_in = open("/dev/tty", "rb", buffering=0)
             master_fd, slave_fd = pty.openpty()
             attrs = termios.tcgetattr(slave_fd)
             attrs[1] &= ~termios.ONLCR
@@ -18060,10 +17885,7 @@ class _StepExecution:
         master_fd, slave_fd = self._open_pty()
         self.started = time.monotonic()
         if master_fd is not None and slave_fd is not None:
-            if self._tty_in is not None:
-                child_stdin = self._tty_in
-            else:
-                child_stdin = subprocess.DEVNULL if self.live else slave_fd
+            child_stdin = self._tty_in if self._tty_in is not None else slave_fd
             try:
                 self.proc = subprocess.Popen(
                     exec_cmd,
@@ -18073,7 +17895,6 @@ class _StepExecution:
                     stderr=slave_fd,
                     env=child_env,
                     close_fds=True,
-                    start_new_session=self.live,
                 )
             except BaseException:
                 os.close(master_fd)
@@ -18091,7 +17912,6 @@ class _StepExecution:
                 stdout=out_w,
                 stderr=out_w,
                 env=child_env,
-                start_new_session=self.live,
             )
         except BaseException:
             os.close(out_r)
@@ -18132,44 +17952,8 @@ class _StepExecution:
         else:
             self._echo(*(chunk for _, chunk in events))
 
-    def live_text(self) -> str:
-        """Captured step output so far (START line, notes, headers, and child output)."""
-        return _clean_out_text("".join(self.log_chunks))
-
-    def live_ansi_text(self) -> str:
-        """Captured step output so far with the child's SGR colors kept (TUI Log only)."""
-        return clean_terminal_text("".join(self.log_chunks), keep_sgr=True)
-
-    def live_operations(self) -> list[dict[str, object]]:
-        """Timings of the operations completed so far, positioned within ``live_text()``."""
-        if self.progress is None:
-            return []
-        return self.progress.operation_timings(total_chars=sum(len(c) for c in self.log_chunks))
-
-    def active_operation(self) -> dict[str, object] | None:
-        """Operation step currently running, as recorded in the script summary, plus the operation total."""
-        if self.progress is None or self.progress.active_step is None:
-            return None
-        info = self.progress.step_map.get(self.progress.active_step)
-        if info is None:
-            return None
-        return {**info, "total": self.progress.total_steps}
-
     def elapsed(self) -> float:
         return max(0.0, time.monotonic() - self.started) if self.started is not None else 0.0
-
-    def interrupt(self) -> None:
-        """Send SIGINT to the running child (its whole process group in the detached live mode)."""
-        proc = self.proc
-        if proc is None or proc.poll() is not None:
-            return
-        try:
-            if self.live:
-                os.killpg(proc.pid, signal.SIGINT)
-            else:
-                proc.send_signal(signal.SIGINT)
-        except OSError:
-            pass
 
     def _restore_bundle(self) -> None:
         snapshot = self._bundle_snapshot
@@ -18388,7 +18172,7 @@ def run_script(
     if clean_reasoning:
         summary_obj["reasoning"] = clean_reasoning
 
-    def _new_execution(live: bool) -> _StepExecution:
+    def _new_execution() -> _StepExecution:
         return _StepExecution(
             label,
             script_path,
@@ -18406,74 +18190,18 @@ def run_script(
             reply_transport=reply_transport,
             protocol_violations=protocol_violations,
             footer_on_fail=footer_on_fail,
-            live=live,
             proposed_sha256=proposed_sha256,
         )
 
-    in_place: list[_StepExecution] = []
-
-    def _execute_in_place() -> _StepExecution | None:
-        """Start the approved step inside the fullscreen view after re-validating syntax if edited."""
-        nonlocal script_text, summary_obj
-        if not script_path.is_file():
-            return None
-        updated_text = script_path.read_text(encoding="utf-8")
-        if updated_text != script_text:
-            chk = subprocess.run(
-                [shell_bin, "-n", str(script_path)],
-                cwd=work_dir,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                check=False,
-            )
-            if chk.returncode != 0:
-                return None
-            script_text = updated_text
-            summary_obj = summarize_script_actions(script_text, work_dir=work_dir, mounts=mounts)
-            summary_obj["sandbox"] = sandbox_mode
-            if clean_reasoning:
-                summary_obj["reasoning"] = clean_reasoning
-        aborted_marker.unlink(missing_ok=True)
-        exe_live = _new_execution(live=True)
-        in_place.append(exe_live)
-        exe_live.start()
-        return exe_live
-
     was_completed = is_session_completed(sdir)
-    try:
-        approved, abort_reason = confirm_execution(
-            label,
-            script_text,
-            summary=summary_obj,
-            script_path=script_path,
-            auto_yes=(auto_yes or headless),
-            executor=_execute_in_place,
-            auto_start=auto_start,
-        )
-    except BaseException:
-        for exe_live in in_place:
-            exe_live.interrupt()
-            exe_live.close()
-        raise
-    if in_place:
-        exe_live = in_place[0]
-        try:
-            rc = exe_live.rc if exe_live.rc is not None else exe_live.finish()
-        finally:
-            exe_live.close()
-        has_deferred = (step_dir / "deferred.json").is_file()
-        if not was_completed and is_session_completed(sdir) and not has_deferred:
-            render_end_session_card(sdir, headless=headless)
-            maybe_auto_archive_session(sdir)
-            return rc
-        if abort_reason != PASTE_HANDOFF and not headless:
-            offer_clipboard_copy(
-                label, out_path, rc=rc, duration_s=exe_live.duration_s, op_timings=exe_live.op_timings,
-                failed_step=exe_live.failed_step, sdir=sdir,
-            )
-        _render_deferred_end_sessions(sdir, step_dir, headless=headless)
-        return rc
+    approved, abort_reason = confirm_execution(
+        label,
+        script_text,
+        summary=summary_obj,
+        script_path=script_path,
+        auto_yes=(auto_yes or headless),
+        auto_start=auto_start,
+    )
     if not approved and abort_reason in (PROMPT_ONLY_SKIP, PASTE_HANDOFF):
         if not was_completed and is_session_completed(sdir) and not (step_dir / "deferred.json").is_file():
             render_end_session_card(sdir, headless=headless)
@@ -18533,7 +18261,7 @@ def run_script(
             if clean_reasoning:
                 summary_obj["reasoning"] = clean_reasoning
 
-    exe = _new_execution(live=False)
+    exe = _new_execution()
     try:
         exe.start()
         rc = exe.finish()
@@ -18958,7 +18686,7 @@ def cmd_normal(
             return 0
         else:
             return 2
-        # A conflict decided in the fullscreen view (alternate screen held) runs the step in place there.
+        # A conflict decided in the fullscreen view (alternate screen held) runs the step inline once the view is left.
         if alt_screen_held():
             auto_start = True
         else:
@@ -22326,7 +22054,6 @@ def cmd_info_view(ref: str | None = None) -> int:
     kwargs = history_view_kwargs(sdir, head_label)
     out_path = kwargs.get("out_path") if isinstance(kwargs.get("out_path"), Path) else None
     script_path = kwargs.get("script_path") if isinstance(kwargs.get("script_path"), Path) else None
-    in_place: list[_StepExecution] = []
     if head_label.endswith("/0"):
         dialogue: str | None = "session"
         allow_copy = True
@@ -22340,7 +22067,6 @@ def cmd_info_view(ref: str | None = None) -> int:
         wdir = get_work_dir(sdir)
         mounts = get_session_mounts(sdir)
         sb_mode = get_sandbox_mode(sdir)
-        shell_bin, _ = get_setting("shell")
         script_text = script_path.read_text(encoding="utf-8", errors="replace")
         summary = summarize_script_actions(script_text, work_dir=wdir, mounts=mounts)
         summary["sandbox"] = sb_mode
@@ -22348,32 +22074,7 @@ def cmd_info_view(ref: str | None = None) -> int:
         if reasoning:
             summary["reasoning"] = reasoning
         findings = scan_script_risks(script_text)
-
-        def _exec_head() -> _StepExecution | None:
-            if not script_path.is_file():
-                return None
-            cur_text = script_path.read_text(encoding="utf-8", errors="replace")
-            chk = subprocess.run(
-                [shell_bin, "-n", str(script_path)], cwd=wdir, stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, text=True, check=False,
-            )
-            if chk.returncode != 0:
-                return None
-            cur_sum = summarize_script_actions(cur_text, work_dir=wdir, mounts=mounts)
-            cur_sum["sandbox"] = sb_mode
-            if reasoning:
-                cur_sum["reasoning"] = reasoning
-            (script_path.parent / "aborted").unlink(missing_ok=True)
-            exe = _StepExecution(
-                head_label, script_path, script_path.parent / "out", cur_text, cur_sum,
-                work_dir=wdir, sandbox_mode=sb_mode, mounts=mounts, shell_bin=shell_bin,
-                reasoning=reasoning, live=True,
-            )
-            in_place.append(exe)
-            exe.start()
-            return exe
-
-        kwargs.update(summary=summary, findings=findings, sandbox_mode=sb_mode, executor=_exec_head)
+        kwargs.update(summary=summary, findings=findings, sandbox_mode=sb_mode)
     else:
         dialogue = None
         allow_copy = False
@@ -22383,19 +22084,11 @@ def cmd_info_view(ref: str | None = None) -> int:
         sys.stderr.write(f"{prog}: cannot open terminal: {exc}\n")
         return 2
     was_completed = is_session_completed(sdir)
-    try:
-        with tty_w, tty_r:
-            state = _show_info_fullscreen(
-                tty_r=tty_r, tty_w=tty_w, allow_copy=allow_copy, dialogue=dialogue,
-                focus_card=req_label if req_label != head_label else None, **kwargs,
-            )
-    finally:
-        for exe_live in in_place:
-            try:
-                if exe_live.rc is None:
-                    exe_live.finish()
-            finally:
-                exe_live.close()
+    with tty_w, tty_r:
+        state = _show_info_fullscreen(
+            tty_r=tty_r, tty_w=tty_w, allow_copy=allow_copy, dialogue=dialogue,
+            focus_card=req_label if req_label != head_label else None, **kwargs,
+        )
     if state.get("action") == "paste":
         main_screen_write(sys.stdout, apply_dialogue_exit(state) + "\n")
     elif state.get("action") == "decision" and state.get("decision") == "yes" and script_path is not None:

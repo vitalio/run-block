@@ -6,11 +6,11 @@ class InfoViewState:
         'edit_target', 'rc', 'duration_s', 'op_timings', 'failed_step', 'sandbox_mode',
         'extra_lines', 'allow_copy', 'on_edit_callback', 'any_edited', 'cur_summary',
         'cur_findings', 'cur_note', 'cur_edited', 'dialogue', 'conflict', 'choice', 'status',
-        'executor', 'live', 'reopen', 'confirm', 'autostart', 'focus_card',
+        'reopen', 'confirm', 'autostart', 'focus_card',
     )
     _OPTIONAL = {
         "dialogue": None, "conflict": None, "choice": None, "status": None,
-        "executor": None, "live": None, "reopen": None, "confirm": None, "autostart": False,
+        "reopen": None, "confirm": None, "autostart": False,
         "focus_card": None,
     }
 

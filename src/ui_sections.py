@@ -384,7 +384,6 @@ def build_step_sections(
     extra_lines: list[str] | None,
     edited: bool | None,
     log_view: dict[str, str] | str | None = None,
-    live: object | None = None,
 ) -> list[dict[str, object]]:
     """Sections of a step view; log_view maps each Log panel to its view (a single view name selects its panel)."""
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path)
@@ -419,9 +418,6 @@ def build_step_sections(
     script_bytes = _read_bytes(script)
     out_bytes = _read_bytes(out_path) if has_out else b""
     out_text = _step_output_text(out_path, label) if has_out and out_path is not None else ""
-    live_data = live.live_text().encode("utf-8") if live is not None else None
-    if live_data is not None:
-        out_text = _step_output_from_text(live_data.decode("utf-8"), label)
     out_lines = [f"  {ln}" for ln in out_text.splitlines()] or ["  (empty)"]
     out_edit = out_path if has_out else None
     _, _, run_s, run_ops, _ = _resolve_step_run(
@@ -448,13 +444,6 @@ def build_step_sections(
             sec = _section(name, script_bytes, body or ["  (no script)"], script, full)
             in_bytes = reasoning.encode("utf-8") + script_bytes
             sections.append({**sec, "stats": (_stats_text(in_bytes) or "") if in_bytes else ""})
-        elif name == "Output" and live_data is not None:
-            live_lines = _format_breakdown_data(
-                live.live_operations(), live_data, total_ms=None, failed_step=None, max_width=cols
-            )
-            running = ["  (running; no operation has finished yet)"]
-            sec = _section(name, live_data, live_lines or running, None, out_lines, duration_s=live.elapsed())
-            sections.append({**sec, "stats": (_stats_text(live_data) or "") if live_data else ""})
         elif name == "Output":
             breakdown = _collect_step_output_breakdown(
                 label=label,
@@ -478,7 +467,7 @@ def build_step_sections(
             sections.append(log_view_section(
                 name, views.get(name) or LOG_PANELS[name][0], label=label, sdir=resolved_sdir, step_dir=step_dir,
                 script=script, out_path=out_edit, out_text=out_text, reasoning=reasoning,
-                op_timings=op_timings, failed_step=failed_step, live=live,
+                op_timings=op_timings, failed_step=failed_step,
             ))
         else:
             text = prompt_bytes.decode("utf-8", errors="replace")
@@ -498,13 +487,10 @@ def model_thinking_text(sdir: Path | None, label: str, reasoning: str) -> str:
     return reasoning
 
 
-def _step_log_lines(out_path: Path | None, live: object | None) -> tuple[list[str], list[str] | None]:
+def _step_log_lines(out_path: Path | None) -> tuple[list[str], list[str] | None]:
     """Full cleaned step log lines (START/END kept, so operation line ranges index them) and their SGR twin."""
     color_raw: str | None = None
-    if live is not None:
-        plain = live.live_text().splitlines()
-        color_raw = live.live_ansi_text() if _use_color() else None
-    elif out_path is not None and out_path.is_file():
+    if out_path is not None and out_path.is_file():
         plain = clean_terminal_text(_read_bytes(out_path).decode("utf-8", errors="replace")).splitlines()
         color_raw = fresh_out_ansi_text(out_path) if _use_color() else None
     else:
@@ -515,19 +501,16 @@ def _step_log_lines(out_path: Path | None, live: object | None) -> tuple[list[st
     return plain, carry_sgr_lines(color)
 
 
-def _term_op_header(op: dict[str, object], total: int, *, failed: bool, running: bool) -> str:
-    """Term log operation header: ▸ [k/N] [tag] desc · ✓|✗ <duration> (or · running)."""
+def _term_op_header(op: dict[str, object], total: int, *, failed: bool) -> str:
+    """Term log operation header: ▸ [k/N] [tag] desc · ✓|✗ <duration>."""
     utf8 = _supports_utf8()
     step_no = op.get("step")
     frac = f"[{step_no}/{total}]" if total else f"[{step_no}]"
     desc = str(op.get("desc") or "").replace("\n", " ").strip()
     head = " ".join(p for p in ("▸" if utf8 else ">", frac, f"[{op.get('tag') or 'exec'}]", desc) if p)
-    if running:
-        status = "running"
-    else:
-        mark = ("✗" if failed else "✓") if utf8 else ("x" if failed else "+")
-        dur_ms = op.get("duration_ms")
-        status = f"{mark} {format_duration(max(0.0, float(dur_ms)) / 1000.0)}" if isinstance(dur_ms, (int, float)) else mark
+    mark = ("✗" if failed else "✓") if utf8 else ("x" if failed else "+")
+    dur_ms = op.get("duration_ms")
+    status = f"{mark} {format_duration(max(0.0, float(dur_ms)) / 1000.0)}" if isinstance(dur_ms, (int, float)) else mark
     text = f"{head} · {status}"
     return theme_paint(text, "muted") if _use_color() else text
 
@@ -540,30 +523,20 @@ def term_log_parts(
     *,
     op_timings: list[dict[str, object]] | None,
     failed_step: int | None,
-    live: object | None,
 ) -> tuple[list[str], list[tuple[int, str, list[str]]], list[str]]:
     """Split the step log into (pre, [(op, header, lines)], post) for the Term and Part Log tabs.
 
     Operation ranges index the full log; lines between ranges stay with the preceding operation, trailing
-    lines go to the running operation (live) or to post, so no output (diagnostics, errors) is dropped.
+    lines go to post, so no output (diagnostics, errors) is dropped.
     """
-    plain, color = _step_log_lines(out_path, live)
+    plain, color = _step_log_lines(out_path)
     shown = color if color is not None else plain
-    active: dict[str, object] | None = None
-    total = 0
-    failed: int | None = None
-    if live is not None:
-        done = [x for x in live.live_operations() if isinstance(x, dict)]
-        active = live.active_operation()
-        total = int(active.get("total") or 0) if active else 0
-    else:
-        step_dir = script.parent if script is not None else (out_path.parent if out_path is not None else None)
-        _, _, _, ops, failed = _resolve_step_run(
-            step_dir, rc=None, duration_s=None, op_timings=op_timings, failed_step=failed_step
-        )
-        done = [x for x in (ops or []) if isinstance(x, dict)]
-    if script is not None:
-        total = max(total, len(_info_operation_steps(script, sdir, label)))
+    step_dir = script.parent if script is not None else (out_path.parent if out_path is not None else None)
+    _, _, _, ops, failed = _resolve_step_run(
+        step_dir, rc=None, duration_s=None, op_timings=op_timings, failed_step=failed_step
+    )
+    done = [x for x in (ops or []) if isinstance(x, dict)]
+    total = len(_info_operation_steps(script, sdir, label)) if script is not None else 0
     total = max(total, len(done))
     markers = (f"[{label}] START", f"[{label}] END")
 
@@ -582,13 +555,8 @@ def term_log_parts(
         if rng is not None:
             cursor = max(cursor, rng[1])
         step_no = int(op.get("step") or idx)
-        blocks.append((step_no, _term_op_header(op, total, failed=step_no == failed, running=False), body))
-    rest = take(cursor, len(plain))
-    if active is not None:
-        step_no = int(active.get("step") or len(blocks) + 1)
-        blocks.append((step_no, _term_op_header(active, total, failed=False, running=True), rest))
-        rest = []
-    return pre, blocks, rest
+        blocks.append((step_no, _term_op_header(op, total, failed=step_no == failed), body))
+    return pre, blocks, take(cursor, len(plain))
 
 
 def term_log_lines(
@@ -599,11 +567,10 @@ def term_log_lines(
     *,
     op_timings: list[dict[str, object]] | None,
     failed_step: int | None,
-    live: object | None,
 ) -> list[str]:
     """Term Log tab: each operation header followed by its output, like the script run in a terminal."""
     pre, blocks, post = term_log_parts(
-        label, sdir, script, out_path, op_timings=op_timings, failed_step=failed_step, live=live
+        label, sdir, script, out_path, op_timings=op_timings, failed_step=failed_step
     )
     return [*pre, *(ln for _, hdr, body in blocks for ln in (hdr, *body)), *post]
 
@@ -632,7 +599,6 @@ def log_view_section(
     reasoning: str,
     op_timings: list[dict[str, object]] | None = None,
     failed_step: int | None = None,
-    live: object | None = None,
 ) -> dict[str, object]:
     """Build a Log panel section for one tab: Script/Raw reply (Input Log) or Term/Raw payload (Output Log).
 
@@ -655,10 +621,10 @@ def log_view_section(
     titles = {key: (title, empty) for key, title, empty in LOG_VIEWS}
     title, empty = titles[mode]
     if mode == "output":
-        if out_path is not None or live is not None:
+        if out_path is not None:
             empty = "(empty)"
         raw_lines = term_log_lines(
-            label, sdir, script, out_path, op_timings=op_timings, failed_step=failed_step, live=live
+            label, sdir, script, out_path, op_timings=op_timings, failed_step=failed_step
         )
     else:
         raw_lines = data.decode("utf-8", errors="replace").splitlines()
@@ -676,10 +642,10 @@ def log_view_section(
         section["full_empty"] = not full_data
     elif panel == OUTPUT_LOG:
         full_raw = raw_lines if mode == "output" else term_log_lines(
-            label, sdir, script, out_path, op_timings=op_timings, failed_step=failed_step, live=live
+            label, sdir, script, out_path, op_timings=op_timings, failed_step=failed_step
         )
         section["want_lines"] = [f"  {ln}" for ln in full_raw] or ["  (empty)"]
-        section["full_empty"] = not (out_text or live is not None)
+        section["full_empty"] = not out_text
     return section
 
 
@@ -688,7 +654,7 @@ def part_log_section(view: InfoViewState, state: PanelState, script: Path | None
     if panel == OUTPUT_LOG:
         _, blocks, _ = term_log_parts(
             view.label, view.resolved_sdir, script, view.out_path,
-            op_timings=view.op_timings, failed_step=view.failed_step, live=view.live,
+            op_timings=view.op_timings, failed_step=view.failed_step,
         )
         found = next((b for b in blocks if b[0] == state.cursor), None)
         lines = [found[1], *found[2]] if found is not None else [f"(operation #{state.cursor} has not run)"]
@@ -879,19 +845,15 @@ def _dir_sig(path: Path | None) -> tuple[tuple[str, int, int], ...]:
 
 
 def _sections_key(view: InfoViewState, state: PanelState, script: Path | None, content_w: int) -> tuple[object, ...]:
-    """Cache key of the built step sections: view inputs, Log views, step files, and live output progress."""
+    """Cache key of the built step sections: view inputs, Log views, and step files."""
     step_dir = script.parent if script is not None else (view.out_path.parent if view.out_path is not None else None)
     sdir = view.resolved_sdir
     session_files = (sdir / "0", sdir / "meta.json") if sdir is not None else ()
-    live_mark: object = None
-    if view.live is not None:
-        rev = getattr(view.live, "revision", None)
-        live_mark = (rev, int(view.live.elapsed())) if rev is not None else object()
     return (
         view.kind, view.label, content_w, _use_color(), tuple(sorted(state.log_view.items())),
         state.cursor if any(m in PART_LOG_MODES for m in state.log_view.values()) else None, view.rc, view.duration_s, id(view.cur_summary),
         id(view.cur_findings), view.cur_note, view.cur_edited, view.any_edited, str(script), str(view.out_path),
-        live_mark, _dir_sig(step_dir), tuple(_stat_sig(f) for f in session_files),
+        _dir_sig(step_dir), tuple(_stat_sig(f) for f in session_files),
     )
 
 
@@ -923,7 +885,6 @@ def _build_view_sections(
         extra_lines=view.extra_lines,
         edited=view.cur_edited,
         log_view={p: (LOG_PANELS[p][0] if m in PART_LOG_MODES else m) for p, m in state.log_view.items()},
-        live=view.live,
     )
     part_panels = {p for p, m in state.log_view.items() if m in PART_LOG_MODES}
     return [

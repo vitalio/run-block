@@ -734,7 +734,7 @@ def _build_info_screen(
     )
     if top_pills is not None:
         pills = [*top_pills, *([("edited", "warn")] if is_edited else [])]
-        badge = phase_badge(kind, rc=rc, duration_s=duration_s, running_s=None)
+        badge = phase_badge(kind, rc=rc, duration_s=duration_s)
         header_rows = top_bar_lines(pills, badge, meter, cols)
     else:
         header_rows = [title_line]
@@ -811,7 +811,6 @@ def _show_info_view(
     dialogue: str | None = None,
     conflict: dict[str, object] | None = None,
     choice: str | None = None,
-    executor=None,
     autostart: bool = False,
     focus_card: str | None = None,
 ) -> dict[str, object]:
@@ -845,7 +844,6 @@ def _show_info_view(
         conflict=conflict,
         choice=choice,
         status=[],
-        executor=executor,
         autostart=autostart,
         focus_card=focus_card,
     )

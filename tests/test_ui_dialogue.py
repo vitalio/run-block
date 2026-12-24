@@ -298,7 +298,7 @@ class TestUiDialogue(RunBlockTestCase):
             self.assertEqual(self.mod.large_output_label(), "2 KB")
 
     def test_modal_confirmations_render_buttons_instead_of_inline_yes_no(self):
-        texts = (self.mod.LEAVE_CONFIRM, self.mod.SAFETY_CONFIRM, self.mod.INTERRUPT_CONFIRM,
+        texts = (self.mod.LEAVE_CONFIRM, self.mod.SAFETY_CONFIRM,
                  self.mod.DELETE_CONFIRM, self.mod.large_copy_prompt(self.mod.large_output_bytes() + 1))
         for text in texts:
             with self.subTest(text=text):
@@ -318,23 +318,6 @@ class TestUiDialogue(RunBlockTestCase):
         self.assertEqual(frames[3].count("Overwrite existing step?"), 0)
         res, _ = self._run_dialogue(["left", "enter", "copy"], conflict=conflict, **base)
         self.assertEqual(res["decision"], "overwrite")
-
-    def test_live_status_line_reports_operation_fraction(self):
-        class _Live:
-            def __init__(self, op):
-                self.op = op
-
-            def active_operation(self):
-                return self.op
-
-        cases = (
-            ({"step": 2, "total": 3, "tag": "exec", "desc": "say hi"}, "[2/3] [exec] say hi"),
-            ({"step": 1, "tag": "exec", "desc": ""}, "[1] [exec]"),
-            (None, ""),
-        )
-        for op, want in cases:
-            with self.subTest(op=op):
-                self.assertEqual(self.mod.live_status_line(_Live(op)), want)
 
     def test_toast_expires_after_ttl_even_while_navigating(self):
         sdir, step_dir, block = self._dialogue_step()
@@ -394,137 +377,32 @@ class TestUiDialogue(RunBlockTestCase):
         self.assertIn("All checks are green.", last)
         self.assertIn("(no actions for this card)", last)
 
-class _FakeLiveRun:
-    """In-memory running step that follows the live protocol the step view pumps."""
+class TestUiDialogueStartDecision(RunBlockTestCase):
+    """The fullscreen START STEP view never spawns a step: choosing Execute returns the plain decision."""
 
-    def __init__(self, test, out_path, chunks):
-        r_fd, w_fd = os.pipe()
-        test.addCleanup(os.close, r_fd)
-        test.addCleanup(os.close, w_fd)
-        self._fd = r_fd
-        self.out_path = out_path
-        self.chunks = list(chunks)
-        self.text = "[s1/1] START\n\n"
-        self.eof = False
-        self.interrupted = False
-        self.rc = None
-        self.duration_s = 0.0
-        self.op_timings = []
-        self.failed_step = None
-
-    def fileno(self):
-        return None if self.eof else self._fd
-
-    def read_chunk(self):
-        if not self.chunks:
-            self.eof = True
-            return False
-        self.text += self.chunks.pop(0)
-        return True
-
-    def live_text(self):
-        return self.text
-
-    def live_operations(self):
-        return [{"step": 1, "tag": "exec", "desc": "say hi", "duration_ms": 250, "line": 1, "end_line": 1}]
-
-    def active_operation(self):
-        return {"step": 2, "tag": "exec", "desc": "say bye", "total": 2}
-
-    def elapsed(self):
-        return 1.5
-
-    def interrupt(self):
-        self.interrupted = True
-
-    def finish(self):
-        self.out_path.write_text(self.text + "\n[s1/1] END (1.5s)\n", encoding="utf-8")
-        self.rc, self.duration_s = 0, 1.5
-        return 0
-
-
-class TestUiDialogueLiveExecution(RunBlockTestCase):
-    """In-place script executing: live Output/Log sections, running dialogue, and END STEP transition."""
-
-    def _script(self):
+    def _view(self, keys, **kw):
         sdir = self.mod.start_session("s1")
         step_dir = sdir / "1"
         step_dir.mkdir(parents=True)
         script = step_dir / "block.sh"
-        script.write_text("echo hi\necho bye\n", encoding="utf-8")
-        return sdir, script, step_dir / "out"
-
-    def _view(self, sdir, script, keys, executor, **kw):
+        script.write_text("echo hi\n", encoding="utf-8")
         it = iter(keys)
-        tty_w = io.StringIO()
         with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(it)), \
              unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 60)), \
              unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True):
-            res = self.mod._show_info_view(
-                title_kind="START STEP", label="s1/1", tty_r=io.StringIO(), tty_w=tty_w, sdir=sdir,
-                script_path=script, edit_target=script, dialogue="start", executor=executor, **kw,
+            return self.mod._show_info_view(
+                title_kind="START STEP", label="s1/1", tty_r=io.StringIO(), tty_w=io.StringIO(), sdir=sdir,
+                script_path=script, edit_target=script, dialogue="start", **kw,
             )
-        return res, tty_w.getvalue().split("\033[H")
 
-    def test_live_sections_stream_log_and_completed_operations(self):
-        sdir, script, out = self._script()
-        live = _FakeLiveRun(self, out, [])
-        live.text += "hello\n"
-        sections = self.mod.build_step_sections(
-            kind="START STEP", label="s1/1", cols=100, sdir=sdir, out_path=None, script_path=script,
-            rc=None, duration_s=None, op_timings=None, failed_step=None, summary=None, findings=None,
-            note="", sandbox_mode=None, extra_lines=None, edited=None, log_view="output", live=live,
-        )
-        by_name = {s["name"]: s for s in sections}
-        self.assertEqual(
-            by_name["Output Log"]["lines"],
-            ["  ▸ [1/2] [exec] say hi · ✓ 250ms", "  ▸ [2/2] [exec] say bye · running", "  ", "  hello"],
-        )
-        self.assertEqual(sum("say hi" in ln for ln in by_name["Output"]["lines"]), 1)
-        self.assertEqual(by_name["Output"]["full"].count("  hello"), 1)
-
-    def test_approved_step_runs_in_place_then_switches_to_end_step_dialogue(self):
-        sdir, script, out = self._script()
-        live = _FakeLiveRun(self, out, ["hi\n", "bye\n"])
-        res, frames = self._view(sdir, script, ["enter", "wake", "back", "wake", "wake", "back", "copy"], lambda: live)
-        self.assertEqual(res["action"], "back")
-        self.assertEqual(res["reopen"]["rc"], 0)
-        self.assertEqual(res["reopen"]["dialogue"], "end")
-        self.assertFalse(live.interrupted)
-        running = frames[2]
-        self.assertEqual(running.count("› Stop execution (SIGINT)"), 1)
-        self.assertGreaterEqual(running.count("[exec] say bye"), 1)
-        self.assertEqual(frames[4].count("Script is running; wait for it"), 1)
-        last = frames[-1]
-        self.assertEqual(last.count("Step 1: Output [LATEST] · ok (1.5s)"), 1)
-        self.assertEqual(last.count("› Copy to clipboard"), 1)
-        self.assertEqual(out.read_text(encoding="utf-8").count("bye"), 1)
-
-    def test_running_dialogue_interrupts_the_child_only_after_confirmation(self):
-        sdir, script, out = self._script()
-        live = _FakeLiveRun(self, out, [])
-        res, frames = self._view(sdir, script, ["enter", "enter", "esc", "wake", "back", "copy"], lambda: live)
-        self.assertFalse(live.interrupted)
-        self.assertGreaterEqual(frames[3].count(self.mod.INTERRUPT_CONFIRM), 1)
-        self.assertEqual(res["action"], "back")
-        live = _FakeLiveRun(self, out, [])
-        res, _ = self._view(sdir, script, ["enter", "enter", "copy", "wake", "back", "copy"], lambda: live)
-        self.assertTrue(live.interrupted)
-        self.assertEqual(res["action"], "back")
-
-    def test_autostart_runs_the_step_in_place_without_a_decision(self):
-        sdir, script, out = self._script()
-        live = _FakeLiveRun(self, out, ["hi\n", "bye\n"])
-        res, _ = self._view(sdir, script, ["wake", "back", "wake", "wake", "back", "copy"], lambda: live, autostart=True)
-        self.assertEqual(res["action"], "back")
-        self.assertEqual(res["reopen"]["dialogue"], "end")
-        self.assertEqual(out.read_text(encoding="utf-8").count("bye"), 1)
-
-    def test_executor_deferral_returns_the_plain_decision(self):
-        sdir, script, _ = self._script()
-        res, _ = self._view(sdir, script, ["enter"], lambda: None)
+    def test_execute_script_returns_the_plain_decision(self):
+        res = self._view(["enter"])
         self.assertEqual((res["action"], res["decision"]), ("decision", "yes"))
         self.assertNotIn("reopen", res)
+
+    def test_autostart_returns_the_decision_without_a_key(self):
+        res = self._view([], autostart=True)
+        self.assertEqual((res["action"], res["decision"]), ("decision", "yes"))
 
 
 if __name__ == "__main__":
