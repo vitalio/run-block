@@ -854,7 +854,6 @@ def _meter_line(view: InfoViewState) -> str:
     stats = stats if isinstance(stats, dict) else {}
     return context_meter_text(
         used=session_context_tokens(sdir),
-        limit=0,
         step=step or None,
         tok_in=tok_in,
         tok_out=tok_out,

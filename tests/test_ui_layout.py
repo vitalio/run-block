@@ -94,13 +94,13 @@ class TestUiLayout(RunBlockTestCase):
 
     def test_context_meter_text(self):
         self._env(color=False)
-        text = self.mod.context_meter_text(used=36_000, limit=120_000, step="2", tok_in=1200, tok_out=4500, steps=2, total_s=3.5)
+        text = self.mod.context_meter_text(used=36_000, step="2", tok_in=1200, tok_out=4500, steps=2, total_s=3.5)
         self.assertEqual(
             text,
-            "Context ▰▰▰▱▱▱▱▱▱▱ ~36.0k / 120.0k (30%)   Step 2: ↓~1.2k tok (in)  ↑~4.5k tok (out)   Steps: 2 · Total: 3.5s",
+            "Context ~36.0k   Step 2: ↓~1.2k tok (in)  ↑~4.5k tok (out)   Steps: 2 · Total: 3.5s",
         )
         self.assertEqual(
-            self.mod.context_meter_text(used=900, limit=0, step=None, tok_in=0, tok_out=0, steps=0, total_s=0.0),
+            self.mod.context_meter_text(used=900, step=None, tok_in=0, tok_out=0, steps=0, total_s=0.0),
             "Context ~900   Steps: 0 · Total: 0ms",
         )
 

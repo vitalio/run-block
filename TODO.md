@@ -1,3 +1,11 @@
+### 🔎 [REVIEW] F157: Remove stale chat.json fixtures from archive tests
+
+> - **Note:** Removed stale chat.json fixtures and the placeholder context meter limit
+
+tests/test_inspect_cmd.py (around lines 505-569) and tests/test_cli.py (around lines 1279-1341) still create and assert chat.json as a session archive member, although chat.json is no longer produced or read. Also src/ui_ribbon.py and src/ui_sections.py pass a hardcoded limit of 0 to the context meter, a placeholder left after the compaction threshold was removed. Impact: tests describe a removed artifact; low severity.
+
+---
+
 ### 🎯 [NEXT] F158: Make the large-output warning threshold a byte setting
 
 - Bump: `MINOR`
@@ -6,12 +14,6 @@
 - Acceptance criteria:
   - Payloads above the setting show the same red confirmation as before, smaller ones do not; the default keeps today behavior; invalid values fall back to the default.
   - `--config` lists the new key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
-### 🎯 [NEXT] F157: Remove stale chat.json fixtures from archive tests
-
-tests/test_inspect_cmd.py (around lines 505-569) and tests/test_cli.py (around lines 1279-1341) still create and assert chat.json as a session archive member, although chat.json is no longer produced or read. Also src/ui_ribbon.py and src/ui_sections.py pass a hardcoded limit of 0 to the context meter, a placeholder left after the compaction threshold was removed. Impact: tests describe a removed artifact; low severity.
 
 ---
 
