@@ -1,16 +1,3 @@
-### 🔎 [REVIEW] B53: Roll the version back to the 0.x line
-
-> - **Note:** VERSION reset to 0.62.0 (next MINOR after v0.61.0); built run regenerated; no 1.x strings in docs or scripts
-
-- Bump: `MINOR` (computed from the reset base below)
-- Affected files/symbols: `VERSION`, `src/header.py` (`VERSION`), built `run`, `README.md` and `install.sh` if they mention `1.x`.
-- The `1.0.0` / `1.0.1` releases were cut by mistake: the project is still in active development and stays on `0.x`. Reset the `VERSION` base to the last `0.x` release (`v0.61.0`) so the next release continues the `0.x` line and carries all changes made since.
-- Acceptance criteria:
-  - `VERSION` and `VERSION` in `src/header.py` and the built `run` agree and have major `0`; no `1.x` version strings remain in docs or scripts.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning
 
 > - **Depends on:** `F153`
