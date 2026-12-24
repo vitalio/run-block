@@ -58,6 +58,26 @@ class TestSafety(RunBlockTestCase):
         self.assertNotIn("Line ", box)
         self.assertIn("[y/n] · e(dit)/i(nfo):", box)
 
+    def test_summary_keeps_clauses_after_leading_set_echo_printf(self):
+        rb_mod = load_module()
+        cases = {
+            "set -e; git status": ["git status"],
+            "echo a; rm -rf x": ["rm -rf x"],
+            "printf a && git status": ["git status"],
+            "cd D && set -e; python3 build.py": ["python3 build.py"],
+            "set -e": [],
+            "echo a": [],
+            "echo 'a; rm x'": [],
+        }
+        for script, expected in cases.items():
+            with self.subTest(script=script):
+                ops = rb_mod.summarize_script_actions(script, Path("/tmp"))["operations"]
+                texts = [o[1] for o in ops]
+                for exp in expected:
+                    self.assertTrue(any(exp in x for x in texts), msg=texts)
+                if not expected:
+                    self.assertEqual(texts, [])
+
     def test_custom_safety_rules_and_disable(self):
         os.environ["RUN_BLOCK_SAFETY_DISABLE"] = "external-write"
         os.environ["RUN_BLOCK_SAFETY_RULES"] = r"prod-db=\bpsql\b.*prod; privilege-system=\bsudo\s+reboot\b"

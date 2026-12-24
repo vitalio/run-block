@@ -374,6 +374,19 @@ def _split_cd_tail(arg: str) -> tuple[str, str]:
     return arg.strip(), ""
 
 
+def _split_first_clause(stmt: str) -> tuple[str, str]:
+    """Splits a statement at the first top-level unquoted `;`, `&&` or `||`."""
+    depth = 0
+    for i, ch in _unquoted_chars(stmt):
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth > 0:
+            depth -= 1
+        elif depth == 0 and (ch == ";" or stmt[i : i + 2] in ("&&", "||")):
+            return stmt[:i].strip(), stmt[i:].lstrip(";|& \t")
+    return stmt.strip(), ""
+
+
 def _split_leading_env_prefix_details(stmt: str) -> tuple[list[str], str, tuple[str, str] | None]:
     orig = stmt.strip()
     if not orig or orig.startswith("#"):
@@ -765,9 +778,12 @@ def summarize_script_actions(
         st_code = _strip_unquoted_comment(st).strip()
         if not st_code:
             return
-        if re.match(r"^(?:echo|printf)\b", st) and not _has_unquoted_redirect(st):
-            return
-        if re.match(r"^set\s+[+-][A-Za-z]", st_code):
+        head, tail = _split_first_clause(st_code)
+        if (
+            re.match(r"^(?:echo|printf)\b", head) and not _has_unquoted_redirect(head)
+        ) or re.match(r"^set\s+[+-][A-Za-z]", head):
+            if tail:
+                _classify_shell_stmt(tail, line_no, end_no, in_func=in_func)
             return
         if st_code == "(":
             dir_stack.append(cur_group_dir)
