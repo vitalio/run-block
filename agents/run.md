@@ -10,6 +10,11 @@ git status -sb
 RUN_BLOCK
 ```
 
+Before each block, state its intent in 1-3 short sentences of reasoning: what
+the block will do and why (for `--fix`, what is being corrected). `{{cmd:run}}`
+shows this text as the step reasoning in `START STEP` and saves it to
+`<step>/plan.md`.
+
 ### CRITICAL — STRICT LAYOUT & MARKDOWN FENCE RULES
 
 1. ONE BLOCK PER MESSAGE, ALWAYS AT THE VERY END (BATCH COMMANDS INSIDE IT):
