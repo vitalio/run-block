@@ -1,16 +1,3 @@
-### 🔎 [REVIEW] F158: Make the large-output warning threshold a byte setting
-
-> - **Note:** Large-output warning threshold is now the large_output_bytes setting
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/ui.py` (`LARGE_OUTPUT_WARN_BYTES`), `src/ui_prompt.py` (`LARGE_OUTPUT_WARN_LABEL`), `src/ui_dialogue.py`, `src/ui_ribbon.py`, `src/config.py`, `src/header.py`, `README.md`, `tests/test_ui_dialogue.py`, `tests/test_ui_prompt.py`.
-- Turn the hard-coded `LARGE_OUTPUT_WARN_BYTES` into the setting `large_output_bytes` (`RUN_BLOCK_LARGE_OUTPUT_BYTES`, default `100000`, allowed in `PROJECT_SETTING_ALLOWLIST`). The unit is bytes of the outbound payload (`step_payload()` / `clipboard_payload()`), so no token estimation is involved. The warning keeps requiring an explicit `y`; the label shows the configured size.
-- Acceptance criteria:
-  - Payloads above the setting show the same red confirmation as before, smaller ones do not; the default keeps today behavior; invalid values fall back to the default.
-  - `--config` lists the new key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F162: Limit git-history to mutating stash/notes subcommands
 
 - Bump: `PATCH`
