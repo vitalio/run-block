@@ -1,3 +1,12 @@
+### ✅ [DONE] F156: Execute proposed fix steps and write --json-out for --fix
+
+> - **Depends on:** `F155`
+> - **Note:** 2026-12-24, Review passed: build check and 411 tests OK; --fix runs proposed fix steps with --json, --json-out, --expect-sha256
+
+Problem: `--propose --fix-target` materializes `fix.py` with outcome `proposed`, but `run --fix` still takes the patch from stdin, and `--json` / `--json-out` / `--expect-sha256` apply only to `<session>/<step>` blocks. Impact: a driver cannot approve and execute a proposed fix step through the JSON contract.
+
+---
+
 ### ✅ [DONE] F155: Document the proposed step outcome in AGENTS.md and show it in step cards
 
 > - **Note:** 2026-12-24, Review passed: AGENTS.md lists proposed outcome, format_step_status labels it, START STEP reasoning test added; build and 408 tests OK
@@ -325,39 +334,7 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 
 ---
 
-### ✅ [DONE] F141: Simplify shell_lex.py and fail-closed python -c risk scanning
-
-> - **Depends on:** `F136`
-> - **Note:** 2026-12-24, Verified remote-exec -c revert, AGENTS.md advisory boundaries, valid Bash 3.2 fail-closed fixtures (51/51 pass bash -n), negative echo/grep checks, build check, and 380 passing tests
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/safety.py` (`RISK_RULES`), `tests/test_safety.py`, `AGENTS.md`.
-- Context (already delivered and verified in `4374d20` and `43d5aa5`):
-  - Removed the 14 legacy lexer/extractor symbols (`_extract_py_dash_c_from_shell()`, `_scan_embedded_cmd_subs_in_token()`, `_PY_EXEC_NAME_RE`, `_PY_SHORT_FLAGS_RE`, `_PY_SHORT_DASH_C_RE`, `_PY_ATTACHED_DASH_C_RE`, `_DP_CACHE`, `_populate_dp_run()`, `_scan_double_paren()`, `_is_subshell_double_paren()`, `_normalize_legacy_frame()`, `_decode_clean_shell_literal()`, `_unquote_dynamic_dash_c_token()`, `_iter_shell_cmd_subs()`), keeping `src/shell_lex.py` + `src/safety.py` at `3,064L` (below the pre-`B46` `3,315L` baseline).
-  - Coarsened `_SHELL_EXEC_CMD_RE` (`src/safety.py:125-130`) to match `python` / `python3` / `python3.x` followed by `-<flags>c` without option/redirection grammar or trailing `\b` (catching quoted `-W`/`-X`/redirection args and attached redirections including `&>/dev/null`).
-  - Excluded bare AST-scanned `python`/`python3 -c` stubs from unmasking unrelated trailing single-quoted segments (`src/safety.py:1232-1246`), while keeping trailing active commands and chained wrapped `python3 -c` calls detected.
-  - Stopped `__RB_STEP__` markers after unclosed parameter expansions (`unclosed_param`) in `src/shell_lex.py:770-776` and `src/shell_lex.py:1617-1618`.
-  - Preserved `summarize_script_actions()`, `_split_leading_env_prefix_details()`, heredoc AST analysis, `< 50 ms` deep-nesting scaling, and passing checks (`bash -n install.sh`, `python3 build.py --check`, `380` unit tests on Bash 3.2.57 / Python 3.9.6).
-- Remaining work (explicit advisory-scanner boundary; no Bash grammar or backslash-escape emulation):
-  1. **Revert `RISK_RULES` `remote-exec` attached-`-c` widening (`src/safety.py:57`):**
-     - Restore `\b(?:eval|exec|__import__)\s*\(` (replacing `(?:\b|(?:^|[\s\\])-[{_PY_NONARG_FLAG_CHARS}]*c)`), so unrelated commands such as `echo -ceval('1')` and `grep -ceval(1) file.txt` stop triggering `remote-exec` while quoted forms (`python3 -c'eval(1)'`, `env FOO=1 python3 -BIRc'eval("1+1")'`) keep matching via `\b`.
-  2. **Record explicit static-scanner boundary (`AGENTS.md`):**
-     - In `Cross-File Invariants` (`Shell lexing & static risk triage vs OS sandbox`), state explicitly that `scan_script_risks()` does not guarantee detection of backslash-escaped Python code outside quotes (such as `python3 -cimport\ os\;os.remove\('/tmp/x'\)` or `python3 -ceval\('1+1'\)`) or quoted executable names (such as `'python3' -c '...'`), because runtime isolation is enforced by `src/sandbox.py`.
-  3. **Fix invalid Bash fixtures and add negative regression checks (`tests/test_safety.py:1199-1206`):**
-     - Remove or replace the 4 invalid Bash syntax test entries (`attached_dunder_import`, `attached_bc_dunder_import`, `attached_eval`, `attached_exec`, which fail `bash -n -c` with exit `2`).
-     - Keep valid Bash 3.2 quoted/env/chained attached-flag fail-closed tests (and verify every added or edited shell fixture passes `bash -n -c`).
-     - Add negative checks verifying `echo -ceval('1')` and `grep -ceval(1) file.txt` return `[]`, while quoted forms such as `python3 -c'eval(1)'` and `env FOO=1 python3 -BIRc'eval("1+1")'` remain detected.
-- Out of scope (accepted advisory-scanner limitations; do not reopen `F141` for these):
-  - Backslash-escaped Python calls outside quotes (e.g. `os.remove\(`, `eval\(`), quoted executable names (`'python3' -c`, `"python3" -c`), non-command-position mentions (`echo python3 -c 'rm -rf /tmp/x'`), and non-`-c` script flags (`python3 -m unittest -c '...'`, `python3 tool.py -c '...'`).
-  - Pre-existing `_split_leading_env_prefix()` cleanup (tracked in `F143`) and `#` comments containing single-quoted risk text.
-- Acceptance criteria:
-  - `src/safety.py:57` uses `\b(?:eval|exec|__import__)\s*\(`; `echo -ceval('1')` and `grep -ceval(1) file.txt` return `[]`, and `python3 -c'eval(1)'` / `env FOO=1 python3 -BIRc'eval("1+1")'` remain flagged as `remote-exec`.
-  - `AGENTS.md` documents the backslash-escaped out-of-quote Python and quoted-executable exclusions under `Shell lexing & static risk triage vs OS sandbox`.
-  - All added or modified shell fixtures in `tests/test_safety.py` pass `bash -n -c` (exit `0`).
-  - `src/shell_lex.py` unclosed `${...}` marker-stop behavior and bare-tail masking stay intact, and `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -m unittest discover -s tests` pass on Bash 3.2+.
-
----
-
+- ✅ [DONE] F141: Simplify shell_lex.py and fail-closed python -c risk scanning — *2026-12-24, Verified remote-exec -c revert, AGENTS.md advisory boundaries, valid Bash 3.2 fail-closed fixtures (51/51 pass bash -n), negative echo/grep checks, build check, and 380 passing tests* · depends: `F136`
 - ✅ [DONE] F142: Add --system and --user bundle split output to run --show — *2026-12-24, verified: split_bundle_by_scope() extracted to src/bundle_plan.py with default Bash-rule preservation and no EMBEDDED_RULE_API ref, split_bundle_for_api() delegates cleanly, run --show [<session>[/0]] --system|--user outputs raw scope text for active/archived sessions with help and README docs, build check and 380 tests pass (892d72b)*
 - ✅ [DONE] F136: Extract compact shell lexer and simplify static python -c risk scanning — *2026-12-23, Verified 375f8ea (Bash 3.2 case syntax test fix); 378 tests, build --check, and install.sh pass* · depends: `B38`, `F135 -> F137 -> B44 -> B45 -> F139`
 - ❌ [CANCELED] B46: Scan Python AST risks on env-prefixed and env-wrapped python -c commands — *2026-12-23, Folded into F136 under simplified direct-AST + fail-closed RISK_RULES static scanner boundary* · depends: `F136`
