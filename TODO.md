@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F151: Remove the built-in LLM API client and decouple the UI and CLI from src/agent.py
+### 🔎 [REVIEW] F151: Remove the built-in LLM API client and decouple the UI and CLI from src/agent.py
 
 > - **Depends on:** `F149`, `F150`
+> - **Note:** Removed src/agent.py and tests/test_agent.py; UI no longer reads chat.json
 
 - Bump: `MAJOR`
 - Affected files/symbols: `src/agent.py`, `tests/test_agent.py`, `src/ui_ribbon.py`, `src/ui_sections.py`, `src/ui_prompt.py`, `src/cli.py`, `src/bundle.py`, `src/header.py`, `build.py` (`MODULE_ORDER`), `src/session_meta.py`.

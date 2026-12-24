@@ -450,7 +450,7 @@ class TestUiPrompt(RunBlockTestCase):
         self.assertEqual(scroll_out.count("\033[?1049h"), 1)
         self.assertEqual(scroll_out.count("\033[?1049l"), 1)
         self.assertIn("l(og) · [Bundle] Part", scroll_out)
-        self.assertIn(" 2-2/", scroll_out)
+        self.assertIn(" 2-3/", scroll_out)
         self.assertIn("Skipped clipboard copy.", scroll_out)
 
         # Enter inside fullscreen copies the bundle in place; leaving the TUI keeps the inline card

@@ -995,7 +995,7 @@ class TestBundle(RunBlockTestCase):
         b0 = (sdir / "0").read_text(encoding="utf-8")
         _, sys_doc = self.mod.extract_bundle_part(plan, b0, 2)
         self.assertIn(decoy_full.strip(), sys_doc)
-        split = self.mod.split_bundle_for_api(sdir)
+        split = self.mod.split_bundle_scope_for_transport(sdir, "api_tool")
         self.assertIn("docs/FORMAT.md", split["system"])
         self.assertIn(decoy_full.strip(), split["system"])
 

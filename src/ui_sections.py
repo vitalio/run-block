@@ -487,33 +487,14 @@ def build_step_sections(
     return sections
 
 
-def _chat_step_turn(sdir: Path | None, label: str) -> tuple[dict[str, object], int | None]:
-    """Locate the API assistant turn that proposed this step in <session>/chat.json."""
-    if sdir is None or "/" not in label or not chat_file_path(sdir).is_file():
-        return {}, None
-    chat = read_session_chat(sdir)
-    messages = chat.get("messages") if isinstance(chat, dict) else None
-    step = label.split("/", 1)[1]
-    if isinstance(messages, list):
-        for idx, msg in enumerate(messages):
-            if isinstance(msg, dict) and msg.get("role") == "assistant" and str(msg.get("step") or "") == step:
-                return chat, idx
-    return (chat if isinstance(chat, dict) else {}), None
-
-
 def model_response_text(sdir: Path | None, label: str, step_dir: Path | None) -> str:
     raw = step_dir / STEP_REPLY_RAW_FILE if step_dir is not None else None
     if raw is not None and raw.is_file():
         return _read_bytes(raw).decode("utf-8", errors="replace")
-    chat, idx = _chat_step_turn(sdir, label)
-    return json.dumps(chat["messages"][idx], indent=2, ensure_ascii=False) + "\n" if idx is not None else ""
+    return ""
 
 
 def model_thinking_text(sdir: Path | None, label: str, reasoning: str) -> str:
-    chat, idx = _chat_step_turn(sdir, label)
-    thinking = chat["messages"][idx].get("thinking") if idx is not None else None
-    if isinstance(thinking, dict) and str(thinking.get("thinking") or "").strip():
-        return str(thinking["thinking"])
     return reasoning
 
 
@@ -833,11 +814,9 @@ def step_token_flow(step_dir: Path | None) -> tuple[int, int]:
 
 
 def session_context_tokens(sdir: Path | None) -> int:
-    """Estimated context size: the API chat when present, else the bundle plus each step's reply and payload."""
+    """Estimated context size: the bundle plus each step's reply and payload."""
     if sdir is None:
         return 0
-    if chat_file_path(sdir).is_file():
-        return estimate_chat_tokens(read_session_chat(sdir))
     total = _text_tokens(sdir / "0")
     for hist_label in session_history_labels(sdir):
         step = hist_label.split("/", 1)[1]
@@ -875,7 +854,7 @@ def _meter_line(view: InfoViewState) -> str:
     stats = stats if isinstance(stats, dict) else {}
     return context_meter_text(
         used=session_context_tokens(sdir),
-        limit=_effective_compact_threshold(),
+        limit=0,
         step=step or None,
         tok_in=tok_in,
         tok_out=tok_out,
@@ -904,7 +883,7 @@ def _sections_key(view: InfoViewState, state: PanelState, script: Path | None, c
     """Cache key of the built step sections: view inputs, Log views, step files, and live output progress."""
     step_dir = script.parent if script is not None else (view.out_path.parent if view.out_path is not None else None)
     sdir = view.resolved_sdir
-    session_files = (sdir / "0", sdir / "meta.json", chat_file_path(sdir)) if sdir is not None else ()
+    session_files = (sdir / "0", sdir / "meta.json") if sdir is not None else ()
     live_mark: object = None
     if view.live is not None:
         rev = getattr(view.live, "revision", None)

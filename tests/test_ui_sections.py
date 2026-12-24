@@ -287,18 +287,6 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(self.mod.model_response_text(sdir, "s1/1", sdir / "1"), "")
         self.assertEqual(self.mod.model_thinking_text(sdir, "s1/2", "Think two."), "Think two.")
 
-        # API sessions: response/thinking come from the step's assistant turn
-        chat = {
-            "system": "SYS",
-            "messages": [
-                {"role": "user", "content": "U0"},
-                {"role": "assistant", "step": "1", "content": "A1", "thinking": {"thinking": "T1"}},
-            ],
-        }
-        self.mod.chat_file_path(sdir).write_text(json.dumps(chat), encoding="utf-8")
-        self.assertEqual(self.mod.model_response_text(sdir, "s1/1", sdir / "1").count("A1"), 1)
-        self.assertEqual(self.mod.model_thinking_text(sdir, "s1/1", "plan"), "T1")
-        self.assertEqual(self.mod.model_response_text(sdir, "s1/2", sdir / "2"), "RAW-REPLY-2\n")
 
     def test_term_log_parts_interleave_headers_and_keep_unindexed_lines(self):
         sdir = self.mod.start_session("s1")
