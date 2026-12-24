@@ -1,3 +1,16 @@
+### ✅ [DONE] F168: Add output and prompt fields to the step JSON result
+
+> - **Note:** 2026-12-24, Review passed: output/prompt fields verified, tool_result unchanged, build and 424 tests pass
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/json_api.py` (`step_result_doc()`), `src/ui_prompt.py` (`step_payload()`), `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`, `README.md`, tests.
+- The step result document (`--json`, `--json-out`, `--headless --json`) gets `output` (step output payload without `prompt.md`, same resolution rules as `step_payload()`) and `prompt` (text of `<step>/prompt.md` or null). `tool_result` stays unchanged and equals `output` plus the prompt part, so existing consumers keep working. For `not-run` / `aborted` steps `output` is the `NOT RUN` line.
+- Acceptance criteria:
+  - Tests cover a step with and without `prompt.md`, an attachment target, and a not-run step with a prompt; `tool_result` is byte-identical to before.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F163: Refresh ADR 0005 wording after profile shim removal
 
 > - **Note:** 2026-12-24, review passed: ADR 0005 section 7 refreshed, no stale MAJOR/deprecation claims; build check and 422 tests pass
@@ -280,24 +293,7 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 
 ---
 
-### ✅ [DONE] F148: Add run --propose, --reject, reasoning flags, and script hashes
-
-> - **Depends on:** `F144`
-> - **Note:** 2026-12-24, review passed: propose/reject/reasoning verified, 415 tests and build check pass
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/cli.py`, `src/runner.py` (`cmd_normal()`), `src/fix.py` (`cmd_fix()`, `validate_fix_ast()`), `src/safety.py` (`analyze_script()`), `src/session_meta.py`.
-- Implement ADR 0005 section 4 proposal and rejection:
-  - `run --propose --json [--session S] [--fix-target REF] [--reasoning TEXT | --reasoning-file PATH] [--transport api_tool] < script` materializes the next step (`block.sh` or `fix.py`, `plan.md`, `meta.json` with `"outcome": "proposed"` and `proposed_sha256`) and returns `step`, `proposed_sha256`, `plan`, `findings`.
-  - `run --reject <session>/<step> [-m REASON] --json` moves only `proposed` steps to `not-run`; any other state returns `step_not_proposed` with the current outcome and mutates nothing; the result carries `tool_result` `[<session>/<step>] NOT RUN: ...`.
-  - `--reasoning` / `--reasoning-file` also work on normal and `--fix` steps and render in `START STEP`.
-- Acceptance criteria:
-  - Tests cover propose for bash and `--fix` steps, syntax and AST failures, `findings`, reasoning persistence, reject of `proposed`, and `step_not_proposed` for executed, rejected, and missing steps.
-  - `--plan` stays stateless and unchanged.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F148: Add run --propose, --reject, reasoning flags, and script hashes — *2026-12-24, review passed: propose/reject/reasoning verified, 415 tests and build check pass* · depends: `F144`
 - ✅ [DONE] F144: Add common --json envelope, session --json commands, --no-archive, and ext/ artifacts for external brokers — *2026-12-24, Review passed: envelope, session --json commands, --no-archive, --report-file and ext/ round trip verified; build and 403 tests pass* · depends: `B50`
 - ✅ [DONE] B50: Parse only the cd target before compound operators in _classify_shell_stmt — *2026-12-24, review passed: cd target split from tail, tests and build check pass* · depends: `F147`
 - ✅ [DONE] F147: Add e(dit) to END STEP, NOT RUN, SYNTAX ERROR and other inline cards — *2026-12-24, Review passed: e(dit) offered on END STEP/NOT RUN/SYNTAX ERROR cards when artifact exists, reuses _edit_inline, tests/docs/ADR updated; build and 394 tests pass* · depends: `F146`
