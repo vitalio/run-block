@@ -1,20 +1,3 @@
-### 🔎 [REVIEW] B56: Remove internal tool and company references from the tree; keep run-block abstract
-
-> - **Note:** Neutralized ADR references; added tool-agnostic rule and denylist scan to AGENTS.md
-
-Problem: `docs/adr/0005-json-runner-contract-and-api-client-extraction.md` names an internal agent extension and host path (two occurrences, in the Context and Consequences/ownership sections). `run-block` must stay a generic tool and never name internal tools, hosts, home-directory paths, or the owning company.
-
-Affected: `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`, `AGENTS.md`, `TODO.md`, `TODO_ARCHIVE.md`, any other tracked file found by the scan.
-- Replace each reference with neutral wording (for example "an external frontend extension", "an external broker") or drop the sentence; keep the contract details.
-- Edit backlog text only through `todo` (`--edit`, `--append`); if an archived card cannot be edited that way, reword the offending sentence in the smallest possible change and re-run `todo --check`.
-- Add a rule to `AGENTS.md`: the repository, docs, tests, task text, and commit messages stay tool-agnostic and never name internal tools, hosts, home-directory paths, or the owning company; a case-insensitive scan against a local denylist is part of verification. The rule must not list the forbidden names.
-
-Acceptance criteria:
-- `git grep -i -f <denylist>` over all tracked files finds nothing; the denylist is a local file kept outside the repository (for example under `$XDG_CONFIG_HOME`), and `AGENTS.md` describes the scan without the names.
-- `todo --check` and the test suite pass.
-
----
-
 ### 🎯 [NEXT] F173: Publish with a history free of internal references
 
 > - **Depends on:** `B56`
