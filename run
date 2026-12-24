@@ -4110,10 +4110,17 @@ def _is_valid_core_cmd(cand: str) -> bool:
 
 def _split_cd_tail(arg: str) -> tuple[str, str]:
     """Splits a cd argument at the first unquoted `&&`, `||`, `;` or `|`."""
+    head, tail = arg, ""
     for i, ch in _unquoted_chars(arg):
         if ch in ";|" or (ch == "&" and arg[i + 1 : i + 2] == "&"):
-            return arg[:i].strip(), arg[i:].lstrip(";|& \t")
-    return arg.strip(), ""
+            head, tail = arg[:i], arg[i:].lstrip(";|& \t")
+            break
+    for i, ch in _unquoted_chars(head):
+        if (ch in "<>&" or ch.isdigit()) and (i == 0 or head[i - 1] in " \t"):
+            if re.match(r"\d*(?:&>>?|[<>]&?|>>)", head[i:]):
+                head = head[:i]
+                break
+    return head.strip(), tail
 
 
 def _split_first_clause(stmt: str) -> tuple[str, str]:

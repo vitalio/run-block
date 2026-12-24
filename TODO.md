@@ -1,4 +1,6 @@
-### 🎯 [NEXT] B54: Strip shell redirections from the cd target in BLOCK PLAN and START STEP Workdir line
+### 🔎 [REVIEW] B54: Strip shell redirections from the cd target in BLOCK PLAN and START STEP Workdir line
+
+> - **Note:** Strip redirections from cd target
 
 - Bump: `PATCH`
 - Affected files/symbols: `src/safety.py` (`_split_cd_tail()`, `_classify_shell_stmt()` cd branch), `tests/test_safety.py`, `tests/test_ui.py`.

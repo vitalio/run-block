@@ -709,6 +709,10 @@ class TestSafety(RunBlockTestCase):
             ("other_and", "cd ../other && rm -rf build\n", ["../other"], "rm -rf build"),
             ("semicolon", "cd ../other; rm -rf build\n", ["../other"], "rm -rf build"),
             ("quoted_sep", 'cd "../a;b" && ls x\n', ["../a;b"], "ls x"),
+            ("redir_workdir", f"cd {work_dir} 2>/dev/null && rm -rf build\n", [], "rm -rf build"),
+            ("redir_other", "cd /other 2>/dev/null && rm -rf build\n", ["/other"], "rm -rf build"),
+            ("redir_append_all", "cd /other &>>f && rm -rf build\n", ["/other"], "rm -rf build"),
+            ("quoted_redir", 'cd "a 2>b" && rm -rf build\n', ["a 2>b"], "rm -rf build"),
         ]
         for name, script, exp_dirs, exp_op in cases:
             with self.subTest(case=name):
