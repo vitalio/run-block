@@ -1,19 +1,7 @@
-### 🎯 [NEXT] F150: Add run --show --system --transport api_tool for the tool-protocol rule
+### 🔎 [REVIEW] F148: Add run --propose, --reject, reasoning flags, and script hashes
 
 > - **Depends on:** `F144`
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/inspect_cmd.py` (`_show_bundle_scope()`), `src/bundle_plan.py` (`split_bundle_by_scope()`), `src/header.py` (`EMBEDDED_RULE_API`, `HELP_INSPECT_COMMANDS`), `agents/run-api.md`, `README.md`.
-- Make `run --show [<session>[/0]] --system --transport api_tool` return the `[system]` scope with the `vitalio/run-block:run` Bash rule swapped for `EMBEDDED_RULE_API` via `split_bundle_by_scope()` rule-text parameters, independent of `src/agent.py`; keep `agents/run.md` the default; reword `agents/run-api.md` as a transport-neutral tool-protocol template.
-- Acceptance criteria:
-  - Tests cover the swap, the default (no swap), archived sessions, and rejection of `--transport` without `--system`.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
-### 🎯 [NEXT] F148: Add run --propose, --reject, reasoning flags, and script hashes
-
-> - **Depends on:** `F144`
+> - **Note:** Added --propose, --reject, and --reasoning flags; script hashes for execution remain with follow-up tasks
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/cli.py`, `src/runner.py` (`cmd_normal()`), `src/fix.py` (`cmd_fix()`, `validate_fix_ast()`), `src/safety.py` (`analyze_script()`), `src/session_meta.py`.
@@ -24,6 +12,19 @@
 - Acceptance criteria:
   - Tests cover propose for bash and `--fix` steps, syntax and AST failures, `findings`, reasoning persistence, reject of `proposed`, and `step_not_proposed` for executed, rejected, and missing steps.
   - `--plan` stays stateless and unchanged.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] F150: Add run --show --system --transport api_tool for the tool-protocol rule
+
+> - **Depends on:** `F144`
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/inspect_cmd.py` (`_show_bundle_scope()`), `src/bundle_plan.py` (`split_bundle_by_scope()`), `src/header.py` (`EMBEDDED_RULE_API`, `HELP_INSPECT_COMMANDS`), `agents/run-api.md`, `README.md`.
+- Make `run --show [<session>[/0]] --system --transport api_tool` return the `[system]` scope with the `vitalio/run-block:run` Bash rule swapped for `EMBEDDED_RULE_API` via `split_bundle_by_scope()` rule-text parameters, independent of `src/agent.py`; keep `agents/run.md` the default; reword `agents/run-api.md` as a transport-neutral tool-protocol template.
+- Acceptance criteria:
+  - Tests cover the swap, the default (no swap), archived sessions, and rejection of `--transport` without `--system`.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
 ---
