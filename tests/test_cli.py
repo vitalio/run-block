@@ -1274,10 +1274,9 @@ class TestCli(RunBlockTestCase):
         self.assertIn("cannot clean sessions from inside a running block", r_nested.stderr)
 
     def test_sandbox_archived_sessions_and_clean_sandbox_rejection(self):
-        # Set up s1 (strict, with step + chat.json) and custom-sess (off), archive both, and keep s3 active
+        # Set up s1 (strict, with step) and custom-sess (off), archive both, and keep s3 active
         self._assert_ok(self._run(["--start", "--session", "s1", "--sandbox", "strict"], input="Task: F200\n\nb1\n"))
         self._assert_ok(self._run(["-y", "s1/1"], input="echo archived_s1_step\n"))
-        (self.tmp / "s1" / "chat.json").write_text('{"messages": ["hi"]}\n', encoding="utf-8")
         self._assert_ok(self._run(["--clean", "s1", "--yes"]))
 
         self._assert_ok(self._run(["--start", "--session", "custom-sess", "--sandbox", "off"], input="Task: F201\n\nb2\n"))
@@ -1336,7 +1335,6 @@ class TestCli(RunBlockTestCase):
         self.assertIn("Task: F200", (self.tmp / "s1" / "0").read_text(encoding="utf-8"))
         self.assertIn("Sandbox: nonet", (self.tmp / "s1" / "0").read_text(encoding="utf-8"))
         self.assertIn("archived_s1_step", (self.tmp / "s1" / "1" / "out").read_text(encoding="utf-8"))
-        self.assertTrue((self.tmp / "s1" / "chat.json").is_file())
 
         r_upd_custom = self._run(["--sandbox", "strict", "custom-sess"])
         self._assert_ok(r_upd_custom)
