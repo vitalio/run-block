@@ -1,18 +1,3 @@
-### 🔎 [REVIEW] F170: Cancel a session start from the START SESSION card (--start --confirm)
-
-> - **Depends on:** `F171`, `F172`
-> - **Note:** README documents --confirm and the cancelled marker; AGENTS.md invariant added; build and tests green
-
-Terminal task: opt-in `run --start --confirm` lets a wrapping launcher learn that the operator abandoned the session at the START SESSION card.
-
-Delivered by the prerequisites: the session `cancelled` marker with `--list`/`--clean` handling and step refusal, and the `--confirm` flag with the confirmation prompt, exit 130 and the `cancelled` json document.
-
-Remaining here: document the flag and the `cancelled` marker in `README.md`, add the cross-file invariant to `AGENTS.md`, and run `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` green.
-
-Acceptance criteria: both prerequisites done; `README.md` and `AGENTS.md` updated; embedded rules untouched; verification green.
-
----
-
 ### 🎯 [NEXT] B56: Remove internal tool and company references from the tree; keep run-block abstract
 
 Problem: `docs/adr/0005-json-runner-contract-and-api-client-extraction.md` names an internal agent extension and host path (two occurrences, in the Context and Consequences/ownership sections). `run-block` must stay a generic tool and never name internal tools, hosts, home-directory paths, or the owning company.
