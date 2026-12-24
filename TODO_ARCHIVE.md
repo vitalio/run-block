@@ -1,3 +1,23 @@
+### ✅ [DONE] F144: Add common --json envelope, session --json commands, --no-archive, and ext/ artifacts for external brokers
+
+> - **Depends on:** `B50`
+> - **Note:** 2026-12-24, Review passed: envelope, session --json commands, --no-archive, --report-file and ext/ round trip verified; build and 403 tests pass
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/cli.py` (`_dispatch_cli()`), `src/inspect_cmd.py` (`cmd_list()`, `cmd_show()`, `cmd_done()`), `src/bundle.py`, `src/session_meta.py`, `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`.
+- Implement the ADR 0005 envelope and session commands without changing default human-readable output:
+  - Add a single record builder (derived from `<session>/meta.json` and `<step>/meta.json`) and the envelope `{"schema": 1, "ok": ..., "error": {"code", "message"}}` with exit codes `0` / `1` / `2`, diagnostics on `stderr`.
+  - `run --start --json` returns `session`, `session_dir`, `workdir`, `sandbox`, `next_step`, `headers`, `bundle_plan`.
+  - `run --list [--archive] [--filter TEXT] [session] --json` and `run --show [session[/step]] [--part N | --script | --out | --system | --user] --json` read active sessions and archives in memory or restore them transparently.
+  - `run --done [session] [-m NOTE] [--report-file PATH] [--no-archive] --json` persists the full `completed_report`; `--no-archive` skips `auto_archive` so `run --clean <session>` can pack the session later.
+  - Preserve `<session>/ext/<tool>/` files through archiving and restoration.
+- Acceptance criteria:
+  - Default interactive `run` output and cards are unchanged.
+  - Unit tests cover the envelope, error codes, and `--json` schemas for `--start`, `--list`, `--show`, and `--done` (active and archived sessions, `--no-archive`, `ext/` round trip).
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] B50: Parse only the cd target before compound operators in _classify_shell_stmt
 
 > - **Depends on:** `F147`
@@ -469,21 +489,7 @@
 
 ---
 
-### ✅ [DONE] B43: Clamp non-interactive NOT RUN and SYNTAX ERROR card headers to card width
-
-> - **Depends on:** `B42`
-> - **Note:** 2026-12-22, Verified non-interactive NOT RUN and SYNTAX ERROR inline card header clamping via card_cols() max_width and TestRunner path/height parity regression tests.
-
-- Bump: `PATCH`
-- Clamp non-interactive `NOT RUN` and `SYNTAX ERROR` inline card headers in `src/runner.py`:
-  - Pass `title_kind="NOT RUN"` / `title_kind="SYNTAX ERROR"` and `max_width=max(24, card_cols() - 2)` to `build_box_body_lines(...)` in the non-interactive `NOT RUN` (`src/runner.py:240-242`) and `SYNTAX ERROR` (`src/runner.py:865-867`) branches, matching `format_clipboard_box()` (`src/ui.py:1505-1520`) and `render_start_session_card()` (`src/bundle.py:313-322`) so `format_session_header_lines()` clamps `Workdir:`, `Script:`, and `Output:` rows to at most 2 wrapped card rows ending with `…`.
-  - Add regression tests in `TestRunner` (`tests/test_runner.py`) verifying that non-interactive `NOT RUN` and `SYNTAX ERROR` cards clamp >2-row `Workdir:` and `Output:` / `Script:` paths to 2 rows with `…` within `card_cols()` and stay within the 24-row inline card height budget.
-- Acceptance criteria:
-  - Non-interactive `NOT RUN` and `SYNTAX ERROR` cards clamp long header and detail paths to 2 wrapped rows with `…`, matching interactive `format_clipboard_box()` card rendering.
-  - `bash -n install.sh`, `python3 build.py && python3 build.py --check`, and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] B43: Clamp non-interactive NOT RUN and SYNTAX ERROR card headers to card width — *2026-12-22, Verified non-interactive NOT RUN and SYNTAX ERROR inline card header clamping via card_cols() max_width and TestRunner path/height parity regression tests.* · depends: `B42`
 - ✅ [DONE] B42: Close urllib.error.HTTPError in fetch_remote_script on --update HTTP failures — *2026-12-22, Verified lazy urllib.error import, HTTPError stream closure in fetch_remote_script(), and offline HTTP 4xx/5xx ResourceWarning regression tests in TestCli.*
 - ✅ [DONE] B41: Fix macOS CI test failures (TMPDIR paths, Bash 3.2 cmdsub comments) and HTTPError cleanup — *2026-12-22, Verified macOS symlinked/long TMPDIR path bounding, START SESSION card clamping and KV continuation alignment, Bash 3.2 cmdsub comment compatibility, and HTTPError cleanup*
 - ✅ [DONE] B40: Preserve vertical tree continuation bars across wrapped multi-line rows — *2026-12-21, Verified vertical tree continuation bars and dim SGR styling across wrapped operation, box, and bundle table rows* · depends: `B39`
