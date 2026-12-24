@@ -117,6 +117,21 @@ class TestConfigSettings(RunBlockTestCase):
         os.environ["RUN_BLOCK_AUTO_CONFIRM_END_BYTES"] = "-5"
         self.assertEqual(self.mod.auto_confirm_end_bytes(), 0)
 
+    def test_auto_confirm_hold_file_setting(self):
+        self.assertEqual(self.mod.get_setting("auto_confirm_hold_file"), ("", "default"))
+        self.assertFalse(self.mod.auto_confirm_held())
+        self.assertNotIn("auto_confirm_hold_file", self.mod.PROJECT_SETTING_ALLOWLIST)
+        hold = self.proj / "hold"
+        self._write_json(self.proj / ".run-block.json", {"auto_confirm_hold_file": str(hold)})
+        os.environ["RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE"] = str(hold)
+        self.addCleanup(os.environ.pop, "RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE", None)
+        os.environ["RUN_BLOCK_AUTO_CONFIRM_START"] = "clean"
+        self.addCleanup(os.environ.pop, "RUN_BLOCK_AUTO_CONFIRM_START", None)
+        self.assertTrue(self.mod.auto_confirm_start())
+        hold.write_text("", encoding="utf-8")
+        self.assertTrue(self.mod.auto_confirm_held())
+        self.assertFalse(self.mod.auto_confirm_start())
+
     def test_project_config_ignores_privileged_keys(self):
         self._write_json(
             self.proj / ".run-block.json",

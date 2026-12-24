@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F167: Add auto_confirm_hold_file: a file that suspends every auto-confirm
+### 🔎 [REVIEW] F167: Add auto_confirm_hold_file: a file that suspends every auto-confirm
 
 > - **Depends on:** `F166`
+> - **Note:** Added auto_confirm_hold_file suspending all auto_confirm_* decisions
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/config.py` (`_SETTING_SPECS`; env and user config only, not in `PROJECT_SETTING_ALLOWLIST`), `src/ui_prompt.py` (`confirm_execution()`, `_end_auto_confirmed()`), `src/runner.py` (reopen check), `src/header.py`, `README.md`, tests.
