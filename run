@@ -64,6 +64,9 @@ HELP_SESSION_COMMANDS = (
     ("--done [session] [-m NOTE]", "Mark session completed and print END SESSION summary (later blocks ask to reopen)"),
     ("--done ... --no-archive", "Keep the completed session unpacked (pack later with --clean <session>)"),
     ("--done ... --report-file PATH", "Store the file text as the full completion report"),
+    ("--propose --json [opts]", "Materialize stdin as the next proposed step (--session S, --fix-target REF, --reasoning TEXT, --reasoning-file PATH, --transport api_tool)"),
+    ("--reject <ref> [-m TEXT] --json", "Move a proposed step to not-run (any other state: step_not_proposed, nothing changes)"),
+    ("--reasoning TEXT | -file PATH", "Reasoning for <session>/<step> and --fix runs (shown in START STEP, saved to plan.md)"),
     ("--start|--list|--show|--done --json", "Print one JSON envelope on stdout (exit 0 ok, 1 failed, 2 contract error)"),
 )
 
@@ -1104,7 +1107,7 @@ def _session_has_bundle(session_dir: Path | None) -> bool:
 
 _STEP_DIR_RE = re.compile(r"\d+(?:_\d+)?")
 _STEP_ARTIFACTS = ("block.sh", "fix.py", "out", "error", "aborted", "meta.json")
-STEP_OUTCOMES = ("ok", "failed", "syntax-error", "not-run", "aborted", "saved")
+STEP_OUTCOMES = ("ok", "failed", "syntax-error", "not-run", "aborted", "saved", "proposed")
 
 
 def _iter_session_steps(sdir: Path) -> list[Path]:
@@ -1727,6 +1730,7 @@ def write_step_meta(
     reply_transport: str | None = None,
     protocol_violations: dict[str, object] | None = None,
     prompt_injection_warning: bool = False,
+    proposed_sha256: str | None = None,
 ) -> Path:
     if outcome is None:
         outcome = "ok" if exit_code == 0 else "failed"
@@ -1735,6 +1739,8 @@ def write_step_meta(
     prev = read_step_meta(step_dir)
     if reasoning is None and isinstance(prev.get("reasoning"), str):
         reasoning = str(prev["reasoning"])
+    if proposed_sha256 is None and isinstance(prev.get("proposed_sha256"), str):
+        proposed_sha256 = str(prev["proposed_sha256"])
     meta_file = step_dir / "meta.json"
     dur_ms = max(0, int(duration_ms))
     completed = datetime.now(timezone.utc)
@@ -1764,6 +1770,8 @@ def write_step_meta(
         data["protocol_violations"] = dict(protocol_violations)
     if prompt_injection_warning:
         data["prompt_injection_warning"] = True
+    if proposed_sha256:
+        data["proposed_sha256"] = str(proposed_sha256)
     if isinstance(prev.get("usage"), dict):
         data["usage"] = dict(prev["usage"])
     payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
@@ -24872,14 +24880,15 @@ def ensure_session_bundle(
 
 
 JSON_SCHEMA = 1
-JSON_COMMANDS = ("--start", "--list", "-l", "--show", "--done")
+JSON_COMMANDS = ("--start", "--list", "-l", "--show", "--done", "--propose", "--reject")
 
 
 class JsonError(Exception):
     """Contract error reported through the --json envelope (exit code 2 by default)."""
 
-    def __init__(self, code: str, message: str, rc: int = 2) -> None:
+    def __init__(self, code: str, message: str, rc: int = 2, extra: dict[str, object] | None = None) -> None:
         super().__init__(message)
+        self.extra = dict(extra or {})
         self.code = code
         self.message = message
         self.rc = rc
@@ -24924,7 +24933,7 @@ def run_json(build_doc) -> int:
         payload = {
             "schema": JSON_SCHEMA,
             "ok": False,
-            "error": {"code": err.code, "message": err.message},
+            "error": {"code": err.code, "message": err.message, **err.extra},
         }
         rc = err.rc
     out.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
@@ -24935,6 +24944,8 @@ def run_json(build_doc) -> int:
 def step_record(stem: str, meta: dict[str, object]) -> dict[str, object]:
     rec: dict[str, object] = {"step": stem, **_step_outcome_from_meta(meta)}
     rec["status"] = _step_status_from_meta(meta)
+    if meta.get("proposed_sha256"):
+        rec["proposed_sha256"] = meta["proposed_sha256"]
     return rec
 
 
@@ -25109,6 +25120,133 @@ def done_doc(
         rec["archived"] = True
         rec["archive_path"] = str(session_archive_path(base, name))
     return rec
+
+
+def _propose_session(session: str | None) -> tuple[Path, str]:
+    base = ensure_base()
+    if session is None:
+        active = [d for d in iter_active_session_dirs(base) if (d / "0").is_file()]
+        if not active:
+            raise JsonError("not_found", f"no session found in {base}")
+        sdir = max(active, key=lambda d: (_session_mtime(d), d.name))
+        return sdir, sdir.name
+    if not is_valid_session_name(session):
+        raise JsonError("usage", f"invalid session name {session!r}")
+    restore_archived_session(base, session)
+    sdir = base / session
+    if not sdir.is_dir():
+        raise JsonError("not_found", f"session {session!r} not found in {base}")
+    return sdir, session
+
+
+def propose_doc(
+    script: str,
+    session: str | None,
+    fix_target: str | None,
+    reasoning: str | None,
+    transport: str | None,
+) -> dict[str, object]:
+    """Materialize the next step as outcome 'proposed' (stateful counterpart of the stateless --plan)."""
+    if in_run_block():
+        raise JsonError("nested", "--propose cannot run from inside a running block")
+    if transport is not None and transport != "api_tool":
+        raise JsonError("usage", f"unsupported --transport {transport!r} (expected api_tool)")
+    if not script.strip():
+        raise JsonError("empty_script", "empty script on stdin")
+    if fix_target is not None:
+        ref_session, target = parse_ref(fix_target, allow_fix_step=True)
+        if session is not None and session != ref_session:
+            raise JsonError("usage", f"--session {session!r} conflicts with --fix-target {fix_target!r}")
+        session = ref_session
+    sdir, session = _propose_session(session)
+    if fix_target is not None and not _find_fix_chain_scripts(sdir, target.split("_", 1)[0]):
+        raise JsonError("not_found", f"target script {session}/{target} does not exist")
+    if is_session_completed(sdir):
+        raise JsonError("session_completed", f"session {session} is marked as completed")
+    step = next_fix_step(target, sdir=sdir) if fix_target is not None else str(next_free_step(sdir))
+    label = f"{session}/{step}"
+    if fix_target is not None:
+        ok, err = validate_fix_ast(script)
+        if not ok:
+            raise JsonError("invalid_fix", str(err), rc=1)
+        plan: dict[str, object] = {"label": label, "kind": "fix", "syntax_ok": True, "findings": []}
+        script_name = "fix.py"
+    else:
+        plan = analyze_script(
+            script, work_dir=get_work_dir(sdir), label=label, mounts=get_session_mounts(sdir)
+        )
+        if not plan.get("syntax_ok"):
+            raise JsonError("syntax_error", str(plan.get("syntax_error") or "syntax check failed"), rc=1)
+        script_name = "block.sh"
+    step_dir = _step_dir(sdir, step)
+    if step_dir.exists():
+        raise JsonError("step_exists", f"step {label} already exists")
+    step_dir.mkdir(mode=0o700, parents=True)
+    write_private(step_dir / script_name, script)
+    digest = hashlib.sha256(script.encode("utf-8")).hexdigest()
+    clean = _persist_step_reasoning(step_dir, reasoning)
+    write_step_meta(
+        step_dir,
+        duration_ms=0,
+        exit_code=0,
+        outcome="proposed",
+        fix_target=f"{session}/{target}" if fix_target is not None else None,
+        reasoning=clean,
+        reply_transport=transport,
+        proposed_sha256=digest,
+    )
+    return {
+        "session": session,
+        "step": label,
+        "outcome": "proposed",
+        "fix_target": f"{session}/{target}" if fix_target is not None else None,
+        "reasoning": clean,
+        "proposed_sha256": digest,
+        "plan": plan,
+        "findings": plan.get("findings") or [],
+    }
+
+
+def reject_doc(ref: str, reason: str | None) -> dict[str, object]:
+    """Move only a 'proposed' step to 'not-run'; any other state mutates nothing."""
+    if in_run_block():
+        raise JsonError("nested", "--reject cannot run from inside a running block")
+    session, step = parse_ref(ref, allow_fix_step=True)
+    base = ensure_base()
+    restore_archived_session(base, session)
+    sdir = base / session
+    step_dir = _step_dir(sdir, step)
+    label = f"{session}/{step}"
+    meta = read_step_meta(step_dir)
+    if not step_dir.is_dir():
+        current: object = None
+    else:
+        current = meta.get("outcome") if meta.get("outcome") in STEP_OUTCOMES else "saved"
+    if current != "proposed":
+        shown = current if current is not None else "missing"
+        raise JsonError(
+            "step_not_proposed",
+            f"step {label} is not proposed (current outcome: {shown})",
+            extra={"outcome": current},
+        )
+    note = (reason or "").strip() or "rejected"
+    tool_result = f"[{label}] NOT RUN: {note}"
+    write_private(step_dir / "out", tool_result + "\n", overwrite=True)
+    write_step_meta(
+        step_dir,
+        duration_ms=0,
+        exit_code=2,
+        outcome="not-run",
+        reason=note,
+        fix_target=str(meta["fix_target"]) if meta.get("fix_target") else None,
+        reply_transport=str(meta["reply_transport"]) if meta.get("reply_transport") else None,
+    )
+    return {
+        "session": session,
+        **step_record(step, read_step_meta(step_dir)),
+        "step": label,
+        "tool_result": tool_result,
+    }
 
 
 def parse_version_from_source(source: str) -> str | None:
@@ -25527,14 +25665,103 @@ def _parse_done_args(argv: list[str], usage: str) -> tuple[str | None, str | Non
     return session, note, report, no_archive
 
 
+def _parse_propose_args(args: list[str], prog: str) -> tuple[str | None, str | None, str | None]:
+    usage = (
+        f"{prog} --propose --json [--session S] [--fix-target REF] "
+        "[--reasoning TEXT | --reasoning-file PATH] [--transport api_tool] < script"
+    )
+    opts: dict[str, str] = {}
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        name, eq, val = tok.partition("=")
+        if name in ("--session", "--fix-target", "--transport") and name not in opts:
+            if not eq:
+                if i + 1 >= len(args):
+                    raise SystemExit(f"{prog}: usage: {usage}")
+                val = args[i + 1]
+                i += 1
+            opts[name] = val
+            i += 1
+        else:
+            raise SystemExit(f"{prog}: usage: {usage}")
+    return opts.get("--session"), opts.get("--fix-target"), opts.get("--transport")
+
+
+def _parse_reject_args(args: list[str], prog: str) -> tuple[str, str | None]:
+    usage = f"{prog} --reject <session>/<step> [-m REASON] --json"
+    ref: str | None = None
+    reason: str | None = None
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == "-m" and reason is None and i + 1 < len(args):
+            reason = args[i + 1]
+            i += 2
+        elif not tok.startswith("-") and ref is None:
+            ref = tok
+            i += 1
+        else:
+            raise SystemExit(f"{prog}: usage: {usage}")
+    if ref is None:
+        raise SystemExit(f"{prog}: usage: {usage}")
+    return ref, reason
+
+
+def _extract_reasoning_args(args: list[str], prog: str) -> tuple[list[str], str | None]:
+    """Strip --reasoning TEXT / --reasoning-file PATH (also --opt=VALUE) and return the reasoning text."""
+    rest: list[str] = []
+    text: str | None = None
+    path: str | None = None
+    i = 0
+    while i < len(args):
+        name, eq, val = args[i].partition("=")
+        if name in ("--reasoning", "--reasoning-file"):
+            if not eq:
+                if i + 1 >= len(args):
+                    raise SystemExit(f"{prog}: {name} requires a value")
+                val = args[i + 1]
+                i += 1
+            if name == "--reasoning":
+                text = val
+            else:
+                path = val
+        else:
+            rest.append(args[i])
+        i += 1
+    if text is not None and path is not None:
+        raise SystemExit(f"{prog}: --reasoning and --reasoning-file are mutually exclusive")
+    if path is not None:
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise SystemExit(f"{prog}: cannot read --reasoning-file {path}: {exc}") from None
+    return rest, text
+
+
+def _reasoning_applies(args: list[str]) -> bool:
+    if not args:
+        return False
+    if args[0] in ("--propose", "--fix"):
+        return True
+    return len(args) == 1 and "/" in args[0] and not args[0].startswith("-")
+
+
 def _json_doc(
     args: list[str],
     prompt_args: list[str],
     prog: str,
     sandbox_override: str | None,
     profile: str | None,
+    reasoning: str | None = None,
 ) -> dict[str, object]:
     cmd = args[0]
+    if cmd == "--propose":
+        session, fix_target, transport = _parse_propose_args(args[1:], prog)
+        return propose_doc(sys.stdin.read(), session, fix_target, reasoning, transport)
+    if cmd == "--reject":
+        ref, reason = _parse_reject_args(args[1:], prog)
+        return reject_doc(ref, reason)
     if cmd == "--start":
         return start_doc(args[1:], sandbox_override, prompt_args, profile)
     if prompt_args:
@@ -25572,6 +25799,7 @@ def main(argv: list[str] | None = None) -> int:
 
     args, prompt_args = _extract_prompt_args(raw_args)
     args, profile_arg = _extract_profile_arg(args)
+    args, reasoning = _extract_reasoning_args(args, prog)
     if profile_arg is not None:
         if not _is_session_start_args(args, prompt_args):
             raise SystemExit(
@@ -25658,16 +25886,20 @@ def main(argv: list[str] | None = None) -> int:
             filtered.append(a)
             i += 1
     args = filtered
+    if reasoning is not None and not _reasoning_applies(args):
+        raise SystemExit(
+            f"{prog}: --reasoning/--reasoning-file apply only to <session>/<step>, --fix, and --propose"
+        )
     json_mode = bool(args) and args[0] in JSON_COMMANDS and "--json" in args[1:]
     if json_mode:
         args = [a for a in args if a != "--json"]
-        return run_json(lambda: _json_doc(args, prompt_args, prog, sandbox_override, profile_arg))
+        return run_json(lambda: _json_doc(args, prompt_args, prog, sandbox_override, profile_arg, reasoning))
     if headless_flag:
         return _run_with_headless_env(
-            lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag)
+            lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag, reasoning=reasoning)
         )
     try:
-        rc = _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag)
+        rc = _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag, reasoning=reasoning)
         while (pasted := take_pasted_reply()) is not None:
             rc = cmd_run_reply(pasted[0], reply_text=pasted[1], sandbox_override=sandbox_override)
             _consume_open_info()
@@ -25698,6 +25930,7 @@ def _dispatch_cli(
     has_bare_sandbox_flag: bool,
     profile: str | None = None,
     headless: bool = False,
+    reasoning: str | None = None,
 ) -> int:
 
     if not args:
@@ -25707,6 +25940,9 @@ def _dispatch_cli(
                     _reject_prompt_for("--sandbox", f"{prog} --sandbox [off|strict|nonet] [session]")
                 return cmd_sandbox([sandbox_override])
         return cmd_start([], sandbox_override=sandbox_override, prompt=prompt_args, profile=profile)
+
+    if args[0] in ("--propose", "--reject"):
+        raise SystemExit(f"{prog}: {args[0]} requires --json")
 
     if args[0] in _INSPECTION_COMMANDS and (auto_yes or headless or sandbox_override is not None):
         raise SystemExit(
@@ -25831,7 +26067,8 @@ def _dispatch_cli(
         if len(args) != 2 or args[1].startswith("-"):
             raise SystemExit(f"{prog}: usage: {prog} --fix [-y] <session>/<target>")
         return cmd_fix(
-            args[1], sys.stdin.read(), auto_yes=auto_yes, sandbox_override=sandbox_override
+            args[1], sys.stdin.read(), auto_yes=auto_yes, sandbox_override=sandbox_override,
+            reasoning=reasoning,
         )
 
     if args[0] in ("--session", "--force") or args[0].startswith("--session="):
@@ -25847,7 +26084,8 @@ def _dispatch_cli(
             f"{prog}: usage: {prog} [-y] <session>/<step> (or pipe bundle to '{prog}' to start a session; see --help)"
         )
     return cmd_normal(
-        args[0], sys.stdin.read(), auto_yes=auto_yes, sandbox_override=sandbox_override
+        args[0], sys.stdin.read(), auto_yes=auto_yes, sandbox_override=sandbox_override,
+        reasoning=reasoning,
     )
 
 
