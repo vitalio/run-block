@@ -1547,6 +1547,10 @@ def build_box_body_lines(
 
 def _clipboard_prompt_line(title_kind: str, *, allow_repair: bool = False, allow_edit: bool = False) -> str:
     edit = "/e(dit)" if allow_edit or title_kind.strip() == "START SESSION" else ""
+    if handoff_tool():
+        if allow_repair:
+            return f"-> Send output to model? [Y/n/p(rompt){edit}/r(epair)] · i(nfo):"
+        return f"-> Send output to model? [Y/n/p(rompt){edit}/i(nfo)]:"
     if allow_repair:
         return f"-> Copy to clipboard? [Y/n/p(rompt){edit}/r(epair)] · i(nfo):"
     return f"-> Copy to clipboard? [Y/n/p(rompt){edit}/i(nfo)]:"

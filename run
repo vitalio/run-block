@@ -119,6 +119,7 @@ HELP_ENV = (
     ("RUN_BLOCK_AUTO_CONFIRM_START=off|clean", "Start START STEP without Enter when it has no blocking findings (default off)"),
     ("RUN_BLOCK_AUTO_CONFIRM_ALLOW=CATS", "Comma-separated risk categories that no longer need an explicit y (default none)"),
     ("RUN_BLOCK_AUTO_CONFIRM_END_BYTES=N", "Auto-confirm END STEP handoff up to N bytes, capped by large_output_bytes (0 = off)"),
+    ("RUN_BLOCK_HANDOFF=clipboard|tool", "Outbound handoff: clipboard copy (default) or model tool bridge without clipboard"),
     ("RUN_BLOCK_CONFIG=PATH", "User config file (default: XDG_CONFIG_HOME/run-block/config.json)"),
     ("RUN_BLOCK_CARD_MIN_COLS=N", "Minimum fullscreen card width; cards side by side = (cols+1)//(N+1) (default 80)"),
     ("RUN_BLOCK_CWD=auto|cwd|PATH", "Working directory (auto prefers piped/session Workdir, project root, or $PWD)"),
@@ -237,6 +238,11 @@ def _norm_pos_int(raw: str) -> str | None:
     return str(val) if val >= 1 else None
 
 
+def _norm_handoff(raw: str) -> str | None:
+    val = raw.strip().lower()
+    return val if val in ("clipboard", "tool") else None
+
+
 def _norm_auto_start(raw: str) -> str | None:
     val = raw.strip().lower()
     return val if val in ("off", "clean") else None
@@ -272,6 +278,7 @@ _SETTING_SPECS: dict[str, tuple] = {
     "base_dir": ("RUN_BLOCK_DIR", None, _norm_path, False),
     "work_dir": ("RUN_BLOCK_CWD", "auto", _norm_text, False),
     "clipboard": ("RUN_BLOCK_CLIPBOARD", "prompt", _norm_lower, False),
+    "handoff": ("RUN_BLOCK_HANDOFF", "clipboard", _norm_handoff, False),
     "token_stats": ("RUN_BLOCK_TOKEN_STATS", "true", _norm_bool, False),
     "progress": ("RUN_BLOCK_PROGRESS", "true", _norm_bool, False),
     "pager": ("RUN_BLOCK_PAGER", "cat", _norm_pager, False),
@@ -601,6 +608,11 @@ def clipboard_mode() -> str:
     if val in ("auto", "always"):
         return "auto"
     return "prompt"
+
+
+def handoff_tool() -> bool:
+    """True when outbound payloads go to a model through a tool bridge instead of the system clipboard."""
+    return get_setting("handoff")[0] == "tool"
 
 
 def no_clipboard() -> bool:
@@ -6587,6 +6599,10 @@ def build_box_body_lines(
 
 def _clipboard_prompt_line(title_kind: str, *, allow_repair: bool = False, allow_edit: bool = False) -> str:
     edit = "/e(dit)" if allow_edit or title_kind.strip() == "START SESSION" else ""
+    if handoff_tool():
+        if allow_repair:
+            return f"-> Send output to model? [Y/n/p(rompt){edit}/r(epair)] · i(nfo):"
+        return f"-> Send output to model? [Y/n/p(rompt){edit}/i(nfo)]:"
     if allow_repair:
         return f"-> Copy to clipboard? [Y/n/p(rompt){edit}/r(epair)] · i(nfo):"
     return f"-> Copy to clipboard? [Y/n/p(rompt){edit}/i(nfo)]:"
@@ -12451,11 +12467,19 @@ RUNNING_CHOICES = (("interrupt", "Stop execution (SIGINT)"),)
 LIVE_TICK_S = 0.5
 LIVE_PUMP_BUDGET_S = 0.05
 LIVE_LEAVE_HINT = "Script is running; wait for it to finish or choose Stop execution (SIGINT)"
-PROMPT_ONLY_CHOICE = ("prompt_only", "Copy prompt only")
-COPY_CHOICE = ("copy", "Copy to clipboard")
 PASTE_CHOICE = ("paste", "Paste from clipboard")
-SESSION_CHOICES = (COPY_CHOICE, PASTE_CHOICE)
-END_STEP_CHOICES = (COPY_CHOICE, PROMPT_ONLY_CHOICE, PASTE_CHOICE)
+
+
+def _prompt_only_choice() -> tuple[str, str]:
+    return ("prompt_only", "Send prompt only" if handoff_tool() else "Copy prompt only")
+
+
+def _copy_choice() -> tuple[str, str]:
+    return ("copy", "Send to model" if handoff_tool() else "Copy to clipboard")
+
+
+def _copy_existing_choice() -> tuple[str, str]:
+    return ("copy", "Send existing" if handoff_tool() else "Copy existing")
 DIALOGUE_HINT = "Left/Right Enter: choose"
 LEAVE_CONFIRM = "Leave fullscreen TUI?"
 SAFETY_CONFIRM = "Safety warning detected. Execute anyway?"
@@ -12515,18 +12539,18 @@ def dialogue_choices(view: InfoViewState) -> list[tuple[str, str]]:
     """Dialogue choices of the Actions panel: START SESSION copy/paste, START STEP decisions, or the END STEP
     next-step menu."""
     if view.dialogue == "session":
-        return list(SESSION_CHOICES)
+        return [_copy_choice(), PASTE_CHOICE]
     if view.dialogue == "end":
-        return list(END_STEP_CHOICES)
+        return [_copy_choice(), _prompt_only_choice(), PASTE_CHOICE]
     if view.dialogue == "running":
         return list(RUNNING_CHOICES)
     if view.dialogue != "start":
         return []
     conflict = view.conflict
     if not conflict:
-        return [("yes", "Execute script"), PROMPT_ONLY_CHOICE]
+        return [("yes", "Execute script"), _prompt_only_choice()]
     return [
-        *([("copy", "Copy existing")] if conflict.get("copy_path") else []),
+        *([_copy_existing_choice()] if conflict.get("copy_path") else []),
         ("append", f"Append as {conflict['append_label']}"),
         *([("overwrite", "Overwrite step")] if conflict.get("allow_overwrite") else []),
         ("no", "Cancel"),
@@ -13717,6 +13741,8 @@ def resolve_clipboard_target(out_path: Path, full_output: str) -> Path:
 
 
 def clipboard_command(out_path: Path) -> tuple[list[str], str] | None:
+    if handoff_tool():
+        return [], f"handoff=tool < {out_path}"
     if shutil.which("xclip") and os.environ.get("DISPLAY"):
         return ["xclip", "-selection", "clipboard"], f"xclip -selection clipboard < {out_path}"
     if shutil.which("wl-copy") and os.environ.get("WAYLAND_DISPLAY"):
@@ -13756,6 +13782,8 @@ def copy_file_to_clipboard(cmd: list[str], out_path: Path, *extra_paths: Path) -
         data = clipboard_payload(out_path, *extra_paths)
     except OSError:
         return False
+    if handoff_tool():
+        return True
     return _pipe_to_clipboard(cmd, data)
 
 
@@ -13846,6 +13874,8 @@ def _step_prompt_extra(out_path: Path) -> tuple[Path, ...]:
 
 def _copied_status(copy_target: Path, extra: tuple[Path, ...]) -> str:
     suffix = "".join(f" + {p.name}" for p in extra)
+    if handoff_tool():
+        return f"✓ Sent {copy_target}{suffix} to model."
     return f"✓ Copied {copy_target}{suffix} to clipboard."
 
 
@@ -14307,7 +14337,7 @@ def offer_clipboard_copy(
                     else:
                         status_line = f"✗ Clipboard copy failed; run: {cmd_str}"
                 else:
-                    status_line = "Skipped clipboard copy."
+                    status_line = "Skipped model handoff." if handoff_tool() else "Skipped clipboard copy."
                     chosen_action = "skip"
                 break
             main_screen_write(

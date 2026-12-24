@@ -111,7 +111,7 @@ class TestUiRibbon(RunBlockTestCase):
             log = by_name["Bundle Log"]["subs"][0]
             empty = self.mod.step_card_empty("bundle", by_name, not_run=False, live=False)
             columns, sel = self.mod.step_table_columns(by_name, state, 46, active_col=None)
-            pills = self.mod.action_pill_rows(list(self.mod.SESSION_CHOICES), "copy", 46)
+            pills = self.mod.action_pill_rows([self.mod._copy_choice(), self.mod.PASTE_CHOICE], "copy", 46)
             card = self.mod.render_step_card("bundle", "[1] Step 0", by_name, state, columns, sel, pills, [], 50, 14,
                                              active=True, empty=empty)
             state.log_view["Bundle Log"] = "part_bundle"

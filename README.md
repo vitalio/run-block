@@ -162,6 +162,7 @@ variables override `.run-block.json` and `config.json` values:
 | `RUN_BLOCK_SAFETY_RULES` | *(none)* | Semicolon-separated `<cat>=<regex>` rules |
 | `RUN_BLOCK_UPDATE_URL` | GitHub `main/run` | Override remote script URL used by `--update [--check]` |
 | `RUN_BLOCK_CONFIG` | `XDG_CONFIG_HOME/run-block/config.json` | User config file path |
+| `RUN_BLOCK_HANDOFF` | `clipboard` | `tool` replaces the clipboard handoff with a model-oriented one: `END STEP` and `START SESSION` ask `Send output to model?`, TUI buttons read `Send to model` / `Send prompt only` / `Send existing`, and no clipboard command is looked up or run (no `xclip` needed); the payload is taken from the step files by the tool bridge. `clipboard=never` still disables the prompt; not read from `.run-block.json` (also `handoff` in `config.json`) |
 | `RUN_BLOCK_CARD_MIN_COLS` | `80` | Minimum fullscreen TUI card width (at least 20); the card ribbon shows `max(1, (cols + 1) // (N + 1))` cards side by side (also `card_min_cols` in `config.json` / `.run-block.json`) |
 | `RUN_BLOCK_LARGE_OUTPUT_BYTES` | `100000` | Outbound payload size in bytes above which copying asks for an explicit `y` (positive integer; invalid values use the default; also `large_output_bytes` in `config.json` / `.run-block.json`) |
 | `RUN_BLOCK_AUTO_CONFIRM_START` | `off` | `clean` starts `START STEP` without the Enter press when it has no blocking safety findings (the card is still rendered); never for step conflicts or syntax errors (also `auto_confirm_start` in `config.json`) |
