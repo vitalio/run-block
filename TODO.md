@@ -1,18 +1,3 @@
-### 🔎 [REVIEW] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning
-
-> - **Depends on:** `F153`
-> - **Note:** Removed -P/--profile rejection and legacy profile key warning
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/cli.py`, `src/config.py`, `src/header.py`, `README.md`, tests.
-- Remove the one-release deprecation shims added by the profile cleanup task so `-P` / `--profile` become unknown options and legacy profile keys no longer produce warnings. The project stays on the `0.x` line, so this breaking change ships as a `MINOR` release.
-- Acceptance criteria:
-  - Unknown-option behavior for `-P` / `--profile` is covered; build check and unit tests pass.
-
-- Also update `AGENTS.md` (Config precedence invariant): drop the `-P` exits `2` / legacy profile keys warning wording once the shims are removed.
-
----
-
 ### 🎯 [NEXT] F162: Limit git-history to mutating stash/notes subcommands
 
 - Bump: `PATCH`
@@ -113,3 +98,9 @@
 
 - Explore an optional pre-flight simulation mode (`src/config.py`, `src/runner.py`) that executes a candidate block inside a temporary lightweight `git worktree` (or isolated copy) before touching the main working tree.
 - Define how actual mutated files and diff summaries are presented in inline `START STEP` (`src/ui.py`, `src/safety.py`) and returned in pre-flight / proposed-step `--json` output (`D9`), how cleanup and non-Git fallbacks behave, and how to test safely in `tests/test_runner.py` and `tests/test_safety.py`.
+
+---
+
+### ⚪ [NEW] F163: Refresh ADR 0005 wording after profile shim removal
+
+docs/adr/0005-json-runner-contract-and-api-client-extraction.md still says the release is MAJOR and that -P/--profile fails with a deprecation error and legacy keys are warned about; the shims are gone and the project stays on 0.x. Update the consequences wording.
