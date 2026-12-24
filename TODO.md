@@ -1,20 +1,3 @@
-### 🔎 [REVIEW] F145: Require brief run-block intent in model reasoning (embedded rules)
-
-> - **Note:** Added intent-in-reasoning rule to both embedded rules with test
-
-- Affected files/symbols: `agents/run.md`, `agents/run-api.md`, generated `run` (via `build.py`), `tests/` rule-content checks.
-- Add a rule to both embedded rules: before the `{{cmd:run}}` block or tool call, the model states in 1-3 short sentences what the block will do and why (for `--fix` / `fix_target`, what is being corrected). This text is what `run` shows as reasoning in `START STEP` and saves to `<step>/plan.md`.
-- Keep both rules scoped to the in-session execution protocol (no host operator flags), `<= 80` columns, and updated together.
-
-- Bump: PATCH
-- Acceptance criteria:
-  - Both `agents/run.md` and `agents/run-api.md` contain the intent-in-reasoning rule with equivalent meaning (block form vs tool form).
-  - `python3 build.py && python3 build.py --check` pass and the embedded rules in `run` match.
-  - A unit test asserts both rules contain the intent requirement.
-  - `python3 -m unittest discover -s tests` passes.
-
----
-
 ### 🎯 [NEXT] D9: Design machine-readable --json runner contract and extract built-in LLM API client
 
 > - **Depends on:** `F79`, `F83`, `B27 -> B31 -> B32 -> B37 -> B35 -> B33 -> B34 -> B36 -> F106`, `F137 -> B44 -> B45 -> F139 -> F136 -> F141`, `F139 -> F140`, `F142`
