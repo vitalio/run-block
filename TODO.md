@@ -1,3 +1,25 @@
+### 🎯 [NEXT] F168: Add output and prompt fields to the step JSON result
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/json_api.py` (`step_result_doc()`), `src/ui_prompt.py` (`step_payload()`), `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`, `README.md`, tests.
+- The step result document (`--json`, `--json-out`, `--headless --json`) gets `output` (step output payload without `prompt.md`, same resolution rules as `step_payload()`) and `prompt` (text of `<step>/prompt.md` or null). `tool_result` stays unchanged and equals `output` plus the prompt part, so existing consumers keep working. For `not-run` / `aborted` steps `output` is the `NOT RUN` line.
+- Acceptance criteria:
+  - Tests cover a step with and without `prompt.md`, an attachment target, and a not-run step with a prompt; `tool_result` is byte-identical to before.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] F167: Add auto_confirm_hold_file: a file that suspends every auto-confirm
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/config.py` (`_SETTING_SPECS`; env and user config only, not in `PROJECT_SETTING_ALLOWLIST`), `src/ui_prompt.py` (`confirm_execution()`, `_end_auto_confirmed()`), `src/runner.py` (reopen check), `src/header.py`, `README.md`, tests.
+- Add `auto_confirm_hold_file` (`RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE`, path, default empty). While the file exists at the moment an auto-confirm decision is taken, all `auto_confirm_*` decisions (`start`, `allow`, `end_bytes`, `reopen`) are ignored and the normal prompts are shown; `-y` and `RUN_BLOCK_APPROVE_CMD` are unchanged. The file is checked at each decision (not once at start), and `run` never creates or deletes it.
+- Acceptance criteria:
+  - Tests cover each of the four decisions with and without the file, creating the file between START STEP and END STEP, and unchanged behavior with an empty setting.
+  - `--config` lists the key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### 🎯 [NEXT] F166: Add auto_confirm_reopen setting to skip the Reopen session question
 
 - Bump: `MINOR`
