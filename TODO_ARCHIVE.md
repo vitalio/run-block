@@ -1,3 +1,21 @@
+### ✅ [DONE] B55: Handle leading and attached redirections in the cd target
+
+> - **Note:** 2026-12-24, Reviewed: redirections stripped via unquoted-position regex; acceptance cases covered; build and 432 tests pass
+
+Problem: `_split_cd_tail()` (`src/safety.py`) truncates `cd 2>/dev/null /path` to an empty target (the path is lost) and leaves `cd /path>f` unstripped. Impact: rare wrong `cd_dirs` in the Workdir line and the BLOCK PLAN; advisory only.
+
+Approach (keep it minimal): in the redirection-stripping loop of `_split_cd_tail()`, stop truncating `head` at the first redirection. Instead remove each unquoted redirection operator together with its target word (one regex sub over unquoted positions, reusing `_unquoted_chars` and the existing operator pattern), and also match an operator attached to a word (`/path>f`). A digit fd prefix counts only at a word start. No new tokenizer, no new helpers, no extra Bash grammar.
+
+Affected: `_split_cd_tail()` in `src/safety.py`; cases in the `redir_*` table of `tests/test_safety.py`.
+
+Acceptance criteria:
+- `cd 2>/dev/null /path && rm -rf build` gives `cd_dirs == ["/path"]`.
+- `cd /path>f && rm -rf build` and `cd /path 2>f` give `["/path"]`; `cd >f /path` gives `["/path"]`.
+- Quoted `cd "/a>b"` keeps its target unchanged; existing `redir_*` cases still pass.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F167: Add auto_confirm_hold_file: a file that suspends every auto-confirm
 
 > - **Depends on:** `F166`
@@ -265,14 +283,7 @@ tests/test_inspect_cmd.py (around lines 505-569) and tests/test_cli.py (around l
 
 ---
 
-### ❌ [CANCELED] B51: Document the proposed step outcome in AGENTS.md
-
-> - **Note:** 2026-12-24, Duplicate of F155
-
-AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-error", "not-run", "aborted", "saved") and omits "proposed" and `proposed_sha256`, which F148 added to `STEP_OUTCOMES` and `<step>/meta.json`. Impact: the invariant list drifts from `src/session_meta.py`.
-
----
-
+- ❌ [CANCELED] B51: Document the proposed step outcome in AGENTS.md — *2026-12-24, Duplicate of F155*
 - ✅ [DONE] F153: Update README, AGENTS.md, and embedded rules for the JSON runner contract — *2026-12-24, Review passed: README/AGENTS.md document the JSON runner contract; stale API-agent references removed; build and 407 tests pass* · depends: `F152`
 - ✅ [DONE] F152: Remove model profile settings, deprecate -P/--profile, and finalize secret scrubbing — *2026-12-24, Review passed: profile settings removed, -P exits 2, legacy keys warned, scrubbing verified in all modes, help rows restored; 407 tests pass* · depends: `F151`
 - ✅ [DONE] F151: Remove the built-in LLM API client and decouple the UI and CLI from src/agent.py — *2026-12-24, review passed: agent.py and chat.json coupling removed, build check and 408 tests pass; stale chat.json test fixtures recorded as follow-up* · depends: `F149`, `F150`

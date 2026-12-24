@@ -1,21 +1,3 @@
-### 🔎 [REVIEW] B55: Handle leading and attached redirections in the cd target
-
-> - **Note:** Strip leading and attached redirections from the cd target
-
-Problem: `_split_cd_tail()` (`src/safety.py`) truncates `cd 2>/dev/null /path` to an empty target (the path is lost) and leaves `cd /path>f` unstripped. Impact: rare wrong `cd_dirs` in the Workdir line and the BLOCK PLAN; advisory only.
-
-Approach (keep it minimal): in the redirection-stripping loop of `_split_cd_tail()`, stop truncating `head` at the first redirection. Instead remove each unquoted redirection operator together with its target word (one regex sub over unquoted positions, reusing `_unquoted_chars` and the existing operator pattern), and also match an operator attached to a word (`/path>f`). A digit fd prefix counts only at a word start. No new tokenizer, no new helpers, no extra Bash grammar.
-
-Affected: `_split_cd_tail()` in `src/safety.py`; cases in the `redir_*` table of `tests/test_safety.py`.
-
-Acceptance criteria:
-- `cd 2>/dev/null /path && rm -rf build` gives `cd_dirs == ["/path"]`.
-- `cd /path>f && rm -rf build` and `cd /path 2>f` give `["/path"]`; `cd >f /path` gives `["/path"]`.
-- Quoted `cd "/a>b"` keeps its target unchanged; existing `redir_*` cases still pass.
-- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### ⚪ [NEW] D4: Design workspace state fingerprinting and drift detection across steps
 
 > - **Depends on:** `F92`, `F93`, `D9`, `F168`
