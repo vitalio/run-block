@@ -66,6 +66,7 @@ HELP_SESSION_COMMANDS = (
     ("--done ... --report-file PATH", "Store the file text as the full completion report"),
     ("--propose --json [opts]", "Materialize stdin as the next proposed step (--session S, --fix-target REF, --reasoning TEXT, --reasoning-file PATH, --transport api_tool)"),
     ("--reject <ref> [-m TEXT] --json", "Move a proposed step to not-run (any other state: step_not_proposed, nothing changes)"),
+    ("--headless -y [--json[=stream]] <ref>", "Run a proposed step (block.sh) or the script on stdin headlessly and print one JSON result (exit 0 ok, 1 failed step, 2 contract error; =stream adds a step_start line)"),
     ("--reasoning TEXT | -file PATH", "Reasoning for <session>/<step> and --fix runs (shown in START STEP, saved to plan.md)"),
     ("--start|--list|--show|--done --json", "Print one JSON envelope on stdout (exit 0 ok, 1 failed, 2 contract error)"),
 )
@@ -105,6 +106,8 @@ HELP_OPTIONS = (
     ("-p, --prompt TEXT", "Embed repeatable prompt text into the started session bundle (===== Prompt =====)"),
     ("-P, --profile NAME", "Model profile for the started session (overrides role routing and default_profile; saved in meta.json)"),
     ("--sandbox [MODE]", "Set the sandbox mode for the run or started session (off, strict, nonet); bare flag means strict"),
+    ("--json-out PATH", "Interactive <session>/<step>: on exit atomically write the --json result document to PATH (also for reject, abort, Ctrl+C)"),
+    ("--expect-sha256 H", "Abort with sha256_mismatch (exit 2, nothing changed) unless the script about to run has SHA-256 H"),
     ("-V, --version", "Print version and exit 0"),
     ("-h, --help", "Print this usage and exit 0"),
 )

@@ -1,19 +1,7 @@
-### 🎯 [NEXT] F150: Add run --show --system --transport api_tool for the tool-protocol rule
-
-> - **Depends on:** `F144`
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/inspect_cmd.py` (`_show_bundle_scope()`), `src/bundle_plan.py` (`split_bundle_by_scope()`), `src/header.py` (`EMBEDDED_RULE_API`, `HELP_INSPECT_COMMANDS`), `agents/run-api.md`, `README.md`.
-- Make `run --show [<session>[/0]] --system --transport api_tool` return the `[system]` scope with the `vitalio/run-block:run` Bash rule swapped for `EMBEDDED_RULE_API` via `split_bundle_by_scope()` rule-text parameters, independent of `src/agent.py`; keep `agents/run.md` the default; reword `agents/run-api.md` as a transport-neutral tool-protocol template.
-- Acceptance criteria:
-  - Tests cover the swap, the default (no swap), archived sessions, and rejection of `--transport` without `--system`.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
-### 🎯 [NEXT] F149: Add --json step execution, --json-out, --expect-sha256, and executed-script hashes
+### 🔎 [REVIEW] F149: Add --json step execution, --json-out, --expect-sha256, and executed-script hashes
 
 > - **Depends on:** `F148`
+> - **Note:** Added --json step execution, --json-out, --expect-sha256, and script hashes
 
 - Bump: `MINOR`
 - Affected files/symbols: `src/cli.py`, `src/runner.py` (`run_script()`, `_StepExecution`), `src/ui_prompt.py` (`confirm_execution()`), `src/fix.py`, `src/safety.py` (`run_approve_cmd()`).
@@ -26,6 +14,19 @@
 - Acceptance criteria:
   - Tests cover headless success, failure, and syntax error, hash mismatch, `stdin` conflict, interactive `--json-out` for run, edit, reject, and abort, `Bundle-Pre-Run` / `Bundle-Post-Run` failures, and equality of `tool_result` with the clipboard payload.
   - Default interactive cards are unchanged.
+  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] F150: Add run --show --system --transport api_tool for the tool-protocol rule
+
+> - **Depends on:** `F144`
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/inspect_cmd.py` (`_show_bundle_scope()`), `src/bundle_plan.py` (`split_bundle_by_scope()`), `src/header.py` (`EMBEDDED_RULE_API`, `HELP_INSPECT_COMMANDS`), `agents/run-api.md`, `README.md`.
+- Make `run --show [<session>[/0]] --system --transport api_tool` return the `[system]` scope with the `vitalio/run-block:run` Bash rule swapped for `EMBEDDED_RULE_API` via `split_bundle_by_scope()` rule-text parameters, independent of `src/agent.py`; keep `agents/run.md` the default; reword `agents/run-api.md` as a transport-neutral tool-protocol template.
+- Acceptance criteria:
+  - Tests cover the swap, the default (no swap), archived sessions, and rejection of `--transport` without `--system`.
   - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
 ---
@@ -132,6 +133,12 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 ### ⚪ [NEW] F155: Document the proposed step outcome in AGENTS.md and show it in step cards
 
 Problem: F148 added the `proposed` outcome to `STEP_OUTCOMES` (`src/session_meta.py`), but the AGENTS.md "Step outcomes & artifacts" invariant still lists only ok/failed/syntax-error/not-run/aborted/saved, and `format_step_status()` returns a bare `proposed` with no hint in `--show` block rows (empty summary column). Impact: invariant drift for agents and an unclear status for humans inspecting proposed steps. Also add a test that `--reasoning` renders in the START STEP card.
+
+---
+
+### ⚪ [NEW] F156: Execute proposed fix steps and write --json-out for --fix
+
+Problem: `--propose --fix-target` materializes `fix.py` with outcome `proposed`, but `run --fix` still takes the patch from stdin, and `--json` / `--json-out` / `--expect-sha256` apply only to `<session>/<step>` blocks. Impact: a driver cannot approve and execute a proposed fix step through the JSON contract.
 
 ---
 

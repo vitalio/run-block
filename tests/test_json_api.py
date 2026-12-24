@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import unittest
 from pathlib import Path
 
@@ -284,6 +285,159 @@ class JsonApiTests(RunBlockTestCase):
         proc = self._run(["--headless", "--fix", "s1/1", "--reasoning=typo"], input=fix)
         self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
         self.assertEqual(self._meta("s1", "1_1")["reasoning"], "typo")
+
+
+class JsonStepExecutionTests(RunBlockTestCase):
+    def _start(self, name="s1", body="hello bundle\n"):
+        proc = self._run(["--start", "--json", "--session", name], input=body)
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+
+    def _propose(self, script="echo hi\n"):
+        proc = self._run(["--propose", "--json", "--session", "s1"], input=script)
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        return json.loads(proc.stdout)
+
+    def _step(self, args, *, input="", rc=0, env=None):
+        proc = self._run(args, input=input, env=env)
+        self.assertEqual(proc.returncode, rc, msg=proc.stdout + proc.stderr)
+        lines = proc.stdout.strip().splitlines()
+        self.assertEqual(len(lines), 1, msg=proc.stdout)
+        return json.loads(lines[0]), proc
+
+    def _meta(self, step="1"):
+        return json.loads((self.tmp / "s1" / step / "meta.json").read_text(encoding="utf-8"))
+
+    def test_headless_success_hashes_and_tool_result(self):
+        self._start()
+        prop = self._propose()
+        doc, _ = self._step(["--headless", "-y", "--json", "s1/1", "--expect-sha256", prop["proposed_sha256"]])
+        self.assertTrue(doc["ok"])
+        self.assertEqual((doc["step"], doc["outcome"], doc["exit_code"]), ("s1/1", "ok", 0))
+        self.assertEqual(doc["proposed_sha256"], prop["proposed_sha256"])
+        self.assertEqual(doc["script_sha256"], prop["proposed_sha256"])
+        self.assertFalse(doc["edited"])
+        self.assertEqual(doc["findings"], [])
+        meta = self._meta()
+        self.assertEqual((meta["script_sha256"], meta["edited"]), (doc["script_sha256"], False))
+        payload = self.mod.step_payload(self.tmp / "s1" / "1" / "out").decode("utf-8")
+        self.assertEqual(doc["tool_result"], payload)
+        self.assertIn("hi", payload)
+
+    def test_headless_failure_and_syntax_error(self):
+        self._start()
+        self._propose("echo boom; exit 3\n")
+        doc, _ = self._step(["--headless", "-y", "--json", "s1/1"], rc=1)
+        self.assertFalse(doc["ok"])
+        self.assertEqual((doc["outcome"], doc["exit_code"]), ("failed", 3))
+        self.assertEqual(doc["error"]["code"], "failed")
+        self.assertIn("boom", doc["tool_result"])
+        doc, _ = self._step(["--headless", "-y", "--json", "s1/2"], input="if then\n", rc=1)
+        self.assertEqual(doc["outcome"], "syntax-error")
+        self.assertFalse(doc["syntax_ok"])
+        self.assertEqual(doc["proposed_sha256"], self._meta("2")["proposed_sha256"])
+
+    def test_sha256_mismatch_leaves_step_proposed(self):
+        self._start()
+        self._propose()
+        before = (self.tmp / "s1" / "1" / "meta.json").read_text(encoding="utf-8")
+        doc, _ = self._step(["--headless", "-y", "--json", "s1/1", "--expect-sha256", "0" * 64], rc=2)
+        self.assertEqual(doc["error"]["code"], "sha256_mismatch")
+        self.assertEqual(doc["error"]["expected"], "0" * 64)
+        self.assertEqual(len(doc["error"]["actual"]), 64)
+        self.assertEqual((self.tmp / "s1" / "1" / "meta.json").read_text(encoding="utf-8"), before)
+        self.assertFalse((self.tmp / "s1" / "1" / "out").exists())
+
+    def test_script_source_table(self):
+        self._start()
+        self._propose()
+        doc, _ = self._step(["--headless", "-y", "--json", "s1/1"], input="echo other\n", rc=2)
+        self.assertEqual(doc["error"]["code"], "script_conflict")
+        self.assertEqual(self._meta()["outcome"], "proposed")
+        doc, _ = self._step(["--headless", "-y", "--json", "s1/1"], input="echo hi\n")
+        self.assertEqual(doc["outcome"], "ok")
+        doc, _ = self._step(["--headless", "-y", "--json", "s1/1"], rc=2)
+        self.assertEqual((doc["error"]["code"], doc["error"]["outcome"]), ("step_not_proposed", "ok"))
+        doc, _ = self._step(["--headless", "-y", "--json", "s1/2"], rc=2)
+        self.assertEqual(doc["error"]["code"], "empty_script")
+        self.assertFalse((self.tmp / "s1" / "2").exists())
+        doc, _ = self._step(["--headless", "-y", "--json", "s1/2"], input="echo legacy\n")
+        self.assertEqual(doc["outcome"], "ok")
+        self.assertEqual(doc["proposed_sha256"], doc["script_sha256"])
+
+    def test_stream_events(self):
+        self._start()
+        self._propose()
+        proc = self._run(["--headless", "-y", "--json=stream", "s1/1"], input="")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        events = [json.loads(ln) for ln in proc.stdout.strip().splitlines()]
+        self.assertEqual([e["event"] for e in events], ["step_start", "step_end"])
+        self.assertEqual(events[1]["outcome"], "ok")
+
+    def test_approve_cmd_reject_headless(self):
+        self._start()
+        self._propose()
+        doc, _ = self._step(
+            ["--headless", "--json", "s1/1"], rc=1, env={**os.environ, "RUN_BLOCK_APPROVE_CMD": "echo nope; exit 1"}
+        )
+        self.assertIn(doc["outcome"], ("not-run", "aborted"))
+        self.assertIn("NOT RUN", doc["tool_result"])
+        self.assertIn("nope", doc["tool_result"])
+
+    def test_pre_and_post_run_failures(self):
+        self._start("s1", "Bundle-Pre-Run: exit 3\n\n===== Prompt =====\nTest\n")
+        self._propose()
+        doc, _ = self._step(["--headless", "-y", "--json", "s1/1"], rc=1)
+        self.assertEqual(doc["exit_code"], 3)
+        self.assertIn("PRE-RUN ERROR (exit 3)", doc["tool_result"])
+        self._start("s2", "Bundle-Post-Run: cat >/dev/null; echo filter failure >&2; exit 5\n\n===== Prompt =====\nTest\n")
+        doc, _ = self._step(["--headless", "-y", "--json", "s2/1"], input="echo hi\n")
+        self.assertIn("POST-RUN ERROR (exit 5)", doc["tool_result"])
+
+    def test_json_out_run_and_expect_mismatch(self):
+        self._start()
+        self._propose()
+        out = self.tmp / "result.json"
+        proc = self._run(["-y", "--json-out", str(out), "s1/1", "--expect-sha256", "0" * 64], input="")
+        self.assertEqual(proc.returncode, 2, msg=proc.stderr)
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["error"]["code"], "sha256_mismatch")
+        self.assertEqual(self._meta()["outcome"], "proposed")
+        proc = self._run(["-y", "--json-out", str(out), "s1/1"], input="")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        doc = json.loads(out.read_text(encoding="utf-8"))
+        self.assertTrue(doc["ok"])
+        self.assertEqual(doc["outcome"], "ok")
+        self.assertEqual(doc["tool_result"], self.mod.step_payload(self.tmp / "s1" / "1" / "out").decode("utf-8"))
+        self.assertEqual([p.name for p in self.tmp.glob(".result.json.*")], [])
+
+    def test_json_out_reject_and_abort(self):
+        self._start()
+        self._propose()
+        out = self.tmp / "result.json"
+        proc = self._run(
+            ["-y", "--json-out", str(out), "s1/1"], input="", env={**os.environ, "RUN_BLOCK_APPROVE_CMD": "exit 1"}
+        )
+        doc = json.loads(out.read_text(encoding="utf-8"))
+        self.assertFalse(doc["ok"])
+        self.assertIn(doc["outcome"], ("not-run", "aborted"))
+        self.assertIn("NOT RUN", doc["tool_result"])
+        # Ctrl+C before anything was recorded: aborted with a NOT RUN tool_result, interrupt preserved.
+        self._propose("echo two\n")
+        out2 = self.tmp / "interrupted.json"
+
+        def _interrupt():
+            raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.mod.run_step_json_out("s1/2", str(out2), _interrupt)
+        doc = json.loads(out2.read_text(encoding="utf-8"))
+        self.assertEqual(doc["outcome"], "aborted")
+        self.assertEqual(doc["exit_code"], 130)
+        self.assertEqual(doc["tool_result"], "[s1/2] NOT RUN: aborted by user")
+
+    def test_json_step_flags_require_step_ref(self):
+        proc = self._run(["--expect-sha256", "abc", "--list"])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("apply only to <session>/<step>", proc.stderr)
 
 
 if __name__ == "__main__":

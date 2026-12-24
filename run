@@ -66,6 +66,7 @@ HELP_SESSION_COMMANDS = (
     ("--done ... --report-file PATH", "Store the file text as the full completion report"),
     ("--propose --json [opts]", "Materialize stdin as the next proposed step (--session S, --fix-target REF, --reasoning TEXT, --reasoning-file PATH, --transport api_tool)"),
     ("--reject <ref> [-m TEXT] --json", "Move a proposed step to not-run (any other state: step_not_proposed, nothing changes)"),
+    ("--headless -y [--json[=stream]] <ref>", "Run a proposed step (block.sh) or the script on stdin headlessly and print one JSON result (exit 0 ok, 1 failed step, 2 contract error; =stream adds a step_start line)"),
     ("--reasoning TEXT | -file PATH", "Reasoning for <session>/<step> and --fix runs (shown in START STEP, saved to plan.md)"),
     ("--start|--list|--show|--done --json", "Print one JSON envelope on stdout (exit 0 ok, 1 failed, 2 contract error)"),
 )
@@ -105,6 +106,8 @@ HELP_OPTIONS = (
     ("-p, --prompt TEXT", "Embed repeatable prompt text into the started session bundle (===== Prompt =====)"),
     ("-P, --profile NAME", "Model profile for the started session (overrides role routing and default_profile; saved in meta.json)"),
     ("--sandbox [MODE]", "Set the sandbox mode for the run or started session (off, strict, nonet); bare flag means strict"),
+    ("--json-out PATH", "Interactive <session>/<step>: on exit atomically write the --json result document to PATH (also for reject, abort, Ctrl+C)"),
+    ("--expect-sha256 H", "Abort with sha256_mismatch (exit 2, nothing changed) unless the script about to run has SHA-256 H"),
     ("-V, --version", "Print version and exit 0"),
     ("-h, --help", "Print this usage and exit 0"),
 )
@@ -1731,6 +1734,7 @@ def write_step_meta(
     protocol_violations: dict[str, object] | None = None,
     prompt_injection_warning: bool = False,
     proposed_sha256: str | None = None,
+    script_sha256: str | None = None,
 ) -> Path:
     if outcome is None:
         outcome = "ok" if exit_code == 0 else "failed"
@@ -1772,6 +1776,9 @@ def write_step_meta(
         data["prompt_injection_warning"] = True
     if proposed_sha256:
         data["proposed_sha256"] = str(proposed_sha256)
+    if script_sha256:
+        data["script_sha256"] = str(script_sha256)
+        data["edited"] = script_sha256 != proposed_sha256
     if isinstance(prev.get("usage"), dict):
         data["usage"] = dict(prev["usage"])
     payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
@@ -18074,6 +18081,7 @@ def _validate_step_script_syntax(
     protocol_notes: list[str] | None = None,
     reply_transport: str | None = None,
     protocol_violations: dict[str, object] | None = None,
+    proposed_sha256: str | None = None,
 ) -> int:
     chk_cmd = [shell_bin, "-n", str(script_path)]
     chk = subprocess.run(
@@ -18112,6 +18120,7 @@ def _validate_step_script_syntax(
         reasoning=reasoning,
         reply_transport=reply_transport,
         protocol_violations=protocol_violations,
+        proposed_sha256=proposed_sha256,
     )
     if headless:
         sys.stdout.write(full_output)
@@ -18195,6 +18204,7 @@ class _StepExecution:
         protocol_violations: dict[str, object] | None = None,
         footer_on_fail: str | None = None,
         live: bool = False,
+        proposed_sha256: str | None = None,
     ) -> None:
         self.label = label
         self.script_path = script_path
@@ -18202,6 +18212,8 @@ class _StepExecution:
         self.step_dir = script_path.parent
         self.sdir = self.step_dir.parent
         self.script_text = script_text
+        self.script_sha256 = _sha256_text(script_text)
+        self.proposed_sha256 = proposed_sha256 or self.script_sha256
         self.summary_obj = summary_obj
         self.work_dir = work_dir
         self.sandbox_mode = sandbox_mode
@@ -18559,6 +18571,8 @@ class _StepExecution:
             reply_transport=self.reply_transport,
             protocol_violations=self.protocol_violations,
             prompt_injection_warning=bool(self.pi_warn_line),
+            proposed_sha256=self.proposed_sha256,
+            script_sha256=self.script_sha256,
         )
         write_private(self.out_path, self.full_output)
         ansi_path = self.step_dir / STEP_OUT_ANSI_FILE
@@ -18605,6 +18619,10 @@ def _render_deferred_end_sessions(sdir: Path, step_dir: Path, *, headless: bool)
             maybe_auto_archive_session(target_sdir)
 
 
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def run_script(
     label: str,
     script_path: Path,
@@ -18629,6 +18647,7 @@ def run_script(
     mounts = get_session_mounts(sdir)
     shell_bin, _ = get_setting("shell")
     script_text = script_path.read_text(encoding="utf-8")
+    proposed_sha256 = str(read_step_meta(step_dir).get("proposed_sha256") or "") or _sha256_text(script_text)
 
     rc_syn = _validate_step_script_syntax(
         label,
@@ -18644,6 +18663,7 @@ def run_script(
         protocol_notes=protocol_notes,
         reply_transport=reply_transport,
         protocol_violations=protocol_violations,
+        proposed_sha256=proposed_sha256,
     )
     if rc_syn != 0:
         return rc_syn
@@ -18673,6 +18693,7 @@ def run_script(
             protocol_violations=protocol_violations,
             footer_on_fail=footer_on_fail,
             live=live,
+            proposed_sha256=proposed_sha256,
         )
 
     in_place: list[_StepExecution] = []
@@ -18789,6 +18810,7 @@ def run_script(
                 protocol_notes=protocol_notes,
                 reply_transport=reply_transport,
                 protocol_violations=protocol_violations,
+                proposed_sha256=proposed_sha256,
             )
             if rc_syn != 0:
                 return rc_syn
@@ -19016,6 +19038,72 @@ def _resolve_step_conflict(
     return (choice if approved and choice else "cancel"), new_payload
 
 
+class StepSourceError(Exception):
+    """Contract error while resolving which script a step reference runs (exit code 2, nothing mutated)."""
+
+    def __init__(self, code: str, message: str, extra: dict[str, object] | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.extra = dict(extra or {})
+
+
+def _step_state(sdir: Path, step: str) -> tuple[bool, str | None]:
+    """Return (exists, recorded outcome) of a step directory."""
+    step_dir = _step_dir(sdir, step)
+    meta = read_step_meta(step_dir)
+    exists = bool(meta) or _find_step_script(sdir, step).exists()
+    outcome = meta.get("outcome") if meta.get("outcome") in STEP_OUTCOMES else ("saved" if exists else None)
+    return exists, outcome
+
+
+def read_step_stdin(ref: str, *, strict: bool = False) -> str:
+    """Read the script from stdin, except on a TTY where a proposed (or strict) step needs none."""
+    if sys.stdin.isatty():
+        if strict:
+            return ""
+        session, step = parse_ref(ref, allow_fix_step=False)
+        _, outcome = _step_state(ensure_base() / session, step)
+        if outcome == "proposed":
+            return ""
+    return sys.stdin.read()
+
+
+def _resolve_step_source(
+    sdir: Path, step: str, payload: str, *, strict: bool, expect_sha256: str | None
+) -> tuple[str, bool]:
+    """Pick the effective script of `run <session>/<step>`; returns (script, runs_proposed_block_sh)."""
+    label = f"{sdir.name}/{step}"
+    exists, outcome = _step_state(sdir, step)
+    proposed = False
+    if outcome == "proposed":
+        disk = _find_step_script(sdir, step).read_text(encoding="utf-8")
+        if payload.strip() and payload != disk:
+            raise StepSourceError(
+                "script_conflict", f"stdin differs from the proposed script of {label}", {"outcome": outcome}
+            )
+        effective, proposed = disk, True
+    elif exists and strict:
+        raise StepSourceError(
+            "step_not_proposed",
+            f"step {label} is not proposed (current outcome: {outcome}); use --retry to re-run it",
+            {"outcome": outcome},
+        )
+    elif not exists and strict and not payload.strip():
+        raise StepSourceError("empty_script", f"no proposed step {label} and empty script on stdin")
+    else:
+        effective = payload
+    if expect_sha256 is not None:
+        actual = _sha256_text(effective)
+        if actual != expect_sha256.strip().lower():
+            raise StepSourceError(
+                "sha256_mismatch",
+                f"script of {label} has sha256 {actual}, expected {expect_sha256.strip().lower()}",
+                {"expected": expect_sha256.strip().lower(), "actual": actual},
+            )
+    return effective, proposed
+
+
 def cmd_normal(
     ref: str,
     payload: str,
@@ -19027,6 +19115,9 @@ def cmd_normal(
     reply_transport: str | None = None,
     protocol_violations: dict[str, object] | None = None,
     reply_raw: str | None = None,
+    cli_source: bool = False,
+    strict: bool = False,
+    expect_sha256: str | None = None,
 ) -> int:
     if in_run_block():
         return _reject_nested_step_execution(f"block {ref}")
@@ -19041,6 +19132,11 @@ def cmd_normal(
     _warn_if_state_oversized(base)
     restore_archived_session(base, session)
     sdir = base / session
+    proposed = False
+    if cli_source:
+        payload, proposed = _resolve_step_source(
+            sdir, step, payload, strict=strict, expect_sha256=expect_sha256
+        )
     sdir.mkdir(mode=0o700, parents=True, exist_ok=True)
     ensure_session_bundle(sdir, sandbox_mode=sandbox_override)
     label = f"{session}/{step}"
@@ -19059,7 +19155,7 @@ def cmd_normal(
         _reset_step_artifacts(step_dir)
     conflict = (
         None
-        if overwrite
+        if overwrite or proposed
         else _detect_step_conflict(
             sdir, label, step_num, script_path, out_path, check_previous=renumbered_from is None
         )
@@ -19102,7 +19198,8 @@ def cmd_normal(
     step_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     _persist_step_reasoning(step_dir, reasoning)
     _persist_step_reply_raw(step_dir, reply_raw)
-    write_private(script_path, payload, overwrite=overwrite)
+    if not proposed:
+        write_private(script_path, payload, overwrite=overwrite)
     return run_script(
         label,
         script_path,
@@ -24913,11 +25010,34 @@ def _json_error_from_exit(exc: SystemExit) -> JsonError:
     return JsonError(code, msg)
 
 
-def run_json(build_doc) -> int:
-    """Print exactly one envelope document; diagnostics and stray output go to stderr."""
+def json_envelope(doc: dict[str, object], err: JsonError | None) -> tuple[dict[str, object], int]:
+    """Build the envelope and exit code; a doc carrying `_error` is a failed step (exit 1)."""
+    if err is not None:
+        return {
+            "schema": JSON_SCHEMA,
+            "ok": False,
+            "error": {"code": err.code, "message": err.message, **err.extra},
+        }, err.rc
+    body = dict(doc)
+    step_error = body.pop("_error", None)
+    payload: dict[str, object] = {"schema": JSON_SCHEMA, "ok": step_error is None, **body}
+    if step_error is not None:
+        payload["error"] = step_error
+    return payload, (0 if step_error is None else 1)
+
+
+def run_json(build_doc, start_event: dict[str, object] | None = None) -> int:
+    """Print exactly one envelope document; diagnostics and stray output go to stderr.
+
+    With `start_event` (--json=stream) a `step_start` line precedes the final `step_end` document.
+    """
     out = sys.stdout
     err: JsonError | None = None
     doc: dict[str, object] = {}
+    if start_event is not None:
+        line = {"schema": JSON_SCHEMA, "event": "step_start", **start_event}
+        out.write(json.dumps(line, ensure_ascii=False, default=str) + "\n")
+        out.flush()
     try:
         with contextlib.redirect_stdout(sys.stderr):
             doc = build_doc()
@@ -24925,17 +25045,11 @@ def run_json(build_doc) -> int:
         err = exc
     except SystemExit as exc:
         err = _json_error_from_exit(exc)
-    if err is None:
-        payload: dict[str, object] = {"schema": JSON_SCHEMA, "ok": True, **doc}
-        rc = 0
-    else:
+    if err is not None:
         sys.stderr.write(f"{prog_name()}: {err.message}\n")
-        payload = {
-            "schema": JSON_SCHEMA,
-            "ok": False,
-            "error": {"code": err.code, "message": err.message, **err.extra},
-        }
-        rc = err.rc
+    payload, rc = json_envelope(doc, err)
+    if start_event is not None:
+        payload = {"schema": JSON_SCHEMA, "event": "step_end", **{k: v for k, v in payload.items() if k != "schema"}}
     out.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
     out.flush()
     return rc
@@ -24944,8 +25058,9 @@ def run_json(build_doc) -> int:
 def step_record(stem: str, meta: dict[str, object]) -> dict[str, object]:
     rec: dict[str, object] = {"step": stem, **_step_outcome_from_meta(meta)}
     rec["status"] = _step_status_from_meta(meta)
-    if meta.get("proposed_sha256"):
-        rec["proposed_sha256"] = meta["proposed_sha256"]
+    for key in ("proposed_sha256", "script_sha256", "edited"):
+        if key in meta:
+            rec[key] = meta[key]
     return rec
 
 
@@ -25247,6 +25362,100 @@ def reject_doc(ref: str, reason: str | None) -> dict[str, object]:
         "step": label,
         "tool_result": tool_result,
     }
+
+
+def step_result_doc(label: str) -> dict[str, object]:
+    """Result document of an executed (or not-run / aborted) step, built from <step>/meta.json and out."""
+    session, step = parse_ref(label, allow_fix_step=True)
+    sdir = ensure_base() / session
+    step_dir = _step_dir(sdir, step)
+    meta = read_step_meta(step_dir)
+    rec = {"session": session, **step_record(step, meta), "step": label}
+    if meta.get("outcome") in (None, "proposed"):
+        rec.update(outcome="aborted", reason="aborted by user")
+        exit_code, duration_ms, reason = 130, 0, "aborted by user"
+    else:
+        exit_code, duration_ms, reason = meta.get("exit_code"), meta.get("duration_ms"), meta.get("reason")
+    outcome = str(rec["outcome"])
+    tool_result = step_payload(step_dir / "out").decode("utf-8", errors="replace")
+    if not tool_result and outcome in ("not-run", "aborted"):
+        tool_result = f"[{label}] NOT RUN: {reason or 'aborted by user'}"
+    findings: list[object] = []
+    syntax_ok: object = None
+    script_path = _find_step_script(sdir, step)
+    if script_path.is_file():
+        plan = analyze_script(
+            script_path.read_text(encoding="utf-8"),
+            work_dir=get_work_dir(sdir), label=label, mounts=get_session_mounts(sdir),
+        )
+        findings, syntax_ok = list(plan.get("findings") or []), plan.get("syntax_ok")
+    rec.update(
+        exit_code=exit_code, duration_ms=duration_ms, reason=reason,
+        findings=findings, syntax_ok=syntax_ok, tool_result=tool_result,
+    )
+    if outcome != "ok":
+        first = (str(reason or tool_result).strip().splitlines() or [outcome])[0]
+        rec["_error"] = {"code": outcome.replace("-", "_"), "message": first}
+    return rec
+
+
+def _source_error(exc: StepSourceError) -> JsonError:
+    return JsonError(exc.code, exc.message, extra=exc.extra)
+
+
+def step_run_doc(
+    ref: str, auto_yes: bool, sandbox_override: str | None, reasoning: str | None, expect: str | None
+) -> dict[str, object]:
+    """Headless --json execution of <session>/<step> (proposed block.sh or the script on stdin)."""
+    if in_run_block():
+        raise JsonError("nested", f"step {ref} cannot run from inside a running block")
+    session, step = parse_ref(ref, allow_fix_step=False)
+    try:
+        cmd_normal(
+            ref, read_step_stdin(ref, strict=True), auto_yes=True, sandbox_override=sandbox_override,
+            reasoning=reasoning, cli_source=True, strict=True, expect_sha256=expect,
+        )
+    except StepSourceError as exc:
+        raise _source_error(exc) from None
+    return step_result_doc(f"{session}/{step}")
+
+
+def write_json_out(path: Path, payload: dict[str, object]) -> None:
+    """Atomically write the result document (sibling temporary file, then rename)."""
+    path = Path(path)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent or Path(".")))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
+        os.replace(tmp_name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+
+
+def run_step_json_out(ref: str, json_out: str | None, run_fn) -> int:
+    """Run an interactive step; on exit write its result document to `json_out` (reject, abort, Ctrl+C too)."""
+    session, step = parse_ref(ref, allow_fix_step=False)
+    label = f"{session}/{step}"
+    err: JsonError | None = None
+    pending: BaseException | None = None
+    rc = 2
+    try:
+        rc = run_fn()
+    except StepSourceError as exc:
+        err = _source_error(exc)
+        sys.stderr.write(f"{prog_name()}: {err.message}\n")
+        rc = err.rc
+    except (KeyboardInterrupt, SystemExit) as exc:
+        pending = exc
+    if json_out:
+        doc = {} if err is not None else step_result_doc(label)
+        payload, _ = json_envelope(doc, err)
+        write_json_out(Path(json_out), payload)
+    if pending is not None:
+        raise pending
+    return rc
 
 
 def parse_version_from_source(source: str) -> str | None:
@@ -25739,6 +25948,39 @@ def _extract_reasoning_args(args: list[str], prog: str) -> tuple[list[str], str 
     return rest, text
 
 
+def _extract_step_opts(args: list[str], prog: str) -> tuple[list[str], str | None, str | None, bool]:
+    """Pull --expect-sha256 H, --json-out PATH, and --json=stream out of argv."""
+    out: list[str] = []
+    expect: str | None = None
+    json_out: str | None = None
+    stream = False
+    i = 0
+    while i < len(args):
+        a = args[i]
+        name, eq, val = a.partition("=")
+        if name in ("--expect-sha256", "--json-out"):
+            if not eq:
+                if i + 1 >= len(args) or not args[i + 1]:
+                    raise SystemExit(f"{prog}: {name} requires a value")
+                val = args[i + 1]
+                i += 1
+            if not val:
+                raise SystemExit(f"{prog}: {name} requires a value")
+            if name == "--expect-sha256":
+                expect = val
+            else:
+                json_out = val
+        elif a == "--json=stream":
+            stream = True
+            out.append("--json")
+        elif name == "--json" and eq:
+            raise SystemExit(f"{prog}: --json accepts only the value 'stream' (--json=stream)")
+        else:
+            out.append(a)
+        i += 1
+    return out, expect, json_out, stream
+
+
 def _reasoning_applies(args: list[str]) -> bool:
     if not args:
         return False
@@ -25800,6 +26042,7 @@ def main(argv: list[str] | None = None) -> int:
     args, prompt_args = _extract_prompt_args(raw_args)
     args, profile_arg = _extract_profile_arg(args)
     args, reasoning = _extract_reasoning_args(args, prog)
+    args, expect_sha, json_out, json_stream = _extract_step_opts(args, prog)
     if profile_arg is not None:
         if not _is_session_start_args(args, prompt_args):
             raise SystemExit(
@@ -25894,12 +26137,31 @@ def main(argv: list[str] | None = None) -> int:
     if json_mode:
         args = [a for a in args if a != "--json"]
         return run_json(lambda: _json_doc(args, prompt_args, prog, sandbox_override, profile_arg, reasoning))
+    step_args = [a for a in args if a != "--json"]
+    is_step_ref = len(step_args) == 1 and "/" in step_args[0] and not step_args[0].startswith("-")
+    if (expect_sha or json_out or json_stream) and not is_step_ref:
+        raise SystemExit(
+            f"{prog}: --expect-sha256, --json-out, and --json=stream apply only to <session>/<step> "
+            f"(usage: {prog} [--headless -y] [--json[=stream]] [--json-out PATH] <session>/<step> [--expect-sha256 H])"
+        )
+    if is_step_ref and "--json" in args:
+        if prompt_args:
+            raise SystemExit(f"{prog}: -p/--prompt cannot be used with {step_args[0]} --json")
+        if json_out:
+            raise SystemExit(f"{prog}: --json-out is for interactive runs (use --json for headless results)")
+        return _run_with_headless_env(
+            lambda: run_json(
+                lambda: step_run_doc(step_args[0], auto_yes, sandbox_override, reasoning, expect_sha),
+                start_event={"step": step_args[0]} if json_stream else None,
+            )
+        )
+    step_opts = {"expect": expect_sha, "json_out": json_out, "strict": json_out is not None} if is_step_ref else None
     if headless_flag:
         return _run_with_headless_env(
-            lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag, reasoning=reasoning)
+            lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag, reasoning=reasoning, step_opts=step_opts)
         )
     try:
-        rc = _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag, reasoning=reasoning)
+        rc = _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, profile=profile_arg, headless=headless_flag, reasoning=reasoning, step_opts=step_opts)
         while (pasted := take_pasted_reply()) is not None:
             rc = cmd_run_reply(pasted[0], reply_text=pasted[1], sandbox_override=sandbox_override)
             _consume_open_info()
@@ -25931,6 +26193,7 @@ def _dispatch_cli(
     profile: str | None = None,
     headless: bool = False,
     reasoning: str | None = None,
+    step_opts: dict[str, object] | None = None,
 ) -> int:
 
     if not args:
@@ -26083,10 +26346,21 @@ def _dispatch_cli(
         raise SystemExit(
             f"{prog}: usage: {prog} [-y] <session>/<step> (or pipe bundle to '{prog}' to start a session; see --help)"
         )
-    return cmd_normal(
-        args[0], sys.stdin.read(), auto_yes=auto_yes, sandbox_override=sandbox_override,
-        reasoning=reasoning,
-    )
+    opts = step_opts or {}
+    strict = bool(opts.get("strict"))
+    expect = opts.get("expect")
+    json_out = opts.get("json_out")
+
+    def _run_step() -> int:
+        return cmd_normal(
+            args[0], read_step_stdin(args[0], strict=strict), auto_yes=auto_yes,
+            sandbox_override=sandbox_override, reasoning=reasoning,
+            cli_source=True, strict=strict, expect_sha256=str(expect) if expect else None,
+        )
+
+    if expect or json_out:
+        return run_step_json_out(args[0], str(json_out) if json_out else None, _run_step)
+    return _run_step()
 
 
 if __name__ == "__main__":
