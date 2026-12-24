@@ -1,12 +1,3 @@
-### 🔎 [REVIEW] F156: Execute proposed fix steps and write --json-out for --fix
-
-> - **Depends on:** `F155`
-> - **Note:** Proposed fix steps run via --fix with --json, --json-out and --expect-sha256
-
-Problem: `--propose --fix-target` materializes `fix.py` with outcome `proposed`, but `run --fix` still takes the patch from stdin, and `--json` / `--json-out` / `--expect-sha256` apply only to `<session>/<step>` blocks. Impact: a driver cannot approve and execute a proposed fix step through the JSON contract.
-
----
-
 ### 🎯 [NEXT] F158: Make the large-output warning threshold a byte setting
 
 - Bump: `MINOR`
