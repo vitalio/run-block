@@ -550,6 +550,44 @@ class TestUiPrompt(RunBlockTestCase):
             result, _ = self._auto_confirm_start(push, on, auto_yes=True)
             self.assertEqual(result, (True, ""))
 
+    def test_auto_confirm_hold_file_suspends_every_decision(self):
+        hold = self.tmp / "hold"
+        clean, push = "echo hi\n", "git push origin main\n"
+        base = {"RUN_BLOCK_AUTO_CONFIRM_START": "clean", "RUN_BLOCK_AUTO_CONFIRM_ALLOW": "git-push"}
+        for name, hold_env in (("unset", {}), ("empty", {"RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE": ""})):
+            with self.subTest("start " + name):
+                result, _ = self._auto_confirm_start(push, {**base, **hold_env})
+                self.assertEqual(result, (True, ""))
+        env = {**base, "RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE": str(hold)}
+        with self.subTest("start without file"):
+            self.assertEqual(self._auto_confirm_start(push, env)[0], (True, ""))
+        hold.write_text("", encoding="utf-8")
+        self.addCleanup(lambda: hold.unlink(missing_ok=True))
+        with self.subTest("start and allow held"):
+            self.assertEqual(self._auto_confirm_start(clean, env)[0], (False, "USER_ABORTED"))
+            self.assertEqual(self._auto_confirm_start(push, env)[0], (False, "USER_ABORTED"))
+        with self.subTest("auto_yes unchanged"):
+            self.assertEqual(self._auto_confirm_start(push, env, auto_yes=True)[0], (True, ""))
+        hold.unlink()
+        with unittest.mock.patch.dict(os.environ, {**env, "RUN_BLOCK_AUTO_CONFIRM_END_BYTES": "1000",
+                                                   "RUN_BLOCK_AUTO_CONFIRM_REOPEN": "on"}):
+            out = self.tmp / "e" / "out"
+            out.parent.mkdir(parents=True)
+            out.write_text("x\n", encoding="utf-8")
+            sd = self.tmp / "e"
+            with self.subTest("end_bytes"):
+                self.assertTrue(self.mod._end_auto_confirmed(out, sd / "prompt.md"))
+                hold.write_text("", encoding="utf-8")
+                self.assertFalse(self.mod._end_auto_confirmed(out, sd / "prompt.md"))
+                hold.unlink()
+                self.assertTrue(self.mod._end_auto_confirmed(out, sd / "prompt.md"))
+            with self.subTest("reopen"):
+                self.assertTrue(self.mod.auto_confirm_reopen())
+                hold.write_text("", encoding="utf-8")
+                self.assertFalse(self.mod.auto_confirm_reopen())
+                hold.unlink()
+                self.assertTrue(self.mod.auto_confirm_reopen())
+
     def test_end_step_auto_confirm_end_bytes_and_min_rule(self):
         out = Path(self.tmp) / "e" / "out"
         out.parent.mkdir(parents=True)

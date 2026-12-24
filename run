@@ -120,6 +120,7 @@ HELP_ENV = (
     ("RUN_BLOCK_AUTO_CONFIRM_START=off|clean", "Start START STEP without Enter when it has no blocking findings (default off)"),
     ("RUN_BLOCK_AUTO_CONFIRM_ALLOW=CATS", "Comma-separated risk categories that no longer need an explicit y (default none)"),
     ("RUN_BLOCK_AUTO_CONFIRM_END_BYTES=N", "Auto-confirm END STEP handoff up to N bytes, capped by large_output_bytes (0 = off)"),
+    ("RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE=PATH", "While PATH exists, every auto_confirm_* decision is ignored (default none)"),
     ("RUN_BLOCK_HANDOFF=clipboard|tool", "Outbound handoff: clipboard copy (default) or model tool bridge without clipboard"),
     ("RUN_BLOCK_CONFIG=PATH", "User config file (default: XDG_CONFIG_HOME/run-block/config.json)"),
     ("RUN_BLOCK_CARD_MIN_COLS=N", "Minimum fullscreen card width; cards side by side = (cols+1)//(N+1) (default 80)"),
@@ -193,6 +194,10 @@ def _norm_lower(raw: str) -> str | None:
 
 def _norm_path(raw: str) -> str | None:
     return str(Path(raw.strip()).expanduser())
+
+
+def _norm_path_or_empty(raw: str) -> str | None:
+    return _norm_path(raw) if raw.strip() else ""
 
 
 def _norm_bool(raw: str) -> str | None:
@@ -307,6 +312,7 @@ _SETTING_SPECS: dict[str, tuple] = {
     "auto_confirm_reopen": ("RUN_BLOCK_AUTO_CONFIRM_REOPEN", "off", _norm_on_off, False),
     "auto_confirm_allow": ("RUN_BLOCK_AUTO_CONFIRM_ALLOW", "", _norm_auto_allow, True),
     "auto_confirm_end_bytes": ("RUN_BLOCK_AUTO_CONFIRM_END_BYTES", "0", _norm_nonneg_int, False),
+    "auto_confirm_hold_file": ("RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE", "", _norm_path_or_empty, False),
 }
 SETTING_KEYS = tuple(_SETTING_SPECS)
 # Repository-local .run-block.json may only tune non-privileged behavior: no hooks,
@@ -586,18 +592,26 @@ def large_output_bytes() -> int:
     return int(get_setting("large_output_bytes")[0])
 
 
+def auto_confirm_held() -> bool:
+    """True while the auto_confirm_hold_file exists; checked at every auto-confirm decision."""
+    path = get_setting("auto_confirm_hold_file")[0]
+    return bool(path) and os.path.exists(path)
+
+
 def auto_confirm_start() -> bool:
     """Whether START STEP without blocking findings starts without Enter (auto_confirm_start=clean)."""
-    return get_setting("auto_confirm_start")[0] == "clean"
+    return get_setting("auto_confirm_start")[0] == "clean" and not auto_confirm_held()
 
 
 def auto_confirm_reopen() -> bool:
     """Whether a step run on a completed session reopens it without asking (auto_confirm_reopen=on)."""
-    return get_setting("auto_confirm_reopen")[0] == "on"
+    return get_setting("auto_confirm_reopen")[0] == "on" and not auto_confirm_held()
 
 
 def auto_confirm_allow() -> frozenset:
     """Risk categories whose findings no longer require an explicit y (auto_confirm_allow)."""
+    if auto_confirm_held():
+        return frozenset()
     names = get_setting("auto_confirm_allow")[0].split(",")
     return frozenset(n for n in names if n) - AUTO_CONFIRM_NEVER_CATEGORIES
 
@@ -605,6 +619,8 @@ def auto_confirm_allow() -> frozenset:
 def auto_confirm_end_bytes() -> int:
     """END STEP payload size auto-confirmed for handoff: min(auto_confirm_end_bytes, large_output_bytes); 0 = off."""
     limit = int(get_setting("auto_confirm_end_bytes")[0])
+    if auto_confirm_held():
+        return 0
     return min(limit, large_output_bytes()) if limit > 0 else 0
 
 
