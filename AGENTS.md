@@ -36,6 +36,9 @@ rules are loaded via `.context.bundle`.
   new LLM transport, model routing, autopilot loops, or new fullscreen TUI
   features; external frontends integrate through the `--json` CLI and
   filesystem contract.
+- Version line: the project stays on `0.x` during active development. Breaking
+  changes ship as `MINOR` releases; never plan or cut a `MAJOR` release (`1.0.0`
+  and above) unless the owner explicitly requests it.
 
 ## Cross-File Invariants
 
