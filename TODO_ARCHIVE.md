@@ -1,3 +1,17 @@
+### ✅ [DONE] F167: Add auto_confirm_hold_file: a file that suspends every auto-confirm
+
+> - **Depends on:** `F166`
+> - **Note:** 2026-12-24, Reviewed: all four decisions honor the hold file at decision time; tests, build check pass
+
+- Bump: `MINOR`
+- Affected files/symbols: `src/config.py` (`_SETTING_SPECS`; env and user config only, not in `PROJECT_SETTING_ALLOWLIST`), `src/ui_prompt.py` (`confirm_execution()`, `_end_auto_confirmed()`), `src/runner.py` (reopen check), `src/header.py`, `README.md`, tests.
+- Add `auto_confirm_hold_file` (`RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE`, path, default empty). While the file exists at the moment an auto-confirm decision is taken, all `auto_confirm_*` decisions (`start`, `allow`, `end_bytes`, `reopen`) are ignored and the normal prompts are shown; `-y` and `RUN_BLOCK_APPROVE_CMD` are unchanged. The file is checked at each decision (not once at start), and `run` never creates or deletes it.
+- Acceptance criteria:
+  - Tests cover each of the four decisions with and without the file, creating the file between START STEP and END STEP, and unchanged behavior with an empty setting.
+  - `--config` lists the key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F166: Add auto_confirm_reopen setting to skip the Reopen session question
 
 > - **Depends on:** `F164`
@@ -259,20 +273,7 @@ AGENTS.md "Step outcomes & artifacts" lists outcomes ("ok", "failed", "syntax-er
 
 ---
 
-### ✅ [DONE] F153: Update README, AGENTS.md, and embedded rules for the JSON runner contract
-
-> - **Depends on:** `F152`
-> - **Note:** 2026-12-24, Review passed: README/AGENTS.md document the JSON runner contract; stale API-agent references removed; build and 407 tests pass
-
-- Bump: `PATCH`
-- Affected files/symbols: `README.md`, `AGENTS.md`, `agents/run.md`, `agents/run-api.md`, `src/header.py` (help tables), `docs/adr/0001-built-in-api-agent-mode.md`.
-- Document the `--json` contract, `--propose` / `--reject` / `--json-out` / `--expect-sha256`, `ext/`, and migration notes in `README.md` (Commands, Options, Environment tables matching `--help`); remove API-agent sections from `README.md` and `AGENTS.md`; keep both embedded rules aligned on step numbering, `--fix`, and the `[<session>] DONE` marker.
-- Acceptance criteria:
-  - `--help` and `README.md` list the same commands, flags, and environment variables; no stale `-P`, `RUN_BLOCK_MODEL*`, `--continue`, or `--step` references remain.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F153: Update README, AGENTS.md, and embedded rules for the JSON runner contract — *2026-12-24, Review passed: README/AGENTS.md document the JSON runner contract; stale API-agent references removed; build and 407 tests pass* · depends: `F152`
 - ✅ [DONE] F152: Remove model profile settings, deprecate -P/--profile, and finalize secret scrubbing — *2026-12-24, Review passed: profile settings removed, -P exits 2, legacy keys warned, scrubbing verified in all modes, help rows restored; 407 tests pass* · depends: `F151`
 - ✅ [DONE] F151: Remove the built-in LLM API client and decouple the UI and CLI from src/agent.py — *2026-12-24, review passed: agent.py and chat.json coupling removed, build check and 408 tests pass; stale chat.json test fixtures recorded as follow-up* · depends: `F149`, `F150`
 - ✅ [DONE] F150: Add run --show --system --transport api_tool for the tool-protocol rule — *2026-12-24, Verified: tool-protocol swap, default, archived and --transport validation covered; build and 426 tests pass* · depends: `F144`
