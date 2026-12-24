@@ -836,6 +836,7 @@ def _validate_step_script_syntax(
     protocol_notes: list[str] | None = None,
     reply_transport: str | None = None,
     protocol_violations: dict[str, object] | None = None,
+    proposed_sha256: str | None = None,
 ) -> int:
     chk_cmd = [shell_bin, "-n", str(script_path)]
     chk = subprocess.run(
@@ -874,6 +875,7 @@ def _validate_step_script_syntax(
         reasoning=reasoning,
         reply_transport=reply_transport,
         protocol_violations=protocol_violations,
+        proposed_sha256=proposed_sha256,
     )
     if headless:
         sys.stdout.write(full_output)
@@ -957,6 +959,7 @@ class _StepExecution:
         protocol_violations: dict[str, object] | None = None,
         footer_on_fail: str | None = None,
         live: bool = False,
+        proposed_sha256: str | None = None,
     ) -> None:
         self.label = label
         self.script_path = script_path
@@ -964,6 +967,8 @@ class _StepExecution:
         self.step_dir = script_path.parent
         self.sdir = self.step_dir.parent
         self.script_text = script_text
+        self.script_sha256 = _sha256_text(script_text)
+        self.proposed_sha256 = proposed_sha256 or self.script_sha256
         self.summary_obj = summary_obj
         self.work_dir = work_dir
         self.sandbox_mode = sandbox_mode
@@ -1321,6 +1326,8 @@ class _StepExecution:
             reply_transport=self.reply_transport,
             protocol_violations=self.protocol_violations,
             prompt_injection_warning=bool(self.pi_warn_line),
+            proposed_sha256=self.proposed_sha256,
+            script_sha256=self.script_sha256,
         )
         write_private(self.out_path, self.full_output)
         ansi_path = self.step_dir / STEP_OUT_ANSI_FILE
@@ -1367,6 +1374,10 @@ def _render_deferred_end_sessions(sdir: Path, step_dir: Path, *, headless: bool)
             maybe_auto_archive_session(target_sdir)
 
 
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def run_script(
     label: str,
     script_path: Path,
@@ -1391,6 +1402,7 @@ def run_script(
     mounts = get_session_mounts(sdir)
     shell_bin, _ = get_setting("shell")
     script_text = script_path.read_text(encoding="utf-8")
+    proposed_sha256 = str(read_step_meta(step_dir).get("proposed_sha256") or "") or _sha256_text(script_text)
 
     rc_syn = _validate_step_script_syntax(
         label,
@@ -1406,6 +1418,7 @@ def run_script(
         protocol_notes=protocol_notes,
         reply_transport=reply_transport,
         protocol_violations=protocol_violations,
+        proposed_sha256=proposed_sha256,
     )
     if rc_syn != 0:
         return rc_syn
@@ -1435,6 +1448,7 @@ def run_script(
             protocol_violations=protocol_violations,
             footer_on_fail=footer_on_fail,
             live=live,
+            proposed_sha256=proposed_sha256,
         )
 
     in_place: list[_StepExecution] = []
@@ -1551,6 +1565,7 @@ def run_script(
                 protocol_notes=protocol_notes,
                 reply_transport=reply_transport,
                 protocol_violations=protocol_violations,
+                proposed_sha256=proposed_sha256,
             )
             if rc_syn != 0:
                 return rc_syn
@@ -1778,6 +1793,72 @@ def _resolve_step_conflict(
     return (choice if approved and choice else "cancel"), new_payload
 
 
+class StepSourceError(Exception):
+    """Contract error while resolving which script a step reference runs (exit code 2, nothing mutated)."""
+
+    def __init__(self, code: str, message: str, extra: dict[str, object] | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.extra = dict(extra or {})
+
+
+def _step_state(sdir: Path, step: str) -> tuple[bool, str | None]:
+    """Return (exists, recorded outcome) of a step directory."""
+    step_dir = _step_dir(sdir, step)
+    meta = read_step_meta(step_dir)
+    exists = bool(meta) or _find_step_script(sdir, step).exists()
+    outcome = meta.get("outcome") if meta.get("outcome") in STEP_OUTCOMES else ("saved" if exists else None)
+    return exists, outcome
+
+
+def read_step_stdin(ref: str, *, strict: bool = False) -> str:
+    """Read the script from stdin, except on a TTY where a proposed (or strict) step needs none."""
+    if sys.stdin.isatty():
+        if strict:
+            return ""
+        session, step = parse_ref(ref, allow_fix_step=False)
+        _, outcome = _step_state(ensure_base() / session, step)
+        if outcome == "proposed":
+            return ""
+    return sys.stdin.read()
+
+
+def _resolve_step_source(
+    sdir: Path, step: str, payload: str, *, strict: bool, expect_sha256: str | None
+) -> tuple[str, bool]:
+    """Pick the effective script of `run <session>/<step>`; returns (script, runs_proposed_block_sh)."""
+    label = f"{sdir.name}/{step}"
+    exists, outcome = _step_state(sdir, step)
+    proposed = False
+    if outcome == "proposed":
+        disk = _find_step_script(sdir, step).read_text(encoding="utf-8")
+        if payload.strip() and payload != disk:
+            raise StepSourceError(
+                "script_conflict", f"stdin differs from the proposed script of {label}", {"outcome": outcome}
+            )
+        effective, proposed = disk, True
+    elif exists and strict:
+        raise StepSourceError(
+            "step_not_proposed",
+            f"step {label} is not proposed (current outcome: {outcome}); use --retry to re-run it",
+            {"outcome": outcome},
+        )
+    elif not exists and strict and not payload.strip():
+        raise StepSourceError("empty_script", f"no proposed step {label} and empty script on stdin")
+    else:
+        effective = payload
+    if expect_sha256 is not None:
+        actual = _sha256_text(effective)
+        if actual != expect_sha256.strip().lower():
+            raise StepSourceError(
+                "sha256_mismatch",
+                f"script of {label} has sha256 {actual}, expected {expect_sha256.strip().lower()}",
+                {"expected": expect_sha256.strip().lower(), "actual": actual},
+            )
+    return effective, proposed
+
+
 def cmd_normal(
     ref: str,
     payload: str,
@@ -1789,6 +1870,9 @@ def cmd_normal(
     reply_transport: str | None = None,
     protocol_violations: dict[str, object] | None = None,
     reply_raw: str | None = None,
+    cli_source: bool = False,
+    strict: bool = False,
+    expect_sha256: str | None = None,
 ) -> int:
     if in_run_block():
         return _reject_nested_step_execution(f"block {ref}")
@@ -1803,6 +1887,11 @@ def cmd_normal(
     _warn_if_state_oversized(base)
     restore_archived_session(base, session)
     sdir = base / session
+    proposed = False
+    if cli_source:
+        payload, proposed = _resolve_step_source(
+            sdir, step, payload, strict=strict, expect_sha256=expect_sha256
+        )
     sdir.mkdir(mode=0o700, parents=True, exist_ok=True)
     ensure_session_bundle(sdir, sandbox_mode=sandbox_override)
     label = f"{session}/{step}"
@@ -1821,7 +1910,7 @@ def cmd_normal(
         _reset_step_artifacts(step_dir)
     conflict = (
         None
-        if overwrite
+        if overwrite or proposed
         else _detect_step_conflict(
             sdir, label, step_num, script_path, out_path, check_previous=renumbered_from is None
         )
@@ -1864,7 +1953,8 @@ def cmd_normal(
     step_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     _persist_step_reasoning(step_dir, reasoning)
     _persist_step_reply_raw(step_dir, reply_raw)
-    write_private(script_path, payload, overwrite=overwrite)
+    if not proposed:
+        write_private(script_path, payload, overwrite=overwrite)
     return run_script(
         label,
         script_path,
