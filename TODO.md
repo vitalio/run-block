@@ -1,18 +1,3 @@
-### 🔎 [REVIEW] F151: Remove the built-in LLM API client and decouple the UI and CLI from src/agent.py
-
-> - **Depends on:** `F149`, `F150`
-> - **Note:** Removed src/agent.py and tests/test_agent.py; UI no longer reads chat.json
-
-- Bump: `MAJOR`
-- Affected files/symbols: `src/agent.py`, `tests/test_agent.py`, `src/ui_ribbon.py`, `src/ui_sections.py`, `src/ui_prompt.py`, `src/cli.py`, `src/bundle.py`, `src/header.py`, `build.py` (`MODULE_ORDER`), `src/session_meta.py`.
-- Delete the HTTP/SSE transport, `chat.json` handling and compaction, token/cache `Stats:` lines, model `Send to model` / autopilot dialogue choices, and `run --continue` / `--step` paths; keep `split_bundle_by_scope()`, `classify_bundle_parts_for_api()`, `extract_reply_block()`, and the frozen `i(nfo)` inspector without `chat.json` views.
-- Acceptance criteria:
-  - No module references `src/agent.py` symbols; `build.py` `MODULE_ORDER` is updated and the build check passes.
-  - Clipboard, `run -r`, `--json` contract, and inspector tests still pass; removed-feature tests are deleted.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F152: Remove model profile settings, deprecate -P/--profile, and finalize secret scrubbing
 
 > - **Depends on:** `F151`
@@ -107,6 +92,12 @@ Problem: F148 added the `proposed` outcome to `STEP_OUTCOMES` (`src/session_meta
 ### ⚪ [NEW] F156: Execute proposed fix steps and write --json-out for --fix
 
 Problem: `--propose --fix-target` materializes `fix.py` with outcome `proposed`, but `run --fix` still takes the patch from stdin, and `--json` / `--json-out` / `--expect-sha256` apply only to `<session>/<step>` blocks. Impact: a driver cannot approve and execute a proposed fix step through the JSON contract.
+
+---
+
+### ⚪ [NEW] F157: Remove stale chat.json fixtures from archive tests
+
+tests/test_inspect_cmd.py (around lines 505-569) and tests/test_cli.py (around lines 1279-1341) still create and assert chat.json as a session archive member, although chat.json is no longer produced or read. Also src/ui_ribbon.py and src/ui_sections.py pass a hardcoded limit of 0 to the context meter, a placeholder left after the compaction threshold was removed. Impact: tests describe a removed artifact; low severity.
 
 ---
 
