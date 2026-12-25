@@ -1,3 +1,18 @@
+### ✅ [DONE] F184: Run CI on ubuntu-latest only
+
+> - **Note:** 2026-12-25, review passed: ci.yml has no macos runner, release job keeps needs: test and tag condition, docs make no macOS CI claim; build check and 440 tests pass; no release since only CI config changed
+
+- Bump: `PATCH`
+- Affected files/symbols: `.github/workflows/ci.yml` (`jobs.test.strategy.matrix.os`, `jobs.test.runs-on`), `AGENTS.md` / `README.md` only if they state macOS CI coverage.
+- Problem: the `test` job runs on `[ubuntu-latest, macos-latest]`. macOS arm64 runners are frequently not acquired (job waits 15 minutes and fails with "The job was not acquired by Runner"), and a failure on either OS cancels the other and skips the tag-gated `release` job, so releases are blocked by runner capacity rather than by code.
+- Change: run the `test` job on `ubuntu-latest` only (drop the matrix or reduce it to the single Linux entry). The tag-versus-`VERSION` check and the `release` job stay unchanged.
+- Acceptance criteria:
+  - `.github/workflows/ci.yml` contains no `macos-*` runner; the `release` job still has `needs: test` and the `refs/tags/v*` condition.
+  - No documentation claims macOS CI coverage.
+  - Local verification commands of the project pass.
+
+---
+
 ### ✅ [DONE] F183: Add run --reopen to continue a completed session before proposing
 
 > - **Note:** 2026-12-25, reviewed: reopen shares one decision with step runs, archive preserved on decline and session_completed, tests/build/denylist green
@@ -297,19 +312,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F158: Make the large-output warning threshold a byte setting
-
-> - **Note:** 2026-12-24, Review passed: setting, allowlist, label and tests verified; build and 415 tests pass
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/ui.py` (`LARGE_OUTPUT_WARN_BYTES`), `src/ui_prompt.py` (`LARGE_OUTPUT_WARN_LABEL`), `src/ui_dialogue.py`, `src/ui_ribbon.py`, `src/config.py`, `src/header.py`, `README.md`, `tests/test_ui_dialogue.py`, `tests/test_ui_prompt.py`.
-- Turn the hard-coded `LARGE_OUTPUT_WARN_BYTES` into the setting `large_output_bytes` (`RUN_BLOCK_LARGE_OUTPUT_BYTES`, default `100000`, allowed in `PROJECT_SETTING_ALLOWLIST`). The unit is bytes of the outbound payload (`step_payload()` / `clipboard_payload()`), so no token estimation is involved. The warning keeps requiring an explicit `y`; the label shows the configured size.
-- Acceptance criteria:
-  - Payloads above the setting show the same red confirmation as before, smaller ones do not; the default keeps today behavior; invalid values fall back to the default.
-  - `--config` lists the new key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F158: Make the large-output warning threshold a byte setting — *2026-12-24, Review passed: setting, allowlist, label and tests verified; build and 415 tests pass*
 - ✅ [DONE] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning — *2026-12-24, Review passed: shims removed from src/cli.py and src/config.py, README and AGENTS.md updated, unknown-option test added, build check and 413 tests pass* · depends: `F153`
 - ✅ [DONE] F161: Require explicit confirmation for Git history-changing commands — *2026-12-24, Review passed: git-history category, tests, build and 414 tests green* · depends: `F143`, `B52`
 - ✅ [DONE] B52: Summary drops operations after a leading set/echo/printf in a chained line — *2026-12-24, Review passed: clauses after leading set/echo/printf are classified; tests, build and check pass*
