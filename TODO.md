@@ -1,3 +1,20 @@
+### 🔎 [REVIEW] B57: Make the compound parity test independent of the bash version
+
+> - **Depends on:** `F184`
+> - **Note:** param_cmdsub wrapper now uses ${V:-$(...)} without a space after ${; the form means the same in every bash. Awaiting review; CI on main to confirm the runner bash.
+
+- Bump: `MINOR`
+- Affected files/symbols: `tests/test_shell_lex.py` (`test_unified_compound_parity_across_top_level_cmdsub_and_dq_cmdsub`, the `param_cmdsub` context), `src/` shell lexer helpers only if the lexer itself is wrong.
+- Problem: on the hosted `ubuntu-latest` runner this test fails for 9 of 10 compounds in the `param_cmdsub` context with `unexpected EOF while looking for matching '"'` from `check_script_syntax`, while all 440 tests pass locally on bash 5.2.21. The context is built as `OUT="${ V:-$(<compound>) }"` (a space after `${`). Newer bash releases treat `${ ... }` as a command-substitution form, so the generated script is not the parameter expansion the test assumes. Every push since the commit that introduced this test has a red CI, no tag has produced a GitHub Release since then (v0.67.0, v0.67.1, v0.68.0 have none), and the reviewed tasks after v0.68.0 are unreleased.
+- First record the bash version used by the hosted runner (for example by a temporary `bash --version` step or from the job log) and confirm the cause.
+- Change: make the `param_cmdsub` wrapper a form with the same meaning in every supported bash (no space after `${`), or skip the syntax check for that wrapper when the interpreter reads it differently; keep the quote-state and compound-stack assertions for all contexts. If the lexer mis-handles a real `${ cmd; }` form, record that as a separate task instead of widening this one.
+- This release also carries the reviewed but unreleased tasks that followed v0.68.0 (`F167`, `F171`, `F172`, `B55`, `B56`, `F183`), hence `MINOR`.
+- Acceptance criteria:
+  - The test passes on bash 5.2 and on the runner bash; CI on `main` is green.
+  - `python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### 🎯 [NEXT] F174: Remove in-place fullscreen execution and live step state
 
 > - **Depends on:** `D13`
@@ -27,22 +44,6 @@ Acceptance criteria:
     2. `src/ui_info.py` docstring of the output operation table helper says "or the live output of a running step"; no running step exists in the view any more, reword.
     3. `src/ui_dialogue.py` `fullscreen_handoff()` docstring says "an in-place conflict run"; the conflict now runs inline after the view is left, reword.
     4. Re-run `python3 build.py && python3 build.py --check` and the unit tests.
-
----
-
-### 🎯 [NEXT] B57: Make the compound parity test independent of the bash version
-
-> - **Depends on:** `F184`
-
-- Bump: `MINOR`
-- Affected files/symbols: `tests/test_shell_lex.py` (`test_unified_compound_parity_across_top_level_cmdsub_and_dq_cmdsub`, the `param_cmdsub` context), `src/` shell lexer helpers only if the lexer itself is wrong.
-- Problem: on the hosted `ubuntu-latest` runner this test fails for 9 of 10 compounds in the `param_cmdsub` context with `unexpected EOF while looking for matching '"'` from `check_script_syntax`, while all 440 tests pass locally on bash 5.2.21. The context is built as `OUT="${ V:-$(<compound>) }"` (a space after `${`). Newer bash releases treat `${ ... }` as a command-substitution form, so the generated script is not the parameter expansion the test assumes. Every push since the commit that introduced this test has a red CI, no tag has produced a GitHub Release since then (v0.67.0, v0.67.1, v0.68.0 have none), and the reviewed tasks after v0.68.0 are unreleased.
-- First record the bash version used by the hosted runner (for example by a temporary `bash --version` step or from the job log) and confirm the cause.
-- Change: make the `param_cmdsub` wrapper a form with the same meaning in every supported bash (no space after `${`), or skip the syntax check for that wrapper when the interpreter reads it differently; keep the quote-state and compound-stack assertions for all contexts. If the lexer mis-handles a real `${ cmd; }` form, record that as a separate task instead of widening this one.
-- This release also carries the reviewed but unreleased tasks that followed v0.68.0 (`F167`, `F171`, `F172`, `B55`, `B56`, `F183`), hence `MINOR`.
-- Acceptance criteria:
-  - The test passes on bash 5.2 and on the runner bash; CI on `main` is green.
-  - `python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
 ---
 
