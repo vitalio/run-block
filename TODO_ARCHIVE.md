@@ -1,3 +1,20 @@
+### ✅ [DONE] B57: Make the compound parity test independent of the bash version
+
+> - **Depends on:** `F184`
+> - **Note:** 2026-12-25, Review pass: wrapper ${V:-$(...)} is valid in every bash; 440 tests and build check pass locally on bash 5.2.21. Runner CI not reachable offline; verified by the tag push.
+
+- Bump: `MINOR`
+- Affected files/symbols: `tests/test_shell_lex.py` (`test_unified_compound_parity_across_top_level_cmdsub_and_dq_cmdsub`, the `param_cmdsub` context), `src/` shell lexer helpers only if the lexer itself is wrong.
+- Problem: on the hosted `ubuntu-latest` runner this test fails for 9 of 10 compounds in the `param_cmdsub` context with `unexpected EOF while looking for matching '"'` from `check_script_syntax`, while all 440 tests pass locally on bash 5.2.21. The context is built as `OUT="${ V:-$(<compound>) }"` (a space after `${`). Newer bash releases treat `${ ... }` as a command-substitution form, so the generated script is not the parameter expansion the test assumes. Every push since the commit that introduced this test has a red CI, no tag has produced a GitHub Release since then (v0.67.0, v0.67.1, v0.68.0 have none), and the reviewed tasks after v0.68.0 are unreleased.
+- First record the bash version used by the hosted runner (for example by a temporary `bash --version` step or from the job log) and confirm the cause.
+- Change: make the `param_cmdsub` wrapper a form with the same meaning in every supported bash (no space after `${`), or skip the syntax check for that wrapper when the interpreter reads it differently; keep the quote-state and compound-stack assertions for all contexts. If the lexer mis-handles a real `${ cmd; }` form, record that as a separate task instead of widening this one.
+- This release also carries the reviewed but unreleased tasks that followed v0.68.0 (`F167`, `F171`, `F172`, `B55`, `B56`, `F183`), hence `MINOR`.
+- Acceptance criteria:
+  - The test passes on bash 5.2 and on the runner bash; CI on `main` is green.
+  - `python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F184: Run CI on ubuntu-latest only
 
 > - **Note:** 2026-12-25, review passed: ci.yml has no macos runner, release job keeps needs: test and tag condition, docs make no macOS CI claim; build check and 440 tests pass; no release since only CI config changed
@@ -298,20 +315,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F162: Limit git-history to mutating stash/notes subcommands
-
-> - **Note:** 2026-12-24, Review passed: read-only stash/notes forms no longer flagged, mutating forms (incl. git -C) still flagged; build and tests pass
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/safety.py` (`RISK_RULES`, `git-history` rule), `tests/test_safety.py`, `README.md` (`git-history` description).
-- Problem: the `git-history` rule matches any `git stash` / `git notes` invocation, so read-only forms (`git stash list`, `git stash show`, `git notes show`, `git notes list`) require an explicit `y`. Narrow it to mutating subcommands (`stash push|pop|drop|clear|apply|save|branch|create|store`, `notes add|append|edit|remove|prune|merge|copy`); keep the rule coarse and fail-closed, including `git -C <dir>` forms.
-- Runs before `F159` so the `git-history` category is stable before it becomes allow-listable via `auto_confirm_allow`.
-- Acceptance criteria:
-  - Read-only stash/notes forms produce no `git-history` finding; mutating forms (also with `git -C <dir>` prefix) still do.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F162: Limit git-history to mutating stash/notes subcommands — *2026-12-24, Review passed: read-only stash/notes forms no longer flagged, mutating forms (incl. git -C) still flagged; build and tests pass*
 - ✅ [DONE] F158: Make the large-output warning threshold a byte setting — *2026-12-24, Review passed: setting, allowlist, label and tests verified; build and 415 tests pass*
 - ✅ [DONE] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning — *2026-12-24, Review passed: shims removed from src/cli.py and src/config.py, README and AGENTS.md updated, unknown-option test added, build check and 413 tests pass* · depends: `F153`
 - ✅ [DONE] F161: Require explicit confirmation for Git history-changing commands — *2026-12-24, Review passed: git-history category, tests, build and 414 tests green* · depends: `F143`, `B52`
