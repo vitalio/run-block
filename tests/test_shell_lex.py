@@ -710,7 +710,7 @@ class TestShellLex(RunBlockTestCase):
                 ("top_level", f"{body}\ngit status -sb\n"),
                 ("unquoted_cmdsub", f"OUT={d}({body})\ngit status -sb\n"),
                 ("dq_cmdsub", f'OUT="{d}({body})"\ngit status -sb\n'),
-                ("param_cmdsub", f'OUT="{d}{{ V:-{d}({body}) }}"\ngit status -sb\n'),
+                ("param_cmdsub", f'OUT="{d}{{V:-{d}({body})}}"\ngit status -sb\n'),
                 ("arith_cmdsub", f"OUT={d}(( 1 + {d}({body}; printf 1) ))\ngit status -sb\n"),
             ):
                 with self.subTest(compound=label, ctx=ctx_name):
