@@ -206,3 +206,19 @@ Acceptance criteria:
 
 - Explore an optional pre-flight simulation mode (`src/config.py`, `src/runner.py`) that executes a candidate block inside a temporary lightweight `git worktree` (or isolated copy) before touching the main working tree.
 - Define how actual mutated files and diff summaries are presented in inline `START STEP` (`src/ui.py`, `src/safety.py`) and returned in pre-flight / proposed-step `--json` output (`D9`), how cleanup and non-Git fallbacks behave, and how to test safely in `tests/test_runner.py` and `tests/test_safety.py`.
+
+---
+
+### ⚪ [NEW] L5: Review AGENTS.md: remove implementation details
+
+AGENTS.md has grown implementation details (source file and module names, function and class names, per-module responsibilities, step-by-step behavior). They go stale on refactors and duplicate code, README and help text.
+
+Required:
+- Keep only product and architectural philosophy, cross-file invariants, negative constraints, component boundaries, and verification commands.
+- Remove names of source files, modules, functions, classes and private helpers, per-module responsibilities and algorithm walk-throughs. Where the rationale is still needed, move it into a docs/adr record (context, decision, rejected alternatives, consequences) or into code docstrings; do not lose invariants.
+- A statement stays only if it remains true after any internal refactor that keeps behavior.
+- The file is by far the largest of the group; split the moved detail across several ADRs by topic (rendering, safety and sandbox, input handling, build).
+Acceptance criteria:
+- AGENTS.md has no source file, module, function or class names outside the verification commands.
+- Every moved detail exists in an ADR or docstring; README and help text unchanged unless they referenced the removed text.
+- The repository verification commands and todo --check pass.
