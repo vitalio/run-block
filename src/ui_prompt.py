@@ -1188,7 +1188,7 @@ def confirm_start_continue() -> bool:
     except OSError:
         return True
     with tty_w, tty_r:
-        tty_w.write("Continue? [Enter/y] continue, [n/q] cancel ")
+        tty_w.write("Continue? [Y/n] ")
         tty_w.flush()
         while True:
             action = read_clipboard_key(tty_r, confirm=True)

@@ -1551,7 +1551,7 @@ def _clipboard_prompt_line(
     edit = "/e(dit)" if allow_edit or title_kind.strip() == "START SESSION" else ""
     if confirm:
         question = "Send output to model?" if handoff_tool() else "Copy to clipboard?"
-        return f"-> {question} Enter/y continue, n/q cancel · p(rompt){edit}/i(nfo):"
+        return f"-> {question} [Y/n] · p(rompt){edit}/i(nfo):"
     if handoff_tool():
         if allow_repair:
             return f"-> Send output to model? [Y/n/p(rompt){edit}/r(epair)] · i(nfo):"

@@ -137,7 +137,7 @@ class StartConfirmTests(RunBlockTestCase):
                 with unittest.mock.patch.object(mod, "HAS_PTY", False), \
                         unittest.mock.patch.object(mod, "open_tty", return_value=(tty_w, io.StringIO(text))):
                     self.assertEqual(mod.confirm_start_continue(), want)
-                self.assertIn("[Enter/y] continue, [n/q] cancel", tty_w.getvalue())
+                self.assertIn("Continue? [Y/n] ", tty_w.getvalue())
                 self.assertEqual("Cancelled." in tty_w.getvalue(), bool(status))
 
     def test_confirm_prompt_line_names_cancel_and_continue_keys(self):
@@ -146,7 +146,7 @@ class StartConfirmTests(RunBlockTestCase):
             with self.subTest(tool=tool), unittest.mock.patch.object(mod, "handoff_tool", return_value=tool):
                 self.assertEqual(
                     mod._clipboard_prompt_line("START SESSION", confirm=True),
-                    f"-> {question} Enter/y continue, n/q cancel · p(rompt)/e(dit)/i(nfo):",
+                    f"-> {question} [Y/n] · p(rompt)/e(dit)/i(nfo):",
                 )
                 plain = mod._clipboard_prompt_line("START SESSION")
                 self.assertEqual(plain, f"-> {question} [Y/n/p(rompt)/e(dit)/i(nfo)]:")

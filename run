@@ -6651,7 +6651,7 @@ def _clipboard_prompt_line(
     edit = "/e(dit)" if allow_edit or title_kind.strip() == "START SESSION" else ""
     if confirm:
         question = "Send output to model?" if handoff_tool() else "Copy to clipboard?"
-        return f"-> {question} Enter/y continue, n/q cancel · p(rompt){edit}/i(nfo):"
+        return f"-> {question} [Y/n] · p(rompt){edit}/i(nfo):"
     if handoff_tool():
         if allow_repair:
             return f"-> Send output to model? [Y/n/p(rompt){edit}/r(epair)] · i(nfo):"
@@ -14034,7 +14034,7 @@ def confirm_start_continue() -> bool:
     except OSError:
         return True
     with tty_w, tty_r:
-        tty_w.write("Continue? [Enter/y] continue, [n/q] cancel ")
+        tty_w.write("Continue? [Y/n] ")
         tty_w.flush()
         while True:
             action = read_clipboard_key(tty_r, confirm=True)
