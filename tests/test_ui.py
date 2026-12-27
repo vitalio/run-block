@@ -539,10 +539,10 @@ class TestUi(RunBlockTestCase):
         self.assertEqual(self.mod._wrap_box_line("  1. [read]  short cmd", 40), ["  1. [read]  short cmd"])
 
         kv_wrapped = self.mod._wrap_box_line(
-            "Workdir:   /Users/me/Projects/very_long_repository_name/nested/subdir", 42
+            "Workdir:   /srv/work/projects/very_long_repository_name/nested/subdir", 42
         )
         self.assertGreater(len(kv_wrapped), 1)
-        self.assertTrue(kv_wrapped[0].startswith("Workdir:   /Users/"))
+        self.assertTrue(kv_wrapped[0].startswith("Workdir:   /srv/"))
         for cont in kv_wrapped[1:]:
             self.assertTrue(cont.startswith("           "), repr(cont))
             self.assertLessEqual(self.mod.display_width(cont), 42)

@@ -1,6 +1,6 @@
-### 🎯 [NEXT] F187: Remove absolute home-directory paths from tracked files
+### 🔎 [REVIEW] F187: Remove absolute home-directory paths from tracked files
 
-> - **Note:** changes requested: a macOS-style home path with a real username remains in tests/test_ui.py
+> - **Note:** Replaced the remaining home-style path in the kv-wrap test with a neutral path
 
 Problem: tracked files, including source and tests, contain absolute home-directory paths of a developer machine. The repository must stay free of machine-specific paths.
 
