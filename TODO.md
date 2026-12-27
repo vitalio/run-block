@@ -1,4 +1,6 @@
-### 🎯 [NEXT] F190: Remove unused clipboard_reply_error from src/reply.py
+### 🔎 [REVIEW] F190: Remove unused clipboard_reply_error from src/reply.py
+
+> - **Note:** Removed unused clipboard_reply_error and its dedicated tests; parser coverage kept via extract_reply_block
 
 `clipboard_reply_error` in `src/reply.py` has no callers outside tests since the fullscreen paste flow was removed. Impact: dead code and tests that exercise only it.
 

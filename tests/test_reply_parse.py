@@ -457,7 +457,6 @@ class TestTwoPassInlineReplyExtraction(RunBlockTestCase):
         self.assertTrue(res_complex["ok"])
         self.assertFalse(res_complex["repaired"])
         self.assertEqual(res_complex["payload"].count("echo outer_std_complete"), 1)
-        self.assertIsNone(self.mod.clipboard_reply_error(complex_std_reply, "s141"))
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.mod.cmd_run_reply("s141", complex_std_reply, auto_yes=True), 0)
         out1 = (self.tmp / "s141" / "1" / "out").read_text(encoding="utf-8")
@@ -476,7 +475,8 @@ class TestTwoPassInlineReplyExtraction(RunBlockTestCase):
             f"{rf}\n"
             f"{fence}\n"
         )
-        self.assertIsNone(self.mod.clipboard_reply_error(fix_with_rb, "s141"))
+        res_fix = fn(fix_with_rb, default_session="s141")
+        self.assertEqual((res_fix["ok"], res_fix["kind"], res_fix["session"]), (True, "fix", "s141"))
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.mod.cmd_run_reply("s141", fix_with_rb, auto_yes=True), 0)
         out_fix = (self.tmp / "s141" / "1_1" / "out").read_text(encoding="utf-8")
@@ -541,7 +541,6 @@ class TestTwoPassInlineReplyExtraction(RunBlockTestCase):
                     (True, "done", "s141", "verified"),
                 )
                 self.assertEqual(res_done["reasoning"].count(f"{fence}{info_tag}\n{rb}\n{fence}"), 1)
-                self.assertIsNone(self.mod.clipboard_reply_error(done_reply, "s141"))
 
     def test_end_of_reply_inline_prefixed_fallback_and_reasoning_cleanup(self):
         fence = chr(96) * 3
@@ -631,7 +630,6 @@ class TestTwoPassInlineReplyExtraction(RunBlockTestCase):
             f"example {bt}run s1/1 <<'{rb}'\ngit status -sb\n{rb}{bt}\n"
         )
         self.assertEqual(fn(only_s1)["session"], "s1")
-        self.assertIn("belongs to session s1", str(self.mod.clipboard_reply_error(only_s1, "s141")))
 
         # 3. Reasoning cleanup strips inline/enclosing unmatched open fences while preserving closed prose spans/fences
         reasoning_cases = (
@@ -779,7 +777,6 @@ class TestTwoPassInlineReplyExtraction(RunBlockTestCase):
             with self.subTest(bad_reply=bad_reply[:42]):
                 res_bad = fn(bad_reply, default_session="s141")
                 self.assertFalse(res_bad["ok"])
-                self.assertIsNotNone(self.mod.clipboard_reply_error(bad_reply, "s141"))
 
         empty_inl = f"Empty inline block: {bt}run s141/1 <<'{rb}'\n{rb}{bt}\n"
         res_empty = fn(empty_inl, default_session="s141")

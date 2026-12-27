@@ -272,20 +272,6 @@ class TestProtocolDiagnosticsAndNormalization(RunBlockTestCase):
         self.assertEqual(res_shell_in_fix["payload"], "git status -sb\n")
         self.assertTrue(res_shell_in_fix["had_wrapper"])
 
-    def test_clipboard_reply_error_validates_session_and_block(self):
-        fence = chr(96) * 3
-
-        def reply(sess: str) -> str:
-            return f"Next.\n\n{fence}bash\nrun {sess}/2 <<'RUN_BLOCK'\necho two\nRUN_BLOCK\n{fence}\n"
-
-        self.assertIsNone(self.mod.clipboard_reply_error(reply("s1"), "s1"))
-        self.assertEqual(
-            self.mod.clipboard_reply_error(reply("s9"), "s1"), "Clipboard block belongs to session s9 (expected s1)"
-        )
-        self.assertEqual(self.mod.clipboard_reply_error("  \n", "s1"), "Clipboard is empty")
-        self.assertIn("no executable", self.mod.clipboard_reply_error("just prose", "s1"))
-        self.assertIn("captured step output", self.mod.clipboard_reply_error("[s1/1] START\nhi\n[s1/1] END (1ms)\n", "s1"))
-
 
 class TestRunReplyDispatch(RunBlockTestCase):
     def test_run_reply_tty_editor_session_inference_step_renumber_and_reasoning_persistence(self):
@@ -659,8 +645,6 @@ class TestRunReplyDispatch(RunBlockTestCase):
         self.assertEqual(res["session"], "s1")
         self.assertEqual(res["note"], "completed task")
         self.assertIn("All checks passed", str(res["reasoning"]))
-        self.assertIsNone(self.mod.clipboard_reply_error(reply, "s1"))
-        self.assertIn("belongs to session s1", self.mod.clipboard_reply_error(reply, "s2"))
 
         sdir = self.mod.start_session("s1")
         out_buf = io.StringIO()
