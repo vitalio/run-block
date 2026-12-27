@@ -1,22 +1,3 @@
-### 🔎 [REVIEW] F187: Remove absolute home-directory paths from tracked files
-
-> - **Note:** Replaced the remaining home-style path in the kv-wrap test with a neutral path
-
-Problem: tracked files, including source and tests, contain absolute home-directory paths of a developer machine. The repository must stay free of machine-specific paths.
-
-Outcome: no tracked file contains an absolute path under a user home directory; tests and code that need such paths build them from a temporary directory or a neutral placeholder, and their meaning is preserved.
-
-Acceptance criteria:
-- `git grep -i -E "/home/"` over tracked files prints nothing.
-- The full test suite and the repository's documented verification pass.
-
-- Review (8a12138 — changes requested):
-  - Delivered & verified: no `/home/` hits in src or tests; `USER_HOME` placeholder in `tests/helpers.py` and the `/(?:home|Users)/` alternation in `src/safety.py` preserve meaning; build check and all 429 tests pass.
-  - To fix:
-    1. `tests/test_ui.py` lines ~542-545 (kv-wrap test) still use `/Users/me/Projects/...` and `startswith("Workdir:   /Users/")`. Replace with a neutral placeholder path (for example built from parts like `USER_HOME`, or a neutral non-home path of equal length so wrapping behaviour is preserved). Acceptance: `git grep -n -i -E "/(home|Users)/"` shows no real-username or machine path in tracked files other than this card text, and the tests still pass.
-
----
-
 ### 🎯 [NEXT] F186: Align README prompt tables with the unified prompt line
 
 README.md prompt table (lines around 197-213) still shows [y/N] for SESSION COMPLETED and CLEAN SESSIONS and puts extra actions inside brackets for START SESSION and END STEP, contradicting the AGENTS.md invariant. Impact: docs and card rendering drift from the invariant until the cards and README are aligned.

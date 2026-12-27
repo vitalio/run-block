@@ -1,3 +1,22 @@
+### ✅ [DONE] F187: Remove absolute home-directory paths from tracked files
+
+> - **Note:** 2026-12-28, Review passed: no home paths in tracked files, build check and 429 tests pass
+
+Problem: tracked files, including source and tests, contain absolute home-directory paths of a developer machine. The repository must stay free of machine-specific paths.
+
+Outcome: no tracked file contains an absolute path under a user home directory; tests and code that need such paths build them from a temporary directory or a neutral placeholder, and their meaning is preserved.
+
+Acceptance criteria:
+- `git grep -i -E "/home/"` over tracked files prints nothing.
+- The full test suite and the repository's documented verification pass.
+
+- Review (8a12138 — changes requested):
+  - Delivered & verified: no `/home/` hits in src or tests; `USER_HOME` placeholder in `tests/helpers.py` and the `/(?:home|Users)/` alternation in `src/safety.py` preserve meaning; build check and all 429 tests pass.
+  - To fix:
+    1. `tests/test_ui.py` lines ~542-545 (kv-wrap test) still use `/Users/me/Projects/...` and `startswith("Workdir:   /Users/")`. Replace with a neutral placeholder path (for example built from parts like `USER_HOME`, or a neutral non-home path of equal length so wrapping behaviour is preserved). Acceptance: `git grep -n -i -E "/(home|Users)/"` shows no real-username or machine path in tracked files other than this card text, and the tests still pass.
+
+---
+
 ### ✅ [DONE] F190: Remove unused clipboard_reply_error from src/reply.py
 
 > - **Note:** 2026-12-28, Review passed: clipboard_reply_error removed, parser coverage kept via extract_reply_block; build, --check and 429 tests green. Patch release cut.
@@ -323,22 +342,7 @@ With handoff=tool the Paste from clipboard dialogue choice (src/ui_dialogue.py P
 
 ---
 
-### ✅ [DONE] F173: Publish with a history free of internal references
-
-> - **Depends on:** `B56`
-> - **Note:** 2026-12-24, History rewritten with tags preserved: denylist scans of all commits, diffs, and tags are clean; authors unified; tests and todo --check pass. Old history kept in a local mirror backup; not pushed.
-
-Problem: earlier commits (including one whose subject line and others whose diffs name an internal tool) contain references removed from the tree, so pushing the current history to a public remote would expose them. Rewriting or pushing is decided and approved by the user at that time.
-
-Target: a repository history in which no commit message, diff, tag, or author field matches the local denylist described in `AGENTS.md`, for example a fresh history started from the cleaned tree or a filtered rewrite; the old history is kept as a local backup outside the repository.
-
-Acceptance criteria:
-- `git log --all -p` and `git log --all --format=%B%an%ae` piped through `grep -i -f <denylist>` print nothing.
-- `todo --check` and the test suite pass on the rewritten history.
-- Author identity matches the intended public owner.
-
----
-
+- ✅ [DONE] F173: Publish with a history free of internal references — *2026-12-24, History rewritten with tags preserved: denylist scans of all commits, diffs, and tags are clean; authors unified; tests and todo --check pass. Old history kept in a local mirror backup; not pushed.* · depends: `B56`
 - ✅ [DONE] B56: Remove internal tool and company references from the tree; keep run-block abstract — *2026-12-24, Reviewed: denylist scan of tracked files is clean, ADR neutralized, AGENTS.md rule and verification added; todo --check, build --check and 441 tests pass. Note: older commit message 33c7839 still names a tool (history rewrite not done).*
 - ✅ [DONE] F170: Cancel a session start from the START SESSION card (--start --confirm) — *2026-12-24, Reviewed: README and AGENTS.md updated, embedded rules untouched, build and 441 tests green* · depends: `F171`, `F172`
 - ✅ [DONE] F172: Add run --start --confirm: confirmation at START SESSION card and cancelled start result — *2026-12-24, Review passed: tests green, build check ok, cancel path/json/help verified* · depends: `F171`
