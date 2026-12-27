@@ -1,3 +1,29 @@
+### 🎯 [NEXT] F190: Remove unused clipboard_reply_error from src/reply.py
+
+`clipboard_reply_error` in `src/reply.py` has no callers outside tests since the fullscreen paste flow was removed. Impact: dead code and tests that exercise only it.
+
+Files and symbols: `src/reply.py` (`clipboard_reply_error`), `tests/test_reply.py` (`test_clipboard_reply_error_validates_session_and_block` and the call near line 662), `tests/test_reply_parse.py` (calls near lines 460, 479, 544, 634, 782).
+
+Acceptance criteria:
+- `clipboard_reply_error` and any helper used only by it are removed from `src/reply.py`.
+- Tests that exist only to cover it are deleted; tests in `tests/test_reply_parse.py` that also guard reply parsing (complex standard reply, fix with a block, done marker, wrong session, invalid reply) are kept by switching them to the parser entry points still in use, so coverage is not lost.
+- `git grep clipboard_reply_error` over source and tests prints nothing.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] F187: Remove absolute home-directory paths from tracked files
+
+Problem: tracked files, including source and tests, contain absolute home-directory paths of a developer machine. The repository must stay free of machine-specific paths.
+
+Outcome: no tracked file contains an absolute path under a user home directory; tests and code that need such paths build them from a temporary directory or a neutral placeholder, and their meaning is preserved.
+
+Acceptance criteria:
+- `git grep -i -E "/home/"` over tracked files prints nothing.
+- The full test suite and the repository's documented verification pass.
+
+---
+
 ### 🎯 [NEXT] F186: Align README prompt tables with the unified prompt line
 
 README.md prompt table (lines around 197-213) still shows [y/N] for SESSION COMPLETED and CLEAN SESSIONS and puts extra actions inside brackets for START SESSION and END STEP, contradicting the AGENTS.md invariant. Impact: docs and card rendering drift from the invariant until the cards and README are aligned.
@@ -99,18 +125,6 @@ Acceptance criteria:
 
 ---
 
-### ⚪ [NEW] F187: Remove absolute home-directory paths from tracked files
-
-Problem: tracked files, including source and tests, contain absolute home-directory paths of a developer machine. The repository must stay free of machine-specific paths.
-
-Outcome: no tracked file contains an absolute path under a user home directory; tests and code that need such paths build them from a temporary directory or a neutral placeholder, and their meaning is preserved.
-
-Acceptance criteria:
-- `git grep -i -E "/home/"` over tracked files prints nothing.
-- The full test suite and the repository's documented verification pass.
-
----
-
 ### ⚪ [NEW] F188: Remove internal paths and names from the full history
 
 > - **Depends on:** `F187`
@@ -122,9 +136,3 @@ Outcome: the full history of every ref and tag contains no absolute home-directo
 Acceptance criteria:
 - `git log --all -p --format="%an %ae %cn %ce%n%B"` and `git for-each-ref --format="%(contents)"` show no absolute home-directory paths and no internal tool or host names.
 - Tags match the rewritten commits and the build still verifies.
-
----
-
-### ⚪ [NEW] F190: Remove unused clipboard_reply_error from src/reply.py
-
-clipboard_reply_error is no longer used outside tests after the fullscreen paste flow was removed. Impact: dead code and tests.
