@@ -1,11 +1,3 @@
-### 🔎 [REVIEW] F186: Align README prompt tables with the unified prompt line
-
-> - **Note:** Conflict card now uses the unified yes/no prompt line; README aligned
-
-README.md prompt table (lines around 197-213) still shows [y/N] for SESSION COMPLETED and CLEAN SESSIONS and puts extra actions inside brackets for START SESSION and END STEP, contradicting the AGENTS.md invariant. Impact: docs and card rendering drift from the invariant until the cards and README are aligned.
-
----
-
 ### 🎯 [NEXT] F180: Input: coalesce queued keys and add tmux-style mouse with a hit map
 
 > - **Depends on:** `F179`

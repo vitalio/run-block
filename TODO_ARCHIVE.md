@@ -1,3 +1,11 @@
+### ✅ [DONE] F186: Align README prompt tables with the unified prompt line
+
+> - **Note:** 2026-12-28, Review passed: conflict card and README prompt tables follow the unified prompt line; build and 429 tests pass
+
+README.md prompt table (lines around 197-213) still shows [y/N] for SESSION COMPLETED and CLEAN SESSIONS and puts extra actions inside brackets for START SESSION and END STEP, contradicting the AGENTS.md invariant. Impact: docs and card rendering drift from the invariant until the cards and README are aligned.
+
+---
+
 ### ✅ [DONE] F187: Remove absolute home-directory paths from tracked files
 
 > - **Note:** 2026-12-28, Review passed: no home paths in tracked files, build check and 429 tests pass
@@ -333,15 +341,7 @@ Acceptance criteria: ADRs updated; follow-up `F*` tasks created with files, symb
 
 ---
 
-### ❌ [CANCELED] F169: Review handoff=tool: Paste from clipboard still probes clipboard utilities
-
-> - **Depends on:** `D13`
-> - **Note:** 2026-12-24, Superseded by D13: the Paste from clipboard dialogue choice is removed with the Actions dialogue
-
-With handoff=tool the Paste from clipboard dialogue choice (src/ui_dialogue.py PASTE_CHOICE, _paste_from_clipboard) still calls clipboard_read_command(), so a clipboard utility is looked up and spawned. Impact: tool-bridge hosts without xclip/wl-paste get an error choice; decide whether replies arrive via the bridge instead.
-
----
-
+- ❌ [CANCELED] F169: Review handoff=tool: Paste from clipboard still probes clipboard utilities — *2026-12-24, Superseded by D13: the Paste from clipboard dialogue choice is removed with the Actions dialogue* · depends: `D13`
 - ✅ [DONE] F173: Publish with a history free of internal references — *2026-12-24, History rewritten with tags preserved: denylist scans of all commits, diffs, and tags are clean; authors unified; tests and todo --check pass. Old history kept in a local mirror backup; not pushed.* · depends: `B56`
 - ✅ [DONE] B56: Remove internal tool and company references from the tree; keep run-block abstract — *2026-12-24, Reviewed: denylist scan of tracked files is clean, ADR neutralized, AGENTS.md rule and verification added; todo --check, build --check and 441 tests pass. Note: older commit message 33c7839 still names a tool (history rewrite not done).*
 - ✅ [DONE] F170: Cancel a session start from the START SESSION card (--start --confirm) — *2026-12-24, Reviewed: README and AGENTS.md updated, embedded rules untouched, build and 441 tests green* · depends: `F171`, `F172`
