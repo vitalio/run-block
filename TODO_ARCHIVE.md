@@ -1,3 +1,28 @@
+### ✅ [DONE] F181: Muted gruvbox-style green theme
+
+> - **Depends on:** `F180`
+> - **Note:** 2026-12-28, review passed: ui.py colors resolve through theme roles; findings and sys/usr badges consistent; tests pin 16-color and TrueColor output; build and 445 tests green
+
+Implements decision 9 of `docs/adr/0004-two-card-tui-layout.md`.
+
+Files and symbols: `src/ui_layout.py` (`THEME_PALETTE`, `theme_sgr`, `theme_paint`, `theme_row_highlight`, `_paint_card_header`, `render_card`, pills, footer, tab strip), `src/ui_sections.py` and `src/ui_markdown.py` color uses.
+
+Acceptance criteria:
+- Roles (TrueColor, with the existing 256 / 16-color fallbacks): `text #d5c4a1`, `muted #928374`, `accent #8ec07c`, `ok #a9b665`, `warn #d8a657`, `err #ea6962`, `sys #7daea3`, `usr #a9b665`, `pill #3c3836`, `row #32302f`, `footer #1d2021`, `border #504945`, `dark #282828`.
+- The terminal background is never painted; surfaces use backgrounds only for pills, selected rows, and the footer; 16-color selection stays inverse video; `NO_COLOR` and non-TTY output stay plain.
+- Focus, status, `sys` / `usr` badges, and findings use consistent roles; no saturated pure colors remain in `src/ui_*.py`.
+- Tests assert palette roles and fallbacks; build and unit tests are green.
+
+- Review (f218ec6 — changes requested):
+  - Delivered & verified: `THEME_PALETTE` roles and fallbacks, role-resolved `src/ui_markdown.py`, `src/ui_pager.py` search styles, `src/ui_sections.py` rules, `border` frame role; build, `build.py --check`, and 444 unit tests pass; keep all of it.
+  - To fix:
+    1. `src/ui.py` `_TITLE_COLORS`, `_BORDER_COLOR`, `_ERROR_COLOR`, `_WARN_COLOR`, `_HIGHLIGHT_COLOR`, `_PROMPT_WARN_COLOR`, `_TAG_COLORS`, `_STATS_TOK_*_COLOR`, and `_block_colors` still use saturated SGR codes (`1;91`, `1;93`, `1;96`, `1;31`, ...); resolve them through theme roles (`accent`, `ok`, `warn`, `err`, `muted`) so no saturated pure colors remain in the TUI color code.
+    2. Findings are inconsistent: `src/ui_info.py` `_format_safety_warning_lines` uses role `warn`, but `src/ui.py` safety/bundle warning headers (about lines 1296 and 2149, `_colorize_warning_lines`) use `_WARN_COLOR` (`1;31`, red); use the same role for all findings.
+    3. `sys` / `usr` badges are inconsistent: `_color_scope_badge` uses roles `sys` / `usr`, while `_colorize_bundle_lines` tags (about lines 508 and 524) use `_BUNDLE_TAG_COLORS["system"]` (`1;36`) and `["user"]` (`1;34`); map them to the `sys` / `usr` roles.
+    4. Add tests asserting that `src/ui.py` title, tag, finding, and badge colors follow the theme roles (including 16-color fallbacks) and that no saturated SGR literals remain.
+
+---
+
 ### ✅ [DONE] F180: Input: coalesce queued keys and add tmux-style mouse with a hit map
 
 > - **Depends on:** `F179`
@@ -320,27 +345,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F183: Add run --reopen to continue a completed session before proposing
-
-> - **Note:** 2026-12-25, reviewed: reopen shares one decision with step runs, archive preserved on decline and session_completed, tests/build/denylist green
-
-Problem: a completed session can only be reopened while an already proposed step is being executed (`src/runner.py` reopen branch around `clear_session_completed`), but `--propose` refuses completed sessions with `session_completed` (`propose_doc()` in `src/json_api.py`) and `_propose_session()` unpacks an archived session before that check, so API clients such as run-pi cannot continue a finished session and an archived one is left unpacked after the failed call.
-
-Contract: `run --reopen SESSION [--json | --json-out PATH]`.
-- Restores an archived session (same helper as `_propose_session()`), then, if the session is completed, asks `Reopen session?` (default No) unless `RUN_BLOCK_AUTO_CONFIRM_REOPEN` is on, `-y`/`--yes` is given, or `--headless`; on yes calls `clear_session_completed()`. The question and card use the inherited TTY (same box as `SESSION COMPLETED`), so callers run it on the TTY and read the result from `--json-out`; `--json` on stdout follows the existing envelope rules for non-interactive use.
-- Result document: `ok: true` with `session` and `reopened` (false when the session was not completed); `ok: false` with error code `declined` (exit 1, session stays completed and, if it was archived, is left as before the call), `not_found`, `usage`, or `session_cancelled`.
-- A hold file (`RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE`) disables the auto confirmation as for other `auto_confirm_*` decisions.
-- Also make `--propose` on an archived completed session leave the archive intact when it fails with `session_completed`.
-
-Files: `src/cli.py` (argument parsing, `--help` text), `src/json_api.py`, `src/runner.py` (share the reopen decision instead of duplicating it), `README.md` (command table, `RUN_BLOCK_AUTO_CONFIRM_REOPEN` row), `AGENTS.md` if the JSON contract bullets change.
-
-Acceptance criteria:
-- Tests: reopen of a completed session (prompt yes, prompt no, `auto_confirm_reopen` on, `-y`, hold file set), of an archived completed session, of a non-completed session (`reopened: false`), unknown session, and the failed `--propose` leaving an archive packed.
-- A following `--propose --json --session S` succeeds after a successful reopen.
-- `--help`, README, and build/`--check` stay in sync; unit tests are green.
-
----
-
+- ✅ [DONE] F183: Add run --reopen to continue a completed session before proposing — *2026-12-25, reviewed: reopen shares one decision with step runs, archive preserved on decline and session_completed, tests/build/denylist green*
 - ✅ [DONE] D13: Design fullscreen i(nfo) as a read-only inspector with a muted gruvbox-style green theme — *2026-12-24, Design agreed; see revised ADR 0004 and tasks F174..F182*
 - ❌ [CANCELED] F169: Review handoff=tool: Paste from clipboard still probes clipboard utilities — *2026-12-24, Superseded by D13: the Paste from clipboard dialogue choice is removed with the Actions dialogue* · depends: `D13`
 - ✅ [DONE] F173: Publish with a history free of internal references — *2026-12-24, History rewritten with tags preserved: denylist scans of all commits, diffs, and tags are clean; authors unified; tests and todo --check pass. Old history kept in a local mirror backup; not pushed.* · depends: `B56`
