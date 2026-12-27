@@ -1,3 +1,14 @@
+### 🎯 [NEXT] F191: Switch the TUI theme palette from gruvbox-style green to a cool Nord-style palette
+
+Problem: the muted gruvbox-style green palette in `THEME_PALETTE` (`src/ui_layout.py`) is not liked by the owner; a cool Nord-style palette replaces it.
+Scope: change only color values; role names, 16-color SGR fallbacks, inverse-video selection, `NO_COLOR` behavior, and the "no screen-wide background paint" rule stay unchanged.
+Palette: `accent #88c0d0`, `ok #a3be8c`, `warn #ebcb8b`, `err #bf616a` (agreed); remaining roles take Nord-derived values (text `#d8dee9`, muted a dimmed blue-grey, sys `#81a1c1`, usr, and surfaces pill/row/footer/border/dark from the `#2e3440`..`#4c566a` range).
+Files: `src/ui_layout.py` (`THEME_PALETTE` and its comment), `tests/test_ui_layout.py` (hex expectations), `docs/adr/0004-two-card-tui-layout.md` (Theme item 9), `README.md` (palette description in the card chain row).
+Acceptance criteria: `THEME_PALETTE` holds the new hex values; no "gruvbox" or "green palette" wording remains in code, README, or ADR 0004; text/muted/err remain legible against the pill and row surfaces; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+- Bump: MINOR
+
+---
+
 ### 🎯 [NEXT] L7: Remove the stale dialogue-choices statement from the fullscreen TUI invariant
 
 The `AGENTS.md` Fullscreen TUI invariant still says "Dialogue choices come only from an explicit dialogue argument, never from history views", but `src/ui_dialogue.py` is deleted and `src/*.py` has no dialogue references (`docs/adr/0004-two-card-tui-layout.md` decisions 6 and 10), so the sentence should be dropped, leaving the invariant limited to the single alternate-screen switch point, no step spawning, and staying in the TUI on `i`.
@@ -87,6 +98,8 @@ Acceptance criteria:
 ---
 
 ### ⚪ [NEW] B61: Theme roles for runner progress line colors
+
+> - **Depends on:** `F191`
 
 Problem: `src/runner.py` progress lines hardcode SGR codes (`\x1b[90m` for progress, `\x1b[31m` for failures) instead of the theme roles from `THEME_PALETTE` in `src/ui_layout.py`.
 
