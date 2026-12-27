@@ -158,26 +158,25 @@ class TestUiLayout(RunBlockTestCase):
         self.assertTrue(card[1].startswith("╭─ Script ─"))
         self.assertTrue(card[2].startswith("├─ Reasoning ─"))
 
-    def test_ribbon_geometry_counts_widths_and_window(self):
-        count, widths = self.mod.ribbon_visible_count, self.mod.ribbon_card_widths
-        self.assertEqual([count(c, 80) for c in (10, 80, 160, 161, 243)], [1, 1, 1, 2, 3])
-        self.assertEqual(count(100, 40), 2)
-        self.assertEqual(widths(161, 2), [80, 80])
-        self.assertEqual(widths(100, 3), [33, 33, 32])
-        self.assertEqual(widths(2, 3), [1, 1, 1])
-        clamp = self.mod.ribbon_clamp
-        self.assertEqual(clamp(6, 3, 3, 2), (3, 2))
-        self.assertEqual(clamp(6, 1, 3, 2), (5, 0))
-        self.assertEqual(clamp(6, 3, 5, 0), (3, 2))
-        self.assertEqual(clamp(2, 3, 0, 1), (0, 1))
-        self.assertEqual(clamp(0, 3, 4, 2), (0, 0))
-        shift = self.mod.ribbon_shift
-        self.assertEqual(shift(6, 3, 2, 1, 1), (3, 1))
-        self.assertEqual(shift(6, 3, 3, 1, 1), (3, 1))
-        self.assertEqual(shift(6, 3, 0, 0, -1), (0, 0))
-        self.assertEqual(shift(6, 3, 1, 2, 6), (3, 2))
-        self.assertEqual(shift(6, 3, 3, 2, -6), (0, 2))
-        self.assertEqual(self.mod.join_card_row([["a", "b"], ["c", "d"], ["e", "f"]]), ["a c e", "b d f"])
+    def test_tab_strip_groups_highlights_and_collapses_around_the_active_tab(self):
+        self._env(color=False)
+        tabs = [("0:bundle", "0"), ("1:in", "1"), ("1:out", "1"), ("2:in", "2"), ("2:out", "2"), ("2_1:in", "2_1")]
+        strip = self.mod.tab_strip_line
+        wide = strip(tabs, 2, 80)
+        self.assertEqual(wide.rstrip(), "0:bundle | 1:in [1:out] | 2:in 2:out | 2_1:in")
+        self.assertEqual(self._widths([wide]), {80})
+        self.assertEqual(strip(tabs, 3, 24), "< 1:out | [2:in] 2:out >")
+        self.assertEqual(strip(tabs, 0, 20).rstrip(), "[0:bundle] | 1:in >")
+        self.assertEqual(strip(tabs, 5, 14).rstrip(), "< [2_1:in]")
+        self.assertEqual(self._widths([strip(tabs, 0, 5)]), {5})
+        self.assertTrue(strip(tabs, 99, 80).rstrip().endswith("[2_1:in]"))
+        self.assertEqual(strip([], 0, 10), " " * 10)
+        with unittest.mock.patch.object(self.mod, "theme_color_depth", return_value=24):
+            colored = strip(tabs, 1, 80)
+        self.assertEqual(colored.count("\x1b[1m"), 1)
+        self.assertEqual(self.mod.ANSI_RE.sub("", colored).rstrip(), "0:bundle |  1:in  1:out | 2:in 2:out | 2_1:in")
+
+    def test_ribbon_card_title_format(self):
         self.assertEqual(self.mod.ribbon_card_title(1, "0"), "[1] Step 0")
         self.assertEqual(
             self.mod.ribbon_card_title(3, "2", "Output", "1.2 KB · ~300 tok", "LATEST"),

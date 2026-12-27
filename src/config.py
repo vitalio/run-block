@@ -141,17 +141,6 @@ def _norm_auto_allow(raw: str) -> str | None:
     return ",".join(names)
 
 
-CARD_MIN_COLS_FLOOR = 20
-
-
-def _norm_card_cols(raw: str) -> str | None:
-    try:
-        val = int(raw.strip())
-    except ValueError:
-        return None
-    return str(val) if val >= CARD_MIN_COLS_FLOOR else None
-
-
 # key -> (environment variable, default, normalizer, empty env value counts as set)
 _SETTING_SPECS: dict[str, tuple] = {
     "base_dir": ("RUN_BLOCK_DIR", None, _norm_path, False),
@@ -174,7 +163,6 @@ _SETTING_SPECS: dict[str, tuple] = {
     "bundle_max_tokens": ("RUN_BLOCK_BUNDLE_MAX_TOKENS", "100000", _norm_nonneg_int, False),
     "fragment_max_tokens": ("RUN_BLOCK_FRAGMENT_MAX_TOKENS", "20000", _norm_nonneg_int, False),
     "update_url": ("RUN_BLOCK_UPDATE_URL", DEFAULT_UPDATE_URL, _norm_text, False),
-    "card_min_cols": ("RUN_BLOCK_CARD_MIN_COLS", "80", _norm_card_cols, False),
     "large_output_bytes": ("RUN_BLOCK_LARGE_OUTPUT_BYTES", "100000", _norm_pos_int, False),
     "auto_confirm_start": ("RUN_BLOCK_AUTO_CONFIRM_START", "off", _norm_auto_start, False),
     "auto_confirm_reopen": ("RUN_BLOCK_AUTO_CONFIRM_REOPEN", "off", _norm_on_off, False),
@@ -196,7 +184,6 @@ PROJECT_SETTING_ALLOWLIST = frozenset({
     "auto_append",
     "bundle_max_tokens",
     "fragment_max_tokens",
-    "card_min_cols",
     "large_output_bytes",
 })
 PROJECT_CONFIG_ALLOWLIST = PROJECT_SETTING_ALLOWLIST
@@ -490,11 +477,6 @@ def auto_confirm_end_bytes() -> int:
     if auto_confirm_held():
         return 0
     return min(limit, large_output_bytes()) if limit > 0 else 0
-
-
-def card_min_cols() -> int:
-    """Minimum fullscreen card width (card_min_cols / RUN_BLOCK_CARD_MIN_COLS)."""
-    return int(get_setting("card_min_cols")[0])
 
 
 def clipboard_mode() -> str:

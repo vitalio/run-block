@@ -51,16 +51,16 @@ class TestConfigSettings(RunBlockTestCase):
         with self.assertRaises(KeyError):
             self.mod.get_setting("no_such_setting")
 
-    def test_card_min_cols_setting_precedence_and_validation(self):
-        self.assertEqual(self.mod.get_setting("card_min_cols"), ("80", "default"))
-        self._write_json(self.proj / ".run-block.json", {"card_min_cols": 100})
-        self.assertEqual(self.mod.get_setting("card_min_cols"), ("100", "project"))
+    def test_removed_card_min_cols_key_is_ignored(self):
+        self.assertNotIn("card_min_cols", self.mod.SETTING_KEYS)
+        self.assertNotIn("card_min_cols", self.mod.PROJECT_SETTING_ALLOWLIST)
+        self.assertFalse(hasattr(self.mod, "card_min_cols"))
+        self._write_json(self.cfg_file, {"card_min_cols": 100, "pager": "more"})
         os.environ["RUN_BLOCK_CARD_MIN_COLS"] = "120"
-        self.assertEqual(self.mod.card_min_cols(), 120)
-        for bogus in ("5", "wide", "-80"):
-            with self.subTest(bogus=bogus):
-                os.environ["RUN_BLOCK_CARD_MIN_COLS"] = bogus
-                self.assertEqual(self.mod.get_setting("card_min_cols"), ("100", "project"))
+        self.assertEqual(self.mod.get_setting("pager"), ("more", "config"))
+        self.assertNotIn("card_min_cols", [key for key, _, _ in self.mod.effective_settings()])
+        with self.assertRaises(KeyError):
+            self.mod.get_setting("card_min_cols")
 
     def test_large_output_bytes_setting_precedence_and_validation(self):
         self.assertEqual(self.mod.get_setting("large_output_bytes"), ("100000", "default"))

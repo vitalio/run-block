@@ -59,7 +59,7 @@ class TestUiHistory(RunBlockTestCase):
         self.assertIsNone(views["s1/2"]["out_path"])
         self.assertEqual(views["s1/2"]["edit_target"], sdir / "2" / "block.sh")
 
-    def test_ribbon_shift_keys_move_the_window_across_session_cards(self):
+    def test_card_keys_move_through_the_chain_one_card_at_a_time(self):
         sdir = self._session()
 
         def run(keys, cols):
@@ -86,14 +86,16 @@ class TestUiHistory(RunBlockTestCase):
                 ["[1] Step 10: Output [LATEST]"],
             ],
         )
-        _, wide = run(["slot_1", "tab", "hist_last", "back"], 161)
+        # wide terminals still show one card; Home / End jump to the chain ends and a resize keeps the active card
+        _, wide = run(["home", "end", "hist_prev", "resize", "back"], 161)
         self.assertEqual(
             [_card_titles(fr) for fr in wide],
             [
-                ["[1] Step 1_1: Input", "[2] Step 1_1: Output"],
-                ["[1] Step 1_1: Input", "[2] Step 1_1: Output"],
-                ["[1] Step 1_1: Input", "[2] Step 1_1: Output"],
-                ["[1] Step 10: Input", "[2] Step 10: Output [LATEST]"],
+                ["[1] Step 1_1: Output"],
+                ["[1] Step 0"],
+                ["[1] Step 10: Output [LATEST]"],
+                ["[1] Step 10: Input"],
+                ["[1] Step 10: Input"],
             ],
         )
 

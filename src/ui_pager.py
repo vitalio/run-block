@@ -11,18 +11,16 @@ def _parse_pager_line(line: str) -> str:
         return "down"
     if ans in ("k", "up"):
         return "up"
-    if raw == "F":
-        return "zoom_full"
-    if ans in ("f", "zoom"):
-        return "zoom"
+    if ans in ("f", "expand"):
+        return "expand"
     if ans in ("pgdn", "pagedown", "space"):
         return "pgdn"
     if ans in ("pgup", "pageup"):
         return "pgup"
-    if ans in ("g", "top", "home"):
-        return "top"
-    if ans in ("bottom", "end"):
-        return "bottom"
+    if ans in ("g", "goto"):
+        return "goto"
+    if ans in ("top", "bottom", "home", "end"):
+        return ans
     if ans in HISTORY_KEYS:
         return HISTORY_KEYS[ans]
     if ans in ("left", "right"):
@@ -49,8 +47,6 @@ def _parse_pager_line(line: str) -> str:
         return "cycle_log"
     if ans in ("l", "log"):
         return "log"
-    if len(ans) == 1 and ans in "123456789":
-        return f"slot_{ans}"
     if ans in ("d", "delete"):
         return "delete"
     if ans in ("m", "meta"):
@@ -96,8 +92,8 @@ _PAGER_ESC_KEYS = {
     b"[A": "up", b"OA": "up", b"[B": "down", b"OB": "down",
     b"[5~": "pgup", b"[6~": "pgdn",
     b"[C": "right", b"OC": "right", b"[D": "left", b"OD": "left", b"[Z": "shift_tab",
-    b"[H": "top", b"OH": "top", b"[1~": "top", b"[7~": "top",
-    b"[F": "bottom", b"OF": "bottom", b"[4~": "bottom", b"[8~": "bottom",
+    b"[H": "home", b"OH": "home", b"[1~": "home", b"[7~": "home",
+    b"[F": "end", b"OF": "end", b"[4~": "end", b"[8~": "end",
 }
 _ESC_SEQ_MAX = 16
 
@@ -221,7 +217,7 @@ def _read_pager_key(
                 if ch == b"\x15":
                     return "half_up"
                 if ch == b"g":
-                    return "top"
+                    return "goto"
                 if ch == b"G":
                     return "bottom"
                 if ch in (b"\r", b"\n"):
@@ -246,12 +242,8 @@ def _read_pager_key(
                     return "log"
                 if ch == b"L":
                     return "cycle_log"
-                if b"1" <= ch <= b"9":
-                    return "slot_" + ch.decode("ascii")
                 if ch == b"f":
-                    return "zoom"
-                if ch == b"F":
-                    return "zoom_full"
+                    return "expand"
                 if ch in (b"d", b"D"):
                     return "delete"
                 if ch in (b"m", b"M"):
@@ -288,9 +280,9 @@ def _apply_pager_scroll(key: str, scroll_top: int, viewport_rows: int) -> int | 
         return scroll_top + max(1, viewport_rows // 2)
     if key == "half_up":
         return max(0, scroll_top - max(1, viewport_rows // 2))
-    if key == "top":
+    if key in ("top", "home", "goto"):
         return 0
-    if key == "bottom":
+    if key in ("bottom", "end"):
         return 10**9
     return None
 

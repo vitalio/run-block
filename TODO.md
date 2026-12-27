@@ -1,12 +1,7 @@
-### 🎯 [NEXT] F186: Align README prompt tables with the unified prompt line
-
-README.md prompt table (lines around 197-213) still shows [y/N] for SESSION COMPLETED and CLEAN SESSIONS and puts extra actions inside brackets for START SESSION and END STEP, contradicting the AGENTS.md invariant. Impact: docs and card rendering drift from the invariant until the cards and README are aligned.
-
----
-
-### 🎯 [NEXT] F176: Single-card inspector layout with a tab strip and goto
+### 🔎 [REVIEW] F176: Single-card inspector layout with a tab strip and goto
 
 > - **Depends on:** `F175`
+> - **Note:** Single-card inspector: tab strip with < > collapse, [ ] { } Home End and g goto prompt, f/Enter expand, Tab panel cycling; card_min_cols, slots, and card zoom removed
 
 Implements decisions 1, 2, and 10 of `docs/adr/0004-two-card-tui-layout.md`.
 
@@ -19,6 +14,12 @@ Acceptance criteria:
 - Entering with `i` focuses `b(undle)` on `Step 0`, `s(cript)` on Input, and `r(esult)` on Output.
 - `card_min_cols` and `RUN_BLOCK_CARD_MIN_COLS` are removed from code, README, and tests; a stale key in `config.json` is ignored without an error.
 - Resize keeps the active card; `_sections_key()` and caches still key on every input; build and unit tests are green.
+
+---
+
+### 🎯 [NEXT] F186: Align README prompt tables with the unified prompt line
+
+README.md prompt table (lines around 197-213) still shows [y/N] for SESSION COMPLETED and CLEAN SESSIONS and puts extra actions inside brackets for START SESSION and END STEP, contradicting the AGENTS.md invariant. Impact: docs and card rendering drift from the invariant until the cards and README are aligned.
 
 ---
 

@@ -125,7 +125,6 @@ HELP_ENV = (
     ("RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE=PATH", "While PATH exists, every auto_confirm_* decision is ignored (default none)"),
     ("RUN_BLOCK_HANDOFF=clipboard|tool", "Outbound handoff: clipboard copy (default) or model tool bridge without clipboard"),
     ("RUN_BLOCK_CONFIG=PATH", "User config file (default: XDG_CONFIG_HOME/run-block/config.json)"),
-    ("RUN_BLOCK_CARD_MIN_COLS=N", "Minimum fullscreen card width; cards side by side = (cols+1)//(N+1) (default 80)"),
     ("RUN_BLOCK_CWD=auto|cwd|PATH", "Working directory (auto prefers piped/session Workdir, project root, or $PWD)"),
     ("RUN_BLOCK_PAGER=cat|inherit", "Non-interactive pager for child steps (PAGER, GIT_PAGER, GH_PAGER, MANPAGER, ...; inherit/off keeps parent env)"),
     ("VISUAL / EDITOR", "External editor for E / Ctrl-E, p(rompt), m(eta), and bundle e(dit) inside i(nfo) (keeps *.orig backups)"),

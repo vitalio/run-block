@@ -43,7 +43,7 @@ class TestUiRibbon(RunBlockTestCase):
         self.assertEqual(focus("output", "Output Log", 0), "Log")
         self.assertEqual(focus("input", "Prompt", 0), "")
 
-    def test_panel_rows_fit_content_collapse_empty_and_zoom(self):
+    def test_panel_rows_fit_content_and_collapse_empty(self):
         rows = self.mod.ribbon_panel_rows
         none = frozenset()
         wants = {"Reasoning": 3, "Script": 2, "Log": 10}
@@ -57,11 +57,8 @@ class TestUiRibbon(RunBlockTestCase):
         self.assertEqual(rows("output", {"Result": 1, "Log": 1, "Prompt": 2}, frozenset({"Result", "Log"}), 9),
                          {"Result": 0, "Log": 0, "Prompt": 9})
         self.assertEqual(rows("output", {"Result": 1, "Log": 1, "Prompt": 2}, frozenset({"Result"}), 9)["Result"], 1)
-        paired = rows("input", wants, none, 20, zoom="Script")
-        self.assertEqual(paired, {"Reasoning": 0, "Script": 10, "Log": 10})
-        self.assertEqual(rows("input", wants, none, 20, zoom="Log"), paired)
-        self.assertEqual(rows("input", wants, none, 20, zoom="Reasoning"), {"Reasoning": 20, "Script": 0, "Log": 0})
-        self.assertEqual(rows("output", {}, none, 10, zoom="Prompt"), {"Result": 0, "Log": 0, "Prompt": 10})
+        with self.assertRaises(TypeError):
+            rows("input", wants, none, 20, zoom="Script")
 
     def test_render_step_card_titles_geometry_and_empty_flags(self):
         sdir = self._session()
@@ -165,6 +162,66 @@ class TestUiRibbon(RunBlockTestCase):
             self.assertIn("[Task: F126]", ident)
             self.assertIn("[Title: Ribbon TUI]", ident)
             self.assertEqual(tele, ["[edited]", "[sandbox:strict]", "[context: ~1k]"])
+
+    def test_card_chain_navigation_goto_targets_and_tabs(self):
+        cards = [("s1/0", "bundle"), ("s1/1", "input"), ("s1/1", "output"), ("s1/2", "input"), ("s1/2_1", "input"),
+                 ("s1/2_1", "output")]
+        goto = self.mod.ribbon_goto_index
+        for target, idx in (("0", 0), ("0:bundle", 0), ("1", 1), ("1o", 2), ("1:out", 2), (" 2 ", 3), ("2_1", 4),
+                            ("2_1o", 5), ("2_1:in", 4), ("1I", 1)):
+            with self.subTest(target=target):
+                self.assertEqual(goto(cards, target), idx)
+        for bogus in ("", "2o", "0o", "1:bundle", "9", "x", "1oo", "-1", "1_"):
+            with self.subTest(bogus=bogus):
+                self.assertIsNone(goto(cards, bogus))
+        self.assertEqual([text for text, _ in self.mod.ribbon_tabs(cards)],
+                         ["0:bundle", "1:in", "1:out", "2:in", "2_1:in", "2_1:out"])
+        self.assertEqual([group for _, group in self.mod.ribbon_tabs(cards)], ["0", "1", "1", "2", "2_1", "2_1"])
+
+        rib = self.mod.RibbonState()
+        self.assertFalse(hasattr(rib, "window") or hasattr(rib, "slot") or hasattr(rib, "zoom"))
+        self.mod.ribbon_focus_card(rib, cards, ("s1/1", "output"))
+        nav = self.mod.ribbon_nav
+        seen = []
+        for key in ("hist_prev", "hist_prev", "hist_prev", "end", "hist_next", "home", "hist_last", "hist_first"):
+            self.assertTrue(nav(rib, cards, key))
+            seen.append(self.mod.ribbon_sync(rib, cards))
+        self.assertEqual(seen, [1, 0, 0, 5, 5, 0, 5, 0])
+        self.assertFalse(nav(rib, cards, "tab"))
+        self.assertFalse(nav(rib, [], "end"))
+        # a vanished anchor falls back to the first card of its step, else to the last card
+        rib.anchor = ("s1/2_1", "output")
+        self.assertEqual(self.mod.ribbon_sync(rib, cards[:5]), 4)
+        rib.anchor = ("s1/9", "input")
+        self.assertEqual(self.mod.ribbon_sync(rib, cards), 5)
+        self.assertEqual(self.mod.ribbon_sync(rib, []), 0)
+        self.assertIsNone(rib.anchor)
+        self.mod.ribbon_focus_card(rib, cards, ("s1/7", "input"))
+        self.assertEqual(rib.anchor, cards[-1])
+        # entering a card focuses its most informative panel
+        for label, role, panel in (("s1/0", "bundle", "Bundle"), ("s1/1", "input", "Script"), ("s1/1", "output", "Result")):
+            with self.subTest(role=role):
+                st = self.mod.ribbon_state_for(self.mod.RibbonState(), label, role)
+                self.assertEqual(self.mod.ribbon_focus_panel(role, st.focus, st.subs["Script"]), panel)
+
+    def test_tab_cycles_card_panels(self):
+        cycle = self.mod.ribbon_cycle_panel
+        for role, forward in (("input", ["Log", "Reasoning", "Script"]), ("output", ["Log", "Prompt", "Result"]),
+                              ("bundle", ["Log", "Prompt", "Bundle"])):
+            with self.subTest(role=role):
+                st = self.mod.PanelState()
+                st.subs["Script"] = self.mod.RIBBON_PARTS_COL[role]
+                got = []
+                for _ in forward:
+                    cycle(st, role, 1)
+                    got.append(self.mod.ribbon_focus_panel(role, st.focus, st.subs.get("Script", 0)))
+                self.assertEqual(got, forward)
+                cycle(st, role, -1)
+                self.assertEqual(self.mod.ribbon_focus_panel(role, st.focus, st.subs.get("Script", 0)), forward[-2])
+        st = self.mod.PanelState()
+        st.focus = "Headers"
+        cycle(st, "input", -1)
+        self.assertEqual(st.focus, "Input Log")
 
     def test_per_card_focus_isolation(self):
         rib = self.mod.RibbonState()

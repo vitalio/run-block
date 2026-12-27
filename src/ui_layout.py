@@ -1,7 +1,6 @@
-# Fullscreen TUI layout: theme colors (TrueColor, 256, 16, NO_COLOR), the Session Panel and top bar, card
-# ribbon geometry (visible slots, widths, window/slot), rounded cards with content-fitted panels, and the
-# single-line footer. Pure rendering only; ui_ribbon.py owns the view loop and keys, ui_sections.py builds
-# sections.
+# Fullscreen TUI layout: theme colors (TrueColor, 256, 16, NO_COLOR), the Session Panel and top bar, the card
+# chain tab strip, rounded cards with content-fitted panels, and the single-line footer. Pure rendering only;
+# ui_ribbon.py owns the view loop and keys, ui_sections.py builds sections.
 LAYOUT_FOOTER_ROWS = 1
 THEME_PALETTE = {
     "accent": ((0, 215, 95), 92),
@@ -248,50 +247,61 @@ def box_rows(title: str, rows: list[str], width: int, *, active: bool = True) ->
     ]
 
 
-def join_card_row(cards: list[list[str]]) -> list[str]:
-    """Place equally tall cards side by side with one-column gaps."""
-    return [" ".join(row) for row in zip(*cards)]
-
-
-def ribbon_visible_count(cols: int, card_min_cols: int) -> int:
-    """Side-by-side card slots K = max(1, (cols + 1) // (card_min_cols + 1)) (one gap column per card)."""
-    return max(1, (max(0, cols) + 1) // (max(1, card_min_cols) + 1))
-
-
-def ribbon_card_widths(cols: int, count: int) -> list[int]:
-    """Widths of count cards spanning cols with one-column gaps; the leftmost cards take the remainder."""
-    count = max(1, count)
-    base, extra = divmod(max(count, cols - (count - 1)), count)
-    return [base + (1 if idx < extra else 0) for idx in range(count)]
-
-
-def ribbon_clamp(total: int, visible: int, window_start: int, active_slot: int) -> tuple[int, int]:
-    """(window_start W, active_slot S) clamped so the active card A = W + S exists and stays on screen.
-
-    Used after a resize or ribbon change: W moves only as far as needed to keep A among the shown cards.
-    """
-    if total <= 0:
-        return 0, 0
-    shown = max(1, min(visible, total))
-    active = max(0, min(total - 1, window_start + active_slot))
-    start = max(active - shown + 1, min(active, max(0, min(window_start, total - shown))))
-    return start, active - start
-
-
-def ribbon_shift(total: int, visible: int, window_start: int, active_slot: int, delta: int) -> tuple[int, int]:
-    """Shift the window by delta cards keeping the active slot S; stops at either end ({ / } pass -/+total)."""
-    if total <= 0:
-        return 0, 0
-    shown = max(1, min(visible, total))
-    start = max(0, min(total - shown, window_start + delta))
-    return start, max(0, min(shown - 1, active_slot))
-
-
 def ribbon_card_title(slot: int, step: str, role: str = "", stats: str = "", mark: str = "") -> str:
     """Card header row text: [<slot>] Step <step>[: <role>][ [<mark>]][ · <stats>]."""
     text = f"[{slot}] Step {step}" + (f": {role}" if role else "")
     text += f" [{mark}]" if mark else ""
     return text + (f" · {stats}" if stats else "")
+
+
+def tab_strip_line(tabs: list[tuple[str, str]], active: int, width: int) -> str:
+    """Tab strip row of width columns over (text, group) tabs: " | " separates groups and " " tabs of one group.
+
+    The active tab is highlighted (bracketed without color) and the rest dimmed; when the chain does not fit,
+    a window around the active tab is shown with "< " / " >" markers on the cut sides.
+    """
+    if not tabs or width <= 0:
+        return layout_fit("", width)
+    total = len(tabs)
+    active = max(0, min(total - 1, active))
+    plain = theme_color_depth() == 0
+    texts = [
+        (f"[{text}]" if plain else f" {text} ") if idx == active else text for idx, (text, _) in enumerate(tabs)
+    ]
+    seps = ["" if idx == 0 else (" | " if tabs[idx][1] != tabs[idx - 1][1] else " ") for idx in range(total)]
+
+    def cost(lo: int, hi: int, body: int) -> int:
+        return body + (2 if lo > 0 else 0) + (2 if hi < total - 1 else 0)
+
+    lo = hi = active
+    body = _vis_w(texts[active])
+    grow_right = True
+    while lo > 0 or hi < total - 1:
+        moved = False
+        for side in ((True, False) if grow_right else (False, True)):
+            if side and hi < total - 1:
+                extra = len(seps[hi + 1]) + _vis_w(texts[hi + 1])
+                if cost(lo, hi + 1, body + extra) <= width:
+                    hi, body, moved = hi + 1, body + extra, True
+                    break
+            elif not side and lo > 0:
+                extra = len(seps[lo]) + _vis_w(texts[lo - 1])
+                if cost(lo - 1, hi, body + extra) <= width:
+                    lo, body, moved = lo - 1, body + extra, True
+                    break
+        if not moved:
+            break
+        grow_right = not grow_right
+    row = theme_paint("< ", "muted") if lo > 0 else ""
+    for idx in range(lo, hi + 1):
+        if idx > lo:
+            row += theme_paint(seps[idx], "muted")
+        if idx == active:
+            row += theme_paint(texts[idx], "dark", "accent", bold=True)
+        else:
+            row += theme_paint(texts[idx], "muted")
+    row += theme_paint(" >", "muted") if hi < total - 1 else ""
+    return layout_fit(row, width)
 
 
 def pill_text(text: str, tone: str = "pill") -> str:

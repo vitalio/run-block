@@ -82,7 +82,10 @@ class TestUiSections(RunBlockTestCase):
                 self.assertLessEqual(self.mod.display_width(ln), 161)
         self.assertTrue(lines[0].startswith("[s1]"))
         self.assertEqual("\n".join(lines[:2]).count("context: ~"), 1)
-        self.assertIn("[2] Step 1: Output [LATEST] · ok", lines[row_of(lines, "[1] Step 1: Input")])
+        self.assertEqual("\n".join(lines).count("Step 1: Input"), 0)
+        card_row = row_of(lines, "[1] Step 1: Output [LATEST] · ok")
+        self.assertEqual(row_of(lines, "1:out"), card_row - 1)
+        self.assertEqual(lines[card_row - 1].count("1:in"), 1)
         self.assertTrue(lines[-2].startswith("╰") and lines[-2].endswith("╯"))
         joined = "\n".join(lines)
         self.assertEqual((joined.count("line50"), joined.count("line01")), (1, 0))
@@ -95,7 +98,7 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(row_of(with_prompt, "├─ p(rompt)"), row_of(lines, "├─ p(rompt)"))
         self.assertEqual("\n".join(with_prompt).count("next please"), 1)
 
-        # below 2 * card_min_cols + 1 columns only the head card is shown
+        # narrow terminals show the same single card
         narrow = frame(100, 30)
         self.assertEqual(len(narrow), 30)
         self.assertEqual("\n".join(narrow).count("Step 1: Input"), 0)
@@ -162,7 +165,7 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(len(self.mod._find_selectable_part_rows(output_rows)), 1)
         self.assertEqual(by_name["Output Log"]["lines"], ["  ▸ [1/1] [read] ls -la · ✓ 5ms", "  file1"])
 
-    def test_ribbon_panel_hotkeys_zoom_fullscreen_prompt_and_esc(self):
+    def test_card_panel_hotkeys_expand_fullscreen_prompt_and_esc(self):
         sdir = self.mod.start_session("s1")
         step_dir = sdir / "1"
         step_dir.mkdir(parents=True)
@@ -185,32 +188,38 @@ class TestUiSections(RunBlockTestCase):
             frames = [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
             return res, frames
 
-        # the parts table of the head card holds focus; l focuses its Log, Enter / h open fullscreen, Esc returns;
-        # Shift-Tab moves to the Input card, r focuses r(easoning), f zooms it, Esc unzooms, Tab goes back to the
-        # Output card; there is no a(ctions) panel
-        res, frames = run(["log", "enter", "esc", "headers", "esc", "shift_tab", "reasoning", "zoom", "esc", "esc", "tab", "copy", "back"])
+        # the parts table of the head card holds focus; l focuses its Log, f / h expand it, Esc returns; [ moves to
+        # the Input card, r focuses r(easoning), Enter expands it, Esc closes and never leaves, Tab / Shift-Tab cycle
+        # panels, ] goes back to the Output card; there is no a(ctions) panel
+        keys = ["log", "expand", "esc", "headers", "esc", "hist_prev", "reasoning", "enter", "esc", "esc", "tab",
+                "tab", "shift_tab", "hist_next", "copy", "back"]
+        res, frames = run(keys)
         self.assertEqual(res["action"], "back")
-        self.assertEqual(len(frames), 13)
-        for title, count in (("[1] Step 1: Input", 1), ("[2] Step 1: Output [LATEST]", 1), ("╭─ r(easoning)", 1),
-                             ("├─ s(cript)", 1), ("╭─ r(esult)", 1), ("├─ l(og) · [Script] Part Raw", 1),
+        self.assertEqual(len(frames), len(keys))
+        for title, count in (("Step 1: Input", 0), ("[1] Step 1: Output [LATEST]", 1), ("╭─ r(esult)", 1),
                              ("├─ l(og) · [Term] Part Raw", 1), ("├─ p(rompt)", 1), ("a(ctions)", 0)):
             with self.subTest(title=title):
                 self.assertEqual(frames[0].count(title), count)
         self.assertEqual(frames[0].count("Session Headers"), 0)
         self.assertEqual(frames[0].count("b/r/s/l/p/a: panel"), 0)
-        self.assertEqual(frames[0].count("Enter: fullscreen"), 1)
-        self.assertEqual(frames[1].count("Enter: fullscreen"), 1)
+        self.assertEqual(frames[1].count("f/Enter: expand"), 1)
         self.assertEqual((frames[2].count("Esc: back"), frames[2].count("Step 1: Output")), (1, 0))
         self.assertEqual(frames[2].count("── Output Log · [Term] Part Raw ("), 1)
         self.assertEqual(frames[3].count("q: quit"), 1)
         self.assertEqual([frames[4].count(t) for t in ("── Session Headers", "── Step Headers", "Esc: back")], [1, 1, 1])
-        self.assertEqual(frames[5].count("[2] Step 1: Output"), 1)
-        self.assertEqual(frames[7].count("Enter: fullscreen"), 1)
-        self.assertEqual(frames[7].count("├─ s(cript)"), 1)
+        self.assertEqual(frames[5].count("[1] Step 1: Output"), 1)
+        for title in ("[1] Step 1: Input", "╭─ r(easoning)", "├─ s(cript)", "├─ l(og) · "):
+            with self.subTest(title=title):
+                self.assertEqual(frames[6].count(title), 1)
+        self.assertEqual(frames[7].count("f/Enter: expand"), 1)
         self.assertGreaterEqual(frames[8].count("Say hi."), 1)
+        self.assertEqual((frames[8].count("Esc: back"), frames[8].count("├─ s(cript)")), (1, 0))
         self.assertEqual(frames[9].count("├─ s(cript)"), 1)
         # Esc never leaves the view or drops the focus
-        self.assertEqual(frames[10].count("Enter: fullscreen"), 1)
+        self.assertEqual((frames[10].count("f/Enter: expand"), frames[10].count("[1] Step 1: Input")), (1, 1))
+        # Tab: Reasoning -> Script -> Log, Shift-Tab back to Script (only a focused Log shows its tab hint)
+        self.assertEqual([frames[i].count(self.mod.LOG_VIEW_HINT) for i in (10, 11, 12, 13)], [0, 0, 1, 0])
+        self.assertEqual(frames[14].count("[1] Step 1: Output [LATEST]"), 1)
 
         # focus_section opens that panel fullscreen; back returns to its card, then leaves
         res_focus, frames_focus = run(["back", "back"], focus_section="Reasoning")
@@ -350,6 +359,33 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(frames[-1].count("[1] Step 1: Input"), 1)
         self.assertGreaterEqual(frames[-1].count("echo hi"), 1)
 
+    def test_goto_prompt_jumps_cancels_and_reports_unknown_targets(self):
+        sdir = self.mod.start_session("s1")
+        for step in ("1", "2"):
+            step_dir = sdir / step
+            step_dir.mkdir(parents=True)
+            (step_dir / "block.sh").write_text(f"echo {step}\n", encoding="utf-8")
+            (step_dir / "out").write_text(f"[s1/{step}] START\n{step}\n[s1/{step}] END (1ms)\n", encoding="utf-8")
+        out = sdir / "2" / "out"
+        keys = iter(["goto", "goto", "goto", "goto", "esc", "back"])
+        buf = io.StringIO()
+        with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys)), \
+             unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True), \
+             unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
+            res = self.mod._show_info_fullscreen(
+                title_kind="END STEP", label="s1/2", tty_r=io.StringIO("1o\n9\n\n1\n"), tty_w=buf,
+                sdir=sdir, out_path=out, edit_target=out, rc=0, allow_copy=True,
+            )
+        self.assertEqual(res["action"], "back")
+        raw = buf.getvalue()
+        self.assertEqual(raw.count("Go to: "), 4)
+        frames = [self.mod.ANSI_RE.sub("", fr) for fr in raw.split("\x1b[H")[1:]]
+        self.assertEqual(len(frames), 6)
+        self.assertEqual(frames[0].count("[1] Step 2: Output [LATEST]"), 1)
+        self.assertEqual([frames[i].count("[1] Step 1: Output") for i in (1, 2, 3)], [1, 1, 1])
+        self.assertEqual([frames[i].count("Unknown card: 9") for i in (1, 2)], [0, 1])
+        self.assertEqual([frames[i].count("[1] Step 1: Input") for i in (4, 5)], [1, 1])
+
     def test_pager_keys_split_enter_copy_and_section_hotkeys(self):
         parse = self.mod._parse_pager_line
         self.assertEqual(parse("\n"), "enter")
@@ -358,7 +394,7 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(parse("h\n"), "headers")
         self.assertEqual(parse("r\n"), "reasoning")
         self.assertEqual(parse("l\n"), "log")
-        self.assertEqual([parse(k) for k in ("3\n", "f\n", "F\n", "b\n")], ["slot_3", "zoom", "zoom_full", "hist_bundle"])
+        self.assertEqual([parse(k) for k in ("3\n", "f\n", "F\n", "b\n")], ["back", "expand", "expand", "hist_bundle"])
         self.assertEqual(parse("d\n"), "delete")
         self.assertEqual((parse("v\n"), parse("a\n")), ("back", "back"))
         self.assertEqual(parse("\x1b[Z\n"), "shift_tab")
@@ -569,7 +605,7 @@ class TestStepViewCaching(RunBlockTestCase):
 
     def test_navigation_reuses_sections_until_view_or_files_change(self):
         sdir, out = self._step()
-        self.assertEqual(self._run(sdir, out, iter(["right", "left", "tab", "shift_tab", "down", "back"])), 1)
+        self.assertEqual(self._run(sdir, out, iter(["right", "left", "home", "end", "down", "back"])), 1)
         self.assertEqual(self._run(sdir, out, iter(["right", "cycle_log", "left", "back"])), 2)
 
         def keys():
@@ -634,7 +670,6 @@ class TestStepViewCaching(RunBlockTestCase):
         self.assertIn("Part 8/8", frames[-1])
         self.assertNotIn("Part 9/", frames[-1])
         self.assertNotIn("(no script)", frames[-1])
-        self.assertIn("l(og) · Script [Part] Raw", frames[-1])
         self.assertIn("l(og) · Term [Part] Raw", frames[-1])
 
 class TestReadOnlyFullscreenView(RunBlockTestCase):
