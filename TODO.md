@@ -1,20 +1,3 @@
-### 🔎 [REVIEW] F180: Input: coalesce queued keys and add tmux-style mouse with a hit map
-
-> - **Depends on:** `F179`
-> - **Note:** Mouse tracking with per-frame hit map, input coalescing, mouse setting; tests and docs updated
-
-Implements decision 8 of `docs/adr/0004-two-card-tui-layout.md`.
-
-Files and symbols: `src/ui_pager.py` (`_ALT_SCROLL_ON` / `_ALT_SCROLL_OFF`, `_read_pager_key()`, escape-sequence reader, new SGR mouse parser), `src/ui_layout.py` (hit-map recording per frame), `src/ui_ribbon.py` (`_run_sections()` coalescing and click/wheel dispatch), `src/config.py` and `src/header.py` (new `mouse` setting, `RUN_BLOCK_MOUSE`, default `on`, `--help` and `README.md` tables).
-
-Acceptance criteria:
-- All input already pending on the tty (wheel bursts, key repeats) is coalesced into one redraw per frame; scrolling by key and wheel does not redraw per event.
-- With `mouse=on`: `?1000h` + `?1006h` are enabled and restored on leave (including `SIGWINCH`, suspend, and external-editor handoff); wheel scrolls the panel under the pointer, a click focuses a panel or selects a row, a double click expands a part, and a click on the tab strip jumps to the card; `Shift`+drag selects text in the terminal.
-- With `mouse=off` the view uses `?1007h` as before; invalid values fail with the usual config error.
-- Partial or malformed mouse sequences never leak into text or searches; tests drive a fake pointer stream; build and unit tests are green.
-
----
-
 ### 🎯 [NEXT] F181: Muted gruvbox-style green theme
 
 > - **Depends on:** `F180`

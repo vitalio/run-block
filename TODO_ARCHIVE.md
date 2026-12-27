@@ -1,3 +1,20 @@
+### ✅ [DONE] F180: Input: coalesce queued keys and add tmux-style mouse with a hit map
+
+> - **Depends on:** `F179`
+> - **Note:** 2026-12-28, review passed: build, check and 441 tests green; hit map, coalescing, mouse setting, pointer-mode restore verified
+
+Implements decision 8 of `docs/adr/0004-two-card-tui-layout.md`.
+
+Files and symbols: `src/ui_pager.py` (`_ALT_SCROLL_ON` / `_ALT_SCROLL_OFF`, `_read_pager_key()`, escape-sequence reader, new SGR mouse parser), `src/ui_layout.py` (hit-map recording per frame), `src/ui_ribbon.py` (`_run_sections()` coalescing and click/wheel dispatch), `src/config.py` and `src/header.py` (new `mouse` setting, `RUN_BLOCK_MOUSE`, default `on`, `--help` and `README.md` tables).
+
+Acceptance criteria:
+- All input already pending on the tty (wheel bursts, key repeats) is coalesced into one redraw per frame; scrolling by key and wheel does not redraw per event.
+- With `mouse=on`: `?1000h` + `?1006h` are enabled and restored on leave (including `SIGWINCH`, suspend, and external-editor handoff); wheel scrolls the panel under the pointer, a click focuses a panel or selects a row, a double click expands a part, and a click on the tab strip jumps to the card; `Shift`+drag selects text in the terminal.
+- With `mouse=off` the view uses `?1007h` as before; invalid values fail with the usual config error.
+- Partial or malformed mouse sequences never leak into text or searches; tests drive a fake pointer stream; build and unit tests are green.
+
+---
+
 ### ✅ [DONE] F186: Align README prompt tables with the unified prompt line
 
 > - **Note:** 2026-12-28, Review passed: conflict card and README prompt tables follow the unified prompt line; build and 429 tests pass
@@ -324,23 +341,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] D13: Design fullscreen i(nfo) as a read-only inspector with a muted gruvbox-style green theme
-
-> - **Note:** 2026-12-24, Design agreed; see revised ADR 0004 and tasks F174..F182
-
-Context: the fullscreen card ribbon (`docs/adr/0004-two-card-tui-layout.md`) was built as a full agent TUI. After the `--json` extraction (`docs/adr/0005-json-runner-contract-and-api-client-extraction.md`) it is used to inspect what `run` is about to execute or has executed. F134 (muted green palette) was canceled as superseded by an external client; this task revives the theme goal inside `run`.
-Decisions agreed with the owner:
-- Remove the `Actions` dialogue entirely (`src/ui_dialogue.py`, `Execute script`, `Copy`/`Paste from clipboard`, conflict `Append`/`Overwrite`) and in-place fullscreen execution (`docs/adr/0003-in-place-fullscreen-execution.md`); the inline `START STEP` / `END STEP` cards stay the only place to decide and run.
-- Retheme to a muted, gruvbox-style green palette: calm contrast, no harsh saturated colors, consistent accents for focus, status, and findings (`src/ui_layout.py` theme, `NO_COLOR` stays plain).
-Open questions to settle in the design:
-- Which panels, hotkeys, and settings survive (`Step 0`, `Input`, `Output`, `Log` tabs, search, `h`, `e`/`E`/`m`, `f`/`F` zoom, `card_min_cols`, multi-card ribbon vs a simpler layout), and what can be dropped without losing inspection value.
-- What to do with the held alternate screen, queued pastes, and the status pill once the dialogue is gone (`src/ui_pager.py`, `src/ui_ribbon.py`, `src/ui_sections.py`).
-- Exact palette (background, foreground, accent, warning, error, dim) and how it maps to existing theme roles.
-Deliverables: revised `docs/adr/0004-two-card-tui-layout.md` (and a note superseding the dialogue parts of `docs/adr/0003-in-place-fullscreen-execution.md`), an amendment to section 1 of `docs/adr/0005-json-runner-contract-and-api-client-extraction.md` replacing the "no new features" freeze with the agreed inspector scope, and a breakdown into sequential `F*` tasks (removal, layout, theme) that each leave build and tests green.
-Acceptance criteria: ADRs updated; follow-up `F*` tasks created with files, symbols, and acceptance criteria and wired to depend on this task; `AGENTS.md` fullscreen invariants flagged for the follow-up tasks to update.
-
----
-
+- ✅ [DONE] D13: Design fullscreen i(nfo) as a read-only inspector with a muted gruvbox-style green theme — *2026-12-24, Design agreed; see revised ADR 0004 and tasks F174..F182*
 - ❌ [CANCELED] F169: Review handoff=tool: Paste from clipboard still probes clipboard utilities — *2026-12-24, Superseded by D13: the Paste from clipboard dialogue choice is removed with the Actions dialogue* · depends: `D13`
 - ✅ [DONE] F173: Publish with a history free of internal references — *2026-12-24, History rewritten with tags preserved: denylist scans of all commits, diffs, and tags are clean; authors unified; tests and todo --check pass. Old history kept in a local mirror backup; not pushed.* · depends: `B56`
 - ✅ [DONE] B56: Remove internal tool and company references from the tree; keep run-block abstract — *2026-12-24, Reviewed: denylist scan of tracked files is clean, ADR neutralized, AGENTS.md rule and verification added; todo --check, build --check and 441 tests pass. Note: older commit message 33c7839 still names a tool (history rewrite not done).*
