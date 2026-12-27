@@ -8,9 +8,8 @@ PANELS = (
     (INPUT_LOG, "log", (INPUT_LOG,)),
     (OUTPUT_LOG, "output_log", (OUTPUT_LOG,)),
     ("Prompt", "prompt_panel", ("Prompt",)),
-    ("Actions", "actions", ("Actions",)),
 )
-FULLSCREEN_PANELS = frozenset({*(name for name, _, _ in PANELS if name != "Actions"), BUNDLE_LOG})
+FULLSCREEN_PANELS = frozenset({*(name for name, _, _ in PANELS), BUNDLE_LOG})
 HEADER_SECTIONS = PANELS[0][2]
 PARTS_PANEL = "Script"
 SECTION_TITLES = {"Script": "Input"}
@@ -26,7 +25,6 @@ _STEP_COLUMN_KEYS = frozenset({
 })
 
 SECTION_MIN_ROWS = 2
-ACTIONS_DIAG_ROWS = 2
 LOG_VIEWS = (
     ("input", "Script", "(no script)"),
     ("part_in", "Part", "(no part selected)"),
@@ -58,7 +56,7 @@ class PanelState:
     )
 
     def __init__(self) -> None:
-        self.focus = "Actions"
+        self.focus = PARTS_PANEL
         self.subs = {}
         self.scroll = {OUTPUT_LOG: 10**9}
         self.heights: dict[str, int] = {}
@@ -318,18 +316,6 @@ def _card_section(
     shown = src[top : top + height]
     info = f"{top + 1}-{top + len(shown)}/{len(src)}" if 0 < height < len(src) else ""
     return {"title": title, "info": info, "rows": shown, "height": height, "active": active, "bar": bar}
-
-
-def _compact_rows(lines: list[str], count: int, width: int) -> list[str]:
-    """Fit diagnostics into count rows: a single line wraps; more lines keep the first ones and the last one
-    (prefixed with the number of hidden lines), each truncated to one row by the card."""
-    if len(lines) == 1:
-        rows = (_wrap_box_line(lines[0], max(1, width)) or [""])[:count]
-    elif len(lines) <= count:
-        rows = list(lines)
-    else:
-        rows = [*lines[: count - 1], f"(+{len(lines) - count}) {lines[-1]}"]
-    return rows + [""] * (count - len(rows))
 
 
 def step_panels(sections: list[dict[str, object]]) -> list[dict[str, object]]:
@@ -708,18 +694,10 @@ def _action_items(
         items.append(("p(rompt)", "write a prompt for the next reply"))
     if meta_file is not None:
         items.append(("m(eta)", f"open {meta_file.name}"))
-    if view.allow_copy and not view.dialogue:
-        items.append(("y: copy", "copy the step result and exit"))
+    if view.allow_copy:
+        items.append(("c: copy", "copy the current file to the clipboard"))
     items.append((HISTORY_HINT, "browse the session steps"))
     return items
-
-
-def actions_section(*, diagnostics: list[str] | None = None) -> dict[str, object]:
-    """Actions diagnostics (warnings, status, confirmations); the choice buttons are drawn by the layout."""
-    lines = list(diagnostics or [])
-    if lines and _use_color():
-        lines = highlight_raw_lines(lines, script=False)
-    return _section("Actions", b"", lines, None)
 
 
 def _reject(view: InfoViewState, cb: dict[str, object] | None) -> dict[str, object] | None:
@@ -898,3 +876,45 @@ def _build_view_sections(
     ]
 
 
+LEAVE_CONFIRM = "Leave fullscreen TUI?"
+DELETE_CONFIRM = "Delete prompt?"
+TOAST_TTL_S = 3.0
+_PAYLOAD_STATS: dict[Path, tuple[tuple[int, int, int, int], int, int]] = {}
+
+
+def _stat_sig(path: Path) -> tuple[int, int]:
+    try:
+        st = path.stat()
+    except OSError:
+        return 0, -1
+    return st.st_mtime_ns, st.st_size
+
+
+def payload_stats(out_path: Path) -> tuple[int, int]:
+    """(bytes, ~tokens) of the outbound clipboard payload of a step, cached until out or prompt.md changes."""
+    sig = (*_stat_sig(out_path), *_stat_sig(out_path.parent / STEP_PROMPT_FILE))
+    hit = _PAYLOAD_STATS.get(out_path)
+    if hit is None or hit[0] != sig:
+        data = step_payload(out_path)
+        hit = (sig, len(data), int(count_tokens(data)["gpt"]))
+        _PAYLOAD_STATS[out_path] = hit
+    return hit[1], hit[2]
+
+
+def large_copy_prompt(size: int) -> str:
+    return f"Large output ({_human_size(size)}). Copy full output anyway?"
+
+
+def _step_prompt_file(view: InfoViewState) -> Path | None:
+    """<step>/prompt.md of the viewed step, or None when the step directory does not exist."""
+    if view.resolved_sdir is None or "/" not in view.label:
+        return None
+    step_dir = _step_dir(view.resolved_sdir, view.label.split("/", 1)[1])
+    return step_dir / STEP_PROMPT_FILE if step_dir.is_dir() else None
+
+
+def _edit_view_prompt(view: InfoViewState) -> None:
+    """Create or re-edit <step>/prompt.md of the viewed step in the built-in editor."""
+    path = _step_prompt_file(view)
+    if path is not None:
+        _edit_step_prompt_inline(view, path)

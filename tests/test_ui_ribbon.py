@@ -30,39 +30,38 @@ class TestUiRibbon(RunBlockTestCase):
         self.assertEqual(cards(None, "s9/1", head_output=True), [("s9/1", "input"), ("s9/1", "output")])
 
     def test_panel_labels_hotkeys_and_focus_mapping(self):
-        self.assertEqual([self.mod.ribbon_panel_label(n) for n in ("Result", "Log", "Actions", "Bundle")],
-                         ["r(esult)", "l(og)", "a(ctions)", "b(undle)"])
+        self.assertEqual([self.mod.ribbon_panel_label(n) for n in ("Result", "Log", "Bundle")],
+                         ["r(esult)", "l(og)", "b(undle)"])
         key = self.mod.ribbon_panel_key
         self.assertEqual((key("input", "r"), key("output", "r"), key("bundle", "b")), ("Reasoning", "Result", "Bundle"))
         self.assertIsNone(key("input", "p"))
         focus = self.mod.ribbon_focus_panel
         self.assertEqual(focus("input", "Script", 0), "Script")
         self.assertEqual(focus("output", "Script", 1), "Result")
-        self.assertEqual(focus("output", "Script", 0), "Actions")
+        self.assertEqual(focus("output", "Script", 0), "")
         self.assertEqual(focus("input", "Input Log", 0), "Log")
         self.assertEqual(focus("output", "Output Log", 0), "Log")
-        self.assertEqual(focus("input", "Prompt", 0), "Actions")
+        self.assertEqual(focus("input", "Prompt", 0), "")
 
     def test_panel_rows_fit_content_collapse_empty_and_zoom(self):
         rows = self.mod.ribbon_panel_rows
         none = frozenset()
         wants = {"Reasoning": 3, "Script": 2, "Log": 10}
-        self.assertEqual(rows("input", wants, none, 1, 20), {"Reasoning": 5, "Script": 2, "Log": 12, "Actions": 1})
-        self.assertEqual(rows("input", wants, frozenset({"Reasoning"}), 1, 20),
-                         {"Reasoning": 0, "Script": 2, "Log": 17, "Actions": 1})
+        self.assertEqual(rows("input", wants, none, 19), {"Reasoning": 5, "Script": 2, "Log": 12})
+        self.assertEqual(rows("input", wants, frozenset({"Reasoning"}), 19),
+                         {"Reasoning": 0, "Script": 2, "Log": 17})
         prose = frozenset({"Script", "Log"})
-        self.assertEqual(rows("input", {"Reasoning": 3}, prose, 2, 10), {"Reasoning": 8, "Script": 0, "Log": 0, "Actions": 2})
-        thinking = rows("input", {"Reasoning": 3, "Log": 4}, frozenset({"Script"}), 2, 12)
+        self.assertEqual(rows("input", {"Reasoning": 3}, prose, 8), {"Reasoning": 8, "Script": 0, "Log": 0})
+        thinking = rows("input", {"Reasoning": 3, "Log": 4}, frozenset({"Script"}), 10)
         self.assertEqual((thinking["Script"], thinking["Log"] >= 4), (0, True))
-        self.assertEqual(rows("output", {"Result": 1, "Log": 1, "Prompt": 2}, frozenset({"Result", "Log"}), 3, 12),
-                         {"Result": 0, "Log": 0, "Prompt": 9, "Actions": 3})
-        self.assertEqual(rows("output", {"Result": 1, "Log": 1, "Prompt": 2}, frozenset({"Result"}), 3, 12)["Result"], 1)
-        paired = rows("input", wants, none, 1, 21, zoom="Script")
-        self.assertEqual(paired, {"Reasoning": 0, "Script": 10, "Log": 10, "Actions": 1})
-        self.assertEqual(rows("input", wants, none, 1, 21, zoom="Log"), paired)
-        self.assertEqual(rows("input", wants, none, 1, 21, zoom="Reasoning"),
-                         {"Reasoning": 20, "Script": 0, "Log": 0, "Actions": 1})
-        self.assertEqual(rows("output", {}, none, 2, 12, zoom="Prompt"), {"Result": 0, "Log": 0, "Prompt": 10, "Actions": 2})
+        self.assertEqual(rows("output", {"Result": 1, "Log": 1, "Prompt": 2}, frozenset({"Result", "Log"}), 9),
+                         {"Result": 0, "Log": 0, "Prompt": 9})
+        self.assertEqual(rows("output", {"Result": 1, "Log": 1, "Prompt": 2}, frozenset({"Result"}), 9)["Result"], 1)
+        paired = rows("input", wants, none, 20, zoom="Script")
+        self.assertEqual(paired, {"Reasoning": 0, "Script": 10, "Log": 10})
+        self.assertEqual(rows("input", wants, none, 20, zoom="Log"), paired)
+        self.assertEqual(rows("input", wants, none, 20, zoom="Reasoning"), {"Reasoning": 20, "Script": 0, "Log": 0})
+        self.assertEqual(rows("output", {}, none, 10, zoom="Prompt"), {"Result": 0, "Log": 0, "Prompt": 10})
 
     def test_render_step_card_titles_geometry_and_empty_flags(self):
         sdir = self._session()
@@ -77,10 +76,9 @@ class TestUiRibbon(RunBlockTestCase):
             by_name = {str(p["name"]): p for p in self.mod.step_panels(sections)}
             state = self.mod.PanelState()
             columns, sel = self.mod.step_table_columns(by_name, state, 46, active_col=None)
-            pills = self.mod.action_pill_rows([("copy", "Copy to clipboard")], "copy", 46)
             empty = self.mod.step_card_empty("output", by_name, not_run=False)
             card = self.mod.render_step_card("output", "[3] Step 1: Output", by_name, state, columns, sel,
-                                             pills, [], 50, 16, active=True, empty=empty)
+                                             50, 16, active=True, empty=empty)
             no_run = self.mod.step_card_empty("output", by_name, not_run=True)
             in_empty = self.mod.step_card_empty("input", by_name, not_run=False)
         self.assertEqual(empty, frozenset({"Prompt"}))
@@ -91,16 +89,17 @@ class TestUiRibbon(RunBlockTestCase):
         self.assertIn("[3] Step 1: Output", card[0])
         self.assertTrue(card[1].startswith("╭─ r(esult) ("))
         joined = "\n".join(card)
-        for title in ("├─ l(og) · [Term] Part Raw", "├─ p(rompt)", "├─ a(ctions)", "› Copy to clipboard"):
+        for title in ("├─ l(og) · [Term] Part Raw", "├─ p(rompt)"):
             with self.subTest(title=title):
                 self.assertEqual(joined.count(title), 1)
+        self.assertNotIn("a(ctions)", joined)
         self.assertTrue(card[-1].startswith("╰") and card[-1].endswith("╯"))
         collapsed = self.mod._card_section(state, "Reasoning", "r(easoning)", ["a", "b"], 0, active=False)
         self.assertEqual((collapsed["info"], collapsed["rows"]), ("", []))
 
     def test_bundle_card_head_panels_and_render(self):
         sdir = self._session()
-        view = types.SimpleNamespace(kind="START SESSION", dialogue="session", out_path=sdir / "0")
+        view = types.SimpleNamespace(kind="START SESSION", out_path=sdir / "0")
         self.assertEqual(self.mod.ribbon_head_role(view), "bundle")
         with unittest.mock.patch.object(self.mod, "_use_color", return_value=False), \
              unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True):
@@ -109,8 +108,7 @@ class TestUiRibbon(RunBlockTestCase):
             log = by_name["Bundle Log"]["subs"][0]
             empty = self.mod.step_card_empty("bundle", by_name, not_run=False)
             columns, sel = self.mod.step_table_columns(by_name, state, 46, active_col=None)
-            pills = self.mod.action_pill_rows([self.mod._copy_choice(), self.mod.PASTE_CHOICE], "copy", 46)
-            card = self.mod.render_step_card("bundle", "[1] Step 0", by_name, state, columns, sel, pills, [], 50, 14,
+            card = self.mod.render_step_card("bundle", "[1] Step 0", by_name, state, columns, sel, 50, 14,
                                              active=True, empty=empty)
             state.log_view["Bundle Log"] = "part_bundle"
             part_log = self.mod.bundle_card_panels(sdir, "s1/0", state, 46)["Bundle Log"]["subs"][0]
@@ -122,14 +120,14 @@ class TestUiRibbon(RunBlockTestCase):
         self.assertEqual(empty, frozenset({"Prompt"}))
         self.assertEqual(len(card), 14)
         joined = "\n".join(card)
-        for title in ("╭─ b(undle)", "├─ l(og) · [Bundle] Part", "├─ p(rompt)", "├─ a(ctions)",
-                      "› Copy to clipboard", "Paste from clipboard"):
+        for title in ("╭─ b(undle)", "├─ l(og) · [Bundle] Part", "├─ p(rompt)"):
             with self.subTest(title=title):
                 self.assertEqual(joined.count(title), 1)
+        self.assertNotIn("a(ctions)", joined)
 
     def test_conflicting_candidate_shows_the_existing_output_from_history(self):
         sdir = self._session()
-        view = types.SimpleNamespace(label="s1/1", conflict={"reason": "exists"}, resolved_sdir=sdir, sandbox_mode=None)
+        view = types.SimpleNamespace(kind="START STEP", label="s1/1", resolved_sdir=sdir, sandbox_mode=None)
         rib = self.mod.RibbonState()
         head = {"head": True}
         panels = self.mod.ribbon_card_panels
@@ -137,7 +135,7 @@ class TestUiRibbon(RunBlockTestCase):
         hist = panels(view, rib, "s1/1", "output", 46, head)
         self.assertIsNot(hist, head)
         self.assertIn("Script", hist)
-        view.conflict = None
+        view.kind = "END STEP"
         self.assertIs(panels(view, rib, "s1/1", "output", 46, head), head)
 
     def test_bundle_prompt_lines_take_the_trailing_root_prompt(self):
@@ -153,12 +151,12 @@ class TestUiRibbon(RunBlockTestCase):
             self.assertEqual(self.mod.bundle_prompt_lines(sdir, sdir / "0"), [])
 
 
-    def test_session_panel_colons_pills_and_workflow_status_badge(self):
+    def test_session_panel_colons_and_pills(self):
         sdir = self._session()
         self.mod.write_session_meta(sdir, [("Role", "work"), ("Task", "F126"), ("Title", "Ribbon TUI")])
         view = types.SimpleNamespace(
             kind="START STEP", label="s1/2", resolved_sdir=sdir, sandbox_mode="strict",
-            dialogue="start", out_path=None, choice="yes",
+            out_path=None,
         )
         with unittest.mock.patch.object(self.mod, "_use_color", return_value=False), \
              unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True):
@@ -167,16 +165,8 @@ class TestUiRibbon(RunBlockTestCase):
             self.assertIn("[Task: F126]", ident)
             self.assertIn("[Title: Ribbon TUI]", ident)
             self.assertEqual(tele, ["[edited]", "[sandbox:strict]", "[context: ~1k]"])
-            self.assertEqual(self.mod.ribbon_workflow_status(view), ("● AWAITING EXECUTION", "warn"))
-            view.dialogue = "end"
-            view.choice = "copy"
-            self.assertEqual(self.mod.ribbon_workflow_status(view), ("● AWAITING SEND TO MODEL", "info"))
-            view.choice = "paste"
-            self.assertEqual(self.mod.ribbon_workflow_status(view), ("● AWAITING MODEL REPLY", "info"))
-            self.mod.set_session_completed(sdir)
-            self.assertEqual(self.mod.ribbon_workflow_status(view), ("✓ DONE", "ok"))
 
-    def test_per_card_focus_isolation_and_noop_zoom_on_actions(self):
+    def test_per_card_focus_isolation(self):
         rib = self.mod.RibbonState()
         in_st = self.mod.ribbon_state_for(rib, "s1/1", "input")
         out_st = self.mod.ribbon_state_for(rib, "s1/1", "output")
@@ -229,8 +219,8 @@ class TestUiRibbon(RunBlockTestCase):
         self.assertIn("[user]    2 parts", ord_txt)
         self.assertNotIn("[bundle]", ord_txt)
 
-        tail_b = self.mod.ribbon_footer_tail(view, st, [], [], True, role="bundle")
-        tail_i = self.mod.ribbon_footer_tail(view, st, [], [], True, role="input")
+        tail_b = self.mod.ribbon_footer_tail(view, st, [], True, role="bundle")
+        tail_i = self.mod.ribbon_footer_tail(view, st, [], True, role="input")
         self.assertIn("o(rder): model/tree", tail_b)
         self.assertNotIn("o(rder): model/tree", tail_i)
 

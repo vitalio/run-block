@@ -666,14 +666,7 @@ def main(argv: list[str] | None = None) -> int:
         return _run_with_headless_env(
             lambda: _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, headless=headless_flag, reasoning=reasoning, step_opts=step_opts)
         )
-    try:
-        rc = _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, headless=headless_flag, reasoning=reasoning, step_opts=step_opts)
-        while (pasted := take_pasted_reply()) is not None:
-            rc = cmd_run_reply(pasted[0], reply_text=pasted[1], sandbox_override=sandbox_override)
-            _consume_open_info()
-    finally:
-        alt_screen_release()
-    return rc
+    return _dispatch_cli(args, prompt_args, prog, auto_yes, sandbox_override, has_start_opt, has_bare_sandbox_flag, headless=headless_flag, reasoning=reasoning, step_opts=step_opts)
 
 
 def _run_with_headless_env(fn) -> int:

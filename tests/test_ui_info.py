@@ -157,7 +157,7 @@ class TestUiInfo(RunBlockTestCase):
             self.assertFalse(res_comp)
             comp_out = tw_comp.getvalue()
             self.assertIn("-> Reopen completed session s54? [y/n] · i(nfo):", comp_out)
-            self.assertIn("● SESSION COMPLETED", comp_out)
+            self.assertIn("SESSION COMPLETED", comp_out)
             self.assertRegex(comp_out, r"Completed:\s+2026-11-19T20:00:00Z")
             self.assertRegex(comp_out, r"Completed-Note:\s+done")
         finally:

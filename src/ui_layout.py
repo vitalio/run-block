@@ -1,7 +1,7 @@
 # Fullscreen TUI layout: theme colors (TrueColor, 256, 16, NO_COLOR), the Session Panel and top bar, card
-# ribbon geometry (visible slots, widths, window/slot), rounded cards with content-fitted panels, Actions
-# pill buttons, and the single-line footer. Pure rendering only; ui_ribbon.py owns the view loop and keys,
-# ui_sections.py builds sections, and ui_dialogue.py owns the dialogue.
+# ribbon geometry (visible slots, widths, window/slot), rounded cards with content-fitted panels, and the
+# single-line footer. Pure rendering only; ui_ribbon.py owns the view loop and keys, ui_sections.py builds
+# sections.
 LAYOUT_FOOTER_ROWS = 1
 THEME_PALETTE = {
     "accent": ((0, 215, 95), 92),
@@ -84,7 +84,7 @@ def allocate_section_rows(total: int, specs: list[tuple]) -> dict[str, int]:
 
     Sections start at their minimum and fill up to their wanted (wrapped content) rows round-robin; rows left
     once every want is met go to grow sections (want=None implies grow). A section whose want equals its
-    minimum and that does not grow (e.g. Actions) is fixed: it never grows and shrinks only after all others.
+    minimum and that does not grow is fixed: it never grows and shrinks only after all others.
     """
     norm = [(s[0], s[1], s[2], bool(s[3]) if len(s) > 3 else s[1] is None) for s in specs]
     fixed = {name for name, want, low, grow in norm if want is not None and want == low and not grow}
@@ -303,34 +303,13 @@ def pill_text(text: str, tone: str = "pill") -> str:
     return theme_paint(f" {text} ", "dark", _LAYOUT_TONES.get(tone, "accent"), bold=True)
 
 
-def phase_badge(
-    kind: str,
-    *,
-    rc: int | None,
-    duration_s: float | None,
-) -> tuple[str, str]:
-    """Phase badge text and tone: START STEP, END STEP · ok|exit <rc>."""
-    dot = "●" if _supports_utf8() else "*"
-    if kind == "END STEP":
-        status = "ok" if rc == 0 else (f"exit {rc}" if rc is not None else "done")
-        dur = f" {format_duration(duration_s)}" if duration_s is not None else ""
-        return f"{dot} END STEP · {status}{dur}", "ok" if rc == 0 else "err"
-    tone = {"START STEP": "warn", "NOT RUN": "err", "SYNTAX ERROR": "err"}.get(kind, "info")
-    return f"{dot} {kind}", tone
-
-
-def top_bar_lines(pills: list[tuple[str, str]], badge: tuple[str, str], meter: str, width: int) -> list[str]:
-    """Top bar: identity pills left-aligned with the phase badge on the right, then the meter line."""
-    right = pill_text(*badge)
-    room = max(0, width - _vis_w(right) - 1)
+def top_bar_lines(pills: list[tuple[str, str]], meter: str, width: int) -> list[str]:
+    """Top bar: identity pills left-aligned, then the meter line."""
     rendered = [pill_text(text, tone) for text, tone in pills]
-    while len(rendered) > 1 and _vis_w(" ".join(rendered)) > room:
+    while len(rendered) > 1 and _vis_w(" ".join(rendered)) > width:
         rendered.pop()
     left = " ".join(rendered)
-    if _vis_w(left) > room:
-        left = layout_fit(left, room).rstrip()
-    line1 = left + " " * max(1, width - _vis_w(left) - _vis_w(right)) + right
-    return [layout_fit(line1, width), layout_fit(meter, width)]
+    return [layout_fit(left, width), layout_fit(meter, width)]
 
 
 def context_usage_text(used: int, limit: int) -> str:
@@ -362,35 +341,6 @@ def context_meter_text(
         parts.append(f"Step {step}: {down}~{_human_tok(tok_in)} tok (in)  {up}~{_human_tok(tok_out)} tok (out)")
     parts.append(f"Steps: {steps} · Total: {format_duration(total_s)}")
     return "   ".join(parts)
-
-
-def action_pill_rows(
-    choices: list[tuple[str, str]], selected: str | None, width: int, *, focused: bool = True
-) -> list[str]:
-    """Horizontal Actions buttons wrapped to width; the selected button is accented only when Actions holds focus."""
-    mark = "›" if _supports_utf8() else ">"
-    rows: list[str] = []
-    cur: list[str] = []
-    cur_w = 0
-    for cid, text in choices:
-        is_sel = cid == selected
-        if theme_color_depth() == 0:
-            cell = f"[{mark if is_sel else ' '} {text} ]"
-        elif is_sel and focused:
-            cell = theme_paint(f" {mark} {text} ", "dark", "accent", bold=True)
-        elif is_sel:
-            cell = theme_paint(f" {mark} {text} ", "text", "pill")
-        else:
-            cell = theme_paint(f"   {text} ", "text", "pill")
-        cell_w = _vis_w(cell)
-        if cur and cur_w + 1 + cell_w > width:
-            rows.append(" ".join(cur))
-            cur, cur_w = [], 0
-        cur.append(cell)
-        cur_w += cell_w + (1 if cur_w else 0)
-    if cur:
-        rows.append(" ".join(cur))
-    return rows
 
 
 def footer_line(

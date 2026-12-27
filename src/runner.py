@@ -1346,7 +1346,6 @@ def run_script(
     protocol_notes: list[str] | None = None,
     reply_transport: str | None = None,
     protocol_violations: dict[str, object] | None = None,
-    auto_start: bool = False,
 ) -> int:
     headless = os.environ.get("RUN_BLOCK_HEADLESS") == "1"
     step_dir = script_path.parent
@@ -1405,24 +1404,13 @@ def run_script(
             proposed_sha256=proposed_sha256,
         )
 
-    was_completed = is_session_completed(sdir)
     approved, abort_reason = confirm_execution(
         label,
         script_text,
         summary=summary_obj,
         script_path=script_path,
         auto_yes=(auto_yes or headless),
-        auto_start=auto_start,
     )
-    if not approved and abort_reason in (PROMPT_ONLY_SKIP, PASTE_HANDOFF):
-        if not was_completed and is_session_completed(sdir) and not (step_dir / "deferred.json").is_file():
-            render_end_session_card(sdir, headless=headless)
-            maybe_auto_archive_session(sdir)
-            return STEP_SKIP_EXIT_CODE
-        if abort_reason == PROMPT_ONLY_SKIP and not headless:
-            offer_clipboard_copy(label, out_path, rc=STEP_SKIP_EXIT_CODE, title_kind="NOT RUN", sdir=sdir)
-        _render_deferred_end_sessions(sdir, step_dir, headless=headless)
-        return STEP_SKIP_EXIT_CODE
     if not approved:
         write_private(aborted_marker, "aborted\n", overwrite=True)
         user_aborted = abort_reason == "USER_ABORTED"
@@ -1867,7 +1855,6 @@ def cmd_normal(
     if rc_done is not None:
         return rc_done
 
-    auto_start = False
     overwrite = (step_dir / "aborted").exists()
     if overwrite:
         _reset_step_artifacts(step_dir)
@@ -1911,11 +1898,7 @@ def cmd_normal(
             return 0
         else:
             return 2
-        # A conflict decided in the fullscreen view (alternate screen held) runs the step inline once the view is left.
-        if alt_screen_held():
-            auto_start = True
-        else:
-            auto_yes = True
+        auto_yes = True
     if not payload.strip():
         return not_run_exit(label, sdir, step, out_path, f"[{label}] NOT RUN: empty script on stdin", headless=headless)
 
@@ -1940,7 +1923,6 @@ def cmd_normal(
         protocol_notes=protocol_notes,
         reply_transport=reply_transport,
         protocol_violations=recorded_violations,
-        auto_start=auto_start,
     )
 
 

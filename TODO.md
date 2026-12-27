@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F175: Remove the Actions dialogue, paste queue, and held alternate screen
+### 🔎 [REVIEW] F175: Remove the Actions dialogue, paste queue, and held alternate screen
 
 > - **Depends on:** `F174`
+> - **Note:** Actions dialogue, paste queue and held alternate screen removed; build, --check and 428 unit tests green.
 
 Implements decisions 2, 6, and 7 of `docs/adr/0004-two-card-tui-layout.md`.
 
@@ -205,3 +206,15 @@ Outcome: the full history of every ref and tag contains no absolute home-directo
 Acceptance criteria:
 - `git log --all -p --format="%an %ae %cn %ce%n%B"` and `git for-each-ref --format="%(contents)"` show no absolute home-directory paths and no internal tool or host names.
 - Tags match the rewritten commits and the build still verifies.
+
+---
+
+### ⚪ [NEW] F189: Unused clipboard_reply_error after Actions dialogue removal
+
+clipboard_reply_error() in src/reply.py has no callers outside tests since the fullscreen Paste choice was removed (F175). Decide whether to delete it with its tests or reuse it for run -r validation.
+
+---
+
+### ⚪ [NEW] F190: Remove unused clipboard_reply_error from src/reply.py
+
+clipboard_reply_error is no longer used outside tests after the fullscreen paste flow was removed. Impact: dead code and tests.

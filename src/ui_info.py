@@ -734,8 +734,7 @@ def _build_info_screen(
     )
     if top_pills is not None:
         pills = [*top_pills, *([("edited", "warn")] if is_edited else [])]
-        badge = phase_badge(kind, rc=rc, duration_s=duration_s)
-        header_rows = top_bar_lines(pills, badge, meter, cols)
+        header_rows = top_bar_lines(pills, meter, cols)
     else:
         header_rows = [title_line]
     lead: list[str] = []
@@ -808,10 +807,6 @@ def _show_info_view(
     allow_copy: bool = False,
     on_edit_callback=None,
     focus_section: str | None = None,
-    dialogue: str | None = None,
-    conflict: dict[str, object] | None = None,
-    choice: str | None = None,
-    autostart: bool = False,
     focus_card: str | None = None,
 ) -> dict[str, object]:
     kind = title_kind.strip()
@@ -840,21 +835,14 @@ def _show_info_view(
         cur_findings=findings,
         cur_note=note,
         cur_edited=edited,
-        dialogue=dialogue,
-        conflict=conflict,
-        choice=choice,
         status=[],
-        autostart=autostart,
         focus_card=focus_card,
     )
 
     alt_screen_enter(tty_w)
-    handoff = False
     try:
         if kind in _RIBBON_INFO_KINDS:
-            res = _run_sections(view, focus_section)
-            handoff = fullscreen_handoff(res)
-            return {**res, "reopen": view.reopen} if view.reopen is not None else res
+            return _run_sections(view, focus_section)
         first_read = True
         leave_pending = False
         meter_sig: tuple[object, ...] | None = None
@@ -934,5 +922,4 @@ def _show_info_view(
             elif key == "back":
                 return {"action": "back", "edited": view.any_edited}
     finally:
-        if not handoff:
-            alt_screen_release(tty_w)
+        alt_screen_release(tty_w)

@@ -78,16 +78,12 @@ class TestUiLayout(RunBlockTestCase):
 
     def test_top_bar_fits_width_and_drops_trailing_pills(self):
         self._env(color=False)
-        badge = self.mod.phase_badge("END STEP", rc=0, duration_s=0.6)
-        self.assertEqual(badge, ("● END STEP · ok 600ms", "ok"))
-        self.assertEqual(self.mod.phase_badge("END STEP", rc=3, duration_s=None), ("● END STEP · exit 3", "err"))
-        self.assertEqual(self.mod.phase_badge("START STEP", rc=None, duration_s=None), ("● START STEP", "warn"))
         pills = [("s1", "accent"), ("2", "pill"), ("Title: " + "t" * 80, "pill")]
-        lines = self.mod.top_bar_lines(pills, badge, "Context ~1k", 60)
+        lines = self.mod.top_bar_lines(pills, "Context ~1k", 60)
         self.assertEqual(len(lines), 2)
         self.assertEqual(self._widths(lines), {60})
         self.assertTrue(lines[0].startswith("[s1] [2] "))
-        self.assertTrue(lines[0].rstrip().endswith("[● END STEP · ok 600ms]"))
+        self.assertNotIn("END STEP", lines[0])
         self.assertEqual(lines[0].count("Title"), 0)
         self.assertTrue(lines[1].startswith("Context ~1k"))
 
@@ -116,14 +112,8 @@ class TestUiLayout(RunBlockTestCase):
         self.assertEqual((self.mod.theme_sgr("accent"), self.mod.theme_row_highlight()), ("", ""))
         self.assertEqual(self.mod.pill_text("s1"), "[s1]")
 
-    def test_action_pills_wrap_and_footer(self):
+    def test_footer_line_joins_hints(self):
         self._env(color=False)
-        choices = [("yes", "Execute block"), ("prompt", "Write prompt"), ("prompt_only", "Copy prompt only")]
-        self.assertEqual(
-            self.mod.action_pill_rows(choices, "yes", 40),
-            ["[› Execute block ] [  Write prompt ]", "[  Copy prompt only ]"],
-        )
-        self.assertEqual(self.mod.action_pill_rows([], None, 40), [])
         self.assertEqual(self.mod.footer_line(["Enter: choose", "", "q: quit"], 30), " Enter: choose · q: quit".ljust(30))
 
     def test_footer_line_renders_toast_and_modal_channels(self):

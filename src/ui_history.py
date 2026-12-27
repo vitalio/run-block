@@ -67,7 +67,6 @@ def _show_info_fullscreen(
     if sdir is None:
         sdir = _resolve_session_dir(origin, kwargs.get("out_path") or kwargs.get("script_path") or kwargs.get("edit_target"))
     edited = False
-    reopened: dict[str, object] | None = None
     view: str | None = None
     nav = history_start
     title_kind = str(kwargs.get("title_kind") or "").strip()
@@ -92,14 +91,10 @@ def _show_info_fullscreen(
         else:
             state = _show_info_view(tty_r=tty_r, tty_w=tty_w, **history_view_kwargs(sdir, view))
         edited = edited or bool(state.get("edited"))
-        if state.get("reopen"):
-            reopened = dict(state["reopen"])
-            kwargs = reopened
-            origin = str(kwargs.get("label") or origin)
         if state.get("action") == "history":
             nav = str(state.get("nav"))
             continue
         if view is not None and history_start is None:
             view = None
             continue
-        return {**state, "edited": edited, **({"reopen": reopened} if reopened else {})}
+        return {**state, "edited": edited}

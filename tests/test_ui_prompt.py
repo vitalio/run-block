@@ -440,7 +440,7 @@ class TestUiPrompt(RunBlockTestCase):
         fake_stdout = io.StringIO()
         fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
         tty_w_scroll = _KeepOpenStringIO()
-        # d -> j -> pgdn -> pgup -> k -> q -> esc
+        # d -> j (select the next part) -> pgdn -> pgup -> k -> q -> esc
         tty_r_scroll = io.StringIO("d\nj\npgdn\npgup\nk\nq\nesc\n")
         with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
              unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
@@ -455,12 +455,13 @@ class TestUiPrompt(RunBlockTestCase):
         self.assertEqual(scroll_out.count("\033[?1049h"), 1)
         self.assertEqual(scroll_out.count("\033[?1049l"), 1)
         self.assertIn("l(og) · [Bundle] Part", scroll_out)
-        self.assertIn(" 2-3/", scroll_out)
+        self.assertIn("Bundle [Part]", scroll_out)
+        self.assertIn("Part 2/", scroll_out)
         self.assertIn("Skipped clipboard copy.", scroll_out)
 
-        # Enter inside fullscreen copies the bundle in place; leaving the TUI keeps the inline card
+        # c inside fullscreen copies the bundle in place; leaving the TUI keeps the inline card
         tty_w_copy = _KeepOpenStringIO()
-        tty_r_copy = io.StringIO("i\n\nq\nesc\n")
+        tty_r_copy = io.StringIO("i\nc\nq\nesc\n")
         with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
              unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
              unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["pbcopy"], f"pbcopy < {b0}")), \
@@ -623,97 +624,6 @@ class TestUiPrompt(RunBlockTestCase):
                 self.assertEqual(result, "copy" if copied else "skip")
                 self.assertEqual(mock_copy.called, copied)
                 self.assertEqual(tty_w.getvalue().count("╭─ END STEP "), 1)
-
-    def test_start_step_dialogue_decision_and_pasted_reply_queue(self):
-        sdir = self.mod.start_session("s1")
-        block = sdir / "1" / "block.sh"
-        block.parent.mkdir(parents=True)
-        block.write_text("echo hi\n", encoding="utf-8")
-        summary = self.mod.summarize_script_actions("echo hi\n")
-        fake_stdout = io.StringIO()
-        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
-
-        def confirm(tty_input, result, **kw):
-            with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-                 unittest.mock.patch.object(self.mod, "open_tty", return_value=(io.StringIO(), io.StringIO(tty_input))), \
-                 unittest.mock.patch.object(self.mod, "_show_info_fullscreen", return_value=result) as mock_info, \
-                 unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 30))), \
-                 unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-                decision = self.mod.confirm_execution("s1/1", "echo hi\n", summary=summary, script_path=block, **kw)
-            return decision, mock_info
-
-        # 1. i opens the START STEP dialogue; its decision is applied like the card key
-        decision, mock_info = confirm("i\n", {"action": "decision", "decision": "yes"})
-        self.assertEqual(decision, (True, ""))
-        kw = mock_info.call_args[1]
-        self.assertEqual((kw["dialogue"], kw["conflict"], kw["choice"]), ("start", None, None))
-        self.assertEqual(confirm("i\n", {"action": "decision", "decision": "no"})[0], (False, "USER_ABORTED"))
-        conflict = {"reason": "s1/1 already exists", "append_label": "s1/2", "allow_overwrite": True, "copy_path": None}
-        decision, mock_info = confirm("i\n", {"action": "decision", "decision": "append"}, conflict=conflict)
-        self.assertEqual(decision, (True, "append"))
-        self.assertIsNone(mock_info.call_args[1]["choice"])
-
-        # 2. A taken paste opens the next START STEP directly in the dialogue exactly once
-        self.assertEqual(self.mod.apply_dialogue_exit({"action": "paste", "session": "s1", "reply": "R"}),
-                         "✓ Pasted the next s1 block from clipboard.")
-        self.assertEqual(self.mod.take_pasted_reply(), ("s1", "R"))
-        self.assertIsNone(self.mod.take_pasted_reply())
-        decision, mock_info = confirm("", {"action": "decision", "decision": "yes"})
-        self.assertEqual(decision, (True, ""))
-        mock_info.assert_called_once()
-        decision, mock_info = confirm("", {"action": "decision", "decision": "no"})
-        self.assertEqual(decision, (True, ""))
-        mock_info.assert_not_called()
-
-        # 3. main() runs queued pastes after the dispatched step, in order, without recursion
-        calls = []
-
-        def fake_dispatch(*_a, **_k):
-            self.mod.queue_pasted_reply("s1", "R1")
-            return 0
-
-        def fake_reply(session, reply_text=None, **kw):
-            calls.append((session, reply_text))
-            if reply_text == "R1":
-                self.mod.queue_pasted_reply("s1", "R2")
-            return 5
-
-        with unittest.mock.patch.object(self.mod, "_dispatch_cli", side_effect=fake_dispatch), \
-             unittest.mock.patch.object(self.mod, "cmd_run_reply", side_effect=fake_reply):
-            self.assertEqual(self.mod.main(["s1/1"]), 5)
-        self.assertEqual(calls, [("s1", "R1"), ("s1", "R2")])
-        self.assertFalse(self.mod._consume_open_info())
-
-    def test_confirm_execution_reports_prompt_only_skip_from_fullscreen(self):
-        sdir = self.mod.start_session("s1")
-        step_dir = sdir / "1"
-        step_dir.mkdir(parents=True)
-        script = step_dir / "block.sh"
-        script.write_text("echo hi\n", encoding="utf-8")
-
-        class _KeepOpenStringIO(io.StringIO):
-            def close(self) -> None:
-                pass
-
-        tty_w = _KeepOpenStringIO()
-        fake_stdout = io.StringIO()
-        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
-        seen = {}
-
-        def fake_fullscreen(**kwargs):
-            seen.update(kwargs)
-            return {"action": "back", "edited": False, "reopen": {"title_kind": "NOT RUN"}}
-
-        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO(""))), \
-             unittest.mock.patch.object(self.mod, "_consume_open_info", return_value=True), \
-             unittest.mock.patch.object(self.mod, "_show_info_fullscreen", side_effect=fake_fullscreen), \
-             unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 24))), \
-             unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-            approved, reason = self.mod.confirm_execution("s1/1", "echo hi\n", script_path=script)
-        self.assertEqual((approved, reason), (False, self.mod.PROMPT_ONLY_SKIP))
-        self.assertNotIn("executor", seen)
-        self.assertEqual(tty_w.getvalue().count("Skipped s1/1; copied the prompt only."), 1)
 
     def test_inline_card_closing_status_wraps_within_card_width_before_bottom_rule(self):
         class _KeepOpenStringIO(io.StringIO):
@@ -1474,11 +1384,8 @@ class TestHandoffTool(RunBlockTestCase):
         out.write_text("hello\n", encoding="utf-8")
         default_line = self.mod._clipboard_prompt_line("END STEP")
         self.assertIn("Copy to clipboard?", default_line)
-        self.assertEqual(self.mod._copy_choice()[1], "Copy to clipboard")
         os.environ["RUN_BLOCK_HANDOFF"] = "tool"
         self.assertIn("Send output to model?", self.mod._clipboard_prompt_line("END STEP", allow_repair=True))
-        self.assertEqual(self.mod._copy_choice()[1], "Send to model")
-        self.assertEqual(self.mod._prompt_only_choice()[1], "Send prompt only")
         with unittest.mock.patch.object(self.mod.shutil, "which", side_effect=AssertionError("lookup")), \
              unittest.mock.patch.object(self.mod.subprocess, "run", side_effect=AssertionError("spawn")):
             clip = self.mod.clipboard_command(out)

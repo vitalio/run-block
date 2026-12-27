@@ -610,7 +610,6 @@ def cmd_fix(
     if rc_done is not None:
         return rc_done
 
-    auto_start = False
     overwrite = (new_step_dir / "aborted").exists()
     if overwrite:
         _reset_fix_step(new_step_dir, fix_path, existing_script)
@@ -635,10 +634,7 @@ def cmd_fix(
                 return 0
             else:
                 return 2
-            if alt_screen_held():
-                auto_start = True
-            else:
-                auto_yes = True
+            auto_yes = True
         elif renumbered_from is None:
             return not_run_exit(
                 label,
@@ -855,5 +851,4 @@ def cmd_fix(
         protocol_notes=protocol_notes,
         reply_transport=reply_transport,
         protocol_violations=recorded_violations,
-        auto_start=auto_start,
     )

@@ -5,13 +5,10 @@ class InfoViewState:
         'kind', 'label', 'tty_r', 'tty_w', 'resolved_sdir', 'out_path', 'script_path',
         'edit_target', 'rc', 'duration_s', 'op_timings', 'failed_step', 'sandbox_mode',
         'extra_lines', 'allow_copy', 'on_edit_callback', 'any_edited', 'cur_summary',
-        'cur_findings', 'cur_note', 'cur_edited', 'dialogue', 'conflict', 'choice', 'status',
-        'reopen', 'confirm', 'autostart', 'focus_card',
+        'cur_findings', 'cur_note', 'cur_edited', 'status', 'confirm', 'focus_card',
     )
     _OPTIONAL = {
-        "dialogue": None, "conflict": None, "choice": None, "status": None,
-        "reopen": None, "confirm": None, "autostart": False,
-        "focus_card": None,
+        "status": None, "confirm": None, "focus_card": None,
     }
 
     def __init__(self, **fields: object) -> None:

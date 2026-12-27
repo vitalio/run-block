@@ -25,8 +25,6 @@ def _parse_pager_line(line: str) -> str:
         return "bottom"
     if ans in HISTORY_KEYS:
         return HISTORY_KEYS[ans]
-    if ans in ("a", "actions"):
-        return "actions"
     if ans in ("left", "right"):
         return ans
     if raw == "\x1b[Z" or ans == "shift-tab":
@@ -67,8 +65,6 @@ def _parse_pager_line(line: str) -> str:
         return "enter"
     if ans in ("y", "yes", "c", "copy"):
         return "copy"
-    if ans in ("v", "paste"):
-        return "paste"
     if ans in ("esc", "\x1b"):
         return "esc"
     return "back"
@@ -76,51 +72,24 @@ def _parse_pager_line(line: str) -> str:
 
 _ALT_SCROLL_ON = "\033[?1007h"
 _ALT_SCROLL_OFF = "\033[?1007l"
-_ALT_SCREEN: dict[str, object] = {"held": False, "closer": None}
 
 
 def alt_screen_enter(tty_w) -> None:
-    """Switch to the alternate screen unless a fullscreen view already holds it (Paste turns keep it)."""
-    if not _ALT_SCREEN["held"]:
-        tty_w.write("\033[?1049h\033[?25l" + _ALT_SCROLL_ON)
-        tty_w.flush()
-    _ALT_SCREEN["held"] = True
+    """Switch to the alternate screen and hide the cursor."""
+    tty_w.write("\033[?1049h\033[?25l" + _ALT_SCROLL_ON)
+    tty_w.flush()
 
 
-def alt_screen_release(tty_w=None) -> None:
-    """Leave a held alternate screen, then close the inline card left open under it (no-op when not held)."""
-    if not _ALT_SCREEN["held"]:
-        return
-    text = _ALT_SCROLL_OFF + "\033[?25h\033[?1049l" + str(_ALT_SCREEN["closer"] or "")
-    _ALT_SCREEN.update(held=False, closer=None)
-    if tty_w is not None and not getattr(tty_w, "closed", False):
-        tty_w.write(text)
-        tty_w.flush()
-        return
-    try:
-        w, r = open_tty()
-    except OSError:
-        return
-    with w, r:
-        w.write(text)
-        w.flush()
+def alt_screen_release(tty_w) -> None:
+    """Leave the alternate screen; the main buffer comes back untouched."""
+    tty_w.write(_ALT_SCROLL_OFF + "\033[?25h\033[?1049l")
+    tty_w.flush()
 
 
-def alt_screen_held() -> bool:
-    """True while a fullscreen view holds the alternate screen (also across Paste / conflict handoffs)."""
-    return bool(_ALT_SCREEN["held"])
-
-
-def main_screen_write(tty_w, text: str) -> bool:
-    """Write inline card text to the main screen; False while fullscreen is held, keeping only the first write
-    (the status line closing the card under the TUI) for alt_screen_release()."""
-    if _ALT_SCREEN["held"]:
-        if _ALT_SCREEN["closer"] is None:
-            _ALT_SCREEN["closer"] = text
-        return False
+def tty_write(tty_w, text: str) -> None:
+    """Write inline card text to the main screen."""
     tty_w.write(text)
     tty_w.flush()
-    return True
 
 
 _PAGER_ESC_KEYS = {
@@ -259,10 +228,6 @@ def _read_pager_key(
                     return "enter"
                 if ch in (b"y", b"Y", b"c", b"C"):
                     return "copy"
-                if ch in (b"v", b"V"):
-                    return "paste"
-                if ch in (b"a", b"A"):
-                    return "actions"
                 if ch in (b"h", b"H"):
                     return "headers"
                 if ch in (b"r", b"R"):

@@ -29,7 +29,6 @@ class TestUiPager(RunBlockTestCase):
             ("N\n", "prev_part"),
             ("/\n", "search"),
             ("search\n", "search"),
-            ("a\n", "actions"),
             ("left\n", "left"),
             ("right\n", "right"),
             ("\x1b[Z\n", "shift_tab"),
@@ -184,20 +183,17 @@ class TestUiPager(RunBlockTestCase):
                 os.write(w_fd, data)
                 self.assertEqual(self.mod._read_text_key(r_fd), want)
 
-    def test_alt_screen_hold_keeps_only_the_closing_line_until_release(self):
+    def test_alt_screen_enter_and_release_hold_nothing(self):
         out = io.StringIO()
         self.mod.alt_screen_enter(out)
-        self.mod.alt_screen_enter(out)
         self.assertEqual(out.getvalue().count("\033[?1049h"), 1)
-        self.assertFalse(self.mod.main_screen_write(out, "CLOSE\n"))
-        self.assertFalse(self.mod.main_screen_write(out, "BOX\n"))
-        self.assertNotIn("CLOSE", out.getvalue())
+        self.mod.tty_write(out, "INLINE\n")
+        self.assertTrue(out.getvalue().endswith("INLINE\n"))
         self.mod.alt_screen_release(out)
-        self.assertEqual(out.getvalue().split("\033[?1049l", 1)[1], "CLOSE\n")
-        self.mod.alt_screen_release(out)
+        self.assertTrue(out.getvalue().endswith("\033[?1049l"))
         self.assertEqual(out.getvalue().count("\033[?1049l"), 1)
-        self.assertTrue(self.mod.main_screen_write(out, "LIVE\n"))
-        self.assertTrue(out.getvalue().endswith("CLOSE\nLIVE\n"))
+        self.assertFalse(hasattr(self.mod, "alt_screen_held"))
+        self.assertFalse(hasattr(self.mod, "main_screen_write"))
 
     def test_prompt_footer_input_line_mode(self):
         with unittest.mock.patch.object(self.mod, "_term_size", return_value=(80, 24)):

@@ -1051,13 +1051,13 @@ class TestCli(RunBlockTestCase):
                 rc = self.mod.cmd_info_view(ref)
             return rc, mock_info.call_args[1], mock_offer
 
-        # 1. Default ref opens the latest END STEP of the latest session in the step dialogue; leaving continues in
+        # 1. Default ref opens the latest END STEP of the latest session in the read-only view; leaving continues in
         #    the head's inline END STEP card
         rc, kw, mock_offer = open_view(None, {"action": "back"})
         self.assertEqual(rc, 0)
         self.assertEqual(
-            (kw["title_kind"], kw["label"], kw["out_path"], kw["allow_copy"], kw["dialogue"]),
-            ("END STEP", "s1/1", out, True, "end"),
+            (kw["title_kind"], kw["label"], kw["out_path"], kw["allow_copy"]),
+            ("END STEP", "s1/1", out, True),
         )
         mock_offer.assert_called_once_with(
             "s1/1", out, rc=None, title_kind="END STEP", duration_s=None,
@@ -1065,19 +1065,12 @@ class TestCli(RunBlockTestCase):
         )
         self.assertEqual(tty_out.getvalue(), "")
 
-        # 2. A pasted reply is queued for the main loop
-        _, _, mock_offer = open_view("s1/1", {"action": "paste", "session": "s1", "reply": "R"})
-        mock_offer.assert_not_called()
-        self.assertEqual(self.mod.take_pasted_reply(), ("s1", "R"))
-        self.assertTrue(self.mod._consume_open_info())
-        self.assertEqual(tty_out.getvalue().count("✓ Pasted the next s1 block from clipboard."), 1)
-
-        # 3. Passing a non-head ref keeps the head dialogue and focuses the requested card; a bundle-only
-        #    session opens dialogue="session", and an unexecuted head step opens dialogue="start"
+        # 2. Passing a non-head ref keeps the head view and focuses the requested card; the view carries no
+        #    dialogue or choices
         rc, kw, _ = open_view("s1/0", {"action": "back"})
         self.assertEqual(
-            (rc, kw["title_kind"], kw["label"], kw["allow_copy"], kw["dialogue"], kw["focus_card"]),
-            (0, "END STEP", "s1/1", True, "end", "s1/0"),
+            (rc, kw["title_kind"], kw["label"], kw["allow_copy"], kw["focus_card"]),
+            (0, "END STEP", "s1/1", True, "s1/0"),
         )
         _, kw, _ = open_view("s1", {"action": "back"})
         self.assertEqual((kw["label"], kw["focus_card"]), ("s1/1", None))
@@ -1086,8 +1079,8 @@ class TestCli(RunBlockTestCase):
             rc0, kw0, _ = open_view("s0/0", {"action": "back"})
         mock_start0.assert_called_once_with(s0)
         self.assertEqual(
-            (rc0, kw0["title_kind"], kw0["label"], kw0["allow_copy"], kw0["dialogue"], kw0["focus_card"]),
-            (0, "START SESSION", "s0/0", True, "session", None),
+            (rc0, kw0["title_kind"], kw0["label"], kw0["allow_copy"], kw0["focus_card"]),
+            (0, "START SESSION", "s0/0", True, None),
         )
         step2 = sdir / "2"
         step2.mkdir()
@@ -1096,8 +1089,8 @@ class TestCli(RunBlockTestCase):
             rc2, kw2, _ = open_view("s1/1", {"action": "back"})
         mock_run.assert_called_once_with("s1/2", step2 / "block.sh", step2 / "out")
         self.assertEqual(
-            (rc2, kw2["title_kind"], kw2["label"], kw2["allow_copy"], kw2["dialogue"], kw2["focus_card"]),
-            (0, "START STEP", "s1/2", False, "start", "s1/1"),
+            (rc2, kw2["title_kind"], kw2["label"], kw2["allow_copy"], kw2["focus_card"]),
+            (0, "START STEP", "s1/2", False, "s1/1"),
         )
 
         # 4. Unknown sessions, unknown steps, and malformed refs exit before opening the terminal

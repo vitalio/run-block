@@ -1174,24 +1174,6 @@ class TestStepExecution(RunBlockTestCase):
         script.write_text(script_text, encoding="utf-8")
         return script, step_dir / "out"
 
-    def test_conflict_decided_in_fullscreen_runs_the_step_inline(self):
-        sdir = self.mod.start_session("s1")
-        (sdir / "1").mkdir()
-        (sdir / "1" / "block.sh").write_text("echo old\n", encoding="utf-8")
-        fake_stdout = io.StringIO()
-        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
-        calls: list[dict[str, object]] = []
-        for held in (True, False):
-            with self.subTest(held=held):
-                self.mod._ALT_SCREEN.update(held=held, closer=None)
-                with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-                     unittest.mock.patch.object(self.mod, "_resolve_step_conflict", return_value=("overwrite", "echo new\n")), \
-                     unittest.mock.patch.object(self.mod, "run_script", side_effect=lambda *a, **k: calls.append(k) or 0), \
-                     unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-                    self.assertEqual(self.mod.cmd_normal("s1/1", "echo new\n"), 0)
-                self.assertEqual((calls[-1]["auto_start"], calls[-1]["auto_yes"]), (held, not held))
-        self.mod._ALT_SCREEN.update(held=False, closer=None)
-
     def test_auto_append_moves_conflicting_step_to_next_label_without_prompt(self):
         sdir = self.mod.start_session("s1")
         (sdir / "1").mkdir()

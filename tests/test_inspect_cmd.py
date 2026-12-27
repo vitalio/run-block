@@ -597,7 +597,7 @@ class TestInspectCmd(RunBlockTestCase):
         self.assertTrue(sdir.is_dir())
         self.assertEqual((sdir / "1" / "reply.raw").read_text(encoding="utf-8"), orig_reply_raw)
 
-    def test_auto_archive_toggle_and_fullscreen_tui_completion(self):
+    def test_auto_archive_toggle_on_done_replies(self):
         # 1. RUN_BLOCK_AUTO_ARCHIVE=0 keeps completed sessions unpacked
         os.environ["RUN_BLOCK_AUTO_ARCHIVE"] = "0"
         self._assert_ok(self._run(["--start", "--session", "s1"], input="Task: F100\n\nprompt\n"))
@@ -605,81 +605,13 @@ class TestInspectCmd(RunBlockTestCase):
         self.assertTrue((self.tmp / "s1").is_dir())
         self.assertFalse((self.tmp / "archive" / "s1.tar.gz").exists())
 
-        # 2. Default auto_archive=true archives upon run -r [<session>] DONE and fullscreen TUI completion
+        # 2. Default auto_archive=true archives upon run -r [<session>] DONE
         os.environ.pop("RUN_BLOCK_AUTO_ARCHIVE", None)
         self._assert_ok(self._run(["--start", "--session", "s2"], input="Task: F101\n\nprompt\n"))
         r_rep = self._run(["-r", "-y", "s2"], input="All verified.\n\n[s2] DONE: ship it\n")
         self._assert_ok(r_rep)
         self.assertFalse((self.tmp / "s2").exists())
         self.assertTrue((self.tmp / "archive" / "s2.tar.gz").is_file())
-
-        # 3. Fullscreen TUI completion via cmd_info_view archives on exit after rendering END SESSION
-        s3 = self.mod.start_session("s3")
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(self.mod.cmd_normal("s3/1", "echo tui_step\n"), 0)
-        tty_in = io.StringIO()
-        tty_in.isatty = lambda: True  # type: ignore[method-assign]
-        tty_out = io.StringIO()
-        tty_out.isatty = lambda: True  # type: ignore[method-assign]
-
-        def complete_inside_tui(**_kwargs):
-            self.mod.set_session_completed(s3, note="tui done", report="Completed from fullscreen TUI.")
-            done_d = s3 / "2"
-            done_d.mkdir()
-            (done_d / "plan.md").write_text("Completed from fullscreen TUI.\n", encoding="utf-8")
-            (done_d / "reply.raw").write_text("Completed from fullscreen TUI.\n\n[s3] DONE: tui done\n", encoding="utf-8")
-            return {"action": "back"}
-
-        with unittest.mock.patch.object(self.mod.sys, "stdin", tty_in), \
-             unittest.mock.patch.object(self.mod.sys, "stdout", tty_out), \
-             unittest.mock.patch.object(self.mod, "open_tty", return_value=(io.StringIO(), io.StringIO())), \
-             unittest.mock.patch.object(self.mod, "_show_info_fullscreen", side_effect=complete_inside_tui):
-            self.assertEqual(self.mod.cmd_info_view("s3"), 0)
-        self.assertIn("END SESSION", tty_out.getvalue())
-        self.assertIn("Completed from fullscreen TUI.", tty_out.getvalue())
-        self.assertFalse(s3.exists())
-        s3_arch = self.tmp / "archive" / "s3.tar.gz"
-        self.assertTrue(s3_arch.is_file())
-        with tarfile.open(s3_arch, "r:gz") as tf:
-            self.assertIn("s3/2/reply.raw", set(tf.getnames()))
-
-        # Re-opening already-completed archived s3 in run -i unpacks it for inspection without re-archiving on exit
-        tty_out2 = io.StringIO()
-        tty_out2.isatty = lambda: True  # type: ignore[method-assign]
-        with unittest.mock.patch.object(self.mod.sys, "stdin", tty_in), \
-             unittest.mock.patch.object(self.mod.sys, "stdout", tty_out2), \
-             unittest.mock.patch.object(self.mod, "open_tty", return_value=(io.StringIO(), io.StringIO())), \
-             unittest.mock.patch.object(self.mod, "_show_info_fullscreen", return_value={"action": "back"}):
-            self.assertEqual(self.mod.cmd_info_view("s3"), 0)
-        self.assertTrue(s3.is_dir())
-        self.assertFalse(s3_arch.exists())
-
-        # 4. Fullscreen TUI completion entered via i(nfo) from inline END STEP card also auto-archives on exit
-        s4 = self.mod.start_session("s4")
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(self.mod.cmd_normal("s4/1", "echo inline_to_tui\n"), 0)
-
-        class _KeepOpen(io.StringIO):
-            def close(self) -> None:
-                pass
-
-        def complete_s4_in_tui(**_kwargs):
-            self.mod.set_session_completed(s4, note="card done", report="Finished via END STEP i(nfo).")
-            return {"action": "back"}
-
-        tty_w = _KeepOpen()
-        tty_out3 = io.StringIO()
-        tty_out3.isatty = lambda: True  # type: ignore[method-assign]
-        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-             unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
-             unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["cat"], "cat")), \
-             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO("i\n"))), \
-             unittest.mock.patch.object(self.mod, "_show_info_fullscreen", side_effect=complete_s4_in_tui), \
-             unittest.mock.patch.object(self.mod.sys, "stdout", tty_out3):
-            self.mod.offer_clipboard_copy("s4/1", s4 / "1" / "out", rc=0, title_kind="END STEP", sdir=s4)
-        self.assertIn("END SESSION", tty_out3.getvalue())
-        self.assertFalse(s4.exists())
-        self.assertTrue((self.tmp / "archive" / "s4.tar.gz").is_file())
 
     def test_restore_rejects_unsafe_archive_members(self):
         adir = self.tmp / "archive"
@@ -720,83 +652,6 @@ class TestInspectCmd(RunBlockTestCase):
         self.assertEqual([p.name for p in self.tmp.iterdir() if p.name.startswith(".restore-")], [])
         self.assertFalse((self.tmp / "s_int").exists())
         self.assertTrue(arch_int.is_file())
-
-    def test_start_step_fullscreen_skip_and_execute_done_completion(self):
-        class _KeepOpen(io.StringIO):
-            def close(self) -> None:
-                pass
-
-        # 1. START STEP -> i(nfo) -> Copy prompt only -> Paste [<session>] DONE -> q -> y
-        s5 = self.mod.start_session("s5")
-        step5 = s5 / "1"
-        step5.mkdir()
-        marker = self.tmp / "skipped_must_not_run.marker"
-        script5 = step5 / "block.sh"
-        script5.write_text(f"touch {marker}\necho ran_skipped\n", encoding="utf-8")
-        (step5 / self.mod.STEP_PROMPT_FILE).write_text("skip this block and finish\n", encoding="utf-8")
-
-        tty_w5 = _KeepOpen()
-        out5 = io.StringIO()
-        out5.isatty = lambda: True  # type: ignore[method-assign]
-        keys5 = iter(["right", "enter", "enter", "quit", "enter"])
-        done5 = "Skipped block and verified state.\n\n[s5] DONE: skip complete\n"
-        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-             unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
-             unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["cat"], "cat")), \
-             unittest.mock.patch.object(self.mod, "copy_step_result", return_value="✓ Copied prompt."), \
-             unittest.mock.patch.object(self.mod, "clipboard_read_command", return_value=["cat"]), \
-             unittest.mock.patch.object(self.mod, "read_clipboard_text", return_value=done5), \
-             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w5, io.StringIO("i\n"))), \
-             unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *_a, **_k: next(keys5)), \
-             unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 40)), \
-             unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True), \
-             unittest.mock.patch.object(self.mod.sys, "stdout", out5):
-            rc5 = self.mod.run_script("s5/1", script5, step5 / "out")
-        self.assertEqual(rc5, self.mod.STEP_SKIP_EXIT_CODE)
-        self.assertFalse(marker.exists())
-        self.assertIn("✗ Skipped s5/1; copied the prompt only.", tty_w5.getvalue())
-        self.assertIn("END SESSION", out5.getvalue())
-        self.assertIn("Skipped block and verified state.", out5.getvalue())
-        self.assertFalse(s5.exists())
-        arch5 = self.tmp / "archive" / "s5.tar.gz"
-        self.assertTrue(arch5.is_file())
-        with tarfile.open(arch5, "r:gz") as tf:
-            names5 = set(tf.getnames())
-            f_out5 = tf.extractfile("s5/1/out")
-            assert f_out5 is not None
-            out5_txt = f_out5.read().decode("utf-8")
-        self.assertTrue({"s5/1/out", "s5/1/prompt.md", "s5/2/plan.md", "s5/2/reply.raw"}.issubset(names5))
-        self.assertIn("NOT RUN: skipped by user", out5_txt)
-
-        # 2. Already-completed session entering run_script does not re-render END SESSION or auto-archive
-        s7 = self.mod.start_session("s7")
-        self.mod.set_session_completed(s7, note="prior completion")
-        step7 = s7 / "1"
-        step7.mkdir()
-        script7 = step7 / "block.sh"
-        script7.write_text("echo already_done\n", encoding="utf-8")
-        (step7 / self.mod.STEP_PROMPT_FILE).write_text("skip without new DONE\n", encoding="utf-8")
-        tty_w7 = _KeepOpen()
-        out7 = io.StringIO()
-        out7.isatty = lambda: True  # type: ignore[method-assign]
-        keys7 = iter(["right", "enter", "quit", "enter"])
-        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
-             unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
-             unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["cat"], "cat")), \
-             unittest.mock.patch.object(self.mod, "copy_step_result", return_value="✓ Copied."), \
-             unittest.mock.patch.object(self.mod, "offer_clipboard_copy") as mock_offer7, \
-             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w7, io.StringIO("i\n"))), \
-             unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *_a, **_k: next(keys7)), \
-             unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 40)), \
-             unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True), \
-             unittest.mock.patch.object(self.mod.sys, "stdout", out7):
-            rc7 = self.mod.run_script("s7/1", script7, step7 / "out")
-        self.assertEqual(rc7, self.mod.STEP_SKIP_EXIT_CODE)
-        self.assertNotIn("END SESSION", out7.getvalue())
-        self.assertTrue(s7.is_dir())
-        self.assertFalse((self.tmp / "archive" / "s7.tar.gz").exists())
-        mock_offer7.assert_called_once()
-
 
 if __name__ == "__main__":
     unittest.main()

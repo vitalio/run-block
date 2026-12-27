@@ -185,20 +185,20 @@ class TestUiSections(RunBlockTestCase):
             frames = [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
             return res, frames
 
-        # the head Output card is active with a(ctions) focused; l focuses its Log, Enter / h open fullscreen,
-        # Esc returns; Shift-Tab moves to the Input card, r focuses r(easoning), f zooms it, Esc unzooms, Esc
-        # returns focus to a(ctions), Tab goes back to the Output card
+        # the parts table of the head card holds focus; l focuses its Log, Enter / h open fullscreen, Esc returns;
+        # Shift-Tab moves to the Input card, r focuses r(easoning), f zooms it, Esc unzooms, Tab goes back to the
+        # Output card; there is no a(ctions) panel
         res, frames = run(["log", "enter", "esc", "headers", "esc", "shift_tab", "reasoning", "zoom", "esc", "esc", "tab", "copy", "back"])
         self.assertEqual(res["action"], "back")
         self.assertEqual(len(frames), 13)
         for title, count in (("[1] Step 1: Input", 1), ("[2] Step 1: Output [LATEST]", 1), ("╭─ r(easoning)", 1),
                              ("├─ s(cript)", 1), ("╭─ r(esult)", 1), ("├─ l(og) · [Script] Part Raw", 1),
-                             ("├─ l(og) · [Term] Part Raw", 1), ("├─ p(rompt)", 1), ("├─ a(ctions)", 2)):
+                             ("├─ l(og) · [Term] Part Raw", 1), ("├─ p(rompt)", 1), ("a(ctions)", 0)):
             with self.subTest(title=title):
                 self.assertEqual(frames[0].count(title), count)
         self.assertEqual(frames[0].count("Session Headers"), 0)
         self.assertEqual(frames[0].count("b/r/s/l/p/a: panel"), 0)
-        self.assertEqual(frames[0].count("Enter: fullscreen"), 0)
+        self.assertEqual(frames[0].count("Enter: fullscreen"), 1)
         self.assertEqual(frames[1].count("Enter: fullscreen"), 1)
         self.assertEqual((frames[2].count("Esc: back"), frames[2].count("Step 1: Output")), (1, 0))
         self.assertEqual(frames[2].count("── Output Log · [Term] Part Raw ("), 1)
@@ -206,10 +206,11 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual([frames[4].count(t) for t in ("── Session Headers", "── Step Headers", "Esc: back")], [1, 1, 1])
         self.assertEqual(frames[5].count("[2] Step 1: Output"), 1)
         self.assertEqual(frames[7].count("Enter: fullscreen"), 1)
-        self.assertGreaterEqual(frames[7].count("echo hi"), 1)
-        self.assertEqual(frames[8].count("echo hi"), 0)
-        self.assertGreaterEqual(frames[9].count("echo hi"), 1)
-        self.assertEqual(frames[10].count("Enter: fullscreen"), 0)
+        self.assertEqual(frames[7].count("├─ s(cript)"), 1)
+        self.assertGreaterEqual(frames[8].count("Say hi."), 1)
+        self.assertEqual(frames[9].count("├─ s(cript)"), 1)
+        # Esc never leaves the view or drops the focus
+        self.assertEqual(frames[10].count("Enter: fullscreen"), 1)
 
         # focus_section opens that panel fullscreen; back returns to its card, then leaves
         res_focus, frames_focus = run(["back", "back"], focus_section="Reasoning")
@@ -359,9 +360,8 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(parse("l\n"), "log")
         self.assertEqual([parse(k) for k in ("3\n", "f\n", "F\n", "b\n")], ["slot_3", "zoom", "zoom_full", "hist_bundle"])
         self.assertEqual(parse("d\n"), "delete")
-        self.assertEqual(parse("v\n"), "paste")
+        self.assertEqual((parse("v\n"), parse("a\n")), ("back", "back"))
         self.assertEqual(parse("\x1b[Z\n"), "shift_tab")
-        self.assertEqual(parse("a\n"), "actions")
 
     def test_sections_search_cycles_matches_and_esc_clears(self):
         sdir = self.mod.start_session("s1")
@@ -563,7 +563,7 @@ class TestStepViewCaching(RunBlockTestCase):
              unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 40)):
             self.mod._show_info_fullscreen(
                 title_kind="END STEP", label="s1/1", tty_r=io.StringIO(), tty_w=buf,
-                sdir=sdir, out_path=out, edit_target=out, rc=0, allow_copy=True, dialogue="end",
+                sdir=sdir, out_path=out, edit_target=out, rc=0, allow_copy=True,
             )
         return build.call_count
 
@@ -636,6 +636,83 @@ class TestStepViewCaching(RunBlockTestCase):
         self.assertNotIn("(no script)", frames[-1])
         self.assertIn("l(og) · Script [Part] Raw", frames[-1])
         self.assertIn("l(og) · Term [Part] Raw", frames[-1])
+
+class TestReadOnlyFullscreenView(RunBlockTestCase):
+    def setUp(self):
+        super().setUp()
+        sdir = self.mod.start_session("s1")
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        (step_dir / "block.sh").write_text("echo hi\n", encoding="utf-8")
+        self.out = step_dir / "out"
+        self.out.write_text("[s1/1] START\nhi\n[s1/1] END (1ms)\n", encoding="utf-8")
+        self.sdir = sdir
+
+    def _run(self, keys, **patches):
+        it = iter(keys)
+        buf = io.StringIO()
+        with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(it)), \
+             unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True), \
+             unittest.mock.patch.object(self.mod, "_term_size", return_value=(161, 40)), \
+             unittest.mock.patch.object(self.mod, "clipboard_read_command", side_effect=AssertionError("probe")):
+            res = self.mod._show_info_fullscreen(
+                title_kind="END STEP", label="s1/1", tty_r=io.StringIO(), tty_w=buf,
+                sdir=self.sdir, out_path=self.out, edit_target=self.out, rc=0, allow_copy=True,
+            )
+        raw = buf.getvalue()
+        return res, raw, [self.mod.ANSI_RE.sub("", fr) for fr in raw.split("\x1b[H")[1:]]
+
+    def test_view_holds_nothing_and_has_no_choices(self):
+        res, raw, frames = self._run(["paste", "actions", "yes", "back"])
+        self.assertEqual(res, {"action": "back", "edited": False})
+        self.assertTrue(raw.startswith("\033[?1049h"))
+        self.assertTrue(raw.endswith("\033[?1049l"))
+        self.assertEqual((raw.count("\033[?1049h"), raw.count("\033[?1049l")), (1, 1))
+        for text in ("Paste from clipboard", "Copy to clipboard", "Append", "Overwrite", "Execute script",
+                     "a(ctions)", "AWAITING", "END STEP ·"):
+            with self.subTest(text=text):
+                self.assertEqual(sum(fr.count(text) for fr in frames), 0)
+        self.assertTrue(all(fr.count("q: quit") == 1 for fr in frames[:1]))
+
+    def test_dialogue_machinery_is_gone(self):
+        with self.assertRaises(TypeError):
+            self.mod._show_info_view(title_kind="END STEP", label="s1/1", dialogue="end")
+        for name in ("dialogue_choices", "fullscreen_handoff", "queue_pasted_reply", "take_pasted_reply",
+                     "main_screen_write", "alt_screen_held", "phase_badge", "action_pill_rows",
+                     "ribbon_workflow_status", "actions_section", "PASTE_CHOICE"):
+            with self.subTest(name=name):
+                self.assertFalse(hasattr(self.mod, name))
+        self.assertNotIn("Actions", [name for name, _, _ in self.mod.PANELS])
+        self.assertTrue(all("Actions" not in {n for n, _ in panels} for panels in self.mod.RIBBON_PANELS.values()))
+
+    def test_copy_confirms_large_output_and_leave_confirms(self):
+        copied = []
+        with unittest.mock.patch.object(self.mod, "large_output_bytes", return_value=10), \
+             unittest.mock.patch.object(self.mod, "copy_step_result",
+                                        side_effect=lambda path: copied.append(path) or "✓ Copied."):
+            res, _, frames = self._run(["copy", "esc", "copy", "copy", "quit", "esc", "quit", "copy"])
+        self.assertEqual(res["action"], "back")
+        prompt = self.mod.large_copy_prompt(self.mod.payload_stats(self.out)[0])
+        self.assertEqual([fr.count(prompt) for fr in frames], [0, 1, 0, 1, 0, 0, 0, 0][: len(frames)])
+        self.assertEqual(copied, [self.out])
+        leave = [fr.count(self.mod.LEAVE_CONFIRM) for fr in frames]
+        self.assertEqual(leave[4:], [0, 1, 0, 1][: len(leave) - 4])
+
+    def test_small_copy_needs_no_confirmation(self):
+        copied = []
+        with unittest.mock.patch.object(self.mod, "copy_step_result",
+                                        side_effect=lambda path: copied.append(path) or "✓ Copied."):
+            _, _, frames = self._run(["copy", "back"])
+        self.assertEqual(copied, [self.out])
+        self.assertEqual(frames[1].count("Copy full output anyway?"), 0)
+
+    def test_payload_stats_follow_output_and_prompt_changes(self):
+        size, tokens = self.mod.payload_stats(self.out)
+        self.assertEqual(size, len(self.mod.step_payload(self.out)))
+        self.assertEqual(self.mod.payload_stats(self.out), (size, tokens))
+        (self.out.parent / self.mod.STEP_PROMPT_FILE).write_text("next please\n", encoding="utf-8")
+        self.assertGreater(self.mod.payload_stats(self.out)[0], size)
+
 
 if __name__ == "__main__":
     unittest.main()

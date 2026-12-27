@@ -548,14 +548,11 @@ def cmd_info_view(ref: str | None = None) -> int:
     out_path = kwargs.get("out_path") if isinstance(kwargs.get("out_path"), Path) else None
     script_path = kwargs.get("script_path") if isinstance(kwargs.get("script_path"), Path) else None
     if head_label.endswith("/0"):
-        dialogue: str | None = "session"
         allow_copy = True
     elif out_path is not None and out_path.is_file():
         kwargs.update(_existing_step_info(out_path))
-        dialogue = "end"
         allow_copy = True
     elif script_path is not None and script_path.is_file():
-        dialogue = "start"
         allow_copy = False
         wdir = get_work_dir(sdir)
         mounts = get_session_mounts(sdir)
@@ -569,27 +566,19 @@ def cmd_info_view(ref: str | None = None) -> int:
         findings = scan_script_risks(script_text)
         kwargs.update(summary=summary, findings=findings, sandbox_mode=sb_mode)
     else:
-        dialogue = None
         allow_copy = False
     try:
         tty_w, tty_r = open_tty()
     except OSError as exc:
         sys.stderr.write(f"{prog}: cannot open terminal: {exc}\n")
         return 2
-    was_completed = is_session_completed(sdir)
     with tty_w, tty_r:
         state = _show_info_fullscreen(
-            tty_r=tty_r, tty_w=tty_w, allow_copy=allow_copy, dialogue=dialogue,
+            tty_r=tty_r, tty_w=tty_w, allow_copy=allow_copy,
             focus_card=req_label if req_label != head_label else None, **kwargs,
         )
-    if state.get("action") == "paste":
-        main_screen_write(sys.stdout, apply_dialogue_exit(state) + "\n")
-    elif state.get("action") == "decision" and state.get("decision") == "yes" and script_path is not None:
-        return run_script(head_label, script_path, script_path.parent / "out", auto_yes=True)
-    elif state.get("action") == "back":
+    if state.get("action") == "back":
         _offer_head_card(sdir)
-        if not was_completed and is_session_completed(sdir):
-            maybe_auto_archive_session(sdir)
     return 0
 
 
