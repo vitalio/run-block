@@ -11,7 +11,6 @@ Acceptance criteria:
 - The fullscreen view never spawns a step: no `live=True` path, no executor argument, no `RUNNING` state; `_StepExecution` keeps serving inline runs unchanged (same `out`, `out.ansi`, `meta.json`).
 - Inline `START STEP` / `END STEP` behavior and `--json` output are unchanged.
 - Dead tests removed together with the code; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` are green.
-- `AGENTS.md` bullet "In-place fullscreen execution" is removed and the editor/dialogue bullets no longer mention execution.
 
 - Review (6dca3bf — changes requested):
   - Delivered & verified: live/executor/wake/Stop-SIGINT plumbing removed from src and tests; build, build --check and 431 unit tests green; AGENTS.md in-place bullet removed; inline runs unchanged.
@@ -23,10 +22,9 @@ Acceptance criteria:
 - Review (a931fdb — changes requested):
   - Delivered & verified: RUNNING branch removed from `src/ui_layout.py`, README ribbon row cleaned, `python3 build.py && python3 build.py --check` green, 440 unit tests green, no live/executor/wake/SIGINT code left in src or tests.
   - To fix:
-    1. `AGENTS.md` fullscreen layout bullet: `_sections_key()` is described as changing on "live `revision`", but no revision exists in `src/ui_ribbon.py` any more; drop it.
-    2. `src/ui_info.py` docstring of the output operation table helper says "or the live output of a running step"; no running step exists in the view any more, reword.
-    3. `src/ui_dialogue.py` `fullscreen_handoff()` docstring says "an in-place conflict run"; the conflict now runs inline after the view is left, reword.
-    4. Re-run `python3 build.py && python3 build.py --check` and the unit tests.
+    1. `src/ui_info.py` docstring of the output operation table helper says "or the live output of a running step"; no running step exists in the view any more, reword.
+    2. `src/ui_dialogue.py` `fullscreen_handoff()` docstring says "an in-place conflict run"; the conflict now runs inline after the view is left, reword.
+    3. Re-run `python3 build.py && python3 build.py --check` and the unit tests.
 
 ---
 
@@ -43,7 +41,7 @@ Acceptance criteria:
 - The fullscreen view has no choices: no `Copy`, `Paste from clipboard`, `Append`/`Overwrite`, and no conflict handling; the inline cards keep their own choices and `run -r` / `-rc` pasted replies are unaffected.
 - `c` (copy the current file) and its large-copy confirmation, and the `Leave fullscreen TUI?` confirmation, keep working.
 - `F169` is canceled (its target is gone); no clipboard utility is probed from the fullscreen view.
-- `AGENTS.md` bullets "Fullscreen step dialogue", "Held alternate screen", and "Dialogue confirmations & skips" are rewritten to the new model; dead tests removed; build, `--check`, and unit tests are green.
+- Dead tests removed; build, `--check`, and unit tests are green.
 
 ---
 
@@ -61,7 +59,7 @@ Acceptance criteria:
 - `f` / `Enter` expand the focused panel to the whole screen and `Esc` closes it, search, or the `g` prompt but never leaves the view; `q` / `Ctrl+C` still confirm.
 - Entering with `i` focuses `b(undle)` on `Step 0`, `s(cript)` on Input, and `r(esult)` on Output.
 - `card_min_cols` and `RUN_BLOCK_CARD_MIN_COLS` are removed from code, README, and tests; a stale key in `config.json` is ignored without an error.
-- Resize keeps the active card; `_sections_key()` and caches still key on every input; build and unit tests are green; the "Fullscreen layout & caching" bullet in `AGENTS.md` is rewritten.
+- Resize keeps the active card; `_sections_key()` and caches still key on every input; build and unit tests are green.
 
 ---
 
@@ -101,7 +99,7 @@ Acceptance criteria:
 
 > - **Depends on:** `F178`
 
-Implements decision 5 of `docs/adr/0004-two-card-tui-layout.md` and the "External editor handoff" invariant in `AGENTS.md`.
+Implements decision 5 of `docs/adr/0004-two-card-tui-layout.md`.
 
 Files and symbols: delete `src/ui_editor.py` `run_inline_editor` and the built-in editor, keep `_ExternalEditorScreen` (move it if the file empties), `src/ui_artifacts.py` (`_edit_artifact`, `_edit_artifact_inline`, `_edit_step_prompt_inline`, `_edit_for_key`, `_artifact_backup_path`), `src/ui_ribbon.py` edit keys (`e`, `E`, `m`, `Delete` in `Prompt`), `src/ui_pager.py` key map, `src/ui_prompt.py` inline `_edit_inline` untouched.
 
@@ -109,7 +107,7 @@ Acceptance criteria:
 - `e` opens the external editor for the selected bundle part, script, `Prompt`, `Reasoning`, or result; `m` opens `meta`; `E` and `Ctrl-E` are gone.
 - `*.orig` is created before the first change and dropped when the artifact ends unchanged; after an edit syntax (`bash -n`) and safety findings are re-evaluated and the `edited` mark is set.
 - There is no editing inside panels and no `Alternate Scroll` / editor terminal-mode code left outside `_ExternalEditorScreen`.
-- Unit tests for the removed editor are deleted; build and tests are green; `AGENTS.md` and `README.md` hotkey tables are updated.
+- Unit tests for the removed editor are deleted; build and tests are green; the `README.md` hotkey table is updated.
 
 ---
 
@@ -125,7 +123,7 @@ Acceptance criteria:
 - All input already pending on the tty (wheel bursts, key repeats) is coalesced into one redraw per frame; scrolling by key and wheel does not redraw per event.
 - With `mouse=on`: `?1000h` + `?1006h` are enabled and restored on leave (including `SIGWINCH`, suspend, and external-editor handoff); wheel scrolls the panel under the pointer, a click focuses a panel or selects a row, a double click expands a part, and a click on the tab strip jumps to the card; `Shift`+drag selects text in the terminal.
 - With `mouse=off` the view uses `?1007h` as before; invalid values fail with the usual config error.
-- Partial or malformed mouse sequences never leak into text or searches; tests drive a fake pointer stream; build and unit tests are green; `AGENTS.md` records the single mouse owner.
+- Partial or malformed mouse sequences never leak into text or searches; tests drive a fake pointer stream; build and unit tests are green.
 
 ---
 
@@ -151,11 +149,10 @@ Acceptance criteria:
 
 Final consistency pass after the layout, editing, mouse, and theme tasks.
 
-Files: `AGENTS.md` (fullscreen invariants: layout and caching, editor handoff, held alternate screen, dialogue, in-place execution, terminal colors), `README.md` (`i(nfo)` section, hotkeys, `mouse` option, removed `card_min_cols`), `docs/adr/0004-two-card-tui-layout.md` (status and filename reference check), `agents/run.md` and `agents/run-api.md` only if they mention removed behavior, `--help` tables in `src/header.py`.
+Files: `README.md` (`i(nfo)` section, hotkeys, `mouse` option, removed `card_min_cols`), `docs/adr/0004-two-card-tui-layout.md` (status and filename reference check), `agents/run.md` and `agents/run-api.md` only if they mention removed behavior, `--help` tables in `src/header.py`.
 
 Acceptance criteria:
 - No document mentions `Actions`, `Execute script`, `Paste from clipboard` in the fullscreen view, `card_min_cols`, the card ribbon window, or the built-in editor.
-- `AGENTS.md` stays a concise invariant guide without per-file inventories or unimplemented specs.
 - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
 ---
