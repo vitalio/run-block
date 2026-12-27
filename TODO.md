@@ -1,7 +1,7 @@
-### 🎯 [NEXT] F174: Remove in-place fullscreen execution and live step state
+### 🔎 [REVIEW] F174: Remove in-place fullscreen execution and live step state
 
 > - **Depends on:** `D13`
-> - **Note:** changes requested: stale live-state references remain in docs/docstrings
+> - **Note:** Reworded stale live-state docstrings in ui_info and ui_dialogue
 
 Implements `docs/adr/0004-two-card-tui-layout.md` (revised) and the superseded `docs/adr/0003-in-place-fullscreen-execution.md`.
 

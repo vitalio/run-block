@@ -22,7 +22,7 @@ _PAYLOAD_STATS: dict[Path, tuple[tuple[int, int, int, int], int, int]] = {}
 
 
 def fullscreen_handoff(res: dict[str, object]) -> bool:
-    """True when a fullscreen result continues in the next view: a pasted reply or an in-place conflict run."""
+    """True when a fullscreen result continues in the next view: a pasted reply or a conflict decision run inline after the view is left."""
     return res.get("action") == "paste" or (
         res.get("action") == "decision" and res.get("decision") in FULLSCREEN_HANDOFF_DECISIONS
     )

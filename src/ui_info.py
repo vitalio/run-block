@@ -300,7 +300,7 @@ def _format_breakdown_data(
     out_edited: bool = False,
     script_edited: bool = False,
 ) -> list[str]:
-    """Operation table for captured output bytes (a saved <step>/out or the live output of a running step)."""
+    """Operation table for captured output bytes (a saved <step>/out)."""
     out_lines = data.decode("utf-8", "replace").splitlines()
     total = _total_stats_entry(data)
     ops = _refresh_output_operations(
