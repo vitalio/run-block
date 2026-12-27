@@ -1,33 +1,3 @@
-### 🔎 [REVIEW] F174: Remove in-place fullscreen execution and live step state
-
-> - **Depends on:** `D13`
-> - **Note:** Reworded stale live-state docstrings in ui_info and ui_dialogue
-
-Implements `docs/adr/0004-two-card-tui-layout.md` (revised) and the superseded `docs/adr/0003-in-place-fullscreen-execution.md`.
-
-Files and symbols: `src/ui_dialogue.py` (`_begin_live`, `_pump_live`, `_finish_live`, `_enter_end_step`, `live_status_line`, `Execute script` and `Stop execution (SIGINT)` choices), `src/ui_ribbon.py` (`view.live`, `wake`/`tick` keys, live revision in `_sections_key()`), `src/ui_pager.py` (`wake_fd` / `timeout` of `_read_pager_key()`), `src/runner.py` (`_StepExecution(live=True)`, `_execute_in_place()`), `src/ui_prompt.py` (`confirm_execution()` executor callback), `src/ui_info.py`.
-
-Acceptance criteria:
-- The fullscreen view never spawns a step: no `live=True` path, no executor argument, no `RUNNING` state; `_StepExecution` keeps serving inline runs unchanged (same `out`, `out.ansi`, `meta.json`).
-- Inline `START STEP` / `END STEP` behavior and `--json` output are unchanged.
-- Dead tests removed together with the code; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` are green.
-
-- Review (6dca3bf — changes requested):
-  - Delivered & verified: live/executor/wake/Stop-SIGINT plumbing removed from src and tests; build, build --check and 431 unit tests green; AGENTS.md in-place bullet removed; inline runs unchanged.
-  - To fix:
-    1. `src/ui_layout.py` (card header segment styling, `seg.startswith("RUNNING")` branch) is dead: no RUNNING status exists any more; remove it.
-    2. `README.md` ribbon shortcuts row (`1`..`9`, `Tab`...) still says "these keys also work while a step runs, and a pasted or executed step appends its card and focuses it"; drop the running/executed wording.
-    3. Re-run `python3 build.py && python3 build.py --check` and the unit tests.
-
-- Review (a931fdb — changes requested):
-  - Delivered & verified: RUNNING branch removed from `src/ui_layout.py`, README ribbon row cleaned, `python3 build.py && python3 build.py --check` green, 440 unit tests green, no live/executor/wake/SIGINT code left in src or tests.
-  - To fix:
-    1. `src/ui_info.py` docstring of the output operation table helper says "or the live output of a running step"; no running step exists in the view any more, reword.
-    2. `src/ui_dialogue.py` `fullscreen_handoff()` docstring says "an in-place conflict run"; the conflict now runs inline after the view is left, reword.
-    3. Re-run `python3 build.py && python3 build.py --check` and the unit tests.
-
----
-
 ### 🎯 [NEXT] L5: Review AGENTS.md: remove implementation details
 
 > - **Depends on:** `D14`

@@ -1,3 +1,33 @@
+### ✅ [DONE] F174: Remove in-place fullscreen execution and live step state
+
+> - **Depends on:** `D13`
+> - **Note:** 2026-12-27, review passed: fullscreen view never spawns steps; build, build --check, 443 tests, denylist grep clean
+
+Implements `docs/adr/0004-two-card-tui-layout.md` (revised) and the superseded `docs/adr/0003-in-place-fullscreen-execution.md`.
+
+Files and symbols: `src/ui_dialogue.py` (`_begin_live`, `_pump_live`, `_finish_live`, `_enter_end_step`, `live_status_line`, `Execute script` and `Stop execution (SIGINT)` choices), `src/ui_ribbon.py` (`view.live`, `wake`/`tick` keys, live revision in `_sections_key()`), `src/ui_pager.py` (`wake_fd` / `timeout` of `_read_pager_key()`), `src/runner.py` (`_StepExecution(live=True)`, `_execute_in_place()`), `src/ui_prompt.py` (`confirm_execution()` executor callback), `src/ui_info.py`.
+
+Acceptance criteria:
+- The fullscreen view never spawns a step: no `live=True` path, no executor argument, no `RUNNING` state; `_StepExecution` keeps serving inline runs unchanged (same `out`, `out.ansi`, `meta.json`).
+- Inline `START STEP` / `END STEP` behavior and `--json` output are unchanged.
+- Dead tests removed together with the code; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` are green.
+
+- Review (6dca3bf — changes requested):
+  - Delivered & verified: live/executor/wake/Stop-SIGINT plumbing removed from src and tests; build, build --check and 431 unit tests green; AGENTS.md in-place bullet removed; inline runs unchanged.
+  - To fix:
+    1. `src/ui_layout.py` (card header segment styling, `seg.startswith("RUNNING")` branch) is dead: no RUNNING status exists any more; remove it.
+    2. `README.md` ribbon shortcuts row (`1`..`9`, `Tab`...) still says "these keys also work while a step runs, and a pasted or executed step appends its card and focuses it"; drop the running/executed wording.
+    3. Re-run `python3 build.py && python3 build.py --check` and the unit tests.
+
+- Review (a931fdb — changes requested):
+  - Delivered & verified: RUNNING branch removed from `src/ui_layout.py`, README ribbon row cleaned, `python3 build.py && python3 build.py --check` green, 440 unit tests green, no live/executor/wake/SIGINT code left in src or tests.
+  - To fix:
+    1. `src/ui_info.py` docstring of the output operation table helper says "or the live output of a running step"; no running step exists in the view any more, reword.
+    2. `src/ui_dialogue.py` `fullscreen_handoff()` docstring says "an in-place conflict run"; the conflict now runs inline after the view is left, reword.
+    3. Re-run `python3 build.py && python3 build.py --check` and the unit tests.
+
+---
+
 ### ✅ [DONE] D14: Record rationale of AGENTS.md invariants in one ADR
 
 > - **Note:** 2026-12-27, ADR 0006 records rationale for static risk triage vs sandbox, session lifecycle, and bundle transport headers; gaps marked not recorded
@@ -299,20 +329,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F165: Add run --start --json-out PATH: render START SESSION card and write the start document
-
-> - **Depends on:** `B54`
-> - **Note:** 2026-12-24, Reviewed: --start --json-out renders card then writes start doc/error envelope atomically, also on declined card; tests, build check pass
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/cli.py`, `src/bundle.py` (`cmd_start()`, `render_start_session_card()`), `src/json_api.py` (`start_doc()`), `README.md`, tests.
-- Today `run --start` renders the card but returns nothing machine-readable, and `run --start --json` returns the document without the card. Add `--json-out PATH` for `--start`: render the interactive card as usual, then atomically write the same `start_doc()` document to PATH (also when the user declines the card handoff; start errors write the error envelope, exit codes `0` / `1` / `2`). External brokers use it to bind a session after the human confirmed `START SESSION`.
-- Acceptance criteria:
-  - Default `run --start` and `--start --json` output is unchanged; `--json-out` without `--start` keeps its current usage error.
-  - Tests cover success, start error, and declined card; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F165: Add run --start --json-out PATH: render START SESSION card and write the start document — *2026-12-24, Reviewed: --start --json-out renders card then writes start doc/error envelope atomically, also on declined card; tests, build check pass* · depends: `B54`
 - ✅ [DONE] B54: Strip shell redirections from the cd target in BLOCK PLAN and START STEP Workdir line — *2026-12-24, Review passed: redirections stripped from cd target; build, check and 424 tests pass*
 - ✅ [DONE] F168: Add output and prompt fields to the step JSON result — *2026-12-24, Review passed: output/prompt fields verified, tool_result unchanged, build and 424 tests pass*
 - ✅ [DONE] F163: Refresh ADR 0005 wording after profile shim removal — *2026-12-24, review passed: ADR 0005 section 7 refreshed, no stale MAJOR/deprecation claims; build check and 422 tests pass*
