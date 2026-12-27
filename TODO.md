@@ -1,21 +1,3 @@
-### 🔎 [REVIEW] F177: Bundle laboratory: sys/usr scope badges, summaries, and part details
-
-> - **Depends on:** `F176`
-> - **Note:** Bundle laboratory shows sys/usr scope badges and node summaries in Tree, delivery-ordered system/Session/user groups with count and size in Order, and scope, chain, and line range in the Part log; plain-text output unchanged
-
-Implements decision 3 of `docs/adr/0004-two-card-tui-layout.md`. Scope and `chain` are independent, so the tree keeps its shape and Order is a second view; no new data model.
-
-Files and symbols: `src/bundle_view.py` (`_build_bundle_tree`, `_collect_order_rows`, `_make_table_row`, part rows), `src/bundle_plan.py` (`classify_bundle_parts_for_api()` reused as is), `src/ui_ribbon.py` (`bundle_card_panels`), `src/ui_viewers.py` (`bundle_row_part`, part viewer).
-
-Acceptance criteria:
-- Tree rows show a `sys` / `usr` badge per part and each node shows a `<n> sys / <n> usr` summary; a node with both scopes renders correctly.
-- Order (`o`) groups follow delivery order `[system]` -> Session -> `[user]` and each group header shows count and size (for example `system | 4 parts | 12K`).
-- The Part log of a selected part shows scope, `chain`, and `line_start`..`line_end` (1-based, from `bundle_plan`).
-- Plain-text output (`--show`, `--json`) is unchanged; `NO_COLOR` output keeps the badges as text.
-- Tests cover mixed-scope nodes, empty scopes, and legacy plans without `scope`; build and unit tests are green.
-
----
-
 ### 🎯 [NEXT] F186: Align README prompt tables with the unified prompt line
 
 README.md prompt table (lines around 197-213) still shows [y/N] for SESSION COMPLETED and CLEAN SESSIONS and puts extra actions inside brackets for START SESSION and END STEP, contradicting the AGENTS.md invariant. Impact: docs and card rendering drift from the invariant until the cards and README are aligned.

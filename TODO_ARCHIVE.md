@@ -1,3 +1,21 @@
+### ✅ [DONE] F177: Bundle laboratory: sys/usr scope badges, summaries, and part details
+
+> - **Depends on:** `F176`
+> - **Note:** 2026-12-27, review passed: scope badges, node summaries, delivery-ordered Order groups, and Part log details verified; build and 435 tests green; plain output unchanged
+
+Implements decision 3 of `docs/adr/0004-two-card-tui-layout.md`. Scope and `chain` are independent, so the tree keeps its shape and Order is a second view; no new data model.
+
+Files and symbols: `src/bundle_view.py` (`_build_bundle_tree`, `_collect_order_rows`, `_make_table_row`, part rows), `src/bundle_plan.py` (`classify_bundle_parts_for_api()` reused as is), `src/ui_ribbon.py` (`bundle_card_panels`), `src/ui_viewers.py` (`bundle_row_part`, part viewer).
+
+Acceptance criteria:
+- Tree rows show a `sys` / `usr` badge per part and each node shows a `<n> sys / <n> usr` summary; a node with both scopes renders correctly.
+- Order (`o`) groups follow delivery order `[system]` -> Session -> `[user]` and each group header shows count and size (for example `system | 4 parts | 12K`).
+- The Part log of a selected part shows scope, `chain`, and `line_start`..`line_end` (1-based, from `bundle_plan`).
+- Plain-text output (`--show`, `--json`) is unchanged; `NO_COLOR` output keeps the badges as text.
+- Tests cover mixed-scope nodes, empty scopes, and legacy plans without `scope`; build and unit tests are green.
+
+---
+
 ### ✅ [DONE] F176: Single-card inspector layout with a tab strip and goto
 
 > - **Depends on:** `F175`
@@ -323,20 +341,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F171: Mark a session as cancelled: cancelled marker, --list/--clean handling, step refusal
-
-> - **Note:** 2026-12-24, Review passed: marker, list/JSON, step refusal verified; build, 434 tests, todo --check OK
-
-Affected: `src/session_meta.py` (new `mark_session_cancelled(sdir)` writing a `cancelled` marker file in the session directory, like the step-level `aborted` marker), `src/json_api.py` (`session_record` exposes the cancelled state), `src/inspect_cmd.py` / `src/session_meta.py` (`--list` shows the session as cancelled; `--clean` packs or removes it like an aborted one), `src/runner.py` (running a step on a cancelled session is refused with exit 2 and a clear message, no `SESSION COMPLETED` prompt), `tests/test_session_meta.py`, `tests/test_runner.py`, `tests/test_cli.py`.
-
-Acceptance criteria:
-- The marker is created only by `mark_session_cancelled`; the session directory is kept.
-- `--list` and `--list --json` report a cancelled session; `--clean` handles it like an aborted one.
-- `<session>/<step>`, `--fix` and `--retry` on a cancelled session exit 2 without creating a step.
-- Sessions without the marker behave exactly as before.
-
----
-
+- ✅ [DONE] F171: Mark a session as cancelled: cancelled marker, --list/--clean handling, step refusal — *2026-12-24, Review passed: marker, list/JSON, step refusal verified; build, 434 tests, todo --check OK*
 - ✅ [DONE] B55: Handle leading and attached redirections in the cd target — *2026-12-24, Reviewed: redirections stripped via unquoted-position regex; acceptance cases covered; build and 432 tests pass*
 - ✅ [DONE] F167: Add auto_confirm_hold_file: a file that suspends every auto-confirm — *2026-12-24, Reviewed: all four decisions honor the hold file at decision time; tests, build check pass* · depends: `F166`
 - ✅ [DONE] F166: Add auto_confirm_reopen setting to skip the Reopen session question — *2026-12-24, Review passed: setting wired in config/runner/help/README, tests and build check pass* · depends: `F164`
