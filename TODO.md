@@ -88,3 +88,18 @@ Outcome: the full history of every ref and tag contains no absolute home-directo
 Acceptance criteria:
 - `git log --all -p --format="%an %ae %cn %ce%n%B"` and `git for-each-ref --format="%(contents)"` show no absolute home-directory paths and no internal tool or host names.
 - Tags match the rewritten commits and the build still verifies.
+
+---
+
+### ⚪ [NEW] B60: Restore the previous SIGTSTP handler across nested alt_screen_enter calls
+
+src/ui_pager.py: `alt_screen_enter()` installs the suspend handler via `_install_suspend_handler()` and overwrites `_SCREEN_STATE["prev_tstp"]` without checking for an earlier save. A second enter without a matching `alt_screen_release()` would lose the original handler, so `_restore_suspend_handler()` would put back the view handler instead of the original. No current caller nests, so the impact is latent; a future nested fullscreen view would leave a stale handler after exit.
+
+Files and symbols: `src/ui_pager.py` (`alt_screen_enter`, `alt_screen_release`, `_install_suspend_handler`, `_restore_suspend_handler`, `_SCREEN_STATE`), `tests/test_ui_pager.py`.
+
+Acceptance criteria:
+- A nested `alt_screen_enter` keeps the first saved SIGTSTP handler, and the matching releases restore the original handler only after the outermost release.
+- A test covers two enters followed by two releases and asserts the original handler is back.
+- Non-nested behavior is unchanged; build and unit tests are green.
+
+- Bump: PATCH
