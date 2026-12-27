@@ -1,3 +1,19 @@
+### ✅ [DONE] F178: Script laboratory: findings in the margin and part details
+
+> - **Depends on:** `F177`
+> - **Note:** 2026-12-27, review passed: margin severity markers and Part log details verified; build and 441 tests green; safety.py and shell_lex.py untouched
+
+Implements decision 4 of `docs/adr/0004-two-card-tui-layout.md`.
+
+Files and symbols: `src/ui_info.py` (`_format_safety_warning_lines`, `_script_operation_metrics`), `src/ui_sections.py` (`_mark_parts`, `part_log_section`), `src/ui_viewers.py` (`step_part_lines`), `src/safety.py` findings consumed read-only.
+
+Acceptance criteria:
+- Script part rows carry a margin marker for `src/safety.py` findings (severity-coded, text marker under `NO_COLOR`).
+- The Part log shows the exact part text, its operations, and its findings.
+- `src/safety.py` and `src/shell_lex.py` are not modified; tests cover safe, risky, and unparsable scripts; build and unit tests are green.
+
+---
+
 ### ✅ [DONE] F177: Bundle laboratory: sys/usr scope badges, summaries, and part details
 
 > - **Depends on:** `F176`
@@ -322,25 +338,7 @@ Acceptance criteria: both prerequisites done; `README.md` and `AGENTS.md` update
 
 ---
 
-### ✅ [DONE] F172: Add run --start --confirm: confirmation at START SESSION card and cancelled start result
-
-> - **Depends on:** `F171`
-> - **Note:** 2026-12-24, Review passed: tests green, build check ok, cancel path/json/help verified
-
-Affected: `src/cli.py` (`_START_FLAGS`, argument parsing), `src/bundle.py` (`start_session_from_input` flag parsing, `cmd_start`, `render_start_session_card`, cancel signalling distinct from the pre-write `StartAbort`), `src/json_api.py` (`start_doc`, `run_start_json_out`), `src/ui_prompt.py` (`offer_clipboard_copy`), `src/header.py` (flag help and flag table), `tests/`.
-
-Behaviour:
-- Opt-in `--confirm`; without it the card, clipboard offer, exit codes and json documents are unchanged.
-- With a terminal: `Enter` continues, `q`, Ctrl+C and EOF cancel. In clipboard mode `prompt` the confirmation is merged into the existing offer menu; in `auto` and `never` it is asked after the card. Without a terminal no prompt is shown and the start proceeds.
-- Cancel calls `mark_session_cancelled` (keeps the session directory) and exits 130. With `--json-out PATH` the document is written atomically with `ok: false`, error code `cancelled` and the session name, then exit 130; Ctrl+C at the card never yields `ok: true`.
-
-Acceptance criteria:
-- Tests: default `--start` unchanged; `--confirm` + Enter gives `ok: true`, exit 0; `q`, Ctrl+C, EOF give `ok: false`, code `cancelled`, exit 130, marker present, later step refused; no terminal means no prompt.
-- `--json-out` document is valid JSON on every path.
-- `--help` and the flag table document `--confirm`; embedded rules `agents/run.md` and `agents/run-api.md` untouched.
-
----
-
+- ✅ [DONE] F172: Add run --start --confirm: confirmation at START SESSION card and cancelled start result — *2026-12-24, Review passed: tests green, build check ok, cancel path/json/help verified* · depends: `F171`
 - ✅ [DONE] F171: Mark a session as cancelled: cancelled marker, --list/--clean handling, step refusal — *2026-12-24, Review passed: marker, list/JSON, step refusal verified; build, 434 tests, todo --check OK*
 - ✅ [DONE] B55: Handle leading and attached redirections in the cd target — *2026-12-24, Reviewed: redirections stripped via unquoted-position regex; acceptance cases covered; build and 432 tests pass*
 - ✅ [DONE] F167: Add auto_confirm_hold_file: a file that suspends every auto-confirm — *2026-12-24, Reviewed: all four decisions honor the hold file at decision time; tests, build check pass* · depends: `F166`
