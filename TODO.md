@@ -156,7 +156,7 @@ Files: `AGENTS.md` (fullscreen invariants: layout and caching, editor handoff, h
 Acceptance criteria:
 - No document mentions `Actions`, `Execute script`, `Paste from clipboard` in the fullscreen view, `card_min_cols`, the card ribbon window, or the built-in editor.
 - `AGENTS.md` stays a concise invariant guide without per-file inventories or unimplemented specs.
-- `python3 build.py && python3 build.py --check`, `python3 -m unittest discover -s tests`, and the denylist `git grep -i -f <denylist>` all pass.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
 ---
 
@@ -211,12 +211,14 @@ Acceptance criteria:
 
 ### ⚪ [NEW] L5: Review AGENTS.md: remove implementation details
 
-Problem: AGENTS.md of this repository contains implementation details (source files, modules, functions, step-by-step behavior) that go stale on refactors and duplicate code, README and help text.
+Problem: AGENTS.md of this repository contains implementation details (source files, modules, functions, step-by-step behavior) that go stale on refactors and duplicate code, README and help text. It also carries a rule built around a local denylist that was only meant as a one-off history cleanup.
 
 Outcome: AGENTS.md holds only what belongs in project agent guidance under the current authoring rules for such files: philosophy, invariants, negative constraints, boundaries and verification. Rationale that is removed stays available elsewhere in the repository in the form the project planner chooses, and no invariant is lost.
+Every mention of the denylist and the denylist-based verification is removed from AGENTS.md and from open task criteria in TODO.md. Whether the "Tool-agnostic tree" rule (neutral wording, no internal tool or host names) stays at all is decided during this review; if it stays, it carries no denylist.
 This file is the largest in the project group and needs the most care.
 
 Acceptance criteria:
 - AGENTS.md has no implementation inventories or walk-throughs.
 - Nothing needed to work correctly on the project is lost.
+- `git grep -i denylist` over tracked files finds nothing outside `TODO.md` and `TODO_ARCHIVE.md`.
 - The repository verification commands and todo --check pass.
