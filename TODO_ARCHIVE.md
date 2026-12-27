@@ -1,3 +1,23 @@
+### ✅ [DONE] D14: Record rationale of AGENTS.md invariants in one ADR
+
+> - **Note:** 2026-12-27, ADR 0006 records rationale for static risk triage vs sandbox, session lifecycle, and bundle transport headers; gaps marked not recorded
+
+Problem: AGENTS.md carries the rationale of several architectural decisions inside implementation-heavy bullets. The planned slimming of AGENTS.md (`L5`) would drop that rationale unless it is first recorded in `docs/adr/`.
+
+Outcome: one ADR `docs/adr/NNNN-<slug>.md` (next free number) in the format of the existing ADRs (context, decision, rejected alternatives, consequences), covering three topics taken from the current AGENTS.md bullets:
+- Static risk triage versus the OS sandbox: why scanning is advisory best-effort triage and isolation is enforced by the sandbox, why shell analysis stays zero-dependency, and the sandbox mount rules (bullets "Shell lexing & static risk triage vs OS sandbox" and "Sandbox mounts").
+- Session lifecycle: nested-run guard, completion by the `DONE` marker, auto-archive, and cancelled session start (bullets "Nested `IN_RUN_BLOCK=1` guard" and "Cancelled session start").
+- Bundle transport headers: why `Bundle-*` headers live only in `<session>/meta.json`, delivery order of parts, and prompt merging (bullet "Bundle Input Protocol").
+The ADR records the why, not function or field inventories. Where the original reasoning or rejected alternatives cannot be found in AGENTS.md, existing ADRs, README, code, or history, the ADR says "not recorded" instead of inventing them.
+
+Acceptance criteria:
+- The ADR exists with context, decision, rejected alternatives, and consequences, and covers all three topics.
+- It names no internal tools, hosts, home-directory paths, or the owning company.
+- `AGENTS.md` is not modified by this task.
+- `python3 build.py --check` and `todo --check` pass.
+
+---
+
 ### ✅ [DONE] B59: Test suite leaks RUN_BLOCK_* environment when run inside a step
 
 > - **Note:** 2026-12-27, Review passed: tests isolate RUN_BLOCK_* and IN_RUN_BLOCK by prefix, restore after each test; 443 tests pass in a leaky step env and a clean env. No release: tests-only change.
@@ -293,20 +313,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] B54: Strip shell redirections from the cd target in BLOCK PLAN and START STEP Workdir line
-
-> - **Note:** 2026-12-24, Review passed: redirections stripped from cd target; build, check and 424 tests pass
-
-- Bump: `PATCH`
-- Affected files/symbols: `src/safety.py` (`_split_cd_tail()`, `_classify_shell_stmt()` cd branch), `tests/test_safety.py`, `tests/test_ui.py`.
-- Bug: for `cd /path 2>/dev/null && pwd` the cd target becomes `/path 2>/dev/null`, so it never equals Workdir and `START STEP` renders `Workdir: /path  (cd -> /path 2>/dev/null)`. B50 split only at `&&`, `||`, `;`, `|` and left redirections in the target.
-- Cut unquoted redirection words (`2>/dev/null`, `>f`, `>>f`, `&>f`, `2>&1`, `<f`) off the cd argument; keep the redirection text out of `cd_dirs`, and keep classifying the real tail as before.
-- Acceptance criteria:
-  - `cd <Workdir> 2>/dev/null && pwd` yields no `cd_dirs`, so the Workdir line has no `(cd -> ...)` suffix; `cd /other 2>/dev/null` yields `cd_dirs == ["/other"]`; quoted `cd "a 2>b"` is unchanged.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] B54: Strip shell redirections from the cd target in BLOCK PLAN and START STEP Workdir line — *2026-12-24, Review passed: redirections stripped from cd target; build, check and 424 tests pass*
 - ✅ [DONE] F168: Add output and prompt fields to the step JSON result — *2026-12-24, Review passed: output/prompt fields verified, tool_result unchanged, build and 424 tests pass*
 - ✅ [DONE] F163: Refresh ADR 0005 wording after profile shim removal — *2026-12-24, review passed: ADR 0005 section 7 refreshed, no stale MAJOR/deprecation claims; build check and 422 tests pass*
 - ✅ [DONE] F160: Auto-append conflicting step when reopening a session — *2026-12-24, Review passed: auto_append setting appends conflicting step without prompt; tests, build check pass* · depends: `F159`

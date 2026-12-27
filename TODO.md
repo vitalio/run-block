@@ -1,21 +1,3 @@
-### 🎯 [NEXT] D14: Record rationale of AGENTS.md invariants in one ADR
-
-Problem: AGENTS.md carries the rationale of several architectural decisions inside implementation-heavy bullets. The planned slimming of AGENTS.md (`L5`) would drop that rationale unless it is first recorded in `docs/adr/`.
-
-Outcome: one ADR `docs/adr/NNNN-<slug>.md` (next free number) in the format of the existing ADRs (context, decision, rejected alternatives, consequences), covering three topics taken from the current AGENTS.md bullets:
-- Static risk triage versus the OS sandbox: why scanning is advisory best-effort triage and isolation is enforced by the sandbox, why shell analysis stays zero-dependency, and the sandbox mount rules (bullets "Shell lexing & static risk triage vs OS sandbox" and "Sandbox mounts").
-- Session lifecycle: nested-run guard, completion by the `DONE` marker, auto-archive, and cancelled session start (bullets "Nested `IN_RUN_BLOCK=1` guard" and "Cancelled session start").
-- Bundle transport headers: why `Bundle-*` headers live only in `<session>/meta.json`, delivery order of parts, and prompt merging (bullet "Bundle Input Protocol").
-The ADR records the why, not function or field inventories. Where the original reasoning or rejected alternatives cannot be found in AGENTS.md, existing ADRs, README, code, or history, the ADR says "not recorded" instead of inventing them.
-
-Acceptance criteria:
-- The ADR exists with context, decision, rejected alternatives, and consequences, and covers all three topics.
-- It names no internal tools, hosts, home-directory paths, or the owning company.
-- `AGENTS.md` is not modified by this task.
-- `python3 build.py --check` and `todo --check` pass.
-
----
-
 ### 🎯 [NEXT] F174: Remove in-place fullscreen execution and live step state
 
 > - **Depends on:** `D13`
