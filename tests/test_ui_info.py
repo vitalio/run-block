@@ -138,7 +138,7 @@ class TestUiInfo(RunBlockTestCase):
             (step2 / "block.sh").write_text("echo partial_2\n", encoding="utf-8")
             rc_ov2, tty_ov2 = run_overwrite("s54/2", "echo overwritten_no_out\n")
             self.assertEqual(rc_ov2, 0)
-            self.assertIn("[a(ppend)/o(verwrite)/n]", tty_ov2)
+            self.assertIn("[y/n] · o(verwrite)/e(dit)/i(nfo):", tty_ov2)
             self.assertIn("overwritten_no_out", (step2 / "out").read_text(encoding="utf-8"))
 
             # 5. SESSION COMPLETED prompt shows [y/n] · i(nfo): and i(nfo) displays Completed metadata

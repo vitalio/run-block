@@ -641,7 +641,7 @@ def confirm_execution(
                         default_yes=(default_yes and conflict is None) or copy_out is not None,
                         default_no=False,
                         extra_keys=info_extra_keys,
-                        allow_yes=conflict is None,
+                        allow_yes=True,
                         flush=first_read,
                     )
                 first_read = False
@@ -712,7 +712,7 @@ def confirm_execution(
                 if action == "yes":
                     approved = True
                     if conflict is not None:
-                        choice = "copy"
+                        choice = "copy" if copy_out is not None else "append"
                     break
                 if action == "no":
                     approved = False

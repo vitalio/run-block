@@ -828,15 +828,15 @@ class TestUiPrompt(RunBlockTestCase):
             self.mod._safety_prompt_suffix(
                 False, {"append_label": "s1/9", "allow_overwrite": True, "copy_path": "/x/out"}
             ),
-            "[C(opy)/a(ppend)/o(verwrite)/n] · e(dit)/i(nfo):",
+            "[Y/n] · a(ppend)/o(verwrite)/e(dit)/i(nfo):",
         )
         self.assertEqual(
             self.mod._safety_prompt_suffix(False, {"append_label": "s1/9", "allow_overwrite": True}),
-            "[a(ppend)/o(verwrite)/n] · e(dit)/i(nfo):",
+            "[y/n] · o(verwrite)/e(dit)/i(nfo):",
         )
         self.assertEqual(
             self.mod._safety_prompt_suffix(True, {"append_label": "s1/9", "allow_overwrite": False}),
-            "[a(ppend)/n] · e(dit)/i(nfo):",
+            "[y/n] · e(dit)/i(nfo):",
         )
         self.assertEqual(
             self.mod.read_confirm_key(io.StringIO("i\n"), default_yes=True, extra_keys={"i": "info", "d": "info"}),

@@ -1986,14 +1986,22 @@ START_STEP_VIEW_KEYS = "e(dit)/i(nfo)"
 
 def _safety_prompt_suffix(default_yes: bool, conflict: dict[str, object] | None = None) -> str:
     if conflict:
-        choices = [
-            *(["C(opy)"] if conflict.get("copy_path") else []),
-            "a(ppend)",
+        copy = bool(conflict.get("copy_path"))
+        actions = [
+            *(["a(ppend)"] if copy else []),
             *(["o(verwrite)"] if conflict.get("allow_overwrite") else []),
-            "n",
+            START_STEP_VIEW_KEYS,
         ]
-        return f"[{'/'.join(choices)}] · {START_STEP_VIEW_KEYS}:"
+        return f"[{'Y' if copy else 'y'}/n] · {'/'.join(actions)}:"
     return f"[{'Y' if default_yes else 'y'}/n] · {START_STEP_VIEW_KEYS}:"
+
+
+def _safety_prompt_question(conflict: dict[str, object] | None = None) -> str:
+    if not conflict:
+        return "Execute this block?"
+    if conflict.get("copy_path"):
+        return "Copy existing output?"
+    return f"Append as {conflict['append_label']}?"
 
 
 def _format_reasoning_lines(
@@ -2057,7 +2065,7 @@ def format_safety_box(
     conflict: dict[str, object] | None = None,
 ) -> tuple[str, int, int]:
     title = " START STEP "
-    prompt_line = f"-> Execute this block? {_safety_prompt_suffix(default_yes, conflict)}"
+    prompt_line = f"-> {_safety_prompt_question(conflict)} {_safety_prompt_suffix(default_yes, conflict)}"
     if term_cols is None or term_rows is None:
         det_cols, det_rows = _term_size()
         if term_cols is None:

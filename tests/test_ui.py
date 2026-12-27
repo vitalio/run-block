@@ -606,7 +606,7 @@ class TestUi(RunBlockTestCase):
             self.assertLessEqual(self.mod.display_width(cont), 38)
 
         pr_wrapped = self.mod._wrap_box_line(
-            "-> Execute this block? [a(ppend)/o(verwrite)/n] · e(dit)/i(nfo):",
+            "-> Append as s1/2? [y/n] · o(verwrite)/e(dit)/i(nfo):",
             44,
         )
         self.assertGreater(len(pr_wrapped), 1)
