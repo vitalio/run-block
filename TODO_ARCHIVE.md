@@ -1,3 +1,20 @@
+### ✅ [DONE] F179: Edit every artifact in the external editor and drop the built-in editor
+
+> - **Depends on:** `F178`
+> - **Note:** 2026-12-27, Review pass: external-editor-only edits verified, built-in editor and E/Ctrl-E removed, reasoning sync covered by tests; build and 430 tests green
+
+Implements decision 5 of `docs/adr/0004-two-card-tui-layout.md`.
+
+Files and symbols: delete `src/ui_editor.py` `run_inline_editor` and the built-in editor, keep `_ExternalEditorScreen` (move it if the file empties), `src/ui_artifacts.py` (`_edit_artifact`, `_edit_artifact_inline`, `_edit_step_prompt_inline`, `_edit_for_key`, `_artifact_backup_path`), `src/ui_ribbon.py` edit keys (`e`, `E`, `m`, `Delete` in `Prompt`), `src/ui_pager.py` key map, `src/ui_prompt.py` inline `_edit_inline` untouched.
+
+Acceptance criteria:
+- `e` opens the external editor for the selected bundle part, script, `Prompt`, `Reasoning`, or result; `m` opens `meta`; `E` and `Ctrl-E` are gone.
+- `*.orig` is created before the first change and dropped when the artifact ends unchanged; after an edit syntax (`bash -n`) and safety findings are re-evaluated and the `edited` mark is set.
+- There is no editing inside panels and no `Alternate Scroll` / editor terminal-mode code left outside `_ExternalEditorScreen`.
+- Unit tests for the removed editor are deleted; build and tests are green; the `README.md` hotkey table is updated.
+
+---
+
 ### ✅ [DONE] F178: Script laboratory: findings in the margin and part details
 
 > - **Depends on:** `F177`
@@ -323,21 +340,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F170: Cancel a session start from the START SESSION card (--start --confirm)
-
-> - **Depends on:** `F171`, `F172`
-> - **Note:** 2026-12-24, Reviewed: README and AGENTS.md updated, embedded rules untouched, build and 441 tests green
-
-Terminal task: opt-in `run --start --confirm` lets a wrapping launcher learn that the operator abandoned the session at the START SESSION card.
-
-Delivered by the prerequisites: the session `cancelled` marker with `--list`/`--clean` handling and step refusal, and the `--confirm` flag with the confirmation prompt, exit 130 and the `cancelled` json document.
-
-Remaining here: document the flag and the `cancelled` marker in `README.md`, add the cross-file invariant to `AGENTS.md`, and run `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` green.
-
-Acceptance criteria: both prerequisites done; `README.md` and `AGENTS.md` updated; embedded rules untouched; verification green.
-
----
-
+- ✅ [DONE] F170: Cancel a session start from the START SESSION card (--start --confirm) — *2026-12-24, Reviewed: README and AGENTS.md updated, embedded rules untouched, build and 441 tests green* · depends: `F171`, `F172`
 - ✅ [DONE] F172: Add run --start --confirm: confirmation at START SESSION card and cancelled start result — *2026-12-24, Review passed: tests green, build check ok, cancel path/json/help verified* · depends: `F171`
 - ✅ [DONE] F171: Mark a session as cancelled: cancelled marker, --list/--clean handling, step refusal — *2026-12-24, Review passed: marker, list/JSON, step refusal verified; build, 434 tests, todo --check OK*
 - ✅ [DONE] B55: Handle leading and attached redirections in the cd target — *2026-12-24, Reviewed: redirections stripped via unquoted-position regex; acceptance cases covered; build and 432 tests pass*
