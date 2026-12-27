@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F181: Muted gruvbox-style green theme
+### 🔎 [REVIEW] F181: Muted gruvbox-style green theme
 
 > - **Depends on:** `F180`
+> - **Note:** Muted gruvbox-style green palette roles (sys, usr, border added), role-resolved Markdown, search, rule, badge, and finding colors; tests and README updated
 
 Implements decision 9 of `docs/adr/0004-two-card-tui-layout.md`.
 

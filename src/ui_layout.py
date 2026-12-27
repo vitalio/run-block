@@ -2,17 +2,21 @@
 # chain tab strip, rounded cards with content-fitted panels, and the single-line footer. Pure rendering only;
 # ui_ribbon.py owns the view loop and keys, ui_sections.py builds sections.
 LAYOUT_FOOTER_ROWS = 1
+# Muted gruvbox-style green roles: TrueColor hex, then the 16-color SGR fallback (256 colors derive from hex).
 THEME_PALETTE = {
-    "accent": ((0, 215, 95), 92),
-    "muted": ((92, 99, 112), 90),
-    "text": ((200, 204, 212), 37),
-    "dark": ((16, 20, 18), 30),
-    "pill": ((36, 46, 40), 30),
-    "ok": ((80, 200, 120), 32),
-    "warn": ((229, 192, 123), 33),
-    "err": ((224, 108, 117), 31),
-    "row": ((36, 52, 42), 30),
-    "footer": ((24, 30, 27), 30),
+    "text": ("#d5c4a1", 37),
+    "muted": ("#928374", 90),
+    "accent": ("#8ec07c", 92),
+    "ok": ("#a9b665", 32),
+    "warn": ("#d8a657", 33),
+    "err": ("#ea6962", 31),
+    "sys": ("#7daea3", 36),
+    "usr": ("#a9b665", 32),
+    "pill": ("#3c3836", 30),
+    "row": ("#32302f", 30),
+    "footer": ("#1d2021", 30),
+    "border": ("#504945", 90),
+    "dark": ("#282828", 30),
 }
 _LAYOUT_TONES = {"ok": "ok", "warn": "warn", "err": "err", "info": "accent", "accent": "accent"}
 
@@ -31,16 +35,24 @@ def _rgb_to_256(rgb: tuple[int, int, int]) -> int:
     return 16 + 36 * r + 6 * g + b
 
 
-def theme_sgr(name: str, *, bg: bool = False) -> str:
-    depth = theme_color_depth()
-    if depth == 0:
-        return ""
-    rgb, basic = THEME_PALETTE[name]
+def _theme_sgr_at(name: str, depth: int, bg: bool) -> str:
+    hex_rgb, basic = THEME_PALETTE[name]
+    rgb = tuple(int(hex_rgb[i:i + 2], 16) for i in (1, 3, 5))
     if depth == 24:
         return f"\x1b[{48 if bg else 38};2;{rgb[0]};{rgb[1]};{rgb[2]}m"
     if depth == 8:
         return f"\x1b[{48 if bg else 38};5;{_rgb_to_256(rgb)}m"
     return f"\x1b[{basic + 10 if bg else basic}m"
+
+
+def theme_sgr(name: str, *, bg: bool = False) -> str:
+    depth = theme_color_depth()
+    return _theme_sgr_at(name, depth, bg) if depth else ""
+
+
+def theme_style(name: str, *, bg: bool = False) -> str:
+    """Role SGR for text its caller already chose to color: 16-color codes when the depth reports no color."""
+    return _theme_sgr_at(name, theme_color_depth() or 4, bg)
 
 
 def theme_paint(text: str, fg: str | None = None, bg: str | None = None, *, bold: bool = False) -> str:
@@ -236,7 +248,7 @@ def render_card(
     With hits, each section carrying a "target" records its title rule plus visible body rows at origin.
     """
     ch = _box_chars()
-    border = "accent" if active else "muted"
+    border = "accent" if active else "border"
     edge = theme_paint(ch["v"], border)
     inner = max(1, width - 4)
     hdr_line = _paint_card_header(title, width, active=active)
@@ -251,7 +263,7 @@ def render_card(
         lines.append(_card_rule(
             left_ch, sec_title, right_ch, width, color=border, bold=sec_active,
             info=str(sec.get("info") or ""), title_color="accent" if sec_active else "muted",
-            fill_color="accent" if sec_active else (None if idx == 0 else "muted"),
+            fill_color="accent" if sec_active else (None if idx == 0 else "border"),
         ))
         bar = theme_paint(ch["bar"], "accent") + " " if sec.get("bar") else ""
         body_w = inner - (2 if bar else 0)
@@ -272,7 +284,7 @@ def render_card(
 def box_rows(title: str, rows: list[str], width: int, *, active: bool = True) -> list[str]:
     """A single-section rounded card around already windowed rows (pager views such as START SESSION)."""
     ch = _box_chars()
-    border = "accent" if active else "muted"
+    border = "accent" if active else "border"
     edge = theme_paint(ch["v"], border)
     return [
         _card_rule(ch["tl"], title, ch["tr"], width, color=border, bold=active),

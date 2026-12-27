@@ -523,8 +523,9 @@ class TestBundleView(RunBlockTestCase):
             self.assertEqual(self.mod._colorize_bundle_lines(lines), lines)
         with unittest.mock.patch.object(self.mod, "_use_color", return_value=True):
             colored = self.mod._colorize_bundle_lines(lines)
-        sys_badge = f"{self.mod._BUNDLE_TAG_COLORS['system']}sys{self.mod._ANSI_RESET} "
-        usr_badge = f"{self.mod._BUNDLE_TAG_COLORS['user']}usr{self.mod._ANSI_RESET} "
+            sys_badge = f"{self.mod.theme_paint('sys', 'sys', bold=True)} "
+            usr_badge = f"{self.mod.theme_paint('usr', 'usr', bold=True)} "
+        self.assertNotEqual(sys_badge, usr_badge)
         self.assertEqual(sum(ln.count(sys_badge) for ln in colored), 1)
         self.assertEqual(sum(ln.count(usr_badge) for ln in colored), 3)
 

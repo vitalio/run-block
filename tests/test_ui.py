@@ -1065,7 +1065,7 @@ class TestStepCardSections(RunBlockTestCase):
         )
         with unittest.mock.patch.object(self.mod, "_use_color", return_value=True):
             styled = self.mod._format_reasoning_lines(text, 60)
-        self.assertEqual(styled[1].count(f"{self.mod._MD_BOLD_STYLE}Plan:"), 1)
+        self.assertEqual(styled[1].count(f"{self.mod._md_sgr('bold')}Plan:"), 1)
         self.assertEqual(self.mod.ANSI_RE.sub("", styled[1]), "  Plan: run make via docs (https://e.x)")
 
     def test_stats_value_renders_in_normal_color(self):

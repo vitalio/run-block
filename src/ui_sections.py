@@ -15,7 +15,6 @@ PARTS_PANEL = "Script"
 SECTION_TITLES = {"Script": "Input"}
 SECTION_OVERVIEW_ROW_DIVISOR = 3
 SPLIT_PANEL_MIN_COLS = 80
-_RULE_ACTIVE_STYLE = "\033[1m"
 _SESSION_COLUMN_KEYS = frozenset({
     "session", "next-block", "date", "created", "sandbox", "completed", "completed-note",
 })
@@ -123,9 +122,7 @@ def section_rule(title: str, cols: int, *, selected: bool) -> str:
         room = max(1, cols - 2 - display_width(f"{ch}{ch}  "))
         head = f"{ch}{ch} {_fit_cell(title, room).rstrip()} "
     rule = head + ch * max(2, cols - display_width(head))
-    if _use_color():
-        return f"{_BORDER_COLOR}{_RULE_ACTIVE_STYLE if selected else ''}{rule}{_ANSI_RESET}"
-    return rule
+    return theme_paint(rule, "accent" if selected else "border", bold=selected)
 
 
 def _single_row(line: str, cols: int) -> str:
@@ -149,7 +146,7 @@ def _panel_cell(line: str, width: int) -> str:
 
 def _column_sep() -> str:
     sep = " │ " if _supports_utf8() else " | "
-    return f"{_BORDER_COLOR}{sep}{_ANSI_RESET}" if _use_color() else sep
+    return theme_paint(sep, "border")
 
 
 def _dim_part_row(line: str, width: int) -> str:

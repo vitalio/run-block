@@ -1,10 +1,11 @@
 # Terminal Markdown rendering for model reasoning (cards and i(nfo) views).
 # Raw Markdown stays untouched on disk; only the displayed lines are styled.
-_MD_HEADING_STYLE = "\x1b[1;96m"
-_MD_CODE_STYLE = "\x1b[36m"
-_MD_BOLD_STYLE = "\x1b[1m"
-_MD_ITALIC_STYLE = "\x1b[3m"
-_MD_LINK_STYLE = "\x1b[4;94m"
+# Style kinds: (theme role or None, SGR attribute); roles resolve at render time so the color depth applies.
+_MD_STYLES = {
+    "heading": ("accent", "1"), "code": ("sys", ""), "bold": (None, "1"), "italic": (None, "3"),
+    "link": ("accent", "4"), "key": ("muted", ""), "marker": ("accent", "1"),
+    "ok": ("ok", ""), "err": ("err", ""), "warn": ("warn", ""), "hunk": ("sys", ""),
+}
 _MD_MIN_WRAP_COLS = 8
 
 _MD_FENCE_RE = re.compile(r"^(`{3,}|~{3,})")
@@ -23,9 +24,15 @@ _MD_INLINE_RE = re.compile(
 )
 
 
-def _md_style(text: str, sgr: str) -> str:
+def _md_sgr(kind: str) -> str:
+    role, attr = _MD_STYLES[kind]
+    return (f"\x1b[{attr}m" if attr else "") + (theme_style(role) if role else "")
+
+
+def _md_style(text: str, kind: str) -> str:
     if not text:
         return text
+    sgr = _md_sgr(kind)
     return f"{sgr}{text.replace(_ANSI_RESET, _ANSI_RESET + sgr)}{_ANSI_RESET}"
 
 
@@ -37,20 +44,20 @@ def render_markdown_inline(text: str, *, color: bool) -> str:
         pos = m.end()
         if m.group("code") is not None:
             body = m.group("code")
-            out.append(_md_style(body, _MD_CODE_STYLE) if color else f"`{body}`")
+            out.append(_md_style(body, "code") if color else f"`{body}`")
         elif m.group("label") is not None:
             label = render_markdown_inline(m.group("label"), color=color)
             url = m.group("url")
             if color:
-                out.append(f"{_md_style(label, _MD_LINK_STYLE)} {_md_style(f'({url})', _KEY_COLOR)}")
+                out.append(_md_style(label, "link") + " " + _md_style(f"({url})", "key"))
             else:
                 out.append(f"{label} ({url})")
         else:
-            inner_raw, sgr = m.group("bold") or m.group("ubold"), _MD_BOLD_STYLE
+            inner_raw, kind = m.group("bold") or m.group("ubold"), "bold"
             if inner_raw is None:
-                inner_raw, sgr = m.group("em") or m.group("uem") or "", _MD_ITALIC_STYLE
+                inner_raw, kind = m.group("em") or m.group("uem") or "", "italic"
             inner = render_markdown_inline(inner_raw, color=color)
-            out.append(_md_style(inner, sgr) if color else inner)
+            out.append(_md_style(inner, kind) if color else inner)
     out.append(text[pos:])
     return "".join(out)
 
@@ -70,8 +77,8 @@ def render_markdown_lines(
     rule_ch = "─" if use_utf8 else "-"
     out: list[str] = []
 
-    def styled(s: str, sgr: str) -> str:
-        return _md_style(s, sgr) if use_color else s
+    def styled(s: str, kind: str) -> str:
+        return _md_style(s, kind) if use_color else s
 
     def inline(s: str) -> str:
         return render_markdown_inline(s, color=use_color)
@@ -95,7 +102,7 @@ def render_markdown_lines(
                 fence = ""
             elif stripped:
                 pfx = indent + "  " + lead
-                emit(pfx, pfx, styled(stripped, _MD_CODE_STYLE))
+                emit(pfx, pfx, styled(stripped, "code"))
             elif out and out[-1]:
                 out.append("")
             continue
@@ -109,15 +116,15 @@ def render_markdown_lines(
             continue
         base = indent + lead
         if _MD_RULE_RE.match(stripped):
-            out.append(base + styled(rule_ch * max(1, width - display_width(base)), _KEY_COLOR))
+            out.append(base + styled(rule_ch * max(1, width - display_width(base)), "key"))
             continue
         m_head = _MD_HEADING_RE.match(stripped)
         if m_head:
-            emit(base, base, styled(inline(m_head.group(1)), _MD_HEADING_STYLE))
+            emit(base, base, styled(inline(m_head.group(1)), "heading"))
             continue
         m_quote = _MD_QUOTE_RE.match(stripped)
         if m_quote:
-            pfx = base + styled(bar * m_quote.group(1).count(">"), _KEY_COLOR)
+            pfx = base + styled(bar * m_quote.group(1).count(">"), "key")
             emit(pfx, pfx, inline(m_quote.group(2).strip()))
             continue
         m_bullet = _MD_BULLET_RE.match(stripped)
@@ -130,16 +137,12 @@ def render_markdown_lines(
             emit(base, base, inline(stripped))
             continue
         cont = " " * (display_width(base) + display_width(marker) + 1)
-        emit(base + styled(marker, _HIGHLIGHT_COLOR) + " ", cont, inline(item.strip()))
+        emit(base + styled(marker, "marker") + " ", cont, inline(item.strip()))
     while out and not out[-1]:
         out.pop()
     return out
 
 
-_HL_OK_STYLE = "\x1b[32m"
-_HL_ERR_STYLE = "\x1b[31m"
-_HL_WARN_STYLE = "\x1b[33m"
-_HL_HUNK_STYLE = "\x1b[36m"
 _HL_ERR_RE = re.compile(r"✗|\bTraceback\b|\bERROR\b|\bFAIL(?:ED)?\b|\bfatal:")
 _HL_WARN_RE = re.compile(r"⚠|\bWARNING\b")
 _HL_OK_RE = re.compile(r"✓|\bOK\b")
@@ -148,20 +151,20 @@ _HL_OK_RE = re.compile(r"✓|\bOK\b")
 def _raw_line_style(line: str, *, script: bool, diff: bool) -> str:
     stripped = line.lstrip()
     if diff and stripped.startswith("@@"):
-        return _HL_HUNK_STYLE
+        return "hunk"
     if diff and line.startswith("+") and not line.startswith("+++"):
-        return _HL_OK_STYLE
+        return "ok"
     if diff and line.startswith("-") and not line.startswith("---"):
-        return _HL_ERR_STYLE
+        return "err"
     if script and stripped.startswith("#") and not stripped.startswith("#!"):
-        return _KEY_COLOR
+        return "key"
     if not script and _MD_HEADING_RE.match(stripped):
-        return _MD_HEADING_STYLE
+        return "heading"
     if _HL_ERR_RE.search(line):
-        return _HL_ERR_STYLE
+        return "err"
     if _HL_WARN_RE.search(line):
-        return _HL_WARN_STYLE
-    return _HL_OK_STYLE if _HL_OK_RE.search(line) else ""
+        return "warn"
+    return "ok" if _HL_OK_RE.search(line) else ""
 
 
 def highlight_raw_lines(lines: list[str], *, script: bool) -> list[str]:
@@ -173,11 +176,11 @@ def highlight_raw_lines(lines: list[str], *, script: bool) -> list[str]:
         stripped = line.lstrip()
         if fence:
             closing = bool(stripped) and set(stripped) == {fence[0]} and len(stripped) >= len(fence)
-            style = _KEY_COLOR if closing else _MD_CODE_STYLE
+            style = "key" if closing else "code"
             fence = "" if closing else fence
         else:
             m_fence = None if script else _MD_FENCE_RE.match(stripped)
             fence = m_fence.group(1) if m_fence else ""
-            style = _KEY_COLOR if m_fence else _raw_line_style(line, script=script, diff=diff)
+            style = "key" if m_fence else _raw_line_style(line, script=script, diff=diff)
         out.append(_md_style(line, style) if style else line)
     return out

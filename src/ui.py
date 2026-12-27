@@ -471,12 +471,11 @@ _TABLE_HEADER_STYLE = "\x1b[1m"
 
 
 def _color_scope_badge(text: str) -> str:
-    """Color a leading sys/usr scope badge of a bundle table label with its scope tag color."""
+    """Color a leading sys/usr scope badge of a bundle table label with its same-named theme role."""
     m = SCOPE_BADGE_RE.match(text)
     if not m:
         return text
-    scope = next(k for k, v in SCOPE_BADGES.items() if v == m.group(1))
-    return f"{_BUNDLE_TAG_COLORS[scope]}{m.group(1)}{_ANSI_RESET}{text[m.end(1):]}"
+    return theme_paint(m.group(1), m.group(1), bold=True) + text[m.end(1):]
 
 
 def _colorize_bundle_lines(lines: list[str]) -> list[str]:

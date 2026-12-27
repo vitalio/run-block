@@ -449,7 +449,10 @@ def _apply_pager_scroll(key: str, scroll_top: int, viewport_rows: int) -> int | 
 
 
 _SEARCH_MATCH_STYLE = "\x1b[7m"
-_SEARCH_CURRENT_STYLE = "\x1b[30;43m"
+
+
+def _search_current_style() -> str:
+    return theme_style("warn", bg=True) + theme_style("dark")
 
 
 class PagerSearch:
@@ -538,7 +541,7 @@ def _highlight_search_rows(
     last = offset + len(lines)
     for idx, (row, start, end) in enumerate(matches):
         if offset <= row < last:
-            style = _SEARCH_CURRENT_STYLE if idx == current else _SEARCH_MATCH_STYLE
+            style = _search_current_style() if idx == current else _SEARCH_MATCH_STYLE
             by_row.setdefault(row, []).append((start, end, style))
     return [_highlight_line_spans(ln, by_row.get(offset + i, [])) for i, ln in enumerate(lines)]
 

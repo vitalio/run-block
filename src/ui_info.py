@@ -122,7 +122,7 @@ def _format_safety_warning_lines(findings: list[dict[str, object]], max_width: i
     if not findings:
         return []
     whdr = f"  Safety warnings ({len(findings)}):"
-    out: list[str] = [f"{_WARN_COLOR}{whdr}{_ANSI_RESET}" if _use_color() else whdr]
+    out: list[str] = [theme_paint(whdr, "warn", bold=True)]
     warn_items = [(str(f.get("category") or "warn"), str(f.get("snippet") or "")) for f in findings]
     out.extend(_colorize_warning_lines(_wrap_labeled_items(warn_items, max_width, indent="    ")))
     return out
@@ -256,7 +256,7 @@ def _render_operation_table(
         format_operation_table_lines(ops, total, max_width=max_width, failed_step=failed_step)
     )
     if _use_color():
-        lines = [ln.replace(" (failed)", f" {_WARN_COLOR}(failed){_ANSI_RESET}") for ln in lines]
+        lines = [ln.replace(" (failed)", " " + theme_paint("(failed)", "err", bold=True)) for ln in lines]
     return lines
 
 

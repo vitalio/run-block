@@ -5559,12 +5559,11 @@ _TABLE_HEADER_STYLE = "\x1b[1m"
 
 
 def _color_scope_badge(text: str) -> str:
-    """Color a leading sys/usr scope badge of a bundle table label with its scope tag color."""
+    """Color a leading sys/usr scope badge of a bundle table label with its same-named theme role."""
     m = SCOPE_BADGE_RE.match(text)
     if not m:
         return text
-    scope = next(k for k, v in SCOPE_BADGES.items() if v == m.group(1))
-    return f"{_BUNDLE_TAG_COLORS[scope]}{m.group(1)}{_ANSI_RESET}{text[m.end(1):]}"
+    return theme_paint(m.group(1), m.group(1), bold=True) + text[m.end(1):]
 
 
 def _colorize_bundle_lines(lines: list[str]) -> list[str]:
@@ -7314,11 +7313,12 @@ def _shorten_home_path(path: Path | str | None) -> str:
 
 # Terminal Markdown rendering for model reasoning (cards and i(nfo) views).
 # Raw Markdown stays untouched on disk; only the displayed lines are styled.
-_MD_HEADING_STYLE = "\x1b[1;96m"
-_MD_CODE_STYLE = "\x1b[36m"
-_MD_BOLD_STYLE = "\x1b[1m"
-_MD_ITALIC_STYLE = "\x1b[3m"
-_MD_LINK_STYLE = "\x1b[4;94m"
+# Style kinds: (theme role or None, SGR attribute); roles resolve at render time so the color depth applies.
+_MD_STYLES = {
+    "heading": ("accent", "1"), "code": ("sys", ""), "bold": (None, "1"), "italic": (None, "3"),
+    "link": ("accent", "4"), "key": ("muted", ""), "marker": ("accent", "1"),
+    "ok": ("ok", ""), "err": ("err", ""), "warn": ("warn", ""), "hunk": ("sys", ""),
+}
 _MD_MIN_WRAP_COLS = 8
 
 _MD_FENCE_RE = re.compile(r"^(`{3,}|~{3,})")
@@ -7337,9 +7337,15 @@ _MD_INLINE_RE = re.compile(
 )
 
 
-def _md_style(text: str, sgr: str) -> str:
+def _md_sgr(kind: str) -> str:
+    role, attr = _MD_STYLES[kind]
+    return (f"\x1b[{attr}m" if attr else "") + (theme_style(role) if role else "")
+
+
+def _md_style(text: str, kind: str) -> str:
     if not text:
         return text
+    sgr = _md_sgr(kind)
     return f"{sgr}{text.replace(_ANSI_RESET, _ANSI_RESET + sgr)}{_ANSI_RESET}"
 
 
@@ -7351,20 +7357,20 @@ def render_markdown_inline(text: str, *, color: bool) -> str:
         pos = m.end()
         if m.group("code") is not None:
             body = m.group("code")
-            out.append(_md_style(body, _MD_CODE_STYLE) if color else f"`{body}`")
+            out.append(_md_style(body, "code") if color else f"`{body}`")
         elif m.group("label") is not None:
             label = render_markdown_inline(m.group("label"), color=color)
             url = m.group("url")
             if color:
-                out.append(f"{_md_style(label, _MD_LINK_STYLE)} {_md_style(f'({url})', _KEY_COLOR)}")
+                out.append(_md_style(label, "link") + " " + _md_style(f"({url})", "key"))
             else:
                 out.append(f"{label} ({url})")
         else:
-            inner_raw, sgr = m.group("bold") or m.group("ubold"), _MD_BOLD_STYLE
+            inner_raw, kind = m.group("bold") or m.group("ubold"), "bold"
             if inner_raw is None:
-                inner_raw, sgr = m.group("em") or m.group("uem") or "", _MD_ITALIC_STYLE
+                inner_raw, kind = m.group("em") or m.group("uem") or "", "italic"
             inner = render_markdown_inline(inner_raw, color=color)
-            out.append(_md_style(inner, sgr) if color else inner)
+            out.append(_md_style(inner, kind) if color else inner)
     out.append(text[pos:])
     return "".join(out)
 
@@ -7384,8 +7390,8 @@ def render_markdown_lines(
     rule_ch = "─" if use_utf8 else "-"
     out: list[str] = []
 
-    def styled(s: str, sgr: str) -> str:
-        return _md_style(s, sgr) if use_color else s
+    def styled(s: str, kind: str) -> str:
+        return _md_style(s, kind) if use_color else s
 
     def inline(s: str) -> str:
         return render_markdown_inline(s, color=use_color)
@@ -7409,7 +7415,7 @@ def render_markdown_lines(
                 fence = ""
             elif stripped:
                 pfx = indent + "  " + lead
-                emit(pfx, pfx, styled(stripped, _MD_CODE_STYLE))
+                emit(pfx, pfx, styled(stripped, "code"))
             elif out and out[-1]:
                 out.append("")
             continue
@@ -7423,15 +7429,15 @@ def render_markdown_lines(
             continue
         base = indent + lead
         if _MD_RULE_RE.match(stripped):
-            out.append(base + styled(rule_ch * max(1, width - display_width(base)), _KEY_COLOR))
+            out.append(base + styled(rule_ch * max(1, width - display_width(base)), "key"))
             continue
         m_head = _MD_HEADING_RE.match(stripped)
         if m_head:
-            emit(base, base, styled(inline(m_head.group(1)), _MD_HEADING_STYLE))
+            emit(base, base, styled(inline(m_head.group(1)), "heading"))
             continue
         m_quote = _MD_QUOTE_RE.match(stripped)
         if m_quote:
-            pfx = base + styled(bar * m_quote.group(1).count(">"), _KEY_COLOR)
+            pfx = base + styled(bar * m_quote.group(1).count(">"), "key")
             emit(pfx, pfx, inline(m_quote.group(2).strip()))
             continue
         m_bullet = _MD_BULLET_RE.match(stripped)
@@ -7444,16 +7450,12 @@ def render_markdown_lines(
             emit(base, base, inline(stripped))
             continue
         cont = " " * (display_width(base) + display_width(marker) + 1)
-        emit(base + styled(marker, _HIGHLIGHT_COLOR) + " ", cont, inline(item.strip()))
+        emit(base + styled(marker, "marker") + " ", cont, inline(item.strip()))
     while out and not out[-1]:
         out.pop()
     return out
 
 
-_HL_OK_STYLE = "\x1b[32m"
-_HL_ERR_STYLE = "\x1b[31m"
-_HL_WARN_STYLE = "\x1b[33m"
-_HL_HUNK_STYLE = "\x1b[36m"
 _HL_ERR_RE = re.compile(r"✗|\bTraceback\b|\bERROR\b|\bFAIL(?:ED)?\b|\bfatal:")
 _HL_WARN_RE = re.compile(r"⚠|\bWARNING\b")
 _HL_OK_RE = re.compile(r"✓|\bOK\b")
@@ -7462,20 +7464,20 @@ _HL_OK_RE = re.compile(r"✓|\bOK\b")
 def _raw_line_style(line: str, *, script: bool, diff: bool) -> str:
     stripped = line.lstrip()
     if diff and stripped.startswith("@@"):
-        return _HL_HUNK_STYLE
+        return "hunk"
     if diff and line.startswith("+") and not line.startswith("+++"):
-        return _HL_OK_STYLE
+        return "ok"
     if diff and line.startswith("-") and not line.startswith("---"):
-        return _HL_ERR_STYLE
+        return "err"
     if script and stripped.startswith("#") and not stripped.startswith("#!"):
-        return _KEY_COLOR
+        return "key"
     if not script and _MD_HEADING_RE.match(stripped):
-        return _MD_HEADING_STYLE
+        return "heading"
     if _HL_ERR_RE.search(line):
-        return _HL_ERR_STYLE
+        return "err"
     if _HL_WARN_RE.search(line):
-        return _HL_WARN_STYLE
-    return _HL_OK_STYLE if _HL_OK_RE.search(line) else ""
+        return "warn"
+    return "ok" if _HL_OK_RE.search(line) else ""
 
 
 def highlight_raw_lines(lines: list[str], *, script: bool) -> list[str]:
@@ -7487,12 +7489,12 @@ def highlight_raw_lines(lines: list[str], *, script: bool) -> list[str]:
         stripped = line.lstrip()
         if fence:
             closing = bool(stripped) and set(stripped) == {fence[0]} and len(stripped) >= len(fence)
-            style = _KEY_COLOR if closing else _MD_CODE_STYLE
+            style = "key" if closing else "code"
             fence = "" if closing else fence
         else:
             m_fence = None if script else _MD_FENCE_RE.match(stripped)
             fence = m_fence.group(1) if m_fence else ""
-            style = _KEY_COLOR if m_fence else _raw_line_style(line, script=script, diff=diff)
+            style = "key" if m_fence else _raw_line_style(line, script=script, diff=diff)
         out.append(_md_style(line, style) if style else line)
     return out
 
@@ -7948,7 +7950,10 @@ def _apply_pager_scroll(key: str, scroll_top: int, viewport_rows: int) -> int | 
 
 
 _SEARCH_MATCH_STYLE = "\x1b[7m"
-_SEARCH_CURRENT_STYLE = "\x1b[30;43m"
+
+
+def _search_current_style() -> str:
+    return theme_style("warn", bg=True) + theme_style("dark")
 
 
 class PagerSearch:
@@ -8037,7 +8042,7 @@ def _highlight_search_rows(
     last = offset + len(lines)
     for idx, (row, start, end) in enumerate(matches):
         if offset <= row < last:
-            style = _SEARCH_CURRENT_STYLE if idx == current else _SEARCH_MATCH_STYLE
+            style = _search_current_style() if idx == current else _SEARCH_MATCH_STYLE
             by_row.setdefault(row, []).append((start, end, style))
     return [_highlight_line_spans(ln, by_row.get(offset + i, [])) for i, ln in enumerate(lines)]
 
@@ -8363,7 +8368,7 @@ def _format_safety_warning_lines(findings: list[dict[str, object]], max_width: i
     if not findings:
         return []
     whdr = f"  Safety warnings ({len(findings)}):"
-    out: list[str] = [f"{_WARN_COLOR}{whdr}{_ANSI_RESET}" if _use_color() else whdr]
+    out: list[str] = [theme_paint(whdr, "warn", bold=True)]
     warn_items = [(str(f.get("category") or "warn"), str(f.get("snippet") or "")) for f in findings]
     out.extend(_colorize_warning_lines(_wrap_labeled_items(warn_items, max_width, indent="    ")))
     return out
@@ -8497,7 +8502,7 @@ def _render_operation_table(
         format_operation_table_lines(ops, total, max_width=max_width, failed_step=failed_step)
     )
     if _use_color():
-        lines = [ln.replace(" (failed)", f" {_WARN_COLOR}(failed){_ANSI_RESET}") for ln in lines]
+        lines = [ln.replace(" (failed)", " " + theme_paint("(failed)", "err", bold=True)) for ln in lines]
     return lines
 
 
@@ -9916,17 +9921,21 @@ def _open_operation_viewer(
 # chain tab strip, rounded cards with content-fitted panels, and the single-line footer. Pure rendering only;
 # ui_ribbon.py owns the view loop and keys, ui_sections.py builds sections.
 LAYOUT_FOOTER_ROWS = 1
+# Muted gruvbox-style green roles: TrueColor hex, then the 16-color SGR fallback (256 colors derive from hex).
 THEME_PALETTE = {
-    "accent": ((0, 215, 95), 92),
-    "muted": ((92, 99, 112), 90),
-    "text": ((200, 204, 212), 37),
-    "dark": ((16, 20, 18), 30),
-    "pill": ((36, 46, 40), 30),
-    "ok": ((80, 200, 120), 32),
-    "warn": ((229, 192, 123), 33),
-    "err": ((224, 108, 117), 31),
-    "row": ((36, 52, 42), 30),
-    "footer": ((24, 30, 27), 30),
+    "text": ("#d5c4a1", 37),
+    "muted": ("#928374", 90),
+    "accent": ("#8ec07c", 92),
+    "ok": ("#a9b665", 32),
+    "warn": ("#d8a657", 33),
+    "err": ("#ea6962", 31),
+    "sys": ("#7daea3", 36),
+    "usr": ("#a9b665", 32),
+    "pill": ("#3c3836", 30),
+    "row": ("#32302f", 30),
+    "footer": ("#1d2021", 30),
+    "border": ("#504945", 90),
+    "dark": ("#282828", 30),
 }
 _LAYOUT_TONES = {"ok": "ok", "warn": "warn", "err": "err", "info": "accent", "accent": "accent"}
 
@@ -9945,16 +9954,24 @@ def _rgb_to_256(rgb: tuple[int, int, int]) -> int:
     return 16 + 36 * r + 6 * g + b
 
 
-def theme_sgr(name: str, *, bg: bool = False) -> str:
-    depth = theme_color_depth()
-    if depth == 0:
-        return ""
-    rgb, basic = THEME_PALETTE[name]
+def _theme_sgr_at(name: str, depth: int, bg: bool) -> str:
+    hex_rgb, basic = THEME_PALETTE[name]
+    rgb = tuple(int(hex_rgb[i:i + 2], 16) for i in (1, 3, 5))
     if depth == 24:
         return f"\x1b[{48 if bg else 38};2;{rgb[0]};{rgb[1]};{rgb[2]}m"
     if depth == 8:
         return f"\x1b[{48 if bg else 38};5;{_rgb_to_256(rgb)}m"
     return f"\x1b[{basic + 10 if bg else basic}m"
+
+
+def theme_sgr(name: str, *, bg: bool = False) -> str:
+    depth = theme_color_depth()
+    return _theme_sgr_at(name, depth, bg) if depth else ""
+
+
+def theme_style(name: str, *, bg: bool = False) -> str:
+    """Role SGR for text its caller already chose to color: 16-color codes when the depth reports no color."""
+    return _theme_sgr_at(name, theme_color_depth() or 4, bg)
 
 
 def theme_paint(text: str, fg: str | None = None, bg: str | None = None, *, bold: bool = False) -> str:
@@ -10150,7 +10167,7 @@ def render_card(
     With hits, each section carrying a "target" records its title rule plus visible body rows at origin.
     """
     ch = _box_chars()
-    border = "accent" if active else "muted"
+    border = "accent" if active else "border"
     edge = theme_paint(ch["v"], border)
     inner = max(1, width - 4)
     hdr_line = _paint_card_header(title, width, active=active)
@@ -10165,7 +10182,7 @@ def render_card(
         lines.append(_card_rule(
             left_ch, sec_title, right_ch, width, color=border, bold=sec_active,
             info=str(sec.get("info") or ""), title_color="accent" if sec_active else "muted",
-            fill_color="accent" if sec_active else (None if idx == 0 else "muted"),
+            fill_color="accent" if sec_active else (None if idx == 0 else "border"),
         ))
         bar = theme_paint(ch["bar"], "accent") + " " if sec.get("bar") else ""
         body_w = inner - (2 if bar else 0)
@@ -10186,7 +10203,7 @@ def render_card(
 def box_rows(title: str, rows: list[str], width: int, *, active: bool = True) -> list[str]:
     """A single-section rounded card around already windowed rows (pager views such as START SESSION)."""
     ch = _box_chars()
-    border = "accent" if active else "muted"
+    border = "accent" if active else "border"
     edge = theme_paint(ch["v"], border)
     return [
         _card_rule(ch["tl"], title, ch["tr"], width, color=border, bold=active),
@@ -10367,7 +10384,6 @@ PARTS_PANEL = "Script"
 SECTION_TITLES = {"Script": "Input"}
 SECTION_OVERVIEW_ROW_DIVISOR = 3
 SPLIT_PANEL_MIN_COLS = 80
-_RULE_ACTIVE_STYLE = "\033[1m"
 _SESSION_COLUMN_KEYS = frozenset({
     "session", "next-block", "date", "created", "sandbox", "completed", "completed-note",
 })
@@ -10475,9 +10491,7 @@ def section_rule(title: str, cols: int, *, selected: bool) -> str:
         room = max(1, cols - 2 - display_width(f"{ch}{ch}  "))
         head = f"{ch}{ch} {_fit_cell(title, room).rstrip()} "
     rule = head + ch * max(2, cols - display_width(head))
-    if _use_color():
-        return f"{_BORDER_COLOR}{_RULE_ACTIVE_STYLE if selected else ''}{rule}{_ANSI_RESET}"
-    return rule
+    return theme_paint(rule, "accent" if selected else "border", bold=selected)
 
 
 def _single_row(line: str, cols: int) -> str:
@@ -10501,7 +10515,7 @@ def _panel_cell(line: str, width: int) -> str:
 
 def _column_sep() -> str:
     sep = " │ " if _supports_utf8() else " | "
-    return f"{_BORDER_COLOR}{sep}{_ANSI_RESET}" if _use_color() else sep
+    return theme_paint(sep, "border")
 
 
 def _dim_part_row(line: str, width: int) -> str:

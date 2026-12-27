@@ -2,6 +2,7 @@
 """Offline unit tests for src/ui_markdown.py: terminal Markdown rendering of model reasoning."""
 
 import unittest
+import unittest.mock
 
 from helpers import RunBlockTestCase
 
@@ -23,13 +24,12 @@ class TestUiMarkdown(RunBlockTestCase):
     def test_inline_spans_ansi_styles(self):
         m = self.mod
         out = m.render_markdown_inline("a `x` **b** *c* [d](u)", color=True)
-        for sgr, word in ((m._MD_CODE_STYLE, "x"), (m._MD_BOLD_STYLE, "b"),
-                          (m._MD_ITALIC_STYLE, "c"), (m._MD_LINK_STYLE, "d")):
+        for kind, word in (("code", "x"), ("bold", "b"), ("italic", "c"), ("link", "d")):
             with self.subTest(word=word):
-                self.assertEqual(out.count(f"{sgr}{word}{m._ANSI_RESET}"), 1)
+                self.assertEqual(out.count(f"{m._md_sgr(kind)}{word}{m._ANSI_RESET}"), 1)
         self.assertEqual(m.ANSI_RE.sub("", out), "a x b c d (u)")
         nested = m.render_markdown_inline("**bold `code` tail**", color=True)
-        self.assertEqual(nested.count(f"{m._ANSI_RESET}{m._MD_BOLD_STYLE} tail"), 1)
+        self.assertEqual(nested.count(f"{m._ANSI_RESET}{m._md_sgr('bold')} tail"), 1)
 
     def test_identifiers_and_arithmetic_stay_literal(self):
         for text in ("use snake_case_name here", "call _private_helper now", "x = a * b * c",
@@ -63,8 +63,17 @@ class TestUiMarkdown(RunBlockTestCase):
 
     def test_color_styles_headings_and_markers(self):
         m = self.mod
-        self.assertEqual(self.render("# Title", color=True), [f"  {m._MD_HEADING_STYLE}Title{m._ANSI_RESET}"])
-        self.assertEqual(self.render("- item", color=True), [f"  {m._HIGHLIGHT_COLOR}•{m._ANSI_RESET} item"])
+        self.assertEqual(self.render("# Title", color=True), [f"  {m._md_sgr('heading')}Title{m._ANSI_RESET}"])
+        self.assertEqual(self.render("- item", color=True), [f"  {m._md_sgr('marker')}•{m._ANSI_RESET} item"])
+
+    def test_styles_resolve_to_theme_roles(self):
+        m = self.mod
+        with unittest.mock.patch.dict(m.os.environ, {"COLORTERM": "truecolor", "TERM": "xterm"}), \
+                unittest.mock.patch.object(m, "_use_color", return_value=True):
+            self.assertEqual(m._md_sgr("heading"), "\x1b[1m\x1b[38;2;142;192;124m")
+            self.assertEqual(m._md_sgr("code"), m.theme_sgr("sys"))
+        with unittest.mock.patch.object(m, "_use_color", return_value=False):
+            self.assertEqual((m._md_sgr("err"), m._md_sgr("bold")), ("\x1b[31m", "\x1b[1m"))
 
     def test_no_color_env_renders_plain_text(self):
         lines = self.mod.render_markdown_lines("## **Plan**: run `make`", 60, utf8=True)
@@ -82,17 +91,16 @@ class TestRawLineHighlight(RunBlockTestCase):
         m = self.mod
         self._check(
             ["# Plan", "Fix ✗ failing test", "~~~bash", "echo ✓ inside", "~~~", "WARNING: careful", "all OK", "plain"],
-            [m._MD_HEADING_STYLE, m._HL_ERR_STYLE, m._KEY_COLOR, m._MD_CODE_STYLE, m._KEY_COLOR,
-             m._HL_WARN_STYLE, m._HL_OK_STYLE, ""],
+            ["heading", "err", "key", "code", "key", "warn", "ok", ""],
             script=False,
         )
 
     def test_script_comments_and_diff_hunks(self):
         m = self.mod
-        self._check(["#!/bin/bash", "# note", "echo done ✓", "~~~"], ["", m._KEY_COLOR, m._HL_OK_STYLE, ""], script=True)
+        self._check(["#!/bin/bash", "# note", "echo done ✓", "~~~"], ["", "key", "ok", ""], script=True)
         self._check(
             ["diff --git a/x b/x", "--- a/x", "@@ -1 +1 @@", "-old", "+new", "- bullet"],
-            ["", "", m._HL_HUNK_STYLE, m._HL_ERR_STYLE, m._HL_OK_STYLE, m._HL_ERR_STYLE],
+            ["", "", "hunk", "err", "ok", "err"],
             script=False,
         )
         self.assertEqual(self.mod.highlight_raw_lines(["- bullet"], script=False), ["- bullet"])

@@ -236,8 +236,9 @@ class TestUiPager(RunBlockTestCase):
         search.query, search.pending = "needle", 1
         with unittest.mock.patch.object(self.mod, "_use_color", return_value=True):
             frame, top, _ = self.mod._compose_pager_frame(["T"], items, 80, 10, 0, ["Esc: back"], search=search)
+            current = self.mod._search_current_style()
         self.assertEqual((search.index, search.pending, top), (0, 0, 28))
-        self.assertEqual(frame.count(self.mod._SEARCH_CURRENT_STYLE + "needle"), 1)
+        self.assertEqual(frame.count(current + "needle"), 1)
         self.assertEqual(self.mod.ANSI_RE.sub("", frame).count("/needle 1/1 · n/N: match"), 1)
 
         search.query, search.index, search.pending = "zzz", None, 1

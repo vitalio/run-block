@@ -101,9 +101,10 @@ class TestUiLayout(RunBlockTestCase):
 
     def test_theme_color_depth_and_sgr_fallbacks(self):
         self._env(color=True, env={"COLORTERM": "truecolor", "TERM": "xterm"})
-        self.assertEqual(self.mod.theme_sgr("accent"), "\x1b[38;2;0;215;95m")
+        self.assertEqual(self.mod.theme_sgr("accent"), "\x1b[38;2;142;192;124m")
+        self.assertEqual(self.mod.theme_sgr("row", bg=True), "\x1b[48;2;50;48;47m")
         self._env(color=True, env={"COLORTERM": "", "TERM": "xterm-256color"})
-        self.assertEqual(self.mod.theme_sgr("accent", bg=True), "\x1b[48;5;42m")
+        self.assertEqual(self.mod.theme_sgr("accent", bg=True), "\x1b[48;5;150m")
         self.assertEqual(self.mod.theme_row_highlight(), "\x1b[48;5;59m")
         self._env(color=True, env={"COLORTERM": "", "TERM": "xterm"})
         self.assertEqual((self.mod.theme_sgr("err"), self.mod.theme_sgr("err", bg=True)), ("\x1b[31m", "\x1b[41m"))
@@ -111,6 +112,26 @@ class TestUiLayout(RunBlockTestCase):
         self._env(color=False)
         self.assertEqual((self.mod.theme_sgr("accent"), self.mod.theme_row_highlight()), ("", ""))
         self.assertEqual(self.mod.pill_text("s1"), "[s1]")
+        self.assertEqual(self.mod.theme_style("accent"), "\x1b[92m")
+
+    def test_theme_palette_roles(self):
+        roles = {
+            "text": "#d5c4a1", "muted": "#928374", "accent": "#8ec07c", "ok": "#a9b665", "warn": "#d8a657",
+            "err": "#ea6962", "sys": "#7daea3", "usr": "#a9b665", "pill": "#3c3836", "row": "#32302f",
+            "footer": "#1d2021", "border": "#504945", "dark": "#282828",
+        }
+        self.assertEqual({k: v[0] for k, v in self.mod.THEME_PALETTE.items()}, roles)
+        self._env(color=True, env={"COLORTERM": "", "TERM": "xterm"})
+        self.assertEqual((self.mod.theme_sgr("sys"), self.mod.theme_sgr("usr"), self.mod.theme_sgr("border")),
+                         ("\x1b[36m", "\x1b[32m", "\x1b[90m"))
+
+    def test_inactive_card_frame_uses_border_role(self):
+        self._env(color=True, env={"COLORTERM": "truecolor", "TERM": "xterm"})
+        border = self.mod.theme_sgr("border")
+        card = self.mod.render_card("T", [{"title": "A", "rows": ["x"], "height": 1}], 20, 4, active=False)
+        self.assertTrue(card[2].startswith(border))
+        self.assertTrue(card[-1].startswith(border))
+        self.assertEqual("".join(card).count("\x1b[48;"), 0)
 
     def test_footer_line_joins_hints(self):
         self._env(color=False)

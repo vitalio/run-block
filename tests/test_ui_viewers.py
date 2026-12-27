@@ -259,8 +259,9 @@ class TestUiViewers(RunBlockTestCase):
             frame, _, _ = self.mod._build_part_screen(
                 "s1/0", 1, 1, None, ["alpha-line", "beta-line"], 80, 12, 0, can_edit=False, search=search
             )
+            current = self.mod._search_current_style()
         self.assertEqual(search.index, 0)
-        self.assertEqual(frame.count(self.mod._SEARCH_CURRENT_STYLE + "beta"), 1)
+        self.assertEqual(frame.count(current + "beta"), 1)
         self.assertEqual(self._plain(frame).count("/beta 1/1"), 1)
 
     def test_start_session_log_switches_between_bundle_and_part_tabs(self):
