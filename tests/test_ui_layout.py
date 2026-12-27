@@ -176,6 +176,41 @@ class TestUiLayout(RunBlockTestCase):
         self.assertEqual(colored.count("\x1b[1m"), 1)
         self.assertEqual(self.mod.ANSI_RE.sub("", colored).rstrip(), "0:bundle |  1:in  1:out | 2:in 2:out | 2_1:in")
 
+    def test_hit_map_resolves_topmost_rectangle_with_offsets(self):
+        hits = self.mod.HitMap()
+        hits.add(0, 0, 10, 20, "card")
+        hits.add(2, 5, 2, 3, "row")
+        hits.add(3, 3, 0, 4, "empty")
+        self.assertEqual(hits.at(3, 6), ("row", 1, 1))
+        self.assertEqual(hits.at(3, 3), ("card", 3, 3))
+        self.assertIsNone(hits.at(10, 0))
+        self.assertIsNone(self.mod.HitMap().at(0, 0))
+
+    def test_render_card_and_tab_strip_record_hits(self):
+        self._env(color=False)
+        hits = self.mod.HitMap()
+        sections = [
+            {"title": "A", "rows": ["a1", "a2"], "height": 2, "target": "A"},
+            {"title": "B", "rows": ["b1"], "height": 3, "target": "B"},
+            {"title": "C", "rows": [], "height": 0},
+        ]
+        self.mod.render_card("T", sections, 30, 7, active=True, hits=hits, origin=(4, 0))
+        self.assertEqual(hits.at(5, 3), ("A", 0, 3))
+        self.assertEqual(hits.at(7, 0), ("A", 2, 0))
+        self.assertEqual(hits.at(8, 1), ("B", 0, 1))
+        self.assertEqual(hits.at(9, 1), ("B", 1, 1))
+        self.assertIsNone(hits.at(10, 1))
+        tabs = [("0:bundle", "0"), ("1:in", "1"), ("1:out", "1"), ("2:in", "2")]
+        for width in (80, 16):
+            with self.subTest(width=width):
+                hits = self.mod.HitMap()
+                line = self.mod.tab_strip_line(tabs, 2, width, hits=hits, row=3)
+                for idx, (text, _) in enumerate(tabs):
+                    if text in line.replace(f"[{text}]", f" {text} "):
+                        col = line.index(text)
+                        self.assertEqual(hits.at(3, col)[0], ("tab", idx))
+                self.assertIsNone(hits.at(2, line.index("1:out")))
+
     def test_ribbon_card_title_format(self):
         self.assertEqual(self.mod.ribbon_card_title(1, "0"), "[1] Step 0")
         self.assertEqual(

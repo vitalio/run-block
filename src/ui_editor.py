@@ -1,6 +1,12 @@
 # Explicit 1;1H keeps the bare ESC[H frame-start marker unique to pager frames.
-_EDITOR_HANDOFF_ENTER = _ALT_SCROLL_OFF + _ANSI_RESET + "\033[2J\033[1;1H\033[?25h"
-_EDITOR_HANDOFF_EXIT = "\033[?1049h" + _ANSI_RESET + "\033[2J\033[?25l" + _ALT_SCROLL_ON
+def _editor_handoff_enter() -> str:
+    return screen_input_off() + _ANSI_RESET + "\033[2J\033[1;1H\033[?25h"
+
+
+def _editor_handoff_exit() -> str:
+    return "\033[?1049h" + _ANSI_RESET + "\033[2J\033[?25l" + screen_input_on()
+
+
 _LINE_ARG_EDITORS = frozenset({"vi", "vim", "nvim", "view", "nano", "emacs"})
 
 
@@ -13,11 +19,11 @@ class _ExternalEditorScreen:
         self._tty_w = tty_w
 
     def __enter__(self) -> None:
-        self._tty_w.write(_EDITOR_HANDOFF_ENTER)
+        self._tty_w.write(_editor_handoff_enter())
         self._tty_w.flush()
 
     def __exit__(self, *exc_info) -> None:
-        self._tty_w.write(_EDITOR_HANDOFF_EXIT)
+        self._tty_w.write(_editor_handoff_exit())
         self._tty_w.flush()
 
 

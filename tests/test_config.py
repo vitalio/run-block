@@ -117,6 +117,21 @@ class TestConfigSettings(RunBlockTestCase):
         os.environ["RUN_BLOCK_AUTO_CONFIRM_END_BYTES"] = "-5"
         self.assertEqual(self.mod.auto_confirm_end_bytes(), 0)
 
+    def test_mouse_setting_default_validation_and_project_isolation(self):
+        self.assertEqual(self.mod.get_setting("mouse"), ("on", "default"))
+        self.assertTrue(self.mod.mouse_enabled())
+        os.environ["RUN_BLOCK_MOUSE"] = "OFF"
+        self.assertFalse(self.mod.mouse_enabled())
+        os.environ["RUN_BLOCK_MOUSE"] = "maybe"
+        self.assertTrue(self.mod.mouse_enabled())
+        os.environ.pop("RUN_BLOCK_MOUSE")
+        self._write_json(self.proj / ".run-block.json", {"mouse": "off"})
+        self.assertTrue(self.mod.mouse_enabled())
+        with self.assertRaises(ValueError):
+            self.mod.set_config_value("mouse", "maybe")
+        self.mod.set_config_value("mouse", "off")
+        self.assertEqual(self.mod.get_setting("mouse"), ("off", "config"))
+
     def test_auto_confirm_hold_file_setting(self):
         self.assertEqual(self.mod.get_setting("auto_confirm_hold_file"), ("", "default"))
         self.assertFalse(self.mod.auto_confirm_held())

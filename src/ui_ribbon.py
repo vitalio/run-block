@@ -127,8 +127,14 @@ def render_step_card(
     *,
     active: bool,
     empty: frozenset[str] = frozenset(),
+    hits: HitMap | None = None,
+    origin: tuple[int, int] = (0, 0),
 ) -> list[str]:
-    """One Step 0, Input, or Output card of exactly height rows: content-fitted panels."""
+    """One Step 0, Input, or Output card of exactly height rows: content-fitted panels.
+
+    With hits, each panel records a ("panel", name, parts) target whose parts give the part cursor of every
+    visible body row of a Parts table (None for rows outside a part).
+    """
     inner = max(1, width - 4)
     sub = state.sub_index(by_name[PARTS_PANEL])
     focus = ribbon_focus_panel(role, state.focus, sub) if active else None
@@ -159,7 +165,81 @@ def render_step_card(
         _card_section(state, key, ttl, lines, rows[name], active=focus == name, sel=row_sel, wrap_w=wrap_w)
         for name, key, ttl, lines, row_sel, wrap_w in plan
     ]
-    return render_card(title, sections, width, height, active=active)
+    if hits is not None:
+        for sec, (name, key, _, lines, _, _) in zip(sections, plan):
+            is_parts = RIBBON_STEP_PANELS[role][name][0] == PARTS_PANEL
+            parts_at = _part_cursor_rows(lines, state.scroll.get(key, 0), int(sec["height"])) if is_parts else ()
+            sec["target"] = ("panel", name, parts_at)
+    return render_card(title, sections, width, height, active=active, hits=hits, origin=origin)
+
+
+def _part_cursor_rows(lines: list[str], top: int, height: int) -> tuple[int | None, ...]:
+    """Part cursor (1-based) of each body row shown from top, or None above the first part or past the end."""
+    starts = [start for _, start in _find_selectable_part_rows(lines)]
+    out: list[int | None] = []
+    pos = 0
+    for idx in range(top, top + height):
+        while pos < len(starts) and starts[pos] <= idx:
+            pos += 1
+        out.append(pos if pos > 0 and idx < len(lines) else None)
+    return tuple(out)
+
+
+RIBBON_WHEEL_LINES = 3
+
+
+def ribbon_mouse_keys(
+    rib: RibbonState,
+    cards: list[tuple[str, str]],
+    state: PanelState,
+    role: str,
+    hits: HitMap,
+    ev: MouseEvent,
+    clicks: ClickTracker,
+    now: float | None = None,
+) -> list[str]:
+    """Apply one mouse report through the frame's hit map; returns keys for the card loop to replay.
+
+    The wheel moves the focused panel with Up/Down keys (the Parts cursor by one row, other panels by
+    RIBBON_WHEEL_LINES) and scrolls an unfocused panel under the pointer in place. A click on the tab strip
+    jumps to that card; a click on a panel focuses it and selects the clicked part row; a double click replays
+    Enter, which opens the part or expands the panel.
+    """
+    hit = hits.at(ev.row, ev.col)
+    if hit is None:
+        return []
+    target, dy, _ = hit
+    kind = target[0] if isinstance(target, tuple) and target else None
+    wheel = ev.kind in ("wheel_up", "wheel_down")
+    step = "up" if ev.kind == "wheel_up" else "down"
+    if kind == "full":
+        if not wheel:
+            return []
+        return [step] * (1 if state.focus == PARTS_PANEL and state.parts > 0 else RIBBON_WHEEL_LINES)
+    if kind == "tab":
+        if ev.kind == "press" and ev.button == 0 and 0 <= int(target[1]) < len(cards):
+            rib.anchor = cards[int(target[1])]
+            state.fullscreen = state.full_return = None
+        return []
+    if kind != "panel" or target[1] not in RIBBON_STEP_PANELS.get(role, {}):
+        return []
+    name, parts_at = str(target[1]), target[2]
+    panel, col, _ = RIBBON_STEP_PANELS[role][name]
+    focused = ribbon_focus_panel(role, state.focus, state.subs.get(PARTS_PANEL, 0)) == name
+    if wheel:
+        if focused:
+            return [step] * (1 if panel == PARTS_PANEL and state.parts > 0 else RIBBON_WHEEL_LINES)
+        key = ("Output" if col == 1 else PARTS_PANEL) if panel == PARTS_PANEL else panel
+        delta = -RIBBON_WHEEL_LINES if step == "up" else RIBBON_WHEEL_LINES
+        state.scroll[key] = max(0, state.scroll.get(key, 0) + delta)
+        return []
+    if ev.kind != "press" or ev.button != 0:
+        return []
+    taps = clicks.count(ev, time.monotonic() if now is None else now)
+    ribbon_select_panel(state, role, dict(RIBBON_PANELS[role])[name])
+    if 0 <= dy - 1 < len(parts_at) and parts_at[dy - 1] is not None:
+        state.cursor = int(parts_at[dy - 1])
+    return ["enter"] if taps == 2 else []
 
 
 RIBBON_FOCUSES = {
@@ -495,8 +575,11 @@ def render_ribbon(
     width: int,
     height: int,
     content_w: int,
+    *,
+    hits: HitMap | None = None,
+    origin_row: int = 0,
 ) -> list[str]:
-    """The active card of the chain, width columns by height rows."""
+    """The active card of the chain, width columns by height rows, recording panel targets into hits."""
     label, role = cards[active_idx]
     st = ribbon_state_for(rib, label, role)
     by_name = ribbon_card_panels(view, rib, label, role, content_w, head_by_name)
@@ -511,7 +594,10 @@ def render_ribbon(
     title = ribbon_card_title(1, label.split("/", 1)[1], RIBBON_ROLE_NAMES[role],
                               " · ".join(p for p in (status, stats) if p), mark)
     empty = step_card_empty(role, by_name, not_run=status == "not-run")
-    return render_step_card(role, title, by_name, st, columns, sel, width, height, active=True, empty=empty)
+    return render_step_card(
+        role, title, by_name, st, columns, sel, width, height, active=True, empty=empty,
+        hits=hits, origin=(origin_row, 0),
+    )
 
 
 def ribbon_footer_tail(
@@ -580,6 +666,8 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
     toast_key: object = None
     toast_until: float | None = None
     last_parts_focus: object = "init"
+    clicks = ClickTracker()
+    replay: list[str] = []
     if view.status is None:
         view.status = []
     while True:
@@ -680,8 +768,9 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                 view.kind, view.label, sdir=view.resolved_sdir, out_path=view.out_path, script_path=script_now,
                 edit_target=view.edit_target, rc=view.rc, edited=view.cur_edited,
             )[2]
+        hits = HitMap()
         top = session_panel_lines(*session_panel_fields(view, edited=is_edited, context=context), cols)
-        top.append(tab_strip_line(ribbon_tabs(cards), active_idx, cols))
+        top.append(tab_strip_line(ribbon_tabs(cards), active_idx, cols, hits=hits, row=len(top)))
         split_focus = len(cur["subs"]) == 2
         has_full = state.fullscreen == PARTS_PANEL and any(isinstance(s.get("full"), list) for s in cur["subs"])
         now = time.monotonic()
@@ -704,7 +793,9 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         footer_badge = toast_msg
         if state.fullscreen is None:
             body_h = max(6, rows - len(top) - LAYOUT_FOOTER_ROWS)
-            body = render_ribbon(view, rib, cards, active_idx, head_by_name, cols, body_h, content_w)
+            body = render_ribbon(
+                view, rib, cards, active_idx, head_by_name, cols, body_h, content_w, hits=hits, origin_row=len(top)
+            )
             parts_on = state.focus == PARTS_PANEL and state.parts > 0
             tail = ribbon_footer_tail(view, state, actions, parts_on, role=act_role)
             ftr = footer_line(tail, cols, toast=footer_badge, modal=modal_msg)
@@ -745,17 +836,26 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             frame, scroll, vp_rows = _compose_pager_frame(
                 header, items, cols, rows, scroll, tail, **frame_kw, search=search, toast=footer_badge, modal=modal_msg,
             )
+            hits.add(len(header), 0, max(0, rows - len(header) - 1), cols, ("full",))
             if split_h is not None:
                 height = split_h
             else:
                 state.scroll[state.focus] = scroll
                 height = vp_rows
-        view.tty_w.write(frame)
-        view.tty_w.flush()
+        # Queued input (wheel bursts, key repeats, replayed keys) is applied before the next redraw.
+        if first or not (replay or tty_input_pending(view.tty_r)):
+            view.tty_w.write(frame)
+            view.tty_w.flush()
         toast_left = max(0.05, toast_until - time.monotonic()) if toast_until is not None else None
-        key = _read_pager_key(view.tty_r, flush=first, timeout=toast_left, quit_key="quit")
+        if replay:
+            key = replay.pop(0)
+        else:
+            key = _read_pager_key(view.tty_r, flush=first, timeout=toast_left, quit_key="quit", mouse=True)
         first = False
-        if key in ("resize", "tick"):
+        if key == "resize":
+            view.tty_w.write(screen_input_on())
+            continue
+        if key == "tick":
             continue
         if view.confirm is not None:
             pending, view.confirm = view.confirm, None
@@ -768,6 +868,9 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                 return {"action": "back", "edited": view.any_edited}
             elif pending[0] == "copy":
                 view.status = [copy_step_result(pending[2])]
+            continue
+        if isinstance(key, MouseEvent):
+            replay.extend(ribbon_mouse_keys(rib, cards, state, act_role, hits, key, clicks))
             continue
         if state.fullscreen is not None and _handle_search_key(search, key, view.tty_r, view.tty_w):
             continue

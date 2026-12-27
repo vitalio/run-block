@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline unit tests for src/ui_sections.py: step sections, horizontal panels, focus, and part cursor."""
 
+import contextlib
 import io
 import json
 import os
@@ -520,25 +521,68 @@ class TestUiSections(RunBlockTestCase):
     def _step_timings(self):
         return [{"step": 1, "tag": "read", "desc": "ls -la", "duration_ms": 5, "out_line_start": 2, "out_line_end": 2}]
 
-    def test_sections_use_alternate_scroll_without_mouse_tracking(self):
-        with unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True), \
-             unittest.mock.patch.object(self.mod, "_use_color", return_value=False):
-            sdir, script, out = self._step_session()
-            it = iter(["hist_prev", "script", "down", "enter", "enter", "back", "back", "back"])
-            buf = io.StringIO()
-            with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(it)), \
-                 unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 60)):
-                res = self.mod._show_info_view(
-                    title_kind="END STEP", label="s1/1", tty_r=io.StringIO(), tty_w=buf,
-                    sdir=sdir, out_path=out, script_path=script, rc=0, op_timings=self._step_timings(),
-                )
+    def _end_step_view(self, keys, buf, **patches):
+        if getattr(self, "_end_step_session", None) is None:
+            self._end_step_session = self._step_session()
+        sdir, script, out = self._end_step_session
+        with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=keys), \
+             unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 60)), \
+             unittest.mock.patch.multiple(self.mod, **patches) if patches else contextlib.nullcontext():
+            return self.mod._show_info_view(
+                title_kind="END STEP", label="s1/1", tty_r=io.StringIO(), tty_w=buf,
+                sdir=sdir, out_path=out, script_path=script, rc=0, op_timings=self._step_timings(),
+            )
+
+    def test_sections_pointer_mode_follows_mouse_setting(self):
+        modes = (
+            ("off", "\033[?1007h", "\033[?1007l", "\033[?1000h"),
+            ("on", "\033[?1000h\033[?1006h", "\033[?1006l\033[?1000l", "\033[?1007h"),
+        )
+        for mode, on, off, absent in modes:
+            with self.subTest(mouse=mode), \
+                 unittest.mock.patch.dict(os.environ, {"RUN_BLOCK_MOUSE": mode}), \
+                 unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True), \
+                 unittest.mock.patch.object(self.mod, "_use_color", return_value=False):
+                it = iter(["hist_prev", "script", "down", "enter", "enter", "back", "back", "back"])
+                buf = io.StringIO()
+                res = self._end_step_view(lambda *a, **k: next(it), buf)
+                self.assertEqual(res["action"], "back")
+                raw = buf.getvalue()
+                self.assertEqual(raw.count(on), 1)
+                self.assertTrue(raw.endswith(off + "\033[?25h\033[?1049l"))
+                self.assertEqual(raw.count(absent), 0)
+                frames = [self.mod.ANSI_RE.sub("", fr) for fr in raw.split("\x1b[H")[1:]]
+                self.assertGreaterEqual(sum("PART 1/1 · s1/1" in fr for fr in frames), 1)
+
+    def test_sections_coalesce_queued_input_into_one_redraw(self):
+        pending = iter([True, True, False])
+        it = iter(["down", "down", "down", "back"])
+        buf = io.StringIO()
+        res = self._end_step_view(
+            lambda *a, **k: next(it), buf, tty_input_pending=lambda tty_r: next(pending, False),
+        )
         self.assertEqual(res["action"], "back")
-        raw = buf.getvalue()
-        self.assertEqual(raw.count(self.mod._ALT_SCROLL_ON), 1)
-        self.assertTrue(raw.endswith(self.mod._ALT_SCROLL_OFF + "\033[?25h\033[?1049l"))
-        self.assertEqual(raw.count("\033[?1000h"), 0)
-        frames = [self.mod.ANSI_RE.sub("", fr) for fr in raw.split("\x1b[H")[1:]]
-        self.assertGreaterEqual(sum("PART 1/1 · s1/1" in fr for fr in frames), 1)
+        self.assertEqual(buf.getvalue().count("\x1b[H"), 2)
+
+    def test_sections_click_on_tab_strip_jumps_to_card(self):
+        buf = io.StringIO()
+        calls = []
+
+        def frame_rows():
+            return self.mod.ANSI_RE.sub("", buf.getvalue().split("\x1b[H")[-1]).split("\r\n")
+
+        def feed(*a, **k):
+            calls.append(k.get("mouse"))
+            if len(calls) > 1:
+                return "back"
+            rows = frame_rows()
+            row = next(i for i, ln in enumerate(rows) if "1:in" in ln and "1:out" in ln)
+            return self.mod.MouseEvent("press", row, rows[row].index("1:in"), 0)
+
+        res = self._end_step_view(feed, buf)
+        self.assertEqual(res["action"], "back")
+        self.assertEqual(calls, [True, True])
+        self.assertEqual(sum("Step 1: Input" in ln for ln in frame_rows()), 1)
 
 
 class TestHeaderTimestamps(RunBlockTestCase):

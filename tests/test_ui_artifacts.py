@@ -51,7 +51,7 @@ class TestUiArtifacts(RunBlockTestCase):
         self.assertEqual(script.read_text(encoding="utf-8"), "newer\n")
         self.assertEqual((script.parent / "block.orig.sh").read_text(encoding="utf-8"), "old\n")
         self.assertEqual((seen, view.any_edited, view.cur_edited), ([script, script], True, True))
-        self.assertTrue(out.getvalue().startswith(self.mod._EDITOR_HANDOFF_ENTER))
+        self.assertTrue(out.getvalue().startswith(self.mod._editor_handoff_enter()))
         self.assertEqual(out.getvalue().count("\033[?1049l"), 0)
 
     def test_external_edit_without_changes_creates_no_backup(self):

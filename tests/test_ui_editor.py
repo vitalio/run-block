@@ -10,10 +10,15 @@ from helpers import RunBlockTestCase
 
 class TestUiEditor(RunBlockTestCase):
     def test_external_editor_screen_and_line_argument(self):
-        out = io.StringIO()
-        with self.mod._ExternalEditorScreen(out):
-            out.write("X")
-        self.assertEqual(out.getvalue(), self.mod._EDITOR_HANDOFF_ENTER + "X" + self.mod._EDITOR_HANDOFF_EXIT)
+        for mouse, off, on in ((False, "\033[?1007l", "\033[?1007h"), (True, "\033[?1006l\033[?1000l", "\033[?1000h\033[?1006h")):
+            with self.subTest(mouse=mouse), unittest.mock.patch.dict(self.mod._SCREEN_STATE, {"mouse": mouse}):
+                out = io.StringIO()
+                with self.mod._ExternalEditorScreen(out):
+                    out.write("X")
+                enter, exit_ = self.mod._editor_handoff_enter(), self.mod._editor_handoff_exit()
+                self.assertEqual(out.getvalue(), enter + "X" + exit_)
+                self.assertTrue(enter.startswith(off))
+                self.assertTrue(exit_.endswith(on))
         cases = (
             (["/usr/bin/nvim"], 5, ["/usr/bin/nvim", "+5"]),
             (["code", "-w"], 5, ["code", "-w"]),

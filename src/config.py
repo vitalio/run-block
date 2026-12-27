@@ -152,6 +152,7 @@ _SETTING_SPECS: dict[str, tuple] = {
     "pager": ("RUN_BLOCK_PAGER", "cat", _norm_pager, False),
     "shell": ("RUN_BLOCK_SHELL", "bash", _norm_text, False),
     "editor": ("RUN_BLOCK_EDITOR", "auto", _norm_text, False),
+    "mouse": ("RUN_BLOCK_MOUSE", "on", _norm_on_off, False),
     "safety_disable": ("RUN_BLOCK_SAFETY_DISABLE", "", _norm_text, True),
     "safety_rules": ("RUN_BLOCK_SAFETY_RULES", "", _norm_text, True),
     "sandbox": ("RUN_BLOCK_SANDBOX", "off", _norm_sandbox, False),
@@ -461,6 +462,11 @@ def auto_confirm_start() -> bool:
 def auto_confirm_reopen() -> bool:
     """Whether a step run on a completed session reopens it without asking (auto_confirm_reopen=on)."""
     return get_setting("auto_confirm_reopen")[0] == "on" and not auto_confirm_held()
+
+
+def mouse_enabled() -> bool:
+    """Whether fullscreen views track clicks and the wheel (mouse=on) instead of Alternate Scroll (off)."""
+    return get_setting("mouse")[0] == "on"
 
 
 def auto_confirm_allow() -> frozenset:

@@ -126,6 +126,7 @@ HELP_ENV = (
     ("RUN_BLOCK_HANDOFF=clipboard|tool", "Outbound handoff: clipboard copy (default) or model tool bridge without clipboard"),
     ("RUN_BLOCK_CONFIG=PATH", "User config file (default: XDG_CONFIG_HOME/run-block/config.json)"),
     ("RUN_BLOCK_CWD=auto|cwd|PATH", "Working directory (auto prefers piped/session Workdir, project root, or $PWD)"),
+    ("RUN_BLOCK_MOUSE=on|off", "Fullscreen views: wheel scrolls the panel under the pointer, clicks focus and select, Shift+drag selects text; off keeps Alternate Scroll (default on)"),
     ("RUN_BLOCK_PAGER=cat|inherit", "Non-interactive pager for child steps (PAGER, GIT_PAGER, GH_PAGER, MANPAGER, ...; inherit/off keeps parent env)"),
     ("VISUAL / EDITOR", "External editor for e(dit), p(rompt), and m(eta) inside i(nfo) (keeps *.orig backups)"),
 )
@@ -285,6 +286,7 @@ _SETTING_SPECS: dict[str, tuple] = {
     "pager": ("RUN_BLOCK_PAGER", "cat", _norm_pager, False),
     "shell": ("RUN_BLOCK_SHELL", "bash", _norm_text, False),
     "editor": ("RUN_BLOCK_EDITOR", "auto", _norm_text, False),
+    "mouse": ("RUN_BLOCK_MOUSE", "on", _norm_on_off, False),
     "safety_disable": ("RUN_BLOCK_SAFETY_DISABLE", "", _norm_text, True),
     "safety_rules": ("RUN_BLOCK_SAFETY_RULES", "", _norm_text, True),
     "sandbox": ("RUN_BLOCK_SANDBOX", "off", _norm_sandbox, False),
@@ -594,6 +596,11 @@ def auto_confirm_start() -> bool:
 def auto_confirm_reopen() -> bool:
     """Whether a step run on a completed session reopens it without asking (auto_confirm_reopen=on)."""
     return get_setting("auto_confirm_reopen")[0] == "on" and not auto_confirm_held()
+
+
+def mouse_enabled() -> bool:
+    """Whether fullscreen views track clicks and the wheel (mouse=on) instead of Alternate Scroll (off)."""
+    return get_setting("mouse")[0] == "on"
 
 
 def auto_confirm_allow() -> frozenset:
@@ -7558,17 +7565,71 @@ def _parse_pager_line(line: str) -> str:
 
 _ALT_SCROLL_ON = "\033[?1007h"
 _ALT_SCROLL_OFF = "\033[?1007l"
+# SGR click and wheel tracking without drag reports, so Shift+drag keeps native text selection.
+_MOUSE_ON = "\033[?1000h\033[?1006h"
+_MOUSE_OFF = "\033[?1006l\033[?1000l"
+_SCREEN_ENTER = "\033[?1049h\033[?25l"
+_SCREEN_LEAVE = "\033[?25h\033[?1049l"
+# Pointer mode chosen when the alternate screen was entered, and the SIGTSTP handler it replaced.
+_SCREEN_STATE: dict[str, object] = {"mouse": False, "prev_tstp": None}
+
+
+def screen_input_on() -> str:
+    """Pointer mode sequence of the active fullscreen view: SGR mouse tracking, else Alternate Scroll."""
+    return _MOUSE_ON if _SCREEN_STATE["mouse"] else _ALT_SCROLL_ON
+
+
+def screen_input_off() -> str:
+    """Sequence that disables the pointer mode enabled by screen_input_on()."""
+    return _MOUSE_OFF if _SCREEN_STATE["mouse"] else _ALT_SCROLL_OFF
+
+
+def _install_suspend_handler(tty_w) -> None:
+    """Leave the alternate screen and pointer mode around a job-control stop, then reclaim both on resume."""
+    sig = getattr(signal, "SIGTSTP", None)
+    if sig is None:
+        return
+
+    def on_suspend(signum, frame) -> None:
+        tty_w.write(screen_input_off() + _SCREEN_LEAVE)
+        tty_w.flush()
+        signal.signal(sig, signal.SIG_DFL)
+        os.kill(os.getpid(), sig)
+        signal.signal(sig, on_suspend)
+        tty_w.write(_SCREEN_ENTER + screen_input_on())
+        tty_w.flush()
+
+    try:
+        prev = signal.signal(sig, on_suspend)
+    except (ValueError, OSError):
+        return
+    _SCREEN_STATE["prev_tstp"] = (sig, prev)
+
+
+def _restore_suspend_handler() -> None:
+    saved = _SCREEN_STATE["prev_tstp"]
+    _SCREEN_STATE["prev_tstp"] = None
+    if saved is None:
+        return
+    sig, prev = saved
+    try:
+        signal.signal(sig, prev if prev is not None else signal.SIG_DFL)
+    except (ValueError, OSError):
+        pass
 
 
 def alt_screen_enter(tty_w) -> None:
-    """Switch to the alternate screen and hide the cursor."""
-    tty_w.write("\033[?1049h\033[?25l" + _ALT_SCROLL_ON)
+    """Switch to the alternate screen, hide the cursor, and enable the configured pointer mode."""
+    _SCREEN_STATE["mouse"] = mouse_enabled()
+    tty_w.write(_SCREEN_ENTER + screen_input_on())
     tty_w.flush()
+    _install_suspend_handler(tty_w)
 
 
 def alt_screen_release(tty_w) -> None:
     """Leave the alternate screen; the main buffer comes back untouched."""
-    tty_w.write(_ALT_SCROLL_OFF + "\033[?25h\033[?1049l")
+    _restore_suspend_handler()
+    tty_w.write(screen_input_off() + _SCREEN_LEAVE)
     tty_w.flush()
 
 
@@ -7585,24 +7646,136 @@ _PAGER_ESC_KEYS = {
     b"[H": "home", b"OH": "home", b"[1~": "home", b"[7~": "home",
     b"[F": "end", b"OF": "end", b"[4~": "end", b"[8~": "end",
 }
-_ESC_SEQ_MAX = 16
+_ESC_SEQ_MAX = 24
+_ESC_TAIL_S = 0.05
+_SGR_MOUSE_RE = re.compile(rb"\[<(\d{1,4});(\d{1,5});(\d{1,5})([Mm])")
+# One byte read ahead per TTY fd while telling a bare "[" key from an orphaned SGR mouse tail.
+_PENDING_BYTE: dict[int, bytes] = {}
 
 
-def _read_escape_seq(fd: int) -> bytes:
-    """Read one CSI/SS3 sequence after ESC, leaving queued keys (wheel bursts under ?1007h) unread."""
-    seq = os.read(fd, 1)
-    if seq == b"O":
-        return seq + os.read(fd, 1)
-    if seq != b"[":
-        return seq
-    while len(seq) < _ESC_SEQ_MAX:
-        ch = os.read(fd, 1)
+class MouseEvent:
+    """One SGR mouse report: kind is wheel_up, wheel_down, press, or release; row and col are 0-based."""
+
+    __slots__ = ("kind", "row", "col", "button")
+
+    def __init__(self, kind: str, row: int, col: int, button: int = 0) -> None:
+        self.kind, self.row, self.col, self.button = kind, row, col, button
+
+    def _key(self) -> tuple[str, int, int, int]:
+        return (self.kind, self.row, self.col, self.button)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, MouseEvent) and self._key() == other._key()
+
+    def __hash__(self) -> int:
+        return hash(self._key())
+
+    def __repr__(self) -> str:
+        return f"MouseEvent({self.kind!r}, {self.row}, {self.col}, {self.button})"
+
+
+def parse_sgr_mouse(seq: bytes) -> MouseEvent | None:
+    """Decode a CSI "[<b;x;yM" / "[<b;x;ym" report; motion, horizontal wheel, and malformed input give None."""
+    m = _SGR_MOUSE_RE.fullmatch(seq)
+    if m is None:
+        return None
+    code, col, row = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if col < 1 or row < 1 or code & 32:
+        return None
+    base = code & ~(4 | 8 | 16)
+    if base & 64:
+        if base not in (64, 65) or m.group(4) != b"M":
+            return None
+        return MouseEvent("wheel_up" if base == 64 else "wheel_down", row - 1, col - 1, base)
+    if base & 128 or base == 3:
+        return None
+    return MouseEvent("press" if m.group(4) == b"M" else "release", row - 1, col - 1, base)
+
+
+def _read_byte(fd: int) -> bytes:
+    held = _PENDING_BYTE.pop(fd, None)
+    return held if held is not None else os.read(fd, 1)
+
+
+def _byte_ready(fd: int, timeout: float) -> bool:
+    if fd in _PENDING_BYTE:
+        return True
+    try:
+        rlist, _, _ = select.select([fd], [], [], timeout)
+    except (InterruptedError, OSError):
+        return False
+    return bool(rlist)
+
+
+def _read_csi_tail(fd: int, seq: bytes) -> bytes:
+    """Read a CSI sequence up to its final byte; a stalled or overlong one is consumed and returned partial."""
+    while _byte_ready(fd, _ESC_TAIL_S):
+        ch = _read_byte(fd)
         if not ch:
             break
         seq += ch
         if 0x40 <= ch[0] <= 0x7E:
+            return seq
+        if len(seq) >= _ESC_SEQ_MAX:
+            for _ in range(256):
+                if not _byte_ready(fd, 0):
+                    break
+                ch = _read_byte(fd)
+                if not ch or 0x40 <= ch[0] <= 0x7E:
+                    break
             break
     return seq
+
+
+def _read_escape_seq(fd: int) -> bytes:
+    """Read one CSI/SS3 sequence after ESC, leaving queued keys and mouse reports unread."""
+    if not _byte_ready(fd, _ESC_TAIL_S):
+        return b""
+    seq = _read_byte(fd)
+    if seq == b"O":
+        return seq + (_read_byte(fd) if _byte_ready(fd, _ESC_TAIL_S) else b"")
+    if seq != b"[":
+        return seq
+    return _read_csi_tail(fd, seq)
+
+
+def _swallow_orphan_sgr(fd: int, ch: bytes) -> bool:
+    """True after consuming the "[<b;x;yM" tail of a mouse report whose ESC was already taken as a bare Esc."""
+    if ch != b"[" or not _byte_ready(fd, 0):
+        return False
+    nxt = _read_byte(fd)
+    if nxt != b"<":
+        if nxt:
+            _PENDING_BYTE[fd] = nxt
+        return False
+    _read_csi_tail(fd, b"[<")
+    return True
+
+
+def tty_input_pending(tty_r) -> bool:
+    """True when keys or mouse reports already wait on the TTY (checked in raw mode so partial lines count)."""
+    with _RawTty(tty_r) as fd:
+        return fd is not None and _byte_ready(fd, 0)
+
+
+DOUBLE_CLICK_S = 0.4
+
+
+class ClickTracker:
+    """Counts presses: a press repeating the previous one on the same cell within DOUBLE_CLICK_S is a double."""
+
+    __slots__ = ("_last",)
+
+    def __init__(self) -> None:
+        self._last: tuple[tuple[int, int, int], float] | None = None
+
+    def count(self, ev: MouseEvent, now: float) -> int:
+        cell = (ev.button, ev.row, ev.col)
+        if self._last is not None and self._last[0] == cell and now - self._last[1] <= DOUBLE_CLICK_S:
+            self._last = None
+            return 2
+        self._last = (cell, now)
+        return 1
 
 
 class _RawTty:
@@ -7647,21 +7820,26 @@ def _read_pager_key(
     flush: bool = False,
     timeout: float | None = None,
     quit_key: str = "back",
-) -> str:
+    mouse: bool = False,
+) -> str | MouseEvent:
     """Read one pager key; "resize" on SIGWINCH, "tick" when timeout elapses.
 
     Raw q / Ctrl-C return ``quit_key`` so the fullscreen step views can confirm before leaving; i returns "info"
-    (fullscreen views never exit on it) and end of input returns "back".
+    (fullscreen views never exit on it) and end of input returns "back". With ``mouse`` presses and wheel
+    notches come back as MouseEvent; otherwise a wheel notch reads as "up" / "down" and clicks are dropped.
+    Malformed or partial escape and mouse sequences are consumed without producing a key.
     """
     if flush:
         flush_tty_input(tty_r)
     with _RawTty(tty_r) as fd:
         if fd is None:
             return _parse_pager_line(tty_r.readline())
+        if flush:
+            _PENDING_BYTE.pop(fd, None)
         with _SigwinchWatcher() as win_fd:
             waits = [x for x in (fd, win_fd) if x is not None]
             while True:
-                if len(waits) > 1 or timeout is not None:
+                if fd not in _PENDING_BYTE and (len(waits) > 1 or timeout is not None):
                     try:
                         rlist, _, _ = select.select(waits, [], [], timeout)
                     except (InterruptedError, OSError):
@@ -7673,9 +7851,11 @@ def _read_pager_key(
                         if not rlist:
                             return "tick"
                         continue
-                ch = os.read(fd, 1)
+                ch = _read_byte(fd)
                 if not ch:
                     return "back"
+                if _swallow_orphan_sgr(fd, ch):
+                    continue
                 if ch == b"\t":
                     return "tab"
                 if ch in (b"j", b"J", b"\x0e"):
@@ -7733,12 +7913,18 @@ def _read_pager_key(
                 if ch in (b"i", b"I"):
                     return "info"
                 if ch == b"\x1b":
-                    rlist, _, _ = select.select([fd], [], [], 0.05)
-                    if not rlist:
+                    if not _byte_ready(fd, _ESC_TAIL_S):
                         return "esc"
                     seq = _read_escape_seq(fd)
                     if seq in _PAGER_ESC_KEYS:
                         return _PAGER_ESC_KEYS[seq]
+                    ev = parse_sgr_mouse(seq)
+                    if ev is None or ev.kind == "release":
+                        continue
+                    if mouse:
+                        return ev
+                    if ev.kind in ("wheel_up", "wheel_down"):
+                        return "up" if ev.kind == "wheel_up" else "down"
 
 
 def _apply_pager_scroll(key: str, scroll_top: int, viewport_rows: int) -> int | None:
@@ -7934,7 +8120,9 @@ def _read_utf8_char(fd: int, first: bytes) -> str:
 
 
 def _read_text_key(fd: int) -> str:
-    ch = os.read(fd, 1)
+    ch = _read_byte(fd)
+    if _swallow_orphan_sgr(fd, ch):
+        return ""
     if not ch or ch == b"\x03":
         return "esc"
     if ch in (b"\r", b"\n"):
@@ -7944,10 +8132,9 @@ def _read_text_key(fd: int) -> str:
     if ch == b"\x15":
         return "kill"
     if ch == b"\x1b":
-        rlist, _, _ = select.select([fd], [], [], 0.05)
-        if not rlist:
+        if not _byte_ready(fd, _ESC_TAIL_S):
             return "esc"
-        os.read(fd, 32)
+        _read_escape_seq(fd)
         return ""
     if ch[0] < 0x20:
         return ""
@@ -8018,8 +8205,14 @@ def _handle_search_key(search: PagerSearch | None, key: str, tty_r, tty_w) -> bo
 
 
 # Explicit 1;1H keeps the bare ESC[H frame-start marker unique to pager frames.
-_EDITOR_HANDOFF_ENTER = _ALT_SCROLL_OFF + _ANSI_RESET + "\033[2J\033[1;1H\033[?25h"
-_EDITOR_HANDOFF_EXIT = "\033[?1049h" + _ANSI_RESET + "\033[2J\033[?25l" + _ALT_SCROLL_ON
+def _editor_handoff_enter() -> str:
+    return screen_input_off() + _ANSI_RESET + "\033[2J\033[1;1H\033[?25h"
+
+
+def _editor_handoff_exit() -> str:
+    return "\033[?1049h" + _ANSI_RESET + "\033[2J\033[?25l" + screen_input_on()
+
+
 _LINE_ARG_EDITORS = frozenset({"vi", "vim", "nvim", "view", "nano", "emacs"})
 
 
@@ -8032,11 +8225,11 @@ class _ExternalEditorScreen:
         self._tty_w = tty_w
 
     def __enter__(self) -> None:
-        self._tty_w.write(_EDITOR_HANDOFF_ENTER)
+        self._tty_w.write(_editor_handoff_enter())
         self._tty_w.flush()
 
     def __exit__(self, *exc_info) -> None:
-        self._tty_w.write(_EDITOR_HANDOFF_EXIT)
+        self._tty_w.write(_editor_handoff_exit())
         self._tty_w.flush()
 
 
@@ -9918,13 +10111,43 @@ def _paint_card_header(title: str, width: int, *, active: bool) -> str:
     return out + pad
 
 
-def render_card(title: str, sections: list[dict[str, object]], width: int, height: int, *, active: bool) -> list[str]:
+class HitMap:
+    """Click targets of one frame: screen rectangles (0-based row and column) mapped to targets; later rectangles win."""
+
+    __slots__ = ("_rects",)
+
+    def __init__(self) -> None:
+        self._rects: list[tuple[int, int, int, int, object]] = []
+
+    def add(self, row: int, col: int, height: int, width: int, target: object) -> None:
+        if height > 0 and width > 0:
+            self._rects.append((row, col, height, width, target))
+
+    def at(self, row: int, col: int) -> tuple[object, int, int] | None:
+        """(target, row offset, column offset) of the topmost rectangle containing the cell, else None."""
+        for top, left, height, width, target in reversed(self._rects):
+            if top <= row < top + height and left <= col < left + width:
+                return target, row - top, col - left
+        return None
+
+
+def render_card(
+    title: str,
+    sections: list[dict[str, object]],
+    width: int,
+    height: int,
+    *,
+    active: bool,
+    hits: HitMap | None = None,
+    origin: tuple[int, int] = (0, 0),
+) -> list[str]:
     """Rounded card of exactly height rows by width columns.
 
     Row 0 is the 1-line card header above the box; the first section title is integrated directly into the
     top border rule so there is never a double top horizontal rule. The outer frame (top, sides, divider
     T-junctions, bottom) takes the card color, inactive internal divider rules stay muted, and the active
     panel highlights both its title badge and its divider rule in accent; a section of height 0 collapses.
+    With hits, each section carrying a "target" records its title rule plus visible body rows at origin.
     """
     ch = _box_chars()
     border = "accent" if active else "muted"
@@ -9938,6 +10161,7 @@ def render_card(title: str, sections: list[dict[str, object]], width: int, heigh
         sec_active = active and bool(sec.get("active"))
         sec_title = str(sec["title"])
         left_ch, right_ch = (ch["tl"], ch["tr"]) if idx == 0 else (ch["lt"], ch["rt"])
+        sec_row = len(lines)
         lines.append(_card_rule(
             left_ch, sec_title, right_ch, width, color=border, bold=sec_active,
             info=str(sec.get("info") or ""), title_color="accent" if sec_active else "muted",
@@ -9949,6 +10173,9 @@ def render_card(title: str, sections: list[dict[str, object]], width: int, heigh
         height_s = int(sec.get("height") or 0)
         for row in (rows + [""] * height_s)[:height_s]:
             lines.append(f"{edge} {bar}{layout_fit(row, body_w)} {edge}")
+        if hits is not None and sec.get("target") is not None:
+            shown_h = max(0, min(1 + height_s, height - 1 - sec_row))
+            hits.add(origin[0] + sec_row, origin[1], shown_h, width, sec["target"])
     lines = lines[: max(0, height - 1)]
     while len(lines) < height - 1:
         lines.append(f"{edge} {' ' * inner} {edge}")
@@ -9975,11 +10202,14 @@ def ribbon_card_title(slot: int, step: str, role: str = "", stats: str = "", mar
     return text + (f" · {stats}" if stats else "")
 
 
-def tab_strip_line(tabs: list[tuple[str, str]], active: int, width: int) -> str:
+def tab_strip_line(
+    tabs: list[tuple[str, str]], active: int, width: int, *, hits: HitMap | None = None, row: int = 0
+) -> str:
     """Tab strip row of width columns over (text, group) tabs: " | " separates groups and " " tabs of one group.
 
     The active tab is highlighted (bracketed without color) and the rest dimmed; when the chain does not fit,
-    a window around the active tab is shown with "< " / " >" markers on the cut sides.
+    a window around the active tab is shown with "< " / " >" markers on the cut sides. With hits, every shown
+    tab records a ("tab", index) target on screen row ``row``.
     """
     if not tabs or width <= 0:
         return layout_fit("", width)
@@ -10013,16 +10243,22 @@ def tab_strip_line(tabs: list[tuple[str, str]], active: int, width: int) -> str:
         if not moved:
             break
         grow_right = not grow_right
-    row = theme_paint("< ", "muted") if lo > 0 else ""
+    line = theme_paint("< ", "muted") if lo > 0 else ""
+    col = 2 if lo > 0 else 0
     for idx in range(lo, hi + 1):
         if idx > lo:
-            row += theme_paint(seps[idx], "muted")
+            line += theme_paint(seps[idx], "muted")
+            col += len(seps[idx])
         if idx == active:
-            row += theme_paint(texts[idx], "dark", "accent", bold=True)
+            line += theme_paint(texts[idx], "dark", "accent", bold=True)
         else:
-            row += theme_paint(texts[idx], "muted")
-    row += theme_paint(" >", "muted") if hi < total - 1 else ""
-    return layout_fit(row, width)
+            line += theme_paint(texts[idx], "muted")
+        tab_w = _vis_w(texts[idx])
+        if hits is not None:
+            hits.add(row, col, 1, min(tab_w, width - col), ("tab", idx))
+        col += tab_w
+    line += theme_paint(" >", "muted") if hi < total - 1 else ""
+    return layout_fit(line, width)
 
 
 def pill_text(text: str, tone: str = "pill") -> str:
@@ -11171,8 +11407,14 @@ def render_step_card(
     *,
     active: bool,
     empty: frozenset[str] = frozenset(),
+    hits: HitMap | None = None,
+    origin: tuple[int, int] = (0, 0),
 ) -> list[str]:
-    """One Step 0, Input, or Output card of exactly height rows: content-fitted panels."""
+    """One Step 0, Input, or Output card of exactly height rows: content-fitted panels.
+
+    With hits, each panel records a ("panel", name, parts) target whose parts give the part cursor of every
+    visible body row of a Parts table (None for rows outside a part).
+    """
     inner = max(1, width - 4)
     sub = state.sub_index(by_name[PARTS_PANEL])
     focus = ribbon_focus_panel(role, state.focus, sub) if active else None
@@ -11203,7 +11445,81 @@ def render_step_card(
         _card_section(state, key, ttl, lines, rows[name], active=focus == name, sel=row_sel, wrap_w=wrap_w)
         for name, key, ttl, lines, row_sel, wrap_w in plan
     ]
-    return render_card(title, sections, width, height, active=active)
+    if hits is not None:
+        for sec, (name, key, _, lines, _, _) in zip(sections, plan):
+            is_parts = RIBBON_STEP_PANELS[role][name][0] == PARTS_PANEL
+            parts_at = _part_cursor_rows(lines, state.scroll.get(key, 0), int(sec["height"])) if is_parts else ()
+            sec["target"] = ("panel", name, parts_at)
+    return render_card(title, sections, width, height, active=active, hits=hits, origin=origin)
+
+
+def _part_cursor_rows(lines: list[str], top: int, height: int) -> tuple[int | None, ...]:
+    """Part cursor (1-based) of each body row shown from top, or None above the first part or past the end."""
+    starts = [start for _, start in _find_selectable_part_rows(lines)]
+    out: list[int | None] = []
+    pos = 0
+    for idx in range(top, top + height):
+        while pos < len(starts) and starts[pos] <= idx:
+            pos += 1
+        out.append(pos if pos > 0 and idx < len(lines) else None)
+    return tuple(out)
+
+
+RIBBON_WHEEL_LINES = 3
+
+
+def ribbon_mouse_keys(
+    rib: RibbonState,
+    cards: list[tuple[str, str]],
+    state: PanelState,
+    role: str,
+    hits: HitMap,
+    ev: MouseEvent,
+    clicks: ClickTracker,
+    now: float | None = None,
+) -> list[str]:
+    """Apply one mouse report through the frame's hit map; returns keys for the card loop to replay.
+
+    The wheel moves the focused panel with Up/Down keys (the Parts cursor by one row, other panels by
+    RIBBON_WHEEL_LINES) and scrolls an unfocused panel under the pointer in place. A click on the tab strip
+    jumps to that card; a click on a panel focuses it and selects the clicked part row; a double click replays
+    Enter, which opens the part or expands the panel.
+    """
+    hit = hits.at(ev.row, ev.col)
+    if hit is None:
+        return []
+    target, dy, _ = hit
+    kind = target[0] if isinstance(target, tuple) and target else None
+    wheel = ev.kind in ("wheel_up", "wheel_down")
+    step = "up" if ev.kind == "wheel_up" else "down"
+    if kind == "full":
+        if not wheel:
+            return []
+        return [step] * (1 if state.focus == PARTS_PANEL and state.parts > 0 else RIBBON_WHEEL_LINES)
+    if kind == "tab":
+        if ev.kind == "press" and ev.button == 0 and 0 <= int(target[1]) < len(cards):
+            rib.anchor = cards[int(target[1])]
+            state.fullscreen = state.full_return = None
+        return []
+    if kind != "panel" or target[1] not in RIBBON_STEP_PANELS.get(role, {}):
+        return []
+    name, parts_at = str(target[1]), target[2]
+    panel, col, _ = RIBBON_STEP_PANELS[role][name]
+    focused = ribbon_focus_panel(role, state.focus, state.subs.get(PARTS_PANEL, 0)) == name
+    if wheel:
+        if focused:
+            return [step] * (1 if panel == PARTS_PANEL and state.parts > 0 else RIBBON_WHEEL_LINES)
+        key = ("Output" if col == 1 else PARTS_PANEL) if panel == PARTS_PANEL else panel
+        delta = -RIBBON_WHEEL_LINES if step == "up" else RIBBON_WHEEL_LINES
+        state.scroll[key] = max(0, state.scroll.get(key, 0) + delta)
+        return []
+    if ev.kind != "press" or ev.button != 0:
+        return []
+    taps = clicks.count(ev, time.monotonic() if now is None else now)
+    ribbon_select_panel(state, role, dict(RIBBON_PANELS[role])[name])
+    if 0 <= dy - 1 < len(parts_at) and parts_at[dy - 1] is not None:
+        state.cursor = int(parts_at[dy - 1])
+    return ["enter"] if taps == 2 else []
 
 
 RIBBON_FOCUSES = {
@@ -11539,8 +11855,11 @@ def render_ribbon(
     width: int,
     height: int,
     content_w: int,
+    *,
+    hits: HitMap | None = None,
+    origin_row: int = 0,
 ) -> list[str]:
-    """The active card of the chain, width columns by height rows."""
+    """The active card of the chain, width columns by height rows, recording panel targets into hits."""
     label, role = cards[active_idx]
     st = ribbon_state_for(rib, label, role)
     by_name = ribbon_card_panels(view, rib, label, role, content_w, head_by_name)
@@ -11555,7 +11874,10 @@ def render_ribbon(
     title = ribbon_card_title(1, label.split("/", 1)[1], RIBBON_ROLE_NAMES[role],
                               " · ".join(p for p in (status, stats) if p), mark)
     empty = step_card_empty(role, by_name, not_run=status == "not-run")
-    return render_step_card(role, title, by_name, st, columns, sel, width, height, active=True, empty=empty)
+    return render_step_card(
+        role, title, by_name, st, columns, sel, width, height, active=True, empty=empty,
+        hits=hits, origin=(origin_row, 0),
+    )
 
 
 def ribbon_footer_tail(
@@ -11624,6 +11946,8 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
     toast_key: object = None
     toast_until: float | None = None
     last_parts_focus: object = "init"
+    clicks = ClickTracker()
+    replay: list[str] = []
     if view.status is None:
         view.status = []
     while True:
@@ -11724,8 +12048,9 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                 view.kind, view.label, sdir=view.resolved_sdir, out_path=view.out_path, script_path=script_now,
                 edit_target=view.edit_target, rc=view.rc, edited=view.cur_edited,
             )[2]
+        hits = HitMap()
         top = session_panel_lines(*session_panel_fields(view, edited=is_edited, context=context), cols)
-        top.append(tab_strip_line(ribbon_tabs(cards), active_idx, cols))
+        top.append(tab_strip_line(ribbon_tabs(cards), active_idx, cols, hits=hits, row=len(top)))
         split_focus = len(cur["subs"]) == 2
         has_full = state.fullscreen == PARTS_PANEL and any(isinstance(s.get("full"), list) for s in cur["subs"])
         now = time.monotonic()
@@ -11748,7 +12073,9 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         footer_badge = toast_msg
         if state.fullscreen is None:
             body_h = max(6, rows - len(top) - LAYOUT_FOOTER_ROWS)
-            body = render_ribbon(view, rib, cards, active_idx, head_by_name, cols, body_h, content_w)
+            body = render_ribbon(
+                view, rib, cards, active_idx, head_by_name, cols, body_h, content_w, hits=hits, origin_row=len(top)
+            )
             parts_on = state.focus == PARTS_PANEL and state.parts > 0
             tail = ribbon_footer_tail(view, state, actions, parts_on, role=act_role)
             ftr = footer_line(tail, cols, toast=footer_badge, modal=modal_msg)
@@ -11789,17 +12116,26 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             frame, scroll, vp_rows = _compose_pager_frame(
                 header, items, cols, rows, scroll, tail, **frame_kw, search=search, toast=footer_badge, modal=modal_msg,
             )
+            hits.add(len(header), 0, max(0, rows - len(header) - 1), cols, ("full",))
             if split_h is not None:
                 height = split_h
             else:
                 state.scroll[state.focus] = scroll
                 height = vp_rows
-        view.tty_w.write(frame)
-        view.tty_w.flush()
+        # Queued input (wheel bursts, key repeats, replayed keys) is applied before the next redraw.
+        if first or not (replay or tty_input_pending(view.tty_r)):
+            view.tty_w.write(frame)
+            view.tty_w.flush()
         toast_left = max(0.05, toast_until - time.monotonic()) if toast_until is not None else None
-        key = _read_pager_key(view.tty_r, flush=first, timeout=toast_left, quit_key="quit")
+        if replay:
+            key = replay.pop(0)
+        else:
+            key = _read_pager_key(view.tty_r, flush=first, timeout=toast_left, quit_key="quit", mouse=True)
         first = False
-        if key in ("resize", "tick"):
+        if key == "resize":
+            view.tty_w.write(screen_input_on())
+            continue
+        if key == "tick":
             continue
         if view.confirm is not None:
             pending, view.confirm = view.confirm, None
@@ -11812,6 +12148,9 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
                 return {"action": "back", "edited": view.any_edited}
             elif pending[0] == "copy":
                 view.status = [copy_step_result(pending[2])]
+            continue
+        if isinstance(key, MouseEvent):
+            replay.extend(ribbon_mouse_keys(rib, cards, state, act_role, hits, key, clicks))
             continue
         if state.fullscreen is not None and _handle_search_key(search, key, view.tty_r, view.tty_w):
             continue

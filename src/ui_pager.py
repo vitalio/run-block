@@ -66,17 +66,71 @@ def _parse_pager_line(line: str) -> str:
 
 _ALT_SCROLL_ON = "\033[?1007h"
 _ALT_SCROLL_OFF = "\033[?1007l"
+# SGR click and wheel tracking without drag reports, so Shift+drag keeps native text selection.
+_MOUSE_ON = "\033[?1000h\033[?1006h"
+_MOUSE_OFF = "\033[?1006l\033[?1000l"
+_SCREEN_ENTER = "\033[?1049h\033[?25l"
+_SCREEN_LEAVE = "\033[?25h\033[?1049l"
+# Pointer mode chosen when the alternate screen was entered, and the SIGTSTP handler it replaced.
+_SCREEN_STATE: dict[str, object] = {"mouse": False, "prev_tstp": None}
+
+
+def screen_input_on() -> str:
+    """Pointer mode sequence of the active fullscreen view: SGR mouse tracking, else Alternate Scroll."""
+    return _MOUSE_ON if _SCREEN_STATE["mouse"] else _ALT_SCROLL_ON
+
+
+def screen_input_off() -> str:
+    """Sequence that disables the pointer mode enabled by screen_input_on()."""
+    return _MOUSE_OFF if _SCREEN_STATE["mouse"] else _ALT_SCROLL_OFF
+
+
+def _install_suspend_handler(tty_w) -> None:
+    """Leave the alternate screen and pointer mode around a job-control stop, then reclaim both on resume."""
+    sig = getattr(signal, "SIGTSTP", None)
+    if sig is None:
+        return
+
+    def on_suspend(signum, frame) -> None:
+        tty_w.write(screen_input_off() + _SCREEN_LEAVE)
+        tty_w.flush()
+        signal.signal(sig, signal.SIG_DFL)
+        os.kill(os.getpid(), sig)
+        signal.signal(sig, on_suspend)
+        tty_w.write(_SCREEN_ENTER + screen_input_on())
+        tty_w.flush()
+
+    try:
+        prev = signal.signal(sig, on_suspend)
+    except (ValueError, OSError):
+        return
+    _SCREEN_STATE["prev_tstp"] = (sig, prev)
+
+
+def _restore_suspend_handler() -> None:
+    saved = _SCREEN_STATE["prev_tstp"]
+    _SCREEN_STATE["prev_tstp"] = None
+    if saved is None:
+        return
+    sig, prev = saved
+    try:
+        signal.signal(sig, prev if prev is not None else signal.SIG_DFL)
+    except (ValueError, OSError):
+        pass
 
 
 def alt_screen_enter(tty_w) -> None:
-    """Switch to the alternate screen and hide the cursor."""
-    tty_w.write("\033[?1049h\033[?25l" + _ALT_SCROLL_ON)
+    """Switch to the alternate screen, hide the cursor, and enable the configured pointer mode."""
+    _SCREEN_STATE["mouse"] = mouse_enabled()
+    tty_w.write(_SCREEN_ENTER + screen_input_on())
     tty_w.flush()
+    _install_suspend_handler(tty_w)
 
 
 def alt_screen_release(tty_w) -> None:
     """Leave the alternate screen; the main buffer comes back untouched."""
-    tty_w.write(_ALT_SCROLL_OFF + "\033[?25h\033[?1049l")
+    _restore_suspend_handler()
+    tty_w.write(screen_input_off() + _SCREEN_LEAVE)
     tty_w.flush()
 
 
@@ -93,24 +147,136 @@ _PAGER_ESC_KEYS = {
     b"[H": "home", b"OH": "home", b"[1~": "home", b"[7~": "home",
     b"[F": "end", b"OF": "end", b"[4~": "end", b"[8~": "end",
 }
-_ESC_SEQ_MAX = 16
+_ESC_SEQ_MAX = 24
+_ESC_TAIL_S = 0.05
+_SGR_MOUSE_RE = re.compile(rb"\[<(\d{1,4});(\d{1,5});(\d{1,5})([Mm])")
+# One byte read ahead per TTY fd while telling a bare "[" key from an orphaned SGR mouse tail.
+_PENDING_BYTE: dict[int, bytes] = {}
 
 
-def _read_escape_seq(fd: int) -> bytes:
-    """Read one CSI/SS3 sequence after ESC, leaving queued keys (wheel bursts under ?1007h) unread."""
-    seq = os.read(fd, 1)
-    if seq == b"O":
-        return seq + os.read(fd, 1)
-    if seq != b"[":
-        return seq
-    while len(seq) < _ESC_SEQ_MAX:
-        ch = os.read(fd, 1)
+class MouseEvent:
+    """One SGR mouse report: kind is wheel_up, wheel_down, press, or release; row and col are 0-based."""
+
+    __slots__ = ("kind", "row", "col", "button")
+
+    def __init__(self, kind: str, row: int, col: int, button: int = 0) -> None:
+        self.kind, self.row, self.col, self.button = kind, row, col, button
+
+    def _key(self) -> tuple[str, int, int, int]:
+        return (self.kind, self.row, self.col, self.button)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, MouseEvent) and self._key() == other._key()
+
+    def __hash__(self) -> int:
+        return hash(self._key())
+
+    def __repr__(self) -> str:
+        return f"MouseEvent({self.kind!r}, {self.row}, {self.col}, {self.button})"
+
+
+def parse_sgr_mouse(seq: bytes) -> MouseEvent | None:
+    """Decode a CSI "[<b;x;yM" / "[<b;x;ym" report; motion, horizontal wheel, and malformed input give None."""
+    m = _SGR_MOUSE_RE.fullmatch(seq)
+    if m is None:
+        return None
+    code, col, row = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if col < 1 or row < 1 or code & 32:
+        return None
+    base = code & ~(4 | 8 | 16)
+    if base & 64:
+        if base not in (64, 65) or m.group(4) != b"M":
+            return None
+        return MouseEvent("wheel_up" if base == 64 else "wheel_down", row - 1, col - 1, base)
+    if base & 128 or base == 3:
+        return None
+    return MouseEvent("press" if m.group(4) == b"M" else "release", row - 1, col - 1, base)
+
+
+def _read_byte(fd: int) -> bytes:
+    held = _PENDING_BYTE.pop(fd, None)
+    return held if held is not None else os.read(fd, 1)
+
+
+def _byte_ready(fd: int, timeout: float) -> bool:
+    if fd in _PENDING_BYTE:
+        return True
+    try:
+        rlist, _, _ = select.select([fd], [], [], timeout)
+    except (InterruptedError, OSError):
+        return False
+    return bool(rlist)
+
+
+def _read_csi_tail(fd: int, seq: bytes) -> bytes:
+    """Read a CSI sequence up to its final byte; a stalled or overlong one is consumed and returned partial."""
+    while _byte_ready(fd, _ESC_TAIL_S):
+        ch = _read_byte(fd)
         if not ch:
             break
         seq += ch
         if 0x40 <= ch[0] <= 0x7E:
+            return seq
+        if len(seq) >= _ESC_SEQ_MAX:
+            for _ in range(256):
+                if not _byte_ready(fd, 0):
+                    break
+                ch = _read_byte(fd)
+                if not ch or 0x40 <= ch[0] <= 0x7E:
+                    break
             break
     return seq
+
+
+def _read_escape_seq(fd: int) -> bytes:
+    """Read one CSI/SS3 sequence after ESC, leaving queued keys and mouse reports unread."""
+    if not _byte_ready(fd, _ESC_TAIL_S):
+        return b""
+    seq = _read_byte(fd)
+    if seq == b"O":
+        return seq + (_read_byte(fd) if _byte_ready(fd, _ESC_TAIL_S) else b"")
+    if seq != b"[":
+        return seq
+    return _read_csi_tail(fd, seq)
+
+
+def _swallow_orphan_sgr(fd: int, ch: bytes) -> bool:
+    """True after consuming the "[<b;x;yM" tail of a mouse report whose ESC was already taken as a bare Esc."""
+    if ch != b"[" or not _byte_ready(fd, 0):
+        return False
+    nxt = _read_byte(fd)
+    if nxt != b"<":
+        if nxt:
+            _PENDING_BYTE[fd] = nxt
+        return False
+    _read_csi_tail(fd, b"[<")
+    return True
+
+
+def tty_input_pending(tty_r) -> bool:
+    """True when keys or mouse reports already wait on the TTY (checked in raw mode so partial lines count)."""
+    with _RawTty(tty_r) as fd:
+        return fd is not None and _byte_ready(fd, 0)
+
+
+DOUBLE_CLICK_S = 0.4
+
+
+class ClickTracker:
+    """Counts presses: a press repeating the previous one on the same cell within DOUBLE_CLICK_S is a double."""
+
+    __slots__ = ("_last",)
+
+    def __init__(self) -> None:
+        self._last: tuple[tuple[int, int, int], float] | None = None
+
+    def count(self, ev: MouseEvent, now: float) -> int:
+        cell = (ev.button, ev.row, ev.col)
+        if self._last is not None and self._last[0] == cell and now - self._last[1] <= DOUBLE_CLICK_S:
+            self._last = None
+            return 2
+        self._last = (cell, now)
+        return 1
 
 
 class _RawTty:
@@ -155,21 +321,26 @@ def _read_pager_key(
     flush: bool = False,
     timeout: float | None = None,
     quit_key: str = "back",
-) -> str:
+    mouse: bool = False,
+) -> str | MouseEvent:
     """Read one pager key; "resize" on SIGWINCH, "tick" when timeout elapses.
 
     Raw q / Ctrl-C return ``quit_key`` so the fullscreen step views can confirm before leaving; i returns "info"
-    (fullscreen views never exit on it) and end of input returns "back".
+    (fullscreen views never exit on it) and end of input returns "back". With ``mouse`` presses and wheel
+    notches come back as MouseEvent; otherwise a wheel notch reads as "up" / "down" and clicks are dropped.
+    Malformed or partial escape and mouse sequences are consumed without producing a key.
     """
     if flush:
         flush_tty_input(tty_r)
     with _RawTty(tty_r) as fd:
         if fd is None:
             return _parse_pager_line(tty_r.readline())
+        if flush:
+            _PENDING_BYTE.pop(fd, None)
         with _SigwinchWatcher() as win_fd:
             waits = [x for x in (fd, win_fd) if x is not None]
             while True:
-                if len(waits) > 1 or timeout is not None:
+                if fd not in _PENDING_BYTE and (len(waits) > 1 or timeout is not None):
                     try:
                         rlist, _, _ = select.select(waits, [], [], timeout)
                     except (InterruptedError, OSError):
@@ -181,9 +352,11 @@ def _read_pager_key(
                         if not rlist:
                             return "tick"
                         continue
-                ch = os.read(fd, 1)
+                ch = _read_byte(fd)
                 if not ch:
                     return "back"
+                if _swallow_orphan_sgr(fd, ch):
+                    continue
                 if ch == b"\t":
                     return "tab"
                 if ch in (b"j", b"J", b"\x0e"):
@@ -241,12 +414,18 @@ def _read_pager_key(
                 if ch in (b"i", b"I"):
                     return "info"
                 if ch == b"\x1b":
-                    rlist, _, _ = select.select([fd], [], [], 0.05)
-                    if not rlist:
+                    if not _byte_ready(fd, _ESC_TAIL_S):
                         return "esc"
                     seq = _read_escape_seq(fd)
                     if seq in _PAGER_ESC_KEYS:
                         return _PAGER_ESC_KEYS[seq]
+                    ev = parse_sgr_mouse(seq)
+                    if ev is None or ev.kind == "release":
+                        continue
+                    if mouse:
+                        return ev
+                    if ev.kind in ("wheel_up", "wheel_down"):
+                        return "up" if ev.kind == "wheel_up" else "down"
 
 
 def _apply_pager_scroll(key: str, scroll_top: int, viewport_rows: int) -> int | None:
@@ -442,7 +621,9 @@ def _read_utf8_char(fd: int, first: bytes) -> str:
 
 
 def _read_text_key(fd: int) -> str:
-    ch = os.read(fd, 1)
+    ch = _read_byte(fd)
+    if _swallow_orphan_sgr(fd, ch):
+        return ""
     if not ch or ch == b"\x03":
         return "esc"
     if ch in (b"\r", b"\n"):
@@ -452,10 +633,9 @@ def _read_text_key(fd: int) -> str:
     if ch == b"\x15":
         return "kill"
     if ch == b"\x1b":
-        rlist, _, _ = select.select([fd], [], [], 0.05)
-        if not rlist:
+        if not _byte_ready(fd, _ESC_TAIL_S):
             return "esc"
-        os.read(fd, 32)
+        _read_escape_seq(fd)
         return ""
     if ch[0] < 0x20:
         return ""

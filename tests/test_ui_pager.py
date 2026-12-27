@@ -4,6 +4,7 @@
 import io
 import os
 import pty
+import signal
 import tty
 import unittest
 import unittest.mock
@@ -53,6 +54,106 @@ class TestUiPager(RunBlockTestCase):
                     os.close(master)
                     os.close(slave)
         self.assertEqual(self.mod._read_pager_key(io.StringIO("q\n"), quit_key="quit"), "back")
+
+    def _pty_reads(self, data: bytes, reads: int, **kw):
+        master, slave = pty.openpty()
+        try:
+            tty.setraw(slave)
+            os.write(master, data)
+            with os.fdopen(os.dup(slave), "r", encoding="utf-8", errors="replace") as tty_r:
+                return [self.mod._read_pager_key(tty_r, **kw) for _ in range(reads)]
+        finally:
+            os.close(master)
+            os.close(slave)
+
+    def test_read_pager_key_decodes_sgr_mouse_reports(self):
+        ev = self.mod.MouseEvent
+        cases = (
+            (b"\x1b[<64;5;3M", True, [ev("wheel_up", 2, 4, 64)]),
+            (b"\x1b[<65;1;1M\x1b[<0;9;2M\x1b[<0;9;2mk", True, [ev("wheel_down", 0, 0, 65), ev("press", 1, 8, 0), "up"]),
+            (b"\x1b[<65;1;1M\x1b[<64;1;1M\x1b[<0;9;2Mj", False, ["down", "up", "down"]),
+            (b"\x1b[<4;2;2M", True, [ev("press", 1, 1, 0)]),
+        )
+        for data, mouse, expected in cases:
+            with self.subTest(data=data, mouse=mouse):
+                self.assertEqual(self._pty_reads(data, len(expected), mouse=mouse), expected)
+
+    def test_read_pager_key_drops_partial_and_malformed_mouse_sequences(self):
+        cases = (
+            (b"\x1b[<0;1Mk", {}, ["up"]),
+            (b"\x1b[<" + b"9" * 40 + b"Mk", {}, ["up"]),
+            (b"\x1b[<32;3;3Mk", {"mouse": True}, ["up"]),
+            (b"\x1b[<66;3;3Mk", {"mouse": True}, ["up"]),
+            (b"[<0;3;4Mk", {"mouse": True}, ["up"]),
+            (b"[j", {}, ["hist_prev", "down"]),
+            (b"\x1b[<0;1", {"timeout": 0.2}, ["tick"]),
+        )
+        for data, kw, expected in cases:
+            with self.subTest(data=data):
+                self.assertEqual(self._pty_reads(data, len(expected), **kw), expected)
+
+    def test_read_text_key_never_leaks_mouse_reports_into_text(self):
+        data = b"\x1b[<64;1;1M" * 5 + b"[<0;2;2Ma"
+        master, slave = pty.openpty()
+        try:
+            tty.setraw(slave)
+            os.write(master, data)
+            keys = [self.mod._read_text_key(slave) for _ in range(7)]
+        finally:
+            os.close(master)
+            os.close(slave)
+        self.assertEqual(keys, [""] * 6 + ["a"])
+        buf = ""
+        for key in keys:
+            buf = self.mod._apply_query_key(buf, key)[0]
+        self.assertEqual(buf, "a")
+
+    def test_parse_sgr_mouse_and_click_tracker(self):
+        parse = self.mod.parse_sgr_mouse
+        self.assertEqual(parse(b"[<16;4;7m"), self.mod.MouseEvent("release", 6, 3, 0))
+        for bad in (b"[<0;0;5M", b"[<35;1;1M", b"[<3;1;1M", b"[<65;1;1m", b"[<0;1M", b"[A", b""):
+            with self.subTest(bad=bad):
+                self.assertIsNone(parse(bad))
+        clicks = self.mod.ClickTracker()
+        press = self.mod.MouseEvent("press", 1, 1, 0)
+        other = self.mod.MouseEvent("press", 1, 2, 0)
+        self.assertEqual(
+            [clicks.count(press, 0.0), clicks.count(press, 0.1), clicks.count(press, 0.2),
+             clicks.count(press, 1.0), clicks.count(other, 1.1)],
+            [1, 2, 1, 1, 1],
+        )
+
+    def test_tty_input_pending_checks_queued_bytes(self):
+        self.assertFalse(self.mod.tty_input_pending(io.StringIO("x")))
+        master, slave = pty.openpty()
+        try:
+            tty.setraw(slave)
+            with os.fdopen(os.dup(slave), "r", encoding="utf-8", errors="replace") as tty_r:
+                self.assertFalse(self.mod.tty_input_pending(tty_r))
+                os.write(master, b"j")
+                self.assertTrue(self.mod.tty_input_pending(tty_r))
+                self.assertEqual(self.mod._read_pager_key(tty_r), "down")
+        finally:
+            os.close(master)
+            os.close(slave)
+
+    def test_alt_screen_pointer_mode_and_suspend_restore(self):
+        sig = signal.SIGTSTP
+        orig = signal.getsignal(sig)
+        for mode, on, off in (("on", "\033[?1000h\033[?1006h", "\033[?1006l\033[?1000l"), ("off", "\033[?1007h", "\033[?1007l")):
+            with self.subTest(mouse=mode), unittest.mock.patch.dict(os.environ, {"RUN_BLOCK_MOUSE": mode}):
+                buf = io.StringIO()
+                self.mod.alt_screen_enter(buf)
+                handler = signal.getsignal(sig)
+                self.assertTrue(callable(handler) and handler is not orig)
+                with unittest.mock.patch.object(self.mod.os, "kill") as kill:
+                    handler(sig, None)
+                kill.assert_called_once_with(os.getpid(), sig)
+                self.assertIs(signal.getsignal(sig), handler)
+                self.mod.alt_screen_release(buf)
+                self.assertEqual(signal.getsignal(sig), orig)
+                enter, leave = "\033[?1049h\033[?25l" + on, off + "\033[?25h\033[?1049l"
+                self.assertEqual(buf.getvalue(), enter + leave + enter + leave)
 
     def test_read_pager_key_falls_back_to_line_parsing(self):
         self.assertEqual(self.mod._read_pager_key(io.StringIO("j\n")), "down")

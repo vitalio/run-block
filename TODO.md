@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F180: Input: coalesce queued keys and add tmux-style mouse with a hit map
+### 🔎 [REVIEW] F180: Input: coalesce queued keys and add tmux-style mouse with a hit map
 
 > - **Depends on:** `F179`
+> - **Note:** Mouse tracking with per-frame hit map, input coalescing, mouse setting; tests and docs updated
 
 Implements decision 8 of `docs/adr/0004-two-card-tui-layout.md`.
 

@@ -74,14 +74,22 @@ class TestUiRibbon(RunBlockTestCase):
             state = self.mod.PanelState()
             columns, sel = self.mod.step_table_columns(by_name, state, 46, active_col=None)
             empty = self.mod.step_card_empty("output", by_name, not_run=False)
+            hits = self.mod.HitMap()
             card = self.mod.render_step_card("output", "[3] Step 1: Output", by_name, state, columns, sel,
-                                             50, 16, active=True, empty=empty)
+                                             50, 16, active=True, empty=empty, hits=hits, origin=(2, 0))
+            result_hit = hits.at(3, 4)
+            log_row = next(i for i, ln in enumerate(card) if ln.startswith("├─ l(og)"))
+            log_hit = hits.at(2 + log_row, 0)
             no_run = self.mod.step_card_empty("output", by_name, not_run=True)
             in_empty = self.mod.step_card_empty("input", by_name, not_run=False)
         self.assertEqual(empty, frozenset({"Prompt"}))
         self.assertEqual(no_run, frozenset({"Result", "Log", "Prompt"}))
         self.assertEqual(in_empty, frozenset({"Reasoning"}))
         self.assertEqual(len(card), 16)
+        self.assertEqual(result_hit[0][:2], ("panel", "Result"))
+        self.assertEqual(result_hit[1:], (0, 4))
+        self.assertEqual(len(result_hit[0][2]), log_row - 2)
+        self.assertEqual(log_hit[0], ("panel", "Log", ()))
         self.assertEqual({self.mod.display_width(ln) for ln in card}, {50})
         self.assertIn("[3] Step 1: Output", card[0])
         self.assertTrue(card[1].startswith("╭─ r(esult) ("))
@@ -93,6 +101,46 @@ class TestUiRibbon(RunBlockTestCase):
         self.assertTrue(card[-1].startswith("╰") and card[-1].endswith("╯"))
         collapsed = self.mod._card_section(state, "Reasoning", "r(easoning)", ["a", "b"], 0, active=False)
         self.assertEqual((collapsed["info"], collapsed["rows"]), ("", []))
+
+    def test_ribbon_mouse_keys_dispatch_wheel_clicks_and_tabs(self):
+        ev = self.mod.MouseEvent
+        cards = [("s1/0", "bundle"), ("s1/1", "input"), ("s1/1", "output")]
+        rib = self.mod.RibbonState()
+        rib.anchor = cards[1]
+        state = self.mod.PanelState()
+        state.focus, state.subs[self.mod.PARTS_PANEL], state.parts = self.mod.PARTS_PANEL, 0, 3
+        hits = self.mod.HitMap()
+        hits.add(0, 0, 1, 10, ("tab", 2))
+        hits.add(2, 0, 4, 40, ("panel", "Script", (None, 1, 2)))
+        hits.add(6, 0, 3, 40, ("panel", "Log", ()))
+        clicks = self.mod.ClickTracker()
+
+        def keys(event, now=0.0):
+            return self.mod.ribbon_mouse_keys(rib, cards, state, "input", hits, event, clicks, now)
+
+        self.assertEqual(keys(ev("wheel_down", 3, 1, 65)), ["down"])
+        self.assertEqual(keys(ev("wheel_up", 7, 1, 64)), [])
+        self.assertEqual(state.scroll.get(self.mod.INPUT_LOG), 0)
+        self.assertEqual(keys(ev("wheel_down", 7, 1, 65)), [])
+        self.assertEqual(state.scroll[self.mod.INPUT_LOG], self.mod.RIBBON_WHEEL_LINES)
+        self.assertEqual(keys(ev("press", 4, 2, 0), 1.0), [])
+        self.assertEqual(state.cursor, 1)
+        self.assertEqual(keys(ev("press", 5, 2, 0), 1.2), [])
+        self.assertEqual(state.cursor, 2)
+        self.assertEqual(keys(ev("press", 5, 2, 0), 1.3), ["enter"])
+        self.assertEqual(keys(ev("press", 7, 2, 0), 2.0), [])
+        self.assertEqual(state.focus, self.mod.INPUT_LOG)
+        self.assertEqual(keys(ev("wheel_down", 7, 1, 65)), ["down"] * self.mod.RIBBON_WHEEL_LINES)
+        self.assertEqual(keys(ev("press", 7, 2, 2), 3.0), [])
+        self.assertEqual(keys(ev("press", 20, 2, 0), 4.0), [])
+        state.fullscreen = state.focus
+        self.assertEqual(keys(ev("press", 0, 3, 0), 5.0), [])
+        self.assertEqual((rib.anchor, state.fullscreen), (cards[2], None))
+        full = self.mod.HitMap()
+        full.add(1, 0, 5, 40, ("full",))
+        self.assertEqual(self.mod.ribbon_mouse_keys(rib, cards, state, "input", full, ev("wheel_up", 2, 0, 64), clicks),
+                         ["up"] * self.mod.RIBBON_WHEEL_LINES)
+        self.assertEqual(self.mod.ribbon_mouse_keys(rib, cards, state, "input", full, ev("press", 2, 0, 0), clicks), [])
 
     def test_bundle_card_head_panels_and_render(self):
         sdir = self._session()

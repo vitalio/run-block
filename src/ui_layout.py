@@ -197,13 +197,43 @@ def _paint_card_header(title: str, width: int, *, active: bool) -> str:
     return out + pad
 
 
-def render_card(title: str, sections: list[dict[str, object]], width: int, height: int, *, active: bool) -> list[str]:
+class HitMap:
+    """Click targets of one frame: screen rectangles (0-based row and column) mapped to targets; later rectangles win."""
+
+    __slots__ = ("_rects",)
+
+    def __init__(self) -> None:
+        self._rects: list[tuple[int, int, int, int, object]] = []
+
+    def add(self, row: int, col: int, height: int, width: int, target: object) -> None:
+        if height > 0 and width > 0:
+            self._rects.append((row, col, height, width, target))
+
+    def at(self, row: int, col: int) -> tuple[object, int, int] | None:
+        """(target, row offset, column offset) of the topmost rectangle containing the cell, else None."""
+        for top, left, height, width, target in reversed(self._rects):
+            if top <= row < top + height and left <= col < left + width:
+                return target, row - top, col - left
+        return None
+
+
+def render_card(
+    title: str,
+    sections: list[dict[str, object]],
+    width: int,
+    height: int,
+    *,
+    active: bool,
+    hits: HitMap | None = None,
+    origin: tuple[int, int] = (0, 0),
+) -> list[str]:
     """Rounded card of exactly height rows by width columns.
 
     Row 0 is the 1-line card header above the box; the first section title is integrated directly into the
     top border rule so there is never a double top horizontal rule. The outer frame (top, sides, divider
     T-junctions, bottom) takes the card color, inactive internal divider rules stay muted, and the active
     panel highlights both its title badge and its divider rule in accent; a section of height 0 collapses.
+    With hits, each section carrying a "target" records its title rule plus visible body rows at origin.
     """
     ch = _box_chars()
     border = "accent" if active else "muted"
@@ -217,6 +247,7 @@ def render_card(title: str, sections: list[dict[str, object]], width: int, heigh
         sec_active = active and bool(sec.get("active"))
         sec_title = str(sec["title"])
         left_ch, right_ch = (ch["tl"], ch["tr"]) if idx == 0 else (ch["lt"], ch["rt"])
+        sec_row = len(lines)
         lines.append(_card_rule(
             left_ch, sec_title, right_ch, width, color=border, bold=sec_active,
             info=str(sec.get("info") or ""), title_color="accent" if sec_active else "muted",
@@ -228,6 +259,9 @@ def render_card(title: str, sections: list[dict[str, object]], width: int, heigh
         height_s = int(sec.get("height") or 0)
         for row in (rows + [""] * height_s)[:height_s]:
             lines.append(f"{edge} {bar}{layout_fit(row, body_w)} {edge}")
+        if hits is not None and sec.get("target") is not None:
+            shown_h = max(0, min(1 + height_s, height - 1 - sec_row))
+            hits.add(origin[0] + sec_row, origin[1], shown_h, width, sec["target"])
     lines = lines[: max(0, height - 1)]
     while len(lines) < height - 1:
         lines.append(f"{edge} {' ' * inner} {edge}")
@@ -254,11 +288,14 @@ def ribbon_card_title(slot: int, step: str, role: str = "", stats: str = "", mar
     return text + (f" · {stats}" if stats else "")
 
 
-def tab_strip_line(tabs: list[tuple[str, str]], active: int, width: int) -> str:
+def tab_strip_line(
+    tabs: list[tuple[str, str]], active: int, width: int, *, hits: HitMap | None = None, row: int = 0
+) -> str:
     """Tab strip row of width columns over (text, group) tabs: " | " separates groups and " " tabs of one group.
 
     The active tab is highlighted (bracketed without color) and the rest dimmed; when the chain does not fit,
-    a window around the active tab is shown with "< " / " >" markers on the cut sides.
+    a window around the active tab is shown with "< " / " >" markers on the cut sides. With hits, every shown
+    tab records a ("tab", index) target on screen row ``row``.
     """
     if not tabs or width <= 0:
         return layout_fit("", width)
@@ -292,16 +329,22 @@ def tab_strip_line(tabs: list[tuple[str, str]], active: int, width: int) -> str:
         if not moved:
             break
         grow_right = not grow_right
-    row = theme_paint("< ", "muted") if lo > 0 else ""
+    line = theme_paint("< ", "muted") if lo > 0 else ""
+    col = 2 if lo > 0 else 0
     for idx in range(lo, hi + 1):
         if idx > lo:
-            row += theme_paint(seps[idx], "muted")
+            line += theme_paint(seps[idx], "muted")
+            col += len(seps[idx])
         if idx == active:
-            row += theme_paint(texts[idx], "dark", "accent", bold=True)
+            line += theme_paint(texts[idx], "dark", "accent", bold=True)
         else:
-            row += theme_paint(texts[idx], "muted")
-    row += theme_paint(" >", "muted") if hi < total - 1 else ""
-    return layout_fit(row, width)
+            line += theme_paint(texts[idx], "muted")
+        tab_w = _vis_w(texts[idx])
+        if hits is not None:
+            hits.add(row, col, 1, min(tab_w, width - col), ("tab", idx))
+        col += tab_w
+    line += theme_paint(" >", "muted") if hi < total - 1 else ""
+    return layout_fit(line, width)
 
 
 def pill_text(text: str, tone: str = "pill") -> str:

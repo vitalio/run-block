@@ -126,6 +126,7 @@ HELP_ENV = (
     ("RUN_BLOCK_HANDOFF=clipboard|tool", "Outbound handoff: clipboard copy (default) or model tool bridge without clipboard"),
     ("RUN_BLOCK_CONFIG=PATH", "User config file (default: XDG_CONFIG_HOME/run-block/config.json)"),
     ("RUN_BLOCK_CWD=auto|cwd|PATH", "Working directory (auto prefers piped/session Workdir, project root, or $PWD)"),
+    ("RUN_BLOCK_MOUSE=on|off", "Fullscreen views: wheel scrolls the panel under the pointer, clicks focus and select, Shift+drag selects text; off keeps Alternate Scroll (default on)"),
     ("RUN_BLOCK_PAGER=cat|inherit", "Non-interactive pager for child steps (PAGER, GIT_PAGER, GH_PAGER, MANPAGER, ...; inherit/off keeps parent env)"),
     ("VISUAL / EDITOR", "External editor for e(dit), p(rompt), and m(eta) inside i(nfo) (keeps *.orig backups)"),
 )
