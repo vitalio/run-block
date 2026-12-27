@@ -194,6 +194,13 @@ rules are loaded via `.context.bundle`.
   `cli.main()` releases the screen in `finally`, and `i` never leaves the TUI
   (`docs/adr/0004-two-card-tui-layout.md`). A conflict decided in the view
   runs inline via `run_script(auto_start=True)`; the view never spawns a step.
+- Unified prompt line: every interactive card ends in one format,
+  `-> <Question>? [Y/n] · <action>/<action>:`. Only the yes/no decision sits
+  in the brackets: `[Y/n]` (Enter accepts) for safe actions, `[y/n]` with no
+  default (Enter ignored, explicit `y` or `n` required) for dangerous ones;
+  `[y/N]` is never used. Extra actions follow `·` as mnemonics such as
+  `p(rompt)/e(dit)/i(nfo)/r(epair)`. Never spell keys out in words on the
+  prompt line; their meaning lives in `README.md`.
 - Dialogue confirmations & skips (`src/ui_dialogue.py`): `START STEP` has no
   skip choice; `Copy prompt only` records `not-run` via
   `record_prompt_only_skip()` and `confirm_execution()` returns

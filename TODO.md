@@ -1,4 +1,6 @@
-### 🎯 [NEXT] L6: Define the unified interactive prompt format in AGENTS.md
+### 🔎 [REVIEW] L6: Define the unified interactive prompt format in AGENTS.md
+
+> - **Note:** Unified prompt line invariant added to AGENTS.md
 
 Problem: interactive cards use inconsistent prompt formats (`START STEP` shows `[Y/n] · e(dit)/i(nfo):`, `END STEP` puts extra actions inside the brackets, the `--confirm` START SESSION card spelled out keys in words, `[y/N]` is used for dangerous confirmations). README describes part of this, but `AGENTS.md` has no invariant, so new cards drift.
 Outcome: `AGENTS.md` states one invariant for the prompt line of every interactive card: `-> <Question>? [Y/n] · <action>/<action>:`. The yes/no decision stands alone in the brackets; `[Y/n]` (default in uppercase, Enter accepts) is for safe actions, `[y/n]` with no default (Enter ignored, explicit `y` or `n` required) is for dangerous actions, and `[y/N]` is not used. Extra actions follow `·` as mnemonics such as `p(rompt)/e(dit)/i(nfo)/r(epair)`. Keys are never spelled out in words on the prompt line; their meaning lives in `README.md`.
