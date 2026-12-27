@@ -1,3 +1,16 @@
+### ✅ [DONE] B59: Test suite leaks RUN_BLOCK_* environment when run inside a step
+
+> - **Note:** 2026-12-27, Review passed: tests isolate RUN_BLOCK_* and IN_RUN_BLOCK by prefix, restore after each test; 443 tests pass in a leaky step env and a clean env. No release: tests-only change.
+
+Running `python3 -m unittest discover -s tests` from inside a `run` step fails (39 failures, 3 errors). The code is fine: the child environment carries `IN_RUN_BLOCK` and `RUN_BLOCK_*` settings (`RUN_BLOCK_AUTO_CONFIRM_START`, `RUN_BLOCK_AUTO_CONFIRM_ALLOW`, `RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE`, `RUN_BLOCK_AUTO_CONFIRM_END_BYTES`, `RUN_BLOCK_AUTO_CONFIRM_REOPEN`, `RUN_BLOCK_HANDOFF`, `RUN_BLOCK_LARGE_OUTPUT_BYTES`, `RUN_BLOCK_PARENT_*`), and `tests/helpers.py` clears only a fixed subset of them. Leaked values make `get_setting` report source `env` instead of `default` and trigger auto-confirmation in UI tests. With every `RUN_BLOCK_*` variable and `IN_RUN_BLOCK` unset, all 443 tests pass.
+
+Acceptance criteria:
+- `tests/helpers.py` isolates tests from every environment variable with the `RUN_BLOCK_` prefix plus `IN_RUN_BLOCK` (prefix-based, not a hand-maintained list), so new settings need no helper update.
+- `python3 -m unittest discover -s tests` passes when started from inside a running step with those variables set, and on a clean shell.
+- Isolation is restored after each test (no leakage into the parent process environment).
+
+---
+
 ### ✅ [DONE] F185: Align interactive card prompts with the unified [Y/n] / [y/n] format
 
 > - **Depends on:** `L6`
@@ -294,19 +307,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F168: Add output and prompt fields to the step JSON result
-
-> - **Note:** 2026-12-24, Review passed: output/prompt fields verified, tool_result unchanged, build and 424 tests pass
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/json_api.py` (`step_result_doc()`), `src/ui_prompt.py` (`step_payload()`), `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`, `README.md`, tests.
-- The step result document (`--json`, `--json-out`, `--headless --json`) gets `output` (step output payload without `prompt.md`, same resolution rules as `step_payload()`) and `prompt` (text of `<step>/prompt.md` or null). `tool_result` stays unchanged and equals `output` plus the prompt part, so existing consumers keep working. For `not-run` / `aborted` steps `output` is the `NOT RUN` line.
-- Acceptance criteria:
-  - Tests cover a step with and without `prompt.md`, an attachment target, and a not-run step with a prompt; `tool_result` is byte-identical to before.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F168: Add output and prompt fields to the step JSON result — *2026-12-24, Review passed: output/prompt fields verified, tool_result unchanged, build and 424 tests pass*
 - ✅ [DONE] F163: Refresh ADR 0005 wording after profile shim removal — *2026-12-24, review passed: ADR 0005 section 7 refreshed, no stale MAJOR/deprecation claims; build check and 422 tests pass*
 - ✅ [DONE] F160: Auto-append conflicting step when reopening a session — *2026-12-24, Review passed: auto_append setting appends conflicting step without prompt; tests, build check pass* · depends: `F159`
 - ✅ [DONE] F159: Add auto-confirm settings for START STEP and END STEP cards — *2026-12-24, Review passed: settings, exclusions, min() rule and json-out budget covered; build and 420 tests pass* · depends: `F158`, `F161`, `F162`
