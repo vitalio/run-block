@@ -1,4 +1,6 @@
-### 🎯 [NEXT] F187: Remove absolute home-directory paths from tracked files
+### 🔎 [REVIEW] F187: Remove absolute home-directory paths from tracked files
+
+> - **Note:** Home paths removed from src and tests via a regex alternation and a shared USER_HOME test placeholder; the only remaining grep hit is the acceptance-criterion text in this card itself
 
 Problem: tracked files, including source and tests, contain absolute home-directory paths of a developer machine. The repository must stay free of machine-specific paths.
 

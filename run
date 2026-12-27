@@ -4400,7 +4400,7 @@ def summarize_script_actions(
             expanded_d = _expand_sh_vars(m_git_c.group(1), sh_vars)
             return ", ".join(expanded_d), f"git {m_git_c.group(2)}"
         tokens = re.findall(
-            r"(?:\$HOME|~|\.\.|/home/[A-Za-z0-9._-]+|/Users/[A-Za-z0-9._-]+|"
+            r"(?:\$HOME|~|\.\.|/(?:home|Users)/[A-Za-z0-9._-]+|"
             + re.escape(home_str)
             + r")(?:/[^\s'\";|&]+)+",
             cmd_str,

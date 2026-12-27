@@ -8,16 +8,16 @@ import unittest.mock
 from pathlib import Path
 
 try:
-    from tests.helpers import SCRIPT, RunBlockTestCase
+    from tests.helpers import SCRIPT, USER_HOME, RunBlockTestCase
 except ImportError:
-    from helpers import SCRIPT, RunBlockTestCase  # type: ignore[no-redef]
+    from helpers import SCRIPT, USER_HOME, RunBlockTestCase  # type: ignore[no-redef]
 
 
 class TestSecretScanning(RunBlockTestCase):
     def test_credential_path_pattern_shared_with_risk_rules(self):
         pat = self.mod.CREDENTIAL_PATH_PATTERN
         cre = self.mod.CREDENTIAL_PATH_RE
-        for hit in ("~/.ssh/" + "id_ed25519", "/home/me/.ssh/" + "id_rsa", "~/." + "netrc", "~/.aws/" + "credentials"):
+        for hit in ("~/.ssh/" + "id_ed25519", USER_HOME + "/.ssh/" + "id_rsa", "~/." + "netrc", "~/.aws/" + "credentials"):
             with self.subTest(hit=hit):
                 self.assertIsNotNone(cre.search(hit))
         for safe in ("~/.ssh/id_ed25519.pub", "~/.ssh/id_rsa.pub", "~/.aws/config"):

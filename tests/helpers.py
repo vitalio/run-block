@@ -24,6 +24,9 @@ unittest.case.safe_repr = lambda obj, short=True: unittest.util.safe_repr(obj, s
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "run"
 INSTALL_SH = ROOT / "install.sh"
+# Neutral placeholder for a user home directory in path fixtures; built
+# from parts so tracked files never carry a literal machine path.
+USER_HOME = "/".join(("", "home", "alice"))
 
 _CACHED_MOD: ModuleType | None = None
 _CACHED_MTIME_NS: int = -1

@@ -10,9 +10,9 @@ import unittest.mock
 from pathlib import Path
 
 try:
-    from tests.helpers import SCRIPT, RunBlockTestCase, load_module
+    from tests.helpers import SCRIPT, USER_HOME, RunBlockTestCase, load_module
 except ImportError:
-    from helpers import SCRIPT, RunBlockTestCase, load_module  # type: ignore[no-redef]
+    from helpers import SCRIPT, USER_HOME, RunBlockTestCase, load_module  # type: ignore[no-redef]
 
 
 class TestSafety(RunBlockTestCase):
@@ -310,19 +310,19 @@ class TestSafety(RunBlockTestCase):
         e_sum = self.mod.summarize_script_actions(echo_script, Path("/tmp/work"))
         self.assertEqual(e_sum["operations"], [("exec", 'echo "msg > inside" > actual_out.txt')])
 
-        # 3. Absolute external /home/<user>/<repo>/... paths and *_CWD=/path prefixes
+        # 3. Absolute external paths under a user home (<home>/<repo>/...) and *_CWD=/path prefixes
         ext_abs_script = (
-            "cat /home/me/projects/sibling_repo/VERSION\n"
-            "OTHER_CWD=/home/me/projects/third_repo pytest -q\n"
+            f"cat {USER_HOME}/projects/sibling_repo/VERSION\n"
+            f"OTHER_CWD={USER_HOME}/projects/third_repo pytest -q\n"
         )
         ext_sum = self.mod.summarize_script_actions(
-            ext_abs_script, Path("/home/me/projects/current_repo")
+            ext_abs_script, Path(f"{USER_HOME}/projects/current_repo")
         )
         self.assertEqual(
             ext_sum["operation_groups"],
             [
-                ("/home/me/projects/sibling_repo", [("read", "cat VERSION")]),
-                ("/home/me/projects/third_repo", [("exec", "pytest -q")]),
+                (f"{USER_HOME}/projects/sibling_repo", [("read", "cat VERSION")]),
+                (f"{USER_HOME}/projects/third_repo", [("exec", "pytest -q")]),
             ],
         )
 
@@ -980,7 +980,7 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
 
     def test_summarize_script_actions_classifies_core_cmd_and_preserves_cwd_and_risks(self):
         d = chr(36)
-        wdir = Path("/home/me/projects/current_repo")
+        wdir = Path(f"{USER_HOME}/projects/current_repo")
         script = (
             f'tmp_dir="{d}(mktemp -d)"\n'
             "GIT_PAGER=cat git diff --stat\n"
@@ -1000,7 +1000,7 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
             "Message body\n"
             "EOF\n"
             "env -u ZON_DIR node --test\n"
-            f'XDG_DATA_HOME="/home/me/projects/xdg_data" \\\n'
+            f'XDG_DATA_HOME="{USER_HOME}/projects/xdg_data" \\\n'
             f'XDG_CACHE_HOME="{d}tmp_dir/cache" \\\n'
             f'XDG_STATE_HOME="{d}tmp_dir/state" \\\n'
             "  context ticket_agent.ticket=100101 >/dev/null\n"
@@ -1032,8 +1032,8 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
 
         # *_CWD=... directory grouping remains intact, including when combined with other env vars
         cwd_script = (
-            "OTHER_CWD=/home/me/projects/third_repo pytest -q\n"
-            "OTHER_CWD=/home/me/projects/third_repo GIT_PAGER=cat git diff\n"
+            f"OTHER_CWD={USER_HOME}/projects/third_repo pytest -q\n"
+            f"OTHER_CWD={USER_HOME}/projects/third_repo GIT_PAGER=cat git diff\n"
             "env -u GIT_DIR git -C ../fourth_repo status -sb\n"
         )
         cwd_sum = self.mod.summarize_script_actions(cwd_script, wdir)
@@ -1041,7 +1041,7 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
             cwd_sum["operation_groups"],
             [
                 (
-                    "/home/me/projects/third_repo",
+                    f"{USER_HOME}/projects/third_repo",
                     [
                         ("exec", "pytest -q"),
                         ("git", "git diff (env: GIT_PAGER)"),
@@ -1053,8 +1053,8 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
         self.assertEqual(
             [(s["tag"], s["desc"], s["dir"]) for s in cwd_sum["operation_steps"]],
             [
-                ("exec", "pytest -q (env: OTHER_CWD)", "/home/me/projects/third_repo"),
-                ("git", "git diff (env: OTHER_CWD, GIT_PAGER)", "/home/me/projects/third_repo"),
+                ("exec", "pytest -q (env: OTHER_CWD)", f"{USER_HOME}/projects/third_repo"),
+                ("git", "git diff (env: OTHER_CWD, GIT_PAGER)", f"{USER_HOME}/projects/third_repo"),
                 ("git", "git -C ../fourth_repo status -sb (env: -u GIT_DIR)", "../fourth_repo"),
             ],
         )
@@ -1073,7 +1073,7 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
 
     def test_param_expansions_fd_redirections_cwd_continuations_and_env_unset_edges(self):
         d = chr(36)
-        wdir = Path("/home/me/projects/current_repo")
+        wdir = Path(f"{USER_HOME}/projects/current_repo")
         script = (
             f"FOO={d}{{BAR:-default value}} git status -sb\n"
             f"FOO={d}{{BAR git status -sb\n"
@@ -1081,11 +1081,11 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
             "FOO=1 2> err.txt\n"
             "env -u -i git status\n"
             "env --unset=123bad git status\n"
-            "OTHER_CWD=/home/me/projects/third_repo env -u OTHER_CWD pytest -q\n"
-            "OTHER_CWD=/home/me/projects/third_repo env --unset=OTHER_CWD pytest -q\n"
-            "OTHER_CWD=/home/me/projects/third_repo env -i pytest -q\n"
-            "OTHER_CWD=/home/me/projects/old_repo env -i OTHER_CWD=/home/me/projects/third_repo pytest -q\n"
-            'OTHER_CWD="/home/me/\\\nprojects/third_repo" git diff --stat\n'
+            f"OTHER_CWD={USER_HOME}/projects/third_repo env -u OTHER_CWD pytest -q\n"
+            f"OTHER_CWD={USER_HOME}/projects/third_repo env --unset=OTHER_CWD pytest -q\n"
+            f"OTHER_CWD={USER_HOME}/projects/third_repo env -i pytest -q\n"
+            f"OTHER_CWD={USER_HOME}/projects/old_repo env -i OTHER_CWD={USER_HOME}/projects/third_repo pytest -q\n"
+            f'OTHER_CWD="{USER_HOME}/\\\nprojects/third_repo" git diff --stat\n'
         )
         summary = self.mod.summarize_script_actions(script, wdir)
         self.assertEqual(
@@ -1100,28 +1100,28 @@ class TestLeadingEnvPrefixSummaries(RunBlockTestCase):
                 ("exec", "pytest -q (env: OTHER_CWD, -u OTHER_CWD)", ""),
                 ("exec", "pytest -q (env: OTHER_CWD, -u OTHER_CWD)", ""),
                 ("exec", "pytest -q (env: OTHER_CWD, -i)", ""),
-                ("exec", "pytest -q (env: OTHER_CWD, -i)", "/home/me/projects/third_repo"),
-                ("git", "git diff --stat (env: OTHER_CWD)", "/home/me/projects/third_repo"),
+                ("exec", "pytest -q (env: OTHER_CWD, -i)", f"{USER_HOME}/projects/third_repo"),
+                ("git", "git diff --stat (env: OTHER_CWD)", f"{USER_HOME}/projects/third_repo"),
             ],
         )
 
         # Unquoted and double-quoted backslash-newline continuations fold outside single quotes
         self.assertEqual(
             self.mod._split_leading_env_prefix_details(
-                "OTHER_CWD=/home/me/\\\nprojects/third_repo pytest -q"
+                f"OTHER_CWD={USER_HOME}/\\\nprojects/third_repo pytest -q"
             ),
-            (["OTHER_CWD"], "pytest -q", ("OTHER_CWD", "/home/me/projects/third_repo")),
+            (["OTHER_CWD"], "pytest -q", ("OTHER_CWD", f"{USER_HOME}/projects/third_repo")),
         )
         self.assertEqual(
-            self.mod._extract_assign_scalar('"/home/me/\\\r\nprojects/third_repo"'),
-            "/home/me/projects/third_repo",
+            self.mod._extract_assign_scalar(f'"{USER_HOME}/\\\r\nprojects/third_repo"'),
+            f"{USER_HOME}/projects/third_repo",
         )
         self.assertEqual(
-            self.mod._extract_assign_scalar("'/home/me/\\\nprojects/third_repo'"),
-            "/home/me/\\\nprojects/third_repo",
+            self.mod._extract_assign_scalar(f"'{USER_HOME}/\\\nprojects/third_repo'"),
+            f"{USER_HOME}/\\\nprojects/third_repo",
         )
         redir_only = self.mod.summarize_script_actions(
-            "OTHER_CWD=/home/me/projects/third_repo 2>&1\n", wdir
+            f"OTHER_CWD={USER_HOME}/projects/third_repo 2>&1\n", wdir
         )
         self.assertNotEqual(redir_only["operation_groups"][0][1][0][1], "2>&1")
 
