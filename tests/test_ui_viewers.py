@@ -216,9 +216,41 @@ class TestUiViewers(RunBlockTestCase):
         script = step_dir / "block.sh"
         script.write_text("git status -sb\nls -la\n", encoding="utf-8")
         part = self.mod.step_part_lines
-        self.assertEqual(part("s1/1", sdir, script, 2), ("Part 2 input · lines 2-2", ["ls -la"]))
-        self.assertEqual(part("s1/1", sdir, script, 9), ("Part 9 input", ["(no script)"]))
-        self.assertEqual(part("s1/1", sdir, None, 1), ("Part 1 input", ["(no script)"]))
+        self.assertEqual(
+            part("s1/1", sdir, script, 2),
+            ("Part 2 input · lines 2-2", ["ls -la"], ["Operations:", "  [read] ls -la", "Findings: none"]),
+        )
+        self.assertEqual(part("s1/1", sdir, script, 9), ("Part 9 input", ["(no script)"], []))
+        self.assertEqual(part("s1/1", sdir, None, 1), ("Part 1 input", ["(no script)"], []))
+
+    def test_step_part_lines_details_list_operations_and_findings(self):
+        sdir = self.mod.start_session("s1")
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        script = step_dir / "block.sh"
+        cases = {
+            "risky": (
+                "ls\nrm -rf build\n", 2, ["rm -rf build"],
+                ["Operations:", "  [write] rm -rf build", "Findings (1):", "  ! [fs-destructive] rm -rf build · line 2"],
+            ),
+            "child operations": (
+                "python3 - <<'PY'\nimport shutil\nshutil.rmtree('x')\nopen('a','w').write('b')\nPY\nls; rm -f a\n", 1,
+                ["python3 - <<'PY'", "import shutil", "shutil.rmtree('x')", "open('a','w').write('b')", "PY"],
+                ["Operations:", "  [python] 3 lines", "    [write] rmtree(x), a", "Findings (1):",
+                 "  ! [fs-destructive] shutil.rmtree('x') · line 3"],
+            ),
+            "unparsable": (
+                "ls\nrm -rf build\necho 'unterminated\nrm -rf x\n", 2, ["rm -rf build"],
+                ["Operations:", "  [write] rm -rf build", "Findings (1):", "  ! [fs-destructive] rm -rf build · line 2"],
+            ),
+        }
+        for name, (text, part_no, want_text, want_details) in cases.items():
+            with self.subTest(name), \
+                 unittest.mock.patch.object(self.mod, "_use_color", return_value=False), \
+                 unittest.mock.patch.object(self.mod, "auto_confirm_allow", return_value=frozenset()):
+                script.write_text(text, encoding="utf-8")
+                _, got_text, got_details = self.mod.step_part_lines("s1/1", sdir, script, part_no)
+                self.assertEqual((got_text, got_details), (want_text, want_details))
 
     def test_build_part_screen_search_label_and_highlight(self):
         search = self.mod.PagerSearch()

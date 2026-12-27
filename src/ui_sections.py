@@ -157,6 +157,8 @@ def _dim_part_row(line: str, width: int) -> str:
     if _use_color():
         return f"\033[2m{theme_row_highlight()}{_fit_cell(plain, width)}{_ANSI_RESET}"
     mark = "· " if _supports_utf8() else ". "
+    if plain[:1] in _MARGIN_MARKS and plain[1:2] == " ":
+        return plain[0] + mark[0] + plain[2:]
     return mark + (plain[2:] if plain.startswith("  ") else plain)
 
 
@@ -636,7 +638,8 @@ def log_view_section(
 
 
 def part_log_section(view: InfoViewState, state: PanelState, script: Path | None, panel: str) -> dict[str, object]:
-    """Part Log tab of the selected part: its script lines (Input Log) or its Term block (Output Log)."""
+    """Part Log tab of the selected part: its script lines, operations, and findings (Input Log) or Term block."""
+    details: list[str] = []
     if panel == OUTPUT_LOG:
         _, blocks, _ = term_log_parts(
             view.label, view.resolved_sdir, script, view.out_path,
@@ -646,10 +649,12 @@ def part_log_section(view: InfoViewState, state: PanelState, script: Path | None
         lines = [found[1], *found[2]] if found is not None else [f"(operation #{state.cursor} has not run)"]
         edit = view.out_path
     else:
-        _, lines = step_part_lines(view.label, view.resolved_sdir, script, state.cursor)
+        _, lines, details = step_part_lines(view.label, view.resolved_sdir, script, state.cursor)
         edit = script
     plain = "\n".join(ANSI_RE.sub("", ln) for ln in lines)
     body = [f"  {ln}" for ln in lines] or ["  (empty)"]
+    if details:
+        body.extend(["", *(f"  {ln}" for ln in details)])
     title = _log_tabs_title(panel, LOG_PANELS[panel][1], plain.encode("utf-8"))
     return {"name": panel, "title": f"{title} · #{state.cursor}", "lines": body, "edit": edit, "full": None}
 

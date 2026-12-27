@@ -411,6 +411,50 @@ class TestUiInfo(RunBlockTestCase):
         self.assertEqual(sum(1 for ln in lines if ln.startswith("Workdir:")), 1)
 
 
+    def _script_breakdown(self, session, text):
+        sdir = self.mod.start_session(session)
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True, exist_ok=True)
+        script = step_dir / "block.sh"
+        script.write_text(text, encoding="utf-8")
+        plan = self.mod._info_script_plan(script, sdir, "s1/1")
+        steps = self.mod._plan_operation_steps(plan)
+        return self.mod._format_script_breakdown(steps, script, max_width=100, findings=list(plan["findings"]))
+
+    def test_script_parts_carry_severity_margin_markers(self):
+        cases = {
+            "safe": ("ls\necho ok\n", [1], {}),
+            "risky": ("ls\nrm -rf build\ngit push origin main\n", [1, 2, 3], {2: "!", 3: "*"}),
+            "unparsable": ("ls\nrm -rf build\necho 'unterminated\nrm -rf x\n", [1, 2], {2: "!"}),
+        }
+        for pos, (name, (text, want_parts, want_marks)) in enumerate(cases.items(), 1):
+            with self.subTest(name), \
+                 unittest.mock.patch.object(self.mod, "_use_color", return_value=False), \
+                 unittest.mock.patch.object(self.mod, "auto_confirm_allow", return_value=frozenset({"git-push"})):
+                lines = self._script_breakdown(f"s{pos}", text)
+                found = self.mod._find_selectable_part_rows(lines)
+                self.assertEqual([pno for pno, _ in found], want_parts)
+                marks = {pno: lines[row][0] for pno, row in found if lines[row][0] != " "}
+                self.assertEqual(marks, want_marks)
+
+    def test_script_part_margin_marker_uses_theme_severity_color(self):
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=True), \
+             unittest.mock.patch.dict(os.environ, {"COLORTERM": "truecolor"}), \
+             unittest.mock.patch.object(self.mod, "auto_confirm_allow", return_value=frozenset()):
+            lines = self._script_breakdown("s1", "ls\nrm -rf build\n")
+            mark = self.mod.theme_paint("!", fg="err", bold=True)
+        self.assertNotEqual(mark, "!")
+        self.assertEqual(sum(ln.startswith(mark) for ln in lines), 1)
+
+    def test_script_part_findings_group_by_part_line_range(self):
+        steps = [{"step": 1, "line": 1, "end_line": 3}, {"line": 5}]
+        findings = [{"line": 2, "category": "a"}, {"line": 5, "category": "b"}, {"line": 4, "category": "c"}]
+        by_part = self.mod.script_part_findings(steps, findings)
+        self.assertEqual({k: [f["category"] for f in v] for k, v in by_part.items()}, {1: ["a"], 2: ["b"]})
+        self.assertEqual(self.mod.script_part_findings(steps, []), {})
+        self.assertEqual(self.mod.finding_severity(findings, frozenset({"a", "b", "c"})), "warn")
+        self.assertEqual(self.mod.finding_severity(findings, frozenset({"a", "b"})), "err")
+
     def test_step0_interactive_order_hotkey_toggles_table_part_log_and_viewer(self):
         sdir = self.tmp / "s_tog"
         sdir.mkdir(parents=True)

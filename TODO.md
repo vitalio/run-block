@@ -1,12 +1,7 @@
-### 🎯 [NEXT] F186: Align README prompt tables with the unified prompt line
-
-README.md prompt table (lines around 197-213) still shows [y/N] for SESSION COMPLETED and CLEAN SESSIONS and puts extra actions inside brackets for START SESSION and END STEP, contradicting the AGENTS.md invariant. Impact: docs and card rendering drift from the invariant until the cards and README are aligned.
-
----
-
-### 🎯 [NEXT] F178: Script laboratory: findings in the margin and part details
+### 🔎 [REVIEW] F178: Script laboratory: findings in the margin and part details
 
 > - **Depends on:** `F177`
+> - **Note:** Script part rows carry severity margin markers (! needs explicit y, * auto-confirm-allowed; text under NO_COLOR); Input Part log shows exact part text, operations, and findings
 
 Implements decision 4 of `docs/adr/0004-two-card-tui-layout.md`.
 
@@ -16,6 +11,12 @@ Acceptance criteria:
 - Script part rows carry a margin marker for `src/safety.py` findings (severity-coded, text marker under `NO_COLOR`).
 - The Part log shows the exact part text, its operations, and its findings.
 - `src/safety.py` and `src/shell_lex.py` are not modified; tests cover safe, risky, and unparsable scripts; build and unit tests are green.
+
+---
+
+### 🎯 [NEXT] F186: Align README prompt tables with the unified prompt line
+
+README.md prompt table (lines around 197-213) still shows [y/N] for SESSION COMPLETED and CLEAN SESSIONS and puts extra actions inside brackets for START SESSION and END STEP, contradicting the AGENTS.md invariant. Impact: docs and card rendering drift from the invariant until the cards and README are aligned.
 
 ---
 

@@ -2,21 +2,33 @@ _STEP_INFO_KINDS = ("START STEP", "END STEP", "SYNTAX ERROR", "NOT RUN")
 _RIBBON_INFO_KINDS = (*_STEP_INFO_KINDS, "START SESSION")
 
 
-def _info_operation_steps(
+def _info_script_plan(
     script_path: Path | None, sdir: Path | None, label: str | None = None
-) -> list[dict[str, object]]:
+) -> dict[str, object] | None:
+    """analyze_script() plan of the step script (operations and findings), or None when it is missing or fails."""
     if script_path is None or not script_path.is_file():
-        return []
+        return None
     try:
         text = script_path.read_text(encoding="utf-8", errors="replace")
-        plan = analyze_script(
+        return analyze_script(
             text, work_dir=get_work_dir(sdir), label=label or "", check_syntax=False, mounts=get_session_mounts(sdir)
         )
     except Exception:
+        return None
+
+
+def _plan_operation_steps(plan: dict[str, object] | None) -> list[dict[str, object]]:
+    if plan is None:
         return []
     return [
         s for s in (plan.get("operation_steps") or []) if isinstance(s, dict) and int(s.get("line") or 0) > 0
     ]
+
+
+def _info_operation_steps(
+    script_path: Path | None, sdir: Path | None, label: str | None = None
+) -> list[dict[str, object]]:
+    return _plan_operation_steps(_info_script_plan(script_path, sdir, label))
 
 
 def _info_meta_path(
@@ -113,6 +125,59 @@ def _format_safety_warning_lines(findings: list[dict[str, object]], max_width: i
     out: list[str] = [f"{_WARN_COLOR}{whdr}{_ANSI_RESET}" if _use_color() else whdr]
     warn_items = [(str(f.get("category") or "warn"), str(f.get("snippet") or "")) for f in findings]
     out.extend(_colorize_warning_lines(_wrap_labeled_items(warn_items, max_width, indent="    ")))
+    return out
+
+
+FINDING_MARKS = {"err": "!", "warn": "*"}
+_MARGIN_MARKS = frozenset(FINDING_MARKS.values())
+_PART_ROW_NUM_RE = re.compile(
+    r"^[" + re.escape("".join(FINDING_MARKS.values())) + r"]?\s*(\d+)\s+\d+(?:\.\d+)?%\s+\S+\s+\S+\s+"
+    + TABLE_TIME_COL_PATTERN + r"\[[a-z0-9_-]+\]"
+)
+
+
+def finding_severity(findings: list[dict[str, object]], allowed: frozenset | None = None) -> str:
+    """err when any finding still needs an explicit y (category outside auto_confirm_allow), else warn."""
+    ok = auto_confirm_allow() if allowed is None else allowed
+    return "err" if any(str(f.get("category") or "") not in ok for f in findings) else "warn"
+
+
+def finding_mark(severity: str) -> str:
+    """One-column margin marker of a severity: a theme-colored glyph, plain text under NO_COLOR."""
+    return theme_paint(FINDING_MARKS[severity], fg=severity, bold=True)
+
+
+def _part_number(step: dict[str, object], pos: int) -> int:
+    """Table number of an operation step (its step field, else its 1-based position), as in the parts table."""
+    num = step.get("step")
+    return num if isinstance(num, int) and num > 0 else pos
+
+
+def script_part_findings(
+    steps: list[dict[str, object]], findings: list[dict[str, object]]
+) -> dict[int, list[dict[str, object]]]:
+    """Findings per part number whose line falls inside the part's line..end_line range."""
+    by_part: dict[int, list[dict[str, object]]] = {}
+    for pos, st in enumerate(steps, 1):
+        first = int(st.get("line") or 0)
+        last = int(st.get("end_line") or first)
+        hits = [f for f in findings if isinstance(f, dict) and first <= int(f.get("line") or 0) <= last]
+        if hits:
+            by_part[_part_number(st, pos)] = hits
+    return by_part
+
+
+def _mark_finding_rows(lines: list[str], by_part: dict[int, list[dict[str, object]]]) -> list[str]:
+    """Put the severity marker of each part's findings into the first margin column of its table row."""
+    if not by_part:
+        return lines
+    allowed = auto_confirm_allow()
+    marks = {pno: finding_mark(finding_severity(hits, allowed)) for pno, hits in by_part.items()}
+    out: list[str] = []
+    for ln in lines:
+        m = _PART_ROW_NUM_RE.match(ANSI_RE.sub("", ln))
+        mark = marks.get(int(m.group(1))) if m else None
+        out.append(mark + ln[1:] if mark and ln.startswith(" ") else ln)
     return out
 
 
@@ -340,14 +405,20 @@ def _script_operation_metrics(steps: list[dict[str, object]], script_text: str) 
 
 
 def _format_script_breakdown(
-    steps: list[dict[str, object]], script_path: Path, *, max_width: int
+    steps: list[dict[str, object]],
+    script_path: Path,
+    *,
+    max_width: int,
+    findings: list[dict[str, object]] | None = None,
 ) -> list[str]:
+    """Script parts table; findings mark the margin of the parts they fall into."""
     try:
         data = script_path.read_bytes()
     except OSError:
         return []
     ops = _script_operation_metrics(steps, data.decode("utf-8", "replace"))
-    return _render_operation_table(ops, _total_stats_entry(data), max_width, failed_step=None)
+    lines = _render_operation_table(ops, _total_stats_entry(data), max_width, failed_step=None)
+    return _mark_finding_rows(lines, script_part_findings(steps, findings)) if findings else lines
 
 
 def _step_total_stats_line(
@@ -581,7 +652,8 @@ def _collect_info_report(
             failed_step=failed_step,
             max_width=max_content_w,
         )
-    step_ops = [] if out_breakdown else _info_operation_steps(resolved_script, resolved_sdir, label)
+    script_plan = None if out_breakdown else _info_script_plan(resolved_script, resolved_sdir, label)
+    step_ops = _plan_operation_steps(script_plan)
     if out_breakdown:
         if body_sections:
             body_sections.append("")
@@ -590,7 +662,12 @@ def _collect_info_report(
         if body_sections:
             body_sections.append("")
         body_sections.extend(
-            _format_script_breakdown(step_ops, resolved_script, max_width=max_content_w)
+            _format_script_breakdown(
+                step_ops,
+                resolved_script,
+                max_width=max_content_w,
+                findings=list(script_plan.get("findings") or []) if for_sections and script_plan else None,
+            )
         )
 
     if kind == "START STEP":

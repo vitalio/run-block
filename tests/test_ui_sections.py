@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import types
 import unittest
 import unittest.mock
 
@@ -321,6 +322,34 @@ class TestUiSections(RunBlockTestCase):
         self.assertTrue(blocks[2][1].startswith("▸ [3/3] [exec] three · ✗ "))
         self.assertEqual(len(lines), 8)
         self.assertEqual(sum(ln.count("[s1/1] END") + ln.count("[s1/1] START") for ln in lines), 0)
+
+    def test_input_part_log_shows_part_text_operations_and_findings(self):
+        sdir = self.mod.start_session("s1")
+        step_dir = sdir / "1"
+        step_dir.mkdir(parents=True)
+        script = step_dir / "block.sh"
+        script.write_text("ls\nrm -rf build\n", encoding="utf-8")
+        view = types.SimpleNamespace(label="s1/1", resolved_sdir=sdir)
+        state = self.mod.PanelState()
+        state.cursor = 2
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=False), \
+             unittest.mock.patch.object(self.mod, "auto_confirm_allow", return_value=frozenset()):
+            sec = self.mod.part_log_section(view, state, script, "Input Log")
+        self.assertEqual(sec["lines"], [
+            "  rm -rf build", "", "  Operations:", "    [write] rm -rf build",
+            "  Findings (1):", "    ! [fs-destructive] rm -rf build · line 2",
+        ])
+        self.assertTrue(sec["title"].endswith(" · #2"))
+        self.assertEqual(sec["edit"], script)
+
+    def test_marked_part_rows_keep_margin_marker_when_selected_or_dimmed(self):
+        row = "! 2 50.0% 12 3/3 [write]  rm -rf build"
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=False), \
+             unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True):
+            self.assertEqual(self.mod._find_selectable_part_rows([row]), [(2, 0)])
+            self.assertEqual(self.mod._highlight_selected_part_row(row, 80), "!>2 50.0% 12 3/3 [write]  rm -rf build")
+            self.assertEqual(self.mod._dim_part_row(row, 80), "!·2 50.0% 12 3/3 [write]  rm -rf build")
+            self.assertEqual(self.mod._highlight_selected_part_row(" " + row[1:], 80), "> 2 50.0% 12 3/3 [write]  rm -rf build")
 
     def test_log_tabs_are_kept_per_panel(self):
         state = self.mod.PanelState()

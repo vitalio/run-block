@@ -11,11 +11,6 @@ def _info_table_rows(
     return plan, numbered
 
 
-_PART_ROW_NUM_RE = re.compile(
-    r"^\s*(\d+)\s+\d+(?:\.\d+)?%\s+\S+\s+\S+\s+" + TABLE_TIME_COL_PATTERN + r"\[[a-z0-9_-]+\]"
-)
-
-
 def _find_selectable_part_rows(items: list[str]) -> list[tuple[int, int]]:
     found: list[tuple[int, int]] = []
     seen_parts: set[int] = set()
@@ -41,16 +36,56 @@ def _step_op_timings(
     return [x for x in ops_meta if isinstance(x, dict)] if isinstance(ops_meta, list) else []
 
 
-def step_part_lines(label: str, sdir: Path | None, script: Path | None, part_no: int) -> tuple[str, list[str]]:
-    """Return (caption, lines) of operation part_no sliced from the step script."""
+def _part_operation_rows(plan: dict[str, object], step: dict[str, object], pno: int) -> list[str]:
+    """Operation rows of part pno (the step and its child operations), else the step's own tag and description."""
+    ops = list(plan.get("operations") or [])
+    items = list(plan.get("operation_items") or [])
+    rows: list[str] = []
+    if len(items) == len(ops):
+        for it, op in zip(items, ops):
+            if not isinstance(it, dict) or not isinstance(op, (list, tuple)) or len(op) < 2:
+                continue
+            if pno in (it.get("step"), it.get("parent_step")):
+                rows.append(f"{'    ' if it.get('child') else '  '}[{op[0]}] {op[1]}")
+    return rows or [f"  [{step.get('tag') or 'exec'}] {str(step.get('desc') or '').strip()}"]
+
+
+def _part_detail_lines(
+    plan: dict[str, object], step: dict[str, object], pno: int, hits: list[dict[str, object]]
+) -> list[str]:
+    """Operations and src/safety.py findings of one script part, findings led by their severity marker."""
+    wdir = str(step.get("dir") or "")
+    out = [f"Operations (in {wdir}):" if wdir else "Operations:", *_part_operation_rows(plan, step, pno)]
+    if not hits:
+        return [*out, "Findings: none"]
+    allowed = auto_confirm_allow()
+    out.append(f"Findings ({len(hits)}):")
+    for f in hits:
+        mark = finding_mark(finding_severity([f], allowed))
+        out.append(f"  {mark} [{f.get('category') or 'warn'}] {f.get('snippet') or ''} · line {f.get('line')}")
+    return out
+
+
+def step_part_lines(
+    label: str, sdir: Path | None, script: Path | None, part_no: int
+) -> tuple[str, list[str], list[str]]:
+    """Return (caption, text, details) of operation part_no: its exact script lines, operations, and findings."""
     caption = f"Part {part_no} input"
-    steps = _info_operation_steps(script, sdir, label)
-    if script is None or not 1 <= part_no <= len(steps):
-        return caption, ["(no script)"]
-    line_no = int(steps[part_no - 1].get("line") or 0)
-    end_no = int(steps[part_no - 1].get("end_line") or line_no)
+    plan = _info_script_plan(script, sdir, label)
+    steps = _plan_operation_steps(plan)
+    if script is None or plan is None or not 1 <= part_no <= len(steps):
+        return caption, ["(no script)"], []
+    step = steps[part_no - 1]
+    line_no = int(step.get("line") or 0)
+    end_no = int(step.get("end_line") or line_no)
     script_lines = _read_bytes(script).decode("utf-8", errors="replace").splitlines()
-    return f"{caption} · lines {line_no}-{end_no}", script_lines[max(0, line_no - 1) : end_no]
+    pno = _part_number(step, part_no)
+    hits = script_part_findings(steps, list(plan.get("findings") or [])).get(pno, [])
+    return (
+        f"{caption} · lines {line_no}-{end_no}",
+        script_lines[max(0, line_no - 1) : end_no],
+        _part_detail_lines(plan, step, pno, hits),
+    )
 
 
 def _build_operation_screen(
@@ -130,6 +165,8 @@ def _highlight_selected_part_row(line: str, cols: int) -> str:
     if _use_color():
         padded = _truncate_display_width(plain, cols) if display_width(plain) > cols else plain.ljust(cols)
         return f"{theme_row_highlight()}{padded}{_ANSI_RESET}"
+    if plain[:1] in _MARGIN_MARKS and plain[1:2] == " ":
+        return plain[0] + ">" + plain[2:]
     if plain.startswith("  "):
         return "> " + plain[2:]
     return ">" + plain
