@@ -1,16 +1,3 @@
-### 🔎 [REVIEW] L6: Define the unified interactive prompt format in AGENTS.md
-
-> - **Note:** Unified prompt line invariant added to AGENTS.md
-
-Problem: interactive cards use inconsistent prompt formats (`START STEP` shows `[Y/n] · e(dit)/i(nfo):`, `END STEP` puts extra actions inside the brackets, the `--confirm` START SESSION card spelled out keys in words, `[y/N]` is used for dangerous confirmations). README describes part of this, but `AGENTS.md` has no invariant, so new cards drift.
-Outcome: `AGENTS.md` states one invariant for the prompt line of every interactive card: `-> <Question>? [Y/n] · <action>/<action>:`. The yes/no decision stands alone in the brackets; `[Y/n]` (default in uppercase, Enter accepts) is for safe actions, `[y/n]` with no default (Enter ignored, explicit `y` or `n` required) is for dangerous actions, and `[y/N]` is not used. Extra actions follow `·` as mnemonics such as `p(rompt)/e(dit)/i(nfo)/r(epair)`. Keys are never spelled out in words on the prompt line; their meaning lives in `README.md`.
-Files and symbols: `AGENTS.md` (Cross-File Invariants, Dialogue confirmations section).
-Acceptance criteria:
-- `AGENTS.md` carries the invariant above in a concise form without implementation detail.
-- Existing statements in `AGENTS.md` do not contradict it.
-
----
-
 ### 🎯 [NEXT] F174: Remove in-place fullscreen execution and live step state
 
 > - **Depends on:** `D13`
@@ -251,3 +238,15 @@ Acceptance criteria:
 - Nothing needed to work correctly on the project is lost.
 - `git grep -i denylist` over tracked files finds nothing outside `TODO.md` and `TODO_ARCHIVE.md`.
 - The repository verification commands and todo --check pass.
+
+---
+
+### ⚪ [NEW] B59: Test suite fails on a clean tree (39 failures, 3 errors)
+
+Running python3 -m unittest discover -s tests fails identically before and after the L6 commit (for example test_ui_sections test_ribbon_panel_hotkeys_zoom_fullscreen_prompt_and_esc asserts approved is false but gets True). Impact: the verification gate is red; the cause is not yet investigated.
+
+---
+
+### ⚪ [NEW] F186: Align README prompt tables with the unified prompt line
+
+README.md prompt table (lines around 197-213) still shows [y/N] for SESSION COMPLETED and CLEAN SESSIONS and puts extra actions inside brackets for START SESSION and END STEP, contradicting the AGENTS.md invariant. Impact: docs and card rendering drift from the invariant until the cards and README are aligned.

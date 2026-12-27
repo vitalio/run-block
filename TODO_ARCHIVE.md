@@ -1,3 +1,16 @@
+### ✅ [DONE] L6: Define the unified interactive prompt format in AGENTS.md
+
+> - **Note:** 2026-12-27, review passed: AGENTS.md states the unified prompt line invariant without contradictions; docs-only change, no release
+
+Problem: interactive cards use inconsistent prompt formats (`START STEP` shows `[Y/n] · e(dit)/i(nfo):`, `END STEP` puts extra actions inside the brackets, the `--confirm` START SESSION card spelled out keys in words, `[y/N]` is used for dangerous confirmations). README describes part of this, but `AGENTS.md` has no invariant, so new cards drift.
+Outcome: `AGENTS.md` states one invariant for the prompt line of every interactive card: `-> <Question>? [Y/n] · <action>/<action>:`. The yes/no decision stands alone in the brackets; `[Y/n]` (default in uppercase, Enter accepts) is for safe actions, `[y/n]` with no default (Enter ignored, explicit `y` or `n` required) is for dangerous actions, and `[y/N]` is not used. Extra actions follow `·` as mnemonics such as `p(rompt)/e(dit)/i(nfo)/r(epair)`. Keys are never spelled out in words on the prompt line; their meaning lives in `README.md`.
+Files and symbols: `AGENTS.md` (Cross-File Invariants, Dialogue confirmations section).
+Acceptance criteria:
+- `AGENTS.md` carries the invariant above in a concise form without implementation detail.
+- Existing statements in `AGENTS.md` do not contradict it.
+
+---
+
 ### ✅ [DONE] B58: Make n cancel the session start at the START SESSION card with --confirm
 
 > - **Note:** 2026-12-27, review passed: n/no/q cancel with --confirm, prompt uses [Y/n] convention; tests green in a clean env
@@ -294,20 +307,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F160: Auto-append conflicting step when reopening a session
-
-> - **Depends on:** `F159`
-> - **Note:** 2026-12-24, Review passed: auto_append setting appends conflicting step without prompt; tests, build check pass
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/runner.py` (`_detect_step_conflict()`, `_resolve_step_conflict()`), `src/ui_dialogue.py`, `src/config.py`, `src/header.py`, `README.md`, tests.
-- When a step is run on a reopened session and its label already exists (conflict), resolve it automatically as `Append as <next label>` instead of asking. If the block already targets the correct next step there is no conflict and nothing is appended. New setting `auto_append` (`RUN_BLOCK_AUTO_APPEND`, default `true`); `false` restores the current Append / Overwrite choice. Overwrite stays reachable manually.
-- Acceptance criteria:
-  - Tests: conflict + `auto_append=true` appends without a prompt; correct next step runs unchanged; `false` keeps the dialogue; `-y` path stays consistent with it.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F160: Auto-append conflicting step when reopening a session — *2026-12-24, Review passed: auto_append setting appends conflicting step without prompt; tests, build check pass* · depends: `F159`
 - ✅ [DONE] F159: Add auto-confirm settings for START STEP and END STEP cards — *2026-12-24, Review passed: settings, exclusions, min() rule and json-out budget covered; build and 420 tests pass* · depends: `F158`, `F161`, `F162`
 - ✅ [DONE] F162: Limit git-history to mutating stash/notes subcommands — *2026-12-24, Review passed: read-only stash/notes forms no longer flagged, mutating forms (incl. git -C) still flagged; build and tests pass*
 - ✅ [DONE] F158: Make the large-output warning threshold a byte setting — *2026-12-24, Review passed: setting, allowlist, label and tests verified; build and 415 tests pass*
