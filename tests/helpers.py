@@ -28,33 +28,10 @@ INSTALL_SH = ROOT / "install.sh"
 _CACHED_MOD: ModuleType | None = None
 _CACHED_MTIME_NS: int = -1
 
-_TRACKED_ENV_KEYS = (
-    "RUN_BLOCK_NO_CLIPBOARD",
-    "RUN_BLOCK_AUTO_APPEND",
-    "RUN_BLOCK_CLIPBOARD",
-    "RUN_BLOCK_CONFIRM",
-    "RUN_BLOCK_CONFIG",
-    "RUN_BLOCK_DIR",
-    "RUN_BLOCK_CWD",
-    "IN_RUN_BLOCK",
-    "RUN_BLOCK_PARENT_SESSION",
-    "RUN_BLOCK_PARENT_STEP",
-    "RUN_BLOCK_UPDATE_URL",
-    "RUN_BLOCK_SHELL",
-    "RUN_BLOCK_EDITOR",
-    "RUN_BLOCK_SAFETY_DISABLE",
-    "RUN_BLOCK_SAFETY_RULES",
-    "RUN_BLOCK_APPROVE_CMD",
-    "RUN_BLOCK_HEADLESS",
-    "RUN_BLOCK_SANDBOX",
-    "RUN_BLOCK_MAX_FIX_ATTEMPTS",
-    "RUN_BLOCK_MAX_STATE_MB",
-    "RUN_BLOCK_BUNDLE_MAX_TOKENS",
-    "RUN_BLOCK_FRAGMENT_MAX_TOKENS",
-    "RUN_BLOCK_TOKEN_STATS",
-    "RUN_BLOCK_PROGRESS",
-    "RUN_BLOCK_PAGER",
-    "RUN_BLOCK_CARD_MIN_COLS",
+_ISOLATED_ENV_PREFIX = "RUN_BLOCK_"
+_ISOLATED_ENV_EXTRA = ("IN_RUN_BLOCK",)
+# Variables the harness overrides or that other tools read; restored after each test.
+_RESTORED_ENV_KEYS = (
     "PAGER",
     "GIT_PAGER",
     "GH_PAGER",
@@ -68,6 +45,10 @@ _TRACKED_ENV_KEYS = (
     "XDG_CONFIG_HOME",
     "NO_COLOR",
 )
+
+
+def _is_isolated_env_key(key: str) -> bool:
+    return key.startswith(_ISOLATED_ENV_PREFIX) or key in _ISOLATED_ENV_EXTRA
 
 
 def load_module() -> ModuleType:
@@ -94,21 +75,19 @@ class RunBlockTestCase(unittest.TestCase):
         cls.mod = load_module()
 
     def setUp(self) -> None:
-        keys = set(_TRACKED_ENV_KEYS) | {k for k in os.environ if k.startswith("RUN_BLOCK_")}
-        self._orig_env = {k: os.environ.get(k) for k in keys}
+        self._orig_env = {k: v for k, v in os.environ.items() if _is_isolated_env_key(k)}
+        for k in self._orig_env:
+            del os.environ[k]
+        self._orig_other_env = {k: os.environ.get(k) for k in _RESTORED_ENV_KEYS}
         self._orig_argv0 = sys.argv[0] if sys.argv else "run"
         if sys.argv:
             sys.argv[0] = str(SCRIPT)
         os.environ["RUN_BLOCK_NO_CLIPBOARD"] = "1"
         os.environ["RUN_BLOCK_AUTO_APPEND"] = "0"  # keep the Append / Overwrite dialogue unless a test opts in
         os.environ["NO_COLOR"] = "1"
-        os.environ.pop("IN_RUN_BLOCK", None)
-        os.environ.pop("RUN_BLOCK_PARENT_SESSION", None)
-        os.environ.pop("RUN_BLOCK_PARENT_STEP", None)
         self.tmp = Path(tempfile.mkdtemp(prefix="rb_test_")).resolve()
         os.environ["XDG_STATE_HOME"] = str(self.tmp / ".xdg_state")
         os.environ["XDG_CONFIG_HOME"] = str(self.tmp / ".xdg_config")
-        os.environ.pop("RUN_BLOCK_CONFIG", None)
         os.environ["RUN_BLOCK_DIR"] = str(self.tmp)
         self.mod = load_module()
         tty_guard = unittest.mock.patch.object(
@@ -128,10 +107,10 @@ class RunBlockTestCase(unittest.TestCase):
     def tearDown(self) -> None:
         if sys.argv:
             sys.argv[0] = self._orig_argv0
-        for k in list(os.environ):
-            if k.startswith("RUN_BLOCK_") and k not in self._orig_env:
-                os.environ.pop(k, None)
-        for k, v in self._orig_env.items():
+        for k in [k for k in os.environ if _is_isolated_env_key(k)]:
+            del os.environ[k]
+        os.environ.update(self._orig_env)
+        for k, v in self._orig_other_env.items():
             if v is None:
                 os.environ.pop(k, None)
             else:
