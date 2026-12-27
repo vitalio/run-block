@@ -73,8 +73,7 @@ rules are loaded via `.context.bundle`.
   owns terminal-mode switches around every external editor launch.
 - Fullscreen TUI (`docs/adr/0004-two-card-tui-layout.md`): the alternate
   screen is entered and released in one place only; the view never spawns a
-  step itself and never leaves the TUI on `i`. Dialogue choices come only from
-  an explicit dialogue argument, never from history views.
+  step itself and never leaves the TUI on `i`.
 - Confirmation rules: `START STEP` has no skip choice. Dangerous actions
   (execute with safety findings, quit, large copies, conflict overwrite or
   append) need an explicit modal confirmation; `Esc`, `i`, and EOF never
