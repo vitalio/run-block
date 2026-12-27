@@ -1,26 +1,3 @@
-### 🔎 [REVIEW] L5: Review AGENTS.md: remove implementation details
-
-> - **Depends on:** `D14`
-> - **Note:** AGENTS.md slimmed to invariants; rationale lives in ADR 0006
-
-Problem: AGENTS.md of this repository contains implementation details (source files, modules, functions, step-by-step behavior) that go stale on refactors and duplicate code, README and help text. It also carries a rule built around a local denylist that was only meant as a one-off history cleanup.
-
-Outcome: AGENTS.md holds only what belongs in project agent guidance under the current authoring rules for such files: philosophy, invariants, negative constraints, boundaries and verification. No invariant is lost; the rationale of removed text is preserved in `docs/adr/`.
-
-Agreed decisions:
-- Rationale is recorded in one ADR in `docs/adr/` by the prerequisite design task before this task starts. This task only slims AGENTS.md and keeps ADR references where they apply. Pure implementation detail (function and file names, `meta.json` field lists, render order) is dropped, not moved; user-facing behavior stays in `README.md`, the rest in code docstrings. Existing ADR references in AGENTS.md stay where they still apply.
-- The "Tool-agnostic tree" rule is removed from AGENTS.md without replacement; a shared rule is discussed separately in the shared rules repository.
-- The embedded-rules sync invariant (`agents/run.md` and `agents/run-api.md`) and the verification commands stay.
-- Worker tasks no longer edit AGENTS.md (already removed from the F174..F182 criteria).
-
-Acceptance criteria:
-- AGENTS.md has no implementation inventories or walk-throughs: no per-function or per-file behavior lists, no field-by-field artifact layouts, no step-by-step flows.
-- Every statement removed from AGENTS.md is either kept as a shorter invariant, covered by the ADR from the prerequisite task, or deliberately dropped as implementation detail.
-- AGENTS.md contains no "Tool-agnostic tree" rule and no denylist-based verification; `git grep -i denylist` over tracked files finds nothing outside `TODO.md` and `TODO_ARCHIVE.md`.
-- `python3 build.py && python3 build.py --check`, `python3 -m unittest discover -s tests`, and `todo --check` pass.
-
----
-
 ### 🎯 [NEXT] F175: Remove the Actions dialogue, paste queue, and held alternate screen
 
 > - **Depends on:** `F174`

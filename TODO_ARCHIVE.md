@@ -1,3 +1,26 @@
+### ✅ [DONE] L5: Review AGENTS.md: remove implementation details
+
+> - **Depends on:** `D14`
+> - **Note:** 2026-12-27, Review passed: AGENTS.md reduced to invariants, rationale in ADR 0006, denylist rule removed; build, 443 tests, todo --check green. No release: AGENTS.md is not a shipped deliverable
+
+Problem: AGENTS.md of this repository contains implementation details (source files, modules, functions, step-by-step behavior) that go stale on refactors and duplicate code, README and help text. It also carries a rule built around a local denylist that was only meant as a one-off history cleanup.
+
+Outcome: AGENTS.md holds only what belongs in project agent guidance under the current authoring rules for such files: philosophy, invariants, negative constraints, boundaries and verification. No invariant is lost; the rationale of removed text is preserved in `docs/adr/`.
+
+Agreed decisions:
+- Rationale is recorded in one ADR in `docs/adr/` by the prerequisite design task before this task starts. This task only slims AGENTS.md and keeps ADR references where they apply. Pure implementation detail (function and file names, `meta.json` field lists, render order) is dropped, not moved; user-facing behavior stays in `README.md`, the rest in code docstrings. Existing ADR references in AGENTS.md stay where they still apply.
+- The "Tool-agnostic tree" rule is removed from AGENTS.md without replacement; a shared rule is discussed separately in the shared rules repository.
+- The embedded-rules sync invariant (`agents/run.md` and `agents/run-api.md`) and the verification commands stay.
+- Worker tasks no longer edit AGENTS.md (already removed from the F174..F182 criteria).
+
+Acceptance criteria:
+- AGENTS.md has no implementation inventories or walk-throughs: no per-function or per-file behavior lists, no field-by-field artifact layouts, no step-by-step flows.
+- Every statement removed from AGENTS.md is either kept as a shorter invariant, covered by the ADR from the prerequisite task, or deliberately dropped as implementation detail.
+- AGENTS.md contains no "Tool-agnostic tree" rule and no denylist-based verification; `git grep -i denylist` over tracked files finds nothing outside `TODO.md` and `TODO_ARCHIVE.md`.
+- `python3 build.py && python3 build.py --check`, `python3 -m unittest discover -s tests`, and `todo --check` pass.
+
+---
+
 ### ✅ [DONE] F174: Remove in-place fullscreen execution and live step state
 
 > - **Depends on:** `D13`
@@ -315,20 +338,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F164: Add handoff=tool setting: model-oriented card labels without clipboard use
-
-> - **Depends on:** `F165`
-> - **Note:** 2026-12-24, Reviewed: handoff=tool setting verified; labels switch, no clipboard lookup/spawn, default unchanged, build and 429 tests pass
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/ui.py` (`_clipboard_prompt_line()`, `format_clipboard_box()`), `src/ui_prompt.py` (`offer_clipboard_copy()`), `src/ui_dialogue.py`, `src/ui_ribbon.py`, `src/bundle.py` (`render_start_session_card()`), `src/config.py` (`_SETTING_SPECS`), `src/header.py`, `README.md`, tests.
-- Add setting `handoff` (`RUN_BLOCK_HANDOFF`, `clipboard` | `tool`, default `clipboard`, not in `PROJECT_SETTING_ALLOWLIST`). With `tool`, END STEP and START SESSION cards replace `Copy to clipboard?` with a model-oriented prompt (for example `Send output to model?`), TUI buttons are renamed the same way, and no clipboard command is looked up or run (no `xclip` requirement); `n`, `p(rompt)`, `e(dit)`, `i(nfo)`, `r(epair)`, the large-output confirmation, and the `auto_confirm_end_bytes` budget keep working; `clipboard=never` semantics are unchanged.
-- Acceptance criteria:
-  - Default output is unchanged; with `tool` no clipboard process is spawned (tests stub the clipboard command and assert no call).
-  - `--config` lists the key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F164: Add handoff=tool setting: model-oriented card labels without clipboard use — *2026-12-24, Reviewed: handoff=tool setting verified; labels switch, no clipboard lookup/spawn, default unchanged, build and 429 tests pass* · depends: `F165`
 - ✅ [DONE] F165: Add run --start --json-out PATH: render START SESSION card and write the start document — *2026-12-24, Reviewed: --start --json-out renders card then writes start doc/error envelope atomically, also on declined card; tests, build check pass* · depends: `B54`
 - ✅ [DONE] B54: Strip shell redirections from the cd target in BLOCK PLAN and START STEP Workdir line — *2026-12-24, Review passed: redirections stripped from cd target; build, check and 424 tests pass*
 - ✅ [DONE] F168: Add output and prompt fields to the step JSON result — *2026-12-24, Review passed: output/prompt fields verified, tool_result unchanged, build and 424 tests pass*
