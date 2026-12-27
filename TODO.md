@@ -1,6 +1,6 @@
-### 🔎 [REVIEW] F187: Remove absolute home-directory paths from tracked files
+### 🎯 [NEXT] F187: Remove absolute home-directory paths from tracked files
 
-> - **Note:** Home paths removed from src and tests via a regex alternation and a shared USER_HOME test placeholder; the only remaining grep hit is the acceptance-criterion text in this card itself
+> - **Note:** changes requested: a macOS-style home path with a real username remains in tests/test_ui.py
 
 Problem: tracked files, including source and tests, contain absolute home-directory paths of a developer machine. The repository must stay free of machine-specific paths.
 
@@ -9,6 +9,11 @@ Outcome: no tracked file contains an absolute path under a user home directory; 
 Acceptance criteria:
 - `git grep -i -E "/home/"` over tracked files prints nothing.
 - The full test suite and the repository's documented verification pass.
+
+- Review (8a12138 — changes requested):
+  - Delivered & verified: no `/home/` hits in src or tests; `USER_HOME` placeholder in `tests/helpers.py` and the `/(?:home|Users)/` alternation in `src/safety.py` preserve meaning; build check and all 429 tests pass.
+  - To fix:
+    1. `tests/test_ui.py` lines ~542-545 (kv-wrap test) still use `/Users/me/Projects/...` and `startswith("Workdir:   /Users/")`. Replace with a neutral placeholder path (for example built from parts like `USER_HOME`, or a neutral non-home path of equal length so wrapping behaviour is preserved). Acceptance: `git grep -n -i -E "/(home|Users)/"` shows no real-username or machine path in tracked files other than this card text, and the tests still pass.
 
 ---
 
