@@ -240,7 +240,7 @@ class TestInspectCmd(RunBlockTestCase):
                 contextlib.redirect_stdout(_Tty()):
             self.assertEqual(self.mod.cmd_normal("s1/2", "echo two\n"), 130)
         rendered = self.mod.ANSI_RE.sub("", tty_w.getvalue())
-        self.assertEqual(rendered.count("-> Reopen session s1? [y/N/i(nfo)]:"), 1)
+        self.assertEqual(rendered.count("-> Reopen session s1? [y/n] · i(nfo):"), 1)
         self.assertEqual(rendered.count("-> ->"), 0)
 
         with unittest.mock.patch.object(self.mod, "prompt_yes_no_box", return_value=True), \

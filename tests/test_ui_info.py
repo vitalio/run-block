@@ -141,7 +141,7 @@ class TestUiInfo(RunBlockTestCase):
             self.assertIn("[a(ppend)/o(verwrite)/n]", tty_ov2)
             self.assertIn("overwritten_no_out", (step2 / "out").read_text(encoding="utf-8"))
 
-            # 5. SESSION COMPLETED prompt shows [y/N/i(nfo)]: and i(nfo) displays Completed metadata
+            # 5. SESSION COMPLETED prompt shows [y/n] · i(nfo): and i(nfo) displays Completed metadata
             self.mod.update_session_meta(sdir, completed=True, completed_at="2026-11-19T20:00:00Z", completed_note="done")
             tw_comp = _KeepOpenStringIO()
             tr_comp = io.StringIO("i\nq\nn\n")
@@ -156,7 +156,7 @@ class TestUiInfo(RunBlockTestCase):
             )
             self.assertFalse(res_comp)
             comp_out = tw_comp.getvalue()
-            self.assertIn("-> Reopen completed session s54? [y/N/i(nfo)]:", comp_out)
+            self.assertIn("-> Reopen completed session s54? [y/n] · i(nfo):", comp_out)
             self.assertIn("● SESSION COMPLETED", comp_out)
             self.assertRegex(comp_out, r"Completed:\s+2026-11-19T20:00:00Z")
             self.assertRegex(comp_out, r"Completed-Note:\s+done")

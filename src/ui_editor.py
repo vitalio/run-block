@@ -284,8 +284,12 @@ class InlineEditor:
         if key == "eof":
             return True
         if self.prompt == "discard":
-            self.prompt = None
-            return key in ("y", "Y")
+            if key in ("y", "Y"):
+                self.prompt = None
+                return True
+            if key in ("n", "N", "esc"):
+                self.prompt = None
+            return False
         if self.prompt == "conflict":
             self._resolve_conflict(key)
             return False
@@ -331,7 +335,7 @@ def _editor_footer(ed: InlineEditor) -> str:
     if ed.prompt == "conflict":
         return " File changed on disk: o(verwrite) · r(eload) · Esc: keep editing"
     if ed.prompt == "discard":
-        return " Discard unsaved changes? [y/N]"
+        return " Discard unsaved changes? [y/n]"
     parts = [f"Ln {ed.buf.row + 1}/{len(ed.buf.lines)} Col {ed.buf.col + 1}"]
     if ed.status:
         parts.append(ed.status)

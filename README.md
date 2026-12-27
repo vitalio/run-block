@@ -194,23 +194,25 @@ right border is drawn). Inline cards do not redraw on terminal resize
 (`SIGWINCH`); they redraw only after an in-place edit, while fullscreen views
 keep reflowing.
 Bracketed prompts highlight the `Enter`
-default in uppercase (`[Y/n]`, `[y/N]`), while `START STEP` safety warnings use
-lowercase `[y/n]` and require an explicit `y` or `n`.
+default in uppercase (`[Y/n]`); dangerous confirmations (`START STEP` safety
+warnings, `SESSION COMPLETED`, `CLEAN SESSIONS`, `Discard unsaved changes?`) use
+lowercase `[y/n]`, ignore `Enter`, and require an explicit `y` or `n`. Extra
+actions follow `·` (for example `[Y/n] · p(rompt)/i(nfo):`); EOF cancels.
 
 ### TUI Cards & Confirmation Prompts
 
 | TUI Card / Prompt | Prompt Format | Behavior & Options |
 | :--- | :--- | :--- |
-| `START SESSION` | `[Y/n/p(rompt)/e(dit)/i(nfo)]:` | Copy initialized `<session>/0` bundle to clipboard, append a `p(rompt)` note, edit the raw bundle (`0.raw`, with `0.orig` backup) in the external editor with `e(dit)` (bundle meta is refreshed and the card redrawn), or inspect bundle parts in `i(nfo)` |
-| `END STEP`, `NOT RUN`, `SYNTAX ERROR` | `[Y/n/p(rompt)/e(dit)/i(nfo)]:` | Copy the step output to the clipboard; `e(dit)` opens the backing artifact (`<step>/out`, with `out.orig` backup) in the external editor and redraws the card with stats and the copied payload updated; hidden when the artifact does not exist; `prompt.md` stays reachable only via `p(rompt)` |
+| `START SESSION` | `[Y/n] · p(rompt)/e(dit)/i(nfo):` | Copy initialized `<session>/0` bundle to clipboard, append a `p(rompt)` note, edit the raw bundle (`0.raw`, with `0.orig` backup) in the external editor with `e(dit)` (bundle meta is refreshed and the card redrawn), or inspect bundle parts in `i(nfo)` |
+| `END STEP`, `NOT RUN`, `SYNTAX ERROR` | `[Y/n] · p(rompt)/e(dit)/i(nfo):` | Copy the step output to the clipboard; `e(dit)` opens the backing artifact (`<step>/out`, with `out.orig` backup) in the external editor and redraws the card with stats and the copied payload updated; hidden when the artifact does not exist; `prompt.md` stays reachable only via `p(rompt)` |
 | `START STEP` (clean) | `[Y/n] · e(dit)/i(nfo):` | `Enter`/`y` runs the block; `n`/`Esc` aborts (`NOT RUN`); `e` edits the script in the external editor (`block.orig.sh` backup) and redraws the card with syntax, safety findings, and summary recomputed; `i` opens the fullscreen view |
 | `START STEP` (warning) | `[y/n] · e(dit)/i(nfo):` | `Enter` is ignored when safety warnings or approval prompts exist; requires explicit `y`, `n`/`Esc`, or `i` |
 | `START STEP` (conflict) | `[C(opy)/a(ppend)/o(verwrite)/n] · e(dit)/i(nfo):` | Shown when the step already exists (`Conflict: <step> already exists; a(ppend) -> <next>`) or the previous step has not run (only `a(ppend)/n`); `Enter`/`c` copies the existing `<step>/out` (plus `<step>/prompt.md`) to the clipboard without running the block (offered only when `out` exists), `a` runs the block as the next free step at the session end, `o` replaces the existing step in place, `n`/`Esc` cancels; `i(nfo)` shows the existing `Output` next to the candidate `Script`; without a TTY the block is `NOT RUN` |
-| `END STEP` | `[Y/n/p(rompt)/i(nfo)]:` | Shows `Output` as a per-operation breakdown mirroring `START STEP` `Script` (`N. [<tag>] <stats> · <duration>`, `(failed)` on the failing operation) instead of the raw output tail; copy `<step>/out` (plus `<step>/prompt.md` when present) to the clipboard, create or re-edit the step prompt in `$EDITOR` with `p(rompt)` (shown as a `Prompt (<stats>):` section; per-section `(<stats>)` appear only when both sections are present), or open `i(nfo)` |
-| `SYNTAX ERROR` / `NOT RUN` | `[Y/n/p(rompt)/i(nfo)]:` (or `[Y/n/p(rompt)/r(epair)] · i(nfo):`) | Copy formatted `[<session>/<step>]` result to clipboard, append a trailing `p(rompt)` note to `out`, replace an unambiguous non-backslash-collapsed `--fix` anchor with `r(epair)`, or open `i(nfo)` |
+| `END STEP` | `[Y/n] · p(rompt)/i(nfo):` | Shows `Output` as a per-operation breakdown mirroring `START STEP` `Script` (`N. [<tag>] <stats> · <duration>`, `(failed)` on the failing operation) instead of the raw output tail; copy `<step>/out` (plus `<step>/prompt.md` when present) to the clipboard, create or re-edit the step prompt in `$EDITOR` with `p(rompt)` (shown as a `Prompt (<stats>):` section; per-section `(<stats>)` appear only when both sections are present), or open `i(nfo)` |
+| `SYNTAX ERROR` / `NOT RUN` | `[Y/n] · p(rompt)/i(nfo):` (or `[Y/n] · p(rompt)/r(epair)/i(nfo):`) | Copy formatted `[<session>/<step>]` result to clipboard, append a trailing `p(rompt)` note to `out`, replace an unambiguous non-backslash-collapsed `--fix` anchor with `r(epair)`, or open `i(nfo)` |
 | `END SESSION` | *(summary card)* | Displays session completion note, step counts (ok/failed/`--fix`/renumbered), and total duration |
-| `SESSION COMPLETED` | `[y/N/i(nfo)]:` | Shown before running a block on a completed session (default `No`); `y` (or `-y`/`--yes`) clears completion and reopens |
-| `CLEAN SESSIONS` | `[y/N]:` | Confirm archiving (or permanently deleting with `--purge`) target sessions during interactive `run --clean` |
+| `SESSION COMPLETED` | `[y/n] · i(nfo):` | Shown before running a block on a completed session (`Enter` is ignored); `y` (or `-y`/`--yes`) clears completion and reopens |
+| `CLEAN SESSIONS` | `[y/n]:` | Confirm (`Enter` is ignored) archiving (or permanently deleting with `--purge`) target sessions during interactive `run --clean` |
 
 ### Prompt Action Keys
 
@@ -244,7 +246,7 @@ lowercase `[y/n]` and require an explicit `y` or `n`.
 | `e` (`e(dit)`) | `START SESSION` / step `i(nfo)` | Focused `Prompt` panel: edit `<step>/prompt.md` in the built-in editor (falling back to the external editor without a TTY); everywhere else (`<session>/0.raw` with boundary markup and `0.orig`, `block.sh` with `block.orig.sh`, `out` with `out.orig`, `PART` and operation views) open the artifact in the external editor without leaving the alternate screen and re-parse in place |
 | `E` | `START SESSION` / step `i(nfo)` | Open the same artifact directly in the external editor (`RUN_BLOCK_EDITOR`, `VISUAL`, or `EDITOR`) without leaving the alternate screen |
 | Arrows, `Home` (`Ctrl-A`) / `End`, `PgUp`/`PgDn`, `Backspace`/`Delete`, `Enter`, `Tab`, `Ctrl-K` | Built-in editor | Move the cursor and edit UTF-8 text in place (`Ctrl-K` deletes to the end of the line or joins the next line); the header marks unsaved changes with `[+]` and the footer shows `Ln`/`Col` |
-| `Ctrl-S` / `Esc` / `Ctrl-E` | Built-in editor | `Ctrl-S` saves (writing the `*.orig` backup before the first change), `Esc` closes (asking `Discard unsaved changes? [y/N]` when dirty), and `Ctrl-E` saves pending edits, opens the external editor at the cursor line, and reloads the file on exit; changes made on disk by other programs (detected by `mtime` and `sha256`) reload a clean buffer automatically or prompt `o(verwrite)` / `r(eload)` / `Esc` (keep editing) when the buffer has unsaved changes |
+| `Ctrl-S` / `Esc` / `Ctrl-E` | Built-in editor | `Ctrl-S` saves (writing the `*.orig` backup before the first change), `Esc` closes (asking `Discard unsaved changes? [y/n]` when dirty), and `Ctrl-E` saves pending edits, opens the external editor at the cursor line, and reloads the file on exit; changes made on disk by other programs (detected by `mtime` and `sha256`) reload a clean buffer automatically or prompt `o(verwrite)` / `r(eload)` / `Esc` (keep editing) when the buffer has unsaved changes |
 | `s` (`s(cript)`) / `o` (`o(utput)`) | Non-step `i(nfo)` views (`SESSION COMPLETED`) | Edit the saved block script or captured step output in the external editor (preserving `*.orig` backups and updating stats) |
 | `p` (`p(rompt)`), `e` | `Step 0` card | `p` focuses `p(rompt)` (the trailing root user `Prompt` fragment of `<session>/0`); `e` there appends a prompt note via `$VISUAL`/`$EDITOR` and recalculates token stats |
 | `p` (`p(rompt)`), `e` | `Step #: Output` card | `p` focuses `p(rompt)`; `e` there creates or edits `<step>/prompt.md` in the built-in editor (removed when saved empty); the external editor opens only via `E` / `Ctrl-E` |

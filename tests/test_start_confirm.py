@@ -149,7 +149,7 @@ class StartConfirmTests(RunBlockTestCase):
                     f"-> {question} [Y/n] · p(rompt)/e(dit)/i(nfo):",
                 )
                 plain = mod._clipboard_prompt_line("START SESSION")
-                self.assertEqual(plain, f"-> {question} [Y/n/p(rompt)/e(dit)/i(nfo)]:")
+                self.assertEqual(plain, f"-> {question} [Y/n] · p(rompt)/e(dit)/i(nfo):")
 
 
 if __name__ == "__main__":

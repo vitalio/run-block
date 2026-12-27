@@ -206,10 +206,8 @@ def _fit_prompt_content_lines(lines: list[str], max_width: int) -> list[str]:
 
 
 def _build_prompt_yes_no_suffix(default_yes: bool, has_info: bool = False) -> str:
-    parts = ["Y", "n"] if default_yes else ["y", "N"]
-    if has_info:
-        parts.append("i(nfo)")
-    return f"[{'/'.join(parts)}]:"
+    yn = "[Y/n]" if default_yes else "[y/n]"
+    return f"{yn} · i(nfo):" if has_info else f"{yn}:"
 
 
 def _format_closing_status(
@@ -291,7 +289,7 @@ def prompt_yes_no_box(
                 action = read_confirm_key(
                     tty_r,
                     default_yes=default_yes,
-                    default_no=not default_yes,
+                    default_no=False,
                     extra_keys=extra_keys,
                     flush=first_read,
                 )

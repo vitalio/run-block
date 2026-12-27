@@ -90,7 +90,7 @@ class TestUiPrompt(RunBlockTestCase):
             self.assertIs(res_c, True)
             self.assertEqual(viewed_paths, [s_script, s_out])
             out_c_text = tty_w_c.getvalue()
-            self.assertIn("-> Reopen session s9? [Y/n/i(nfo)]:", out_c_text)
+            self.assertIn("-> Reopen session s9? [Y/n] · i(nfo):", out_c_text)
             self.assertIn("✓ Confirmed by user.", out_c_text)
 
             for esc_input in ("esc\n", "\x1b\n"):
@@ -110,9 +110,14 @@ class TestUiPrompt(RunBlockTestCase):
 
             # Unified prompt suffixes without Enter/Esc labels
             self.assertEqual(self.mod._build_prompt_yes_no_suffix(True), "[Y/n]:")
-            self.assertEqual(self.mod._build_prompt_yes_no_suffix(False), "[y/N]:")
-            self.assertEqual(self.mod._build_prompt_yes_no_suffix(True, has_info=True), "[Y/n/i(nfo)]:")
-            self.assertEqual(self.mod._build_prompt_yes_no_suffix(False, has_info=True), "[y/N/i(nfo)]:")
+            self.assertEqual(self.mod._build_prompt_yes_no_suffix(False), "[y/n]:")
+            parse = self.mod._parse_confirm_line
+            self.assertEqual(parse("\n", False), "invalid")
+            self.assertEqual(parse("", False), "no")
+            self.assertEqual(parse("y\n", False), "yes")
+            self.assertEqual(parse("\n", True), "yes")
+            self.assertEqual(self.mod._build_prompt_yes_no_suffix(True, has_info=True), "[Y/n] · i(nfo):")
+            self.assertEqual(self.mod._build_prompt_yes_no_suffix(False, has_info=True), "[y/n] · i(nfo):")
 
         # start_session() on existing session without --force fails immediately even on a TTY
         fake_tty_in = io.StringIO()
@@ -419,7 +424,7 @@ class TestUiPrompt(RunBlockTestCase):
             prompt_box, _, _ = self.mod.format_prompt_box(
                 "CLEAN SESSIONS",
                 [f"Detail line {i}" for i in range(20)],
-                "-> Delete 3 session(s)? [y/N]:",
+                "-> Delete 3 session(s)? [y/n]:",
             )
             prompt_rows = prompt_box.splitlines()
             self.assertLessEqual(len(prompt_rows), 14)
@@ -484,7 +489,7 @@ class TestUiPrompt(RunBlockTestCase):
                 "clean": self.mod.format_prompt_box(
                     "CLEAN SESSIONS",
                     [f"Session item {i}" for i in range(18)],
-                    "-> Delete sessions? [y/N]:",
+                    "-> Delete sessions? [y/n]:",
                     term_rows=10,
                 )[0],
                 "end": self.mod.format_clipboard_box(
@@ -1033,7 +1038,7 @@ class TestUiPrompt(RunBlockTestCase):
 
         with unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((90, 24))):
             end_box, _, _ = self.mod.format_clipboard_box("s1/1", f, rc=2, stats=self.mod.stats_line(f))
-            self.assertIn("-> Copy to clipboard? [Y/n/p(rompt)/i(nfo)]:", end_box)
+            self.assertIn("-> Copy to clipboard? [Y/n] · p(rompt)/i(nfo):", end_box)
             self.assertRegex(end_box, r"Error:\s+noisy stderr line")
 
         # 2. Inside END STEP i(nfo), e(dit) creates out.orig and e(dit) in the focused r(esult) panel preserves it;
@@ -1356,7 +1361,7 @@ class TestUiPrompt(RunBlockTestCase):
                 self.assertEqual(f.read_text(encoding="utf-8"), "after edit\n")
                 self.assertEqual(f.with_name("out.orig").read_text(encoding="utf-8"), "before\n")
                 self.assertEqual(tty_out.count(f"╭─ {title_kind} "), 2)
-                self.assertIn("p(rompt)/e(dit)/i(nfo)]", tty_out)
+                self.assertIn("p(rompt)/e(dit)/i(nfo):", tty_out)
                 self.assertIn("(edited)", tty_out)
 
     def test_inline_card_without_artifact_hides_edit(self):

@@ -1554,11 +1554,11 @@ def _clipboard_prompt_line(
         return f"-> {question} [Y/n] · p(rompt){edit}/i(nfo):"
     if handoff_tool():
         if allow_repair:
-            return f"-> Send output to model? [Y/n/p(rompt){edit}/r(epair)] · i(nfo):"
-        return f"-> Send output to model? [Y/n/p(rompt){edit}/i(nfo)]:"
+            return f"-> Send output to model? [Y/n] · p(rompt){edit}/r(epair)/i(nfo):"
+        return f"-> Send output to model? [Y/n] · p(rompt){edit}/i(nfo):"
     if allow_repair:
-        return f"-> Copy to clipboard? [Y/n/p(rompt){edit}/r(epair)] · i(nfo):"
-    return f"-> Copy to clipboard? [Y/n/p(rompt){edit}/i(nfo)]:"
+        return f"-> Copy to clipboard? [Y/n] · p(rompt){edit}/r(epair)/i(nfo):"
+    return f"-> Copy to clipboard? [Y/n] · p(rompt){edit}/i(nfo):"
 
 
 def format_clipboard_box(
