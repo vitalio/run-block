@@ -5163,64 +5163,45 @@ _NON_SGR_RE = re.compile(r"\x1b\[(?![0-9;]*m)[0-9;?]*[A-Za-z]")
 
 
 _KV_LINE_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*:)\s+(.*\S.*)$")
-_TITLE_COLORS = {
-    "START SESSION": "\x1b[1;96m",
-    "START STEP": "\x1b[1;93m",
-    "END STEP": "\x1b[1;92m",
-    "SYNTAX ERROR": "\x1b[1;91m",
-    "NOT RUN": "\x1b[1;91m",
-    "SESSION COMPLETED": "\x1b[1;93m",
-    "END SESSION": "\x1b[1;92m",
+# Theme roles (THEME_PALETTE in ui_layout.py) of card titles, operation and bundle tags, and token grades.
+_TITLE_ROLES = {
+    "START SESSION": "accent",
+    "START STEP": "warn",
+    "END STEP": "ok",
+    "SYNTAX ERROR": "err",
+    "NOT RUN": "err",
+    "SESSION COMPLETED": "warn",
+    "END SESSION": "ok",
 }
-_BORDER_COLOR = "\x1b[96m"
 _KEY_COLOR = "\x1b[2m"
-_ERROR_COLOR = "\x1b[1;91m"
-_WARN_COLOR = "\x1b[1;31m"
-_HIGHLIGHT_COLOR = "\x1b[1;33m"
-_PROMPT_WARN_COLOR = "\x1b[1;93m"
-_TAG_COLORS = {
-    "read": "\x1b[1;94m",
-    "write": "\x1b[1;33m",
-    "exec": "\x1b[1;35m",
-    "git": "\x1b[1;36m",
-    "python": "\x1b[1;32m",
-}
-_BUNDLE_TAG_COLORS = {
-    "total": "\x1b[1;97m",
-    "system": "\x1b[1;36m",
-    "user": "\x1b[1;34m",
-    "session": "\x1b[2m",
-    "header": "\x1b[2m",
-    "bundle": "\x1b[1;34m",
-    "group": "\x1b[1;34m",
-    "rule": "\x1b[1;36m",
-    "rules": "\x1b[1;36m",
-    "cmd": "\x1b[1;35m",
-    "file": "\x1b[1;94m",
-    "prompt": "\x1b[1;33m",
-    "section": "\x1b[1;32m",
-    "text": "\x1b[1;32m",
-    "body": "\x1b[1;32m",
+_TAG_ROLES = {"read": "sys", "write": "warn", "exec": "err", "git": "accent", "python": "ok"}
+_BUNDLE_TAG_ROLES = {
+    "total": "text",
+    "system": "sys",
+    "user": "usr",
+    "session": "muted",
+    "header": "muted",
+    "bundle": "accent",
+    "group": "accent",
+    "rule": "sys",
+    "rules": "sys",
+    "cmd": _TAG_ROLES["exec"],
+    "file": _TAG_ROLES["read"],
+    "prompt": "warn",
+    "section": "ok",
+    "text": "ok",
+    "body": "ok",
 }
 _ANSI_RESET = "\x1b[0m"
 _STATS_TOK_LOW_MAX = 10_000
 _STATS_TOK_MID_MAX = 50_000
-_STATS_TOK_LOW_COLOR = "\x1b[1;32m"
-_STATS_TOK_MID_COLOR = "\x1b[1;33m"
-_STATS_TOK_HIGH_COLOR = "\x1b[1;31m"
 
 
 def _block_colors(title: str, has_exit: bool = False) -> tuple[str, str]:
+    """Bold title and regular border SGR of an inline card from its title role (err for a failed END STEP)."""
     clean_title = title.strip()
-    if clean_title == "END STEP" and has_exit:
-        t_col = "\x1b[1;91m"
-    else:
-        t_col = _TITLE_COLORS.get(clean_title, "\x1b[1;96m")
-    if t_col.startswith("\x1b[1;"):
-        b_col = "\x1b[" + t_col[4:]
-    else:
-        b_col = _BORDER_COLOR
-    return t_col, b_col
+    role = "err" if clean_title == "END STEP" and has_exit else _TITLE_ROLES.get(clean_title, "accent")
+    return theme_style(role, bold=True), theme_style(role)
 
 
 def _supports_utf8(stream=None) -> bool:
@@ -5327,10 +5308,8 @@ def _parse_stats_tok_estimate(raw_label: str) -> int:
 
 def _stats_token_color(parsed_hi: int) -> str:
     if parsed_hi <= _STATS_TOK_LOW_MAX:
-        return _STATS_TOK_LOW_COLOR
-    if parsed_hi <= _STATS_TOK_MID_MAX:
-        return _STATS_TOK_MID_COLOR
-    return _STATS_TOK_HIGH_COLOR
+        return theme_style("ok", bold=True)
+    return theme_style("warn" if parsed_hi <= _STATS_TOK_MID_MAX else "err", bold=True)
 
 
 def _colorize_stats_segments(segments: list[str]) -> list[str]:
@@ -5364,26 +5343,27 @@ def _kv_line_colors(
 ) -> tuple[str, str]:
     if not _use_color():
         return f"{key}{spaces}{val}", ""
+    hi, warn, err = (theme_style(role, bold=True) for role in ("accent", "warn", "err"))
     if bright:
         if key == "Workdir:" and not _is_same_cwd_parts(val, cont_vals):
-            return f"{key}{spaces}{_HIGHLIGHT_COLOR}{val}{_ANSI_RESET}", _HIGHLIGHT_COLOR
+            return f"{key}{spaces}{hi}{val}{_ANSI_RESET}", hi
         if key == "Exit:" and val.strip() != "0":
-            return f"{key}{spaces}{_WARN_COLOR}{val}{_ANSI_RESET}", _WARN_COLOR
+            return f"{key}{spaces}{err}{val}{_ANSI_RESET}", err
         if key == "Error:":
-            return f"{key}{spaces}{_ERROR_COLOR}{val}{_ANSI_RESET}", _ERROR_COLOR
+            return f"{key}{spaces}{err}{val}{_ANSI_RESET}", err
         return f"{key}{spaces}{val}", ""
     if key == "Workdir:":
         if _is_same_cwd_parts(val, cont_vals):
             return f"{_KEY_COLOR}{key}{spaces}{val}{_ANSI_RESET}", _KEY_COLOR
-        return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_HIGHLIGHT_COLOR}{val}{_ANSI_RESET}", _HIGHLIGHT_COLOR
+        return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{hi}{val}{_ANSI_RESET}", hi
     if key == "Sandbox:" and val.strip() == "off":
         return f"{_KEY_COLOR}{key}{spaces}{val}{_ANSI_RESET}", _KEY_COLOR
     if key == "Exit:" and val.strip() != "0":
-        return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_WARN_COLOR}{val}{_ANSI_RESET}", _WARN_COLOR
+        return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{err}{val}{_ANSI_RESET}", err
     if key == "Error:":
-        return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_ERROR_COLOR}{val}{_ANSI_RESET}", _ERROR_COLOR
+        return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{err}{val}{_ANSI_RESET}", err
     if key == "Conflict:":
-        return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{_WARN_COLOR}{val}{_ANSI_RESET}", _WARN_COLOR
+        return f"{_KEY_COLOR}{key}{_ANSI_RESET}{spaces}{warn}{val}{_ANSI_RESET}", warn
     if key in ("Fix:", "Output:"):
         return f"{_KEY_COLOR}{key}{spaces}{val}{_ANSI_RESET}", _KEY_COLOR
     if key == "Stats:":
@@ -5441,13 +5421,8 @@ def _colorize_kv_lines(lines: list[str], *, bright: bool = False) -> list[str]:
     return out
 
 
-def _regular_color(ansi_col: str) -> str:
-    return ("\x1b[" + ansi_col[4:]) if ansi_col.startswith("\x1b[1;") else ansi_col
-
 def _colorize_python_op_rest(rest: str) -> str:
-    py_col = _regular_color(_TAG_COLORS["python"])
-    write_col = _regular_color(_TAG_COLORS["write"])
-    read_col = _regular_color(_TAG_COLORS["read"])
+    py_col, write_col, read_col = (theme_style(_TAG_ROLES[tag]) for tag in ("python", "write", "read"))
     parts: list[str] = []
     pos = 0
     for m in re.finditer(r"\b(writes:|reads:)\s+([^;]+)", rest):
@@ -5496,14 +5471,14 @@ def _colorize_operation_lines(lines: list[str]) -> list[str]:
             has_trunk = ("│" in tree_cand) or ("|" in tree_cand)
             if num_str and num_str.lstrip().startswith(("│", "|", "├─", "└─", "|-", "`-")):
                 num_str = f"{_KEY_COLOR}{num_str}{_ANSI_RESET}"
-            if tag in _TAG_COLORS:
+            if tag in _TAG_ROLES:
                 last_tag = tag
                 last_tree_indent = tree_cand if has_trunk else ""
-                t_col = _TAG_COLORS[tag]
+                t_col = theme_style(_TAG_ROLES[tag], bold=True)
                 if tag == "python":
                     out.append(f"{indent}{num_str}{t_col}{tag_br}{_ANSI_RESET}{spaces}{_colorize_python_op_rest(rest)}")
                 else:
-                    body_col = _regular_color(t_col)
+                    body_col = theme_style(_TAG_ROLES[tag])
                     out.append(f"{indent}{num_str}{t_col}{tag_br}{_ANSI_RESET}{spaces}{body_col}{rest}{_ANSI_RESET}")
             else:
                 last_tag = ""
@@ -5523,16 +5498,16 @@ def _colorize_operation_lines(lines: list[str]) -> list[str]:
             styled_pfx = _style_tree_continuation_indent(cont_pfx)
             if last_tag == "python":
                 out.append(f"{styled_pfx}{_colorize_python_op_rest(cont_rest)}")
-            elif last_tag in _TAG_COLORS:
-                body_col = _regular_color(_TAG_COLORS[last_tag])
+            elif last_tag in _TAG_ROLES:
+                body_col = theme_style(_TAG_ROLES[last_tag])
                 out.append(f"{styled_pfx}{body_col}{cont_rest}{_ANSI_RESET}" if cont_rest else styled_pfx)
             else:
                 out.append(f"{styled_pfx}{cont_rest}")
         elif line.startswith("  ") and not line.lstrip().startswith("[") and not line.rstrip().endswith(":"):
             if last_tag == "python":
                 out.append(_colorize_python_op_rest(line))
-            elif last_tag in _TAG_COLORS:
-                body_col = _regular_color(_TAG_COLORS[last_tag])
+            elif last_tag in _TAG_ROLES:
+                body_col = theme_style(_TAG_ROLES[last_tag])
                 out.append(f"{body_col}{line}{_ANSI_RESET}")
             else:
                 out.append(line)
@@ -5549,7 +5524,7 @@ def _colorize_warning_lines(lines: list[str]) -> list[str]:
         m = re.match(r"^(\s*)(\[[^\]]+\])(\s+)(.*)$", line)
         if m:
             indent, tag_br, spaces, rest = m.groups()
-            out.append(f"{indent}{_WARN_COLOR}{tag_br}{_ANSI_RESET}{spaces}{rest}")
+            out.append(f"{indent}{theme_style('warn', bold=True)}{tag_br}{_ANSI_RESET}{spaces}{rest}")
         else:
             out.append(line)
     return out
@@ -5566,6 +5541,11 @@ def _color_scope_badge(text: str) -> str:
     return theme_paint(m.group(1), m.group(1), bold=True) + text[m.end(1):]
 
 
+def _bundle_tag_color(tag: str) -> str:
+    role = _BUNDLE_TAG_ROLES.get(tag) or _TAG_ROLES.get(tag)
+    return theme_style(role, bold=True) if role else theme_style("accent")
+
+
 def _colorize_bundle_lines(lines: list[str]) -> list[str]:
     if not _use_color():
         return lines
@@ -5577,7 +5557,7 @@ def _colorize_bundle_lines(lines: list[str]) -> list[str]:
     hdr_re = re.compile(
         r"^(\s{2})((?:#\s+|\s+)%\s+CHARS\s+" + re.escape(TABLE_TOKENS_HEADER) + r"\s+(?:TIME\s+)?KIND\s+SOURCE)\s*$"
     )
-    heavy_colors = {"warn": _WARN_COLOR, "accent": _HIGHLIGHT_COLOR}
+    heavy_colors = {level: theme_style(level, bold=True) for level in ("warn", "accent")}
     last_tree_indent: str | None = None
     for line in lines:
         m_hdr = hdr_re.match(line)
@@ -5593,7 +5573,7 @@ def _colorize_bundle_lines(lines: list[str]) -> list[str]:
             level = bundle_row_heavy_level(line)
             if level in heavy_colors:
                 metrics_prefix = f"{heavy_colors[level]}{metrics_prefix}{_ANSI_RESET}"
-            t_col = _BUNDLE_TAG_COLORS.get(tag, _TAG_COLORS.get(tag, _BORDER_COLOR))
+            t_col = _bundle_tag_color(tag)
             m_tree = tree_re.match(rest)
             if m_tree:
                 tree_cont = _tree_continuation_indent(m_tree.group(1))
@@ -5609,7 +5589,7 @@ def _colorize_bundle_lines(lines: list[str]) -> list[str]:
             indent, num_part, tag_br, tag, spaces, rest = m.groups()
             num_str = num_part or ""
             cols_w = display_width(f"{indent}{num_str}{tag_br}{spaces}")
-            t_col = _BUNDLE_TAG_COLORS.get(tag, _TAG_COLORS.get(tag, _BORDER_COLOR))
+            t_col = _bundle_tag_color(tag)
             m_tree = tree_re.match(rest)
             if m_tree:
                 tree_cont = _tree_continuation_indent(m_tree.group(1))
@@ -5744,7 +5724,7 @@ def _format_bottom_rule(width: int, border_color: str | None = None) -> str:
     dash_len = max(3, width - 1)
     rule = f"╰{'─' * dash_len}" if _supports_utf8() else f"+{'-' * dash_len}"
     if _use_color():
-        b_col = border_color or _BORDER_COLOR
+        b_col = border_color or theme_style("accent")
         return f"{b_col}{rule}{_ANSI_RESET}"
     return rule
 
@@ -5752,7 +5732,7 @@ def _format_bottom_rule(width: int, border_color: str | None = None) -> str:
 def _prefix_block_line(line: str, border_color: str | None = None) -> str:
     bar = "│" if _supports_utf8() else "|"
     if _use_color():
-        b_col = border_color or _BORDER_COLOR
+        b_col = border_color or theme_style("accent")
         bar_str = f"{b_col}{bar}{_ANSI_RESET}"
         return f"{bar_str} {line}" if line else bar_str
     return f"{bar} {line}" if line else bar
@@ -6381,7 +6361,7 @@ def _build_start_bundle_parts(
     warn_items = format_bundle_warning_items(plan)
     if warn_items:
         whdr = f"Bundle warnings ({len(warn_items)}):"
-        warnings_sec.append(f"{_WARN_COLOR}{whdr}{_ANSI_RESET}" if _use_color() else whdr)
+        warnings_sec.append(f"{theme_style('warn', bold=True)}{whdr}{_ANSI_RESET}" if _use_color() else whdr)
         warnings_sec.extend(_colorize_warning_lines(_wrap_labeled_items(warn_items, max_row_len, indent="  ", max_lines=2)))
     return breakdown, warnings_sec
 
@@ -7234,7 +7214,7 @@ def format_safety_box(
     if findings:
         content_lines.append("")
         warn_hdr = f"Safety warnings ({len(findings)}):"
-        content_lines.append(f"{_WARN_COLOR}{warn_hdr}{_ANSI_RESET}" if _use_color() else warn_hdr)
+        content_lines.append(f"{theme_style('warn', bold=True)}{warn_hdr}{_ANSI_RESET}" if _use_color() else warn_hdr)
         warn_items = [(str(f["category"]), str(f["snippet"])) for f in findings]
         warn_lines = _wrap_labeled_items(warn_items, max_row_len, indent="  ", max_lines=2)
         content_lines.extend(_colorize_warning_lines(warn_lines))
@@ -7248,7 +7228,7 @@ def format_safety_box(
             )
 
     if (findings or conflict) and _use_color():
-        prompt_line = f"{_PROMPT_WARN_COLOR}{prompt_line}{_ANSI_RESET}"
+        prompt_line = f"{theme_style('warn', bold=True)}{prompt_line}{_ANSI_RESET}"
     return _render_block(
         title,
         content_lines,
@@ -9969,9 +9949,10 @@ def theme_sgr(name: str, *, bg: bool = False) -> str:
     return _theme_sgr_at(name, depth, bg) if depth else ""
 
 
-def theme_style(name: str, *, bg: bool = False) -> str:
+def theme_style(name: str, *, bg: bool = False, bold: bool = False) -> str:
     """Role SGR for text its caller already chose to color: 16-color codes when the depth reports no color."""
-    return _theme_sgr_at(name, theme_color_depth() or 4, bg)
+    sgr = _theme_sgr_at(name, theme_color_depth() or 4, bg)
+    return "\x1b[1;" + sgr[2:] if bold else sgr
 
 
 def theme_paint(text: str, fg: str | None = None, bg: str | None = None, *, bold: bool = False) -> str:

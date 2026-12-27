@@ -47,6 +47,8 @@ _RESTORED_ENV_KEYS = (
     "XDG_STATE_HOME",
     "XDG_CONFIG_HOME",
     "NO_COLOR",
+    "COLORTERM",
+    "TERM",
 )
 
 
@@ -88,6 +90,8 @@ class RunBlockTestCase(unittest.TestCase):
         os.environ["RUN_BLOCK_NO_CLIPBOARD"] = "1"
         os.environ["RUN_BLOCK_AUTO_APPEND"] = "0"  # keep the Append / Overwrite dialogue unless a test opts in
         os.environ["NO_COLOR"] = "1"
+        os.environ.pop("COLORTERM", None)  # theme colors resolve to the deterministic 16-color fallback
+        os.environ["TERM"] = "xterm"
         self.tmp = Path(tempfile.mkdtemp(prefix="rb_test_")).resolve()
         os.environ["XDG_STATE_HOME"] = str(self.tmp / ".xdg_state")
         os.environ["XDG_CONFIG_HOME"] = str(self.tmp / ".xdg_config")

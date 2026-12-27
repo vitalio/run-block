@@ -670,9 +670,9 @@ class TestRunner(RunBlockTestCase):
             with unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream), \
                  unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((96, 24))):
                 col_box, _, _ = self.mod.format_safety_box("s49/3", [], default_yes=True, summary=mixed_sum)
-            self.assertIn("\x1b[93m", col_box)
+            self.assertIn("\x1b[33m", col_box)
             self.assertIn("\x1b[2m├─ \x1b[0m\x1b[1;33m[write]\x1b[0m", col_box)
-            self.assertIn("\x1b[2m└─ \x1b[0m\x1b[1;94m[read]\x1b[0m", col_box)
+            self.assertIn("\x1b[2m└─ \x1b[0m\x1b[1;36m[read]\x1b[0m", col_box)
         finally:
             if saved_nc is not None:
                 os.environ["NO_COLOR"] = saved_nc

@@ -9,9 +9,9 @@ import unittest.mock
 from pathlib import Path
 
 try:
-    from tests.helpers import RunBlockTestCase
+    from tests.helpers import ROOT, RunBlockTestCase
 except ImportError:
-    from helpers import RunBlockTestCase  # type: ignore[no-redef]
+    from helpers import ROOT, RunBlockTestCase  # type: ignore[no-redef]
 
 
 class TestUi(RunBlockTestCase):
@@ -142,10 +142,10 @@ class TestUi(RunBlockTestCase):
                     ["Step: s1/1", "Workdir: /tmp/proj"],
                     "-> Execute? [Y/n]:",
                 )
-            self.assertIn("\x1b[93m╭─ ", colored_box)
-            self.assertIn("\x1b[1;93mSTART STEP\x1b[0m", colored_box)
+            self.assertIn("\x1b[33m╭─ ", colored_box)
+            self.assertIn("\x1b[1;33mSTART STEP\x1b[0m", colored_box)
             self.assertIn("\x1b[2mStep:\x1b[0m s1/1", colored_box)
-            self.assertIn("\x1b[2mWorkdir:\x1b[0m \x1b[1;33m/tmp/proj\x1b[0m", colored_box)
+            self.assertIn("\x1b[2mWorkdir:\x1b[0m \x1b[1;92m/tmp/proj\x1b[0m", colored_box)
             self.assertEqual(c_off, len("│ -> Execute? [Y/n]:"))
 
             os.environ["NO_COLOR"] = "1"
@@ -168,13 +168,13 @@ class TestUi(RunBlockTestCase):
                  unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((90, 24))):
                 # 1. Matching non-dim border colors per block title (END STEP green vs END STEP with Exit red)
                 end_ok = self.mod.format_info_box("END STEP", ["Step: s1/1"])
-                self.assertIn("\x1b[92m╭─ \x1b[0m\x1b[1;92mEND STEP\x1b[0m", end_ok)
-                self.assertIn("\x1b[92m│\x1b[0m", end_ok)
-                self.assertIn("\x1b[92m╰", end_ok)
+                self.assertIn("\x1b[32m╭─ \x1b[0m\x1b[1;32mEND STEP\x1b[0m", end_ok)
+                self.assertIn("\x1b[32m│\x1b[0m", end_ok)
+                self.assertIn("\x1b[32m╰", end_ok)
 
                 end_err = self.mod.format_info_box("END STEP", ["Step: s1/1", "Exit: 2"])
-                self.assertIn("\x1b[91m╭─ \x1b[0m\x1b[1;91mEND STEP\x1b[0m", end_err)
-                self.assertIn("\x1b[91m│\x1b[0m", end_err)
+                self.assertIn("\x1b[31m╭─ \x1b[0m\x1b[1;31mEND STEP\x1b[0m", end_err)
+                self.assertIn("\x1b[31m│\x1b[0m", end_err)
 
                 # 2. PLAN with matching Workdir (dimmed), Sandbox: off omitted,
                 #    Operations color-coding, and Safety warnings + prompt highlight
@@ -194,7 +194,7 @@ class TestUi(RunBlockTestCase):
                 box_warn, _, _ = self.mod.format_safety_box(
                     "s1/2", findings, default_yes=False, summary=summary
                 )
-                self.assertIn("\x1b[93m╭─ \x1b[0m\x1b[1;93mSTART STEP\x1b[0m", box_warn)
+                self.assertIn("\x1b[33m╭─ \x1b[0m\x1b[1;33mSTART STEP\x1b[0m", box_warn)
                 unwrapped_warn = re.sub(
                     r"\x1b\[0m\n(?:\x1b\[[0-9;]*m)*[│|](?:\x1b\[0m)?\s+\x1b\[2m",
                     "",
@@ -202,30 +202,30 @@ class TestUi(RunBlockTestCase):
                 )
                 self.assertIn(f"\x1b[2mWorkdir: {cwd_now}\x1b[0m", unwrapped_warn)
                 self.assertNotIn("Sandbox:", box_warn)
-                self.assertIn("  1. \x1b[1;94m[read]\x1b[0m    \x1b[94mcat README.md\x1b[0m", box_warn)
+                self.assertIn("  1. \x1b[1;36m[read]\x1b[0m    \x1b[36mcat README.md\x1b[0m", box_warn)
                 self.assertNotIn("\x1b[2m[read]", box_warn)
-                self.assertIn("2. \x1b[1;36m[git]\x1b[0m     \x1b[36mgit status -sb\x1b[0m", box_warn)
+                self.assertIn("2. \x1b[1;92m[git]\x1b[0m     \x1b[92mgit status -sb\x1b[0m", box_warn)
                 self.assertIn("3. \x1b[1;33m[write]\x1b[0m   \x1b[33mrm -rf /tmp/f27_test\x1b[0m", box_warn)
                 self.assertNotIn("\x1b[1;33mrm -rf", box_warn)
                 self.assertIn("4. \x1b[1;32m[python]\x1b[0m  \x1b[32m3 lines\x1b[0m", box_warn)
                 self.assertIn("\x1b[2m├─ \x1b[0m\x1b[1;33m[write]\x1b[0m   \x1b[33mb.txt\x1b[0m", box_warn)
-                self.assertIn("\x1b[2m└─ \x1b[0m\x1b[1;94m[read]\x1b[0m    \x1b[94ma.txt\x1b[0m", box_warn)
+                self.assertIn("\x1b[2m└─ \x1b[0m\x1b[1;36m[read]\x1b[0m    \x1b[36ma.txt\x1b[0m", box_warn)
                 self.assertNotIn("\x1b[2m[read]", box_warn)
 
-                # Long [read] rows render as a single bright-blue line truncated with an ellipsis
+                # Long [read] rows render as a single sys-role line truncated with an ellipsis
                 long_read = "cat " + "/".join(["segment"] * 12) + "/file.txt\n"
                 sum_wrap = self.mod.summarize_script_actions(long_read, work_dir=Path(cwd_now))
                 box_wrap, _, _ = self.mod.format_safety_box(
                     "s1/2b", [], default_yes=True, summary=sum_wrap
                 )
-                self.assertIn("  1. \x1b[1;94m[read]\x1b[0m  \x1b[94mcat ", box_wrap)
+                self.assertIn("  1. \x1b[1;36m[read]\x1b[0m  \x1b[36mcat ", box_wrap)
                 self.assertIn("segmen", box_wrap)
                 self.assertLessEqual(box_wrap.count("/file.txt"), 1)
                 self.assertNotIn("\x1b[2m[read]", box_wrap)
                 self.assertNotIn("\x1b[2m          ", box_wrap)
-                self.assertIn("\x1b[1;31mSafety warnings (1):\x1b[0m", box_warn)
-                self.assertIn("\x1b[1;31m[fs-destructive]\x1b[0m", box_warn)
-                self.assertIn("\x1b[1;93m-> Execute this block? [y/n] · e(dit)/i(nfo):\x1b[0m", box_warn)
+                self.assertIn("\x1b[1;33mSafety warnings (1):\x1b[0m", box_warn)
+                self.assertIn("\x1b[1;33m[fs-destructive]\x1b[0m", box_warn)
+                self.assertIn("\x1b[1;33m-> Execute this block? [y/n] · e(dit)/i(nfo):\x1b[0m", box_warn)
                 self.assertNotIn("\x1b[1;31m-> Execute this block?", box_warn)
 
                 # 3. PLAN with differing Workdir (highlighted) and no safety warnings (prompt uncolored),
@@ -246,13 +246,13 @@ class TestUi(RunBlockTestCase):
                     "s1/3", [], default_yes=True, summary=sum_clean
                 )
                 unwrapped_clean = re.sub(
-                    r"\x1b\[0m\n(?:\x1b\[[0-9;]*m)*[│|](?:\x1b\[0m)?\s+\x1b\[1;33m",
+                    r"\x1b\[0m\n(?:\x1b\[[0-9;]*m)*[│|](?:\x1b\[0m)?\s+\x1b\[1;92m",
                     "",
                     box_clean,
                 )
                 self.assertRegex(
                     unwrapped_clean,
-                    r"\x1b\[2mWorkdir:\x1b\[0m\s+\x1b\[1;33m" + re.escape(str(other_dir)) + r"\x1b\[0m",
+                    r"\x1b\[2mWorkdir:\x1b\[0m\s+\x1b\[1;92m" + re.escape(str(other_dir)) + r"\x1b\[0m",
                 )
                 plain_clean = [self.mod.ANSI_RE.sub("", ln) for ln in box_clean.splitlines()]
                 wc_idx = next(i for i, ln in enumerate(plain_clean) if ln.startswith("│ Workdir:"))
@@ -280,7 +280,7 @@ class TestUi(RunBlockTestCase):
                     unwrapped_same_long,
                     r"\x1b\[2mWorkdir:\s+" + re.escape(str(other_dir)) + r"\x1b\[0m",
                 )
-                self.assertNotIn("\x1b[1;33m", box_same_long)
+                self.assertNotIn("\x1b[1;92m", box_same_long)
                 trunc_dir = self.tmp.joinpath(*(["deep_workdir_seg"] * 9), "leaf_workdir")
                 trunc_dir.mkdir(parents=True)
                 sum_trunc = self.mod.summarize_script_actions("ls -la\n", work_dir=trunc_dir)
@@ -295,7 +295,7 @@ class TestUi(RunBlockTestCase):
                 self.assertNotIn("leaf_workdir", box_trunc)
                 self.assertIn("-> Execute this block? [Y/n] · e(dit)/i(nfo):", box_clean)
                 self.assertNotIn("\x1b[1;31m-> Execute this block?", box_clean)
-                self.assertNotIn("\x1b[1;93m-> Execute this block?", box_clean)
+                self.assertNotIn("\x1b[1;33m-> Execute this block?", box_clean)
         finally:
             if saved_no_color is None:
                 os.environ.pop("NO_COLOR", None)
@@ -326,7 +326,7 @@ class TestUi(RunBlockTestCase):
                     ],
                 )
                 self.assertIn("\x1b[2mExit:\x1b[0m \x1b[1;31m2\x1b[0m", end_box)
-                self.assertIn("\x1b[2mError:\x1b[0m \x1b[1;91mboom\x1b[0m", end_box)
+                self.assertIn("\x1b[2mError:\x1b[0m \x1b[1;31mboom\x1b[0m", end_box)
                 self.assertIn("\x1b[2mFix: run --fix s1/1 (0/2 failed attempts)\x1b[0m", end_box)
                 self.assertIn("\x1b[2mOutput: /tmp/s1/1/out\x1b[0m", end_box)
                 self.assertIn("\x1b[2mStats:\x1b[0m 1 line · 5 B · \x1b[1;32m~2 tokens\x1b[0m", end_box)
@@ -342,7 +342,7 @@ class TestUi(RunBlockTestCase):
                     ],
                 )
                 self.assertIn("\x1b[2mExit:\x1b[0m   \x1b[1;31m2\x1b[0m", syn_box)
-                self.assertIn("\x1b[2mError:\x1b[0m  \x1b[1;91munexpected EOF\x1b[0m", syn_box)
+                self.assertIn("\x1b[2mError:\x1b[0m  \x1b[1;31munexpected EOF\x1b[0m", syn_box)
                 self.assertIn("\x1b[2mOutput: /tmp/s1/2/out\x1b[0m", syn_box)
                 self.assertIn("\x1b[2mStats:\x1b[0m  1 line · 15 B · \x1b[1;32m~4 tokens\x1b[0m", syn_box)
 
@@ -356,7 +356,7 @@ class TestUi(RunBlockTestCase):
                         "Stats: 1 line · 20 B · ~5 tokens",
                     ],
                 )
-                self.assertIn("\x1b[2mError:\x1b[0m  \x1b[1;91mfile not found\x1b[0m", not_run_box)
+                self.assertIn("\x1b[2mError:\x1b[0m  \x1b[1;31mfile not found\x1b[0m", not_run_box)
                 self.assertIn("\x1b[2mOutput: /tmp/s1/3/out\x1b[0m", not_run_box)
                 self.assertIn("\x1b[2mStats:\x1b[0m  1 line · 20 B · \x1b[1;32m~5 tokens\x1b[0m", not_run_box)
         finally:
@@ -366,15 +366,9 @@ class TestUi(RunBlockTestCase):
                 os.environ["NO_COLOR"] = saved_no_color
 
     def test_distinct_operation_tag_colors(self):
-        expected = {
-            "read": "\x1b[1;94m",
-            "write": "\x1b[1;33m",
-            "exec": "\x1b[1;35m",
-            "git": "\x1b[1;36m",
-            "python": "\x1b[1;32m",
-        }
-        self.assertEqual(self.mod._TAG_COLORS, expected)
-        self.assertEqual(len(set(self.mod._TAG_COLORS.values())), len(expected))
+        expected = {"read": "sys", "write": "warn", "exec": "err", "git": "accent", "python": "ok"}
+        self.assertEqual(self.mod._TAG_ROLES, expected)
+        self.assertEqual(len({self.mod.THEME_PALETTE[role][1] for role in expected.values()}), len(expected))
 
         tty_stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
         tty_stream.isatty = lambda: True  # type: ignore[method-assign]
@@ -395,13 +389,13 @@ class TestUi(RunBlockTestCase):
                 )
                 summary = self.mod.summarize_script_actions(script, work_dir=Path(os.getcwd()))
                 box, _, _ = self.mod.format_safety_box("s1/1", [], default_yes=True, summary=summary)
-                self.assertIn("1. \x1b[1;94m[read]\x1b[0m    \x1b[94mcat README.md\x1b[0m", box)
+                self.assertIn("1. \x1b[1;36m[read]\x1b[0m    \x1b[36mcat README.md\x1b[0m", box)
                 self.assertIn("2. \x1b[1;33m[write]\x1b[0m   \x1b[33mtouch out.txt\x1b[0m", box)
-                self.assertIn("3. \x1b[1;35m[exec]\x1b[0m    \x1b[35mpytest -q\x1b[0m", box)
-                self.assertIn("4. \x1b[1;36m[git]\x1b[0m     \x1b[36mgit status -sb\x1b[0m", box)
+                self.assertIn("3. \x1b[1;31m[exec]\x1b[0m    \x1b[31mpytest -q\x1b[0m", box)
+                self.assertIn("4. \x1b[1;92m[git]\x1b[0m     \x1b[92mgit status -sb\x1b[0m", box)
                 self.assertIn("5. \x1b[1;32m[python]\x1b[0m  \x1b[32m3 lines\x1b[0m", box)
                 self.assertIn("\x1b[2m├─ \x1b[0m\x1b[1;33m[write]\x1b[0m   \x1b[33mout.txt\x1b[0m", box)
-                self.assertIn("\x1b[2m└─ \x1b[0m\x1b[1;94m[read]\x1b[0m    \x1b[94min.txt\x1b[0m", box)
+                self.assertIn("\x1b[2m└─ \x1b[0m\x1b[1;36m[read]\x1b[0m    \x1b[36min.txt\x1b[0m", box)
 
                 # Single-file inline writes/reads and calls in Python summaries
                 single_py = (
@@ -426,7 +420,7 @@ class TestUi(RunBlockTestCase):
                 sr_sum = self.mod.summarize_script_actions(single_read_py, work_dir=Path(os.getcwd()))
                 sr_box, _, _ = self.mod.format_safety_box("s1/1c", [], default_yes=True, summary=sr_sum)
                 self.assertIn(
-                    "1. \x1b[1;32m[python]\x1b[0m  \x1b[32m2 lines — \x1b[0m\x1b[94mreads: src/ui.py\x1b[0m",
+                    "1. \x1b[1;32m[python]\x1b[0m  \x1b[32m2 lines — \x1b[0m\x1b[36mreads: src/ui.py\x1b[0m",
                     sr_box,
                 )
 
@@ -461,16 +455,16 @@ class TestUi(RunBlockTestCase):
                 self.assertEqual(
                     wrapped_lines,
                     [
-                        "  1. \x1b[1;94m[read]\x1b[0m    \x1b[94mcat a.txt\x1b[0m",
-                        "\x1b[94m               b.txt\x1b[0m",
+                        "  1. \x1b[1;36m[read]\x1b[0m    \x1b[36mcat a.txt\x1b[0m",
+                        "\x1b[36m               b.txt\x1b[0m",
                         "  2. \x1b[1;33m[write]\x1b[0m   \x1b[33mcp a.txt\x1b[0m",
                         "\x1b[33m               b.txt\x1b[0m",
-                        "  3. \x1b[1;35m[exec]\x1b[0m    \x1b[35mcustom_tool --arg1\x1b[0m",
-                        "\x1b[35m               --arg2\x1b[0m",
-                        "  4. \x1b[1;36m[git]\x1b[0m     \x1b[36mgit log --oneline\x1b[0m",
-                        "\x1b[36m               --graph\x1b[0m",
+                        "  3. \x1b[1;31m[exec]\x1b[0m    \x1b[31mcustom_tool --arg1\x1b[0m",
+                        "\x1b[31m               --arg2\x1b[0m",
+                        "  4. \x1b[1;92m[git]\x1b[0m     \x1b[92mgit log --oneline\x1b[0m",
+                        "\x1b[92m               --graph\x1b[0m",
                         "  5. \x1b[1;32m[python]\x1b[0m  \x1b[32m3 lines — \x1b[0m\x1b[33mwrites: a.py\x1b[0m\x1b[32m;\x1b[0m",
-                        "\x1b[32m               \x1b[0m\x1b[94mreads: b.py\x1b[0m\x1b[32m; calls: ast.parse\x1b[0m",
+                        "\x1b[32m               \x1b[0m\x1b[36mreads: b.py\x1b[0m\x1b[32m; calls: ast.parse\x1b[0m",
                     ],
                 )
         finally:
@@ -479,28 +473,27 @@ class TestUi(RunBlockTestCase):
             else:
                 os.environ["NO_COLOR"] = saved_no_color
 
-    def test_bright_error_title_border_and_distinct_prompt(self):
-        self.assertEqual(self.mod._ERROR_COLOR, "\x1b[1;91m")
-        self.assertFalse(self.mod._BORDER_COLOR.startswith("\x1b[2;"))
-        self.assertEqual(self.mod._BORDER_COLOR, "\x1b[96m")
-
+    def test_card_titles_findings_and_prompt_follow_theme_roles(self):
+        warn, reset = "\x1b[1;33m", self.mod._ANSI_RESET
         expected_titles = {
-            "START SESSION": ("\x1b[1;96m", "\x1b[96m"),
-            "START STEP": ("\x1b[1;93m", "\x1b[93m"),
-            "END STEP": ("\x1b[1;92m", "\x1b[92m"),
-            "SYNTAX ERROR": ("\x1b[1;91m", "\x1b[91m"),
-            "NOT RUN": ("\x1b[1;91m", "\x1b[91m"),
-            "CUSTOM TITLE": ("\x1b[1;96m", "\x1b[96m"),
+            "START SESSION": ("\x1b[1;92m", "\x1b[92m"),
+            "START STEP": ("\x1b[1;33m", "\x1b[33m"),
+            "END STEP": ("\x1b[1;32m", "\x1b[32m"),
+            "SYNTAX ERROR": ("\x1b[1;31m", "\x1b[31m"),
+            "NOT RUN": ("\x1b[1;31m", "\x1b[31m"),
+            "CUSTOM TITLE": ("\x1b[1;92m", "\x1b[92m"),
         }
-        for title, (exp_t, exp_b) in expected_titles.items():
+        for title, expected in expected_titles.items():
             with self.subTest(title=title):
-                t_col, b_col = self.mod._block_colors(title)
-                self.assertEqual((t_col, b_col), (exp_t, exp_b))
-                self.assertTrue(t_col.startswith("\x1b[1;9"))
-                self.assertFalse(b_col.startswith("\x1b[2;"))
-
-        self.assertEqual(self.mod._block_colors("END STEP", has_exit=True), ("\x1b[1;91m", "\x1b[91m"))
-        self.assertNotEqual(self.mod._PROMPT_WARN_COLOR, self.mod._WARN_COLOR)
+                self.assertEqual(self.mod._block_colors(title), expected)
+        self.assertEqual(self.mod._block_colors("END STEP", has_exit=True), ("\x1b[1;31m", "\x1b[31m"))
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=True), \
+             unittest.mock.patch.dict(os.environ, {"COLORTERM": "truecolor"}):
+            self.assertEqual(
+                self.mod._block_colors("START STEP"), ("\x1b[1;38;2;216;166;87m", "\x1b[38;2;216;166;87m")
+            )
+            self.assertEqual(self.mod._block_colors("END STEP", has_exit=True)[0], "\x1b[1;38;2;234;105;98m")
+            self.assertEqual(self.mod._stats_token_color(60_000), "\x1b[1;38;2;234;105;98m")
 
         tty_stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
         tty_stream.isatty = lambda: True  # type: ignore[method-assign]
@@ -511,14 +504,14 @@ class TestUi(RunBlockTestCase):
                     "s1/1", [{"category": "net", "snippet": "curl https://example.com"}], default_yes=False
                 )
                 prompt_warn = box_warn.splitlines()[-2]
-                self.assertIn(self.mod._PROMPT_WARN_COLOR + "-> Execute this block? [y/n] · e(dit)/i(nfo):", prompt_warn)
-                self.assertNotIn(self.mod._WARN_COLOR + "-> Execute this block?", prompt_warn)
+                self.assertIn(warn + "-> Execute this block? [y/n] · e(dit)/i(nfo):", prompt_warn)
+                self.assertIn(f"{warn}Safety warnings (1):{reset}", box_warn)
+                self.assertIn(f"{warn}[net]{reset}", box_warn)
 
                 box_clean, _, _ = self.mod.format_safety_box("s1/1", [], default_yes=True)
                 prompt_clean = box_clean.splitlines()[-2].split(" ", 1)[1]
                 self.assertEqual(prompt_clean, "-> Execute this block? [Y/n] · e(dit)/i(nfo):")
-                self.assertNotIn(self.mod._PROMPT_WARN_COLOR, prompt_clean)
-                self.assertNotIn(self.mod._WARN_COLOR, prompt_clean)
+                self.assertNotIn(warn, prompt_clean)
         finally:
             if saved_nc is not None:
                 os.environ["NO_COLOR"] = saved_nc
@@ -826,7 +819,7 @@ class TestUi(RunBlockTestCase):
                     )
                     _assert_box_fits(col_plan, 44, "COLOR_PLAN@44")
                     self.assertIn("\x1b[1;33m", col_plan)
-                    self.assertIn("\x1b[0m\n\x1b[93m│\x1b[0m          ", col_plan)
+                    self.assertIn("\x1b[0m\n\x1b[33m│\x1b[0m          ", col_plan)
                     last_prompt_row = col_plan.splitlines()[-2]
                     self.assertEqual(col_off, self.mod.display_width(last_prompt_row))
 
@@ -834,17 +827,17 @@ class TestUi(RunBlockTestCase):
                         "s58/1", out_p, rc=1, stats="10 lines · 200 chars", title_kind="END STEP", sdir=sdir
                     )
                     _assert_box_fits(col_end, 44, "COLOR_END@44")
-                    self.assertIn("\x1b[1;91mAssertionError:", col_end)
+                    self.assertIn("\x1b[1;31mAssertionError:", col_end)
 
                 with unittest.mock.patch.object(self.mod.sys, "stdout", tty_stream):
                     col_wrap_box, _, col_wrap_off = self.mod._render_block(
                         "START STEP",
                         ["Step: s58/1", "Workdir: /tmp/f58_proj"],
-                        prompt_line="\x1b[1;93m-> Execute this block? [y/n] · e(dit)/i(nfo):\x1b[0m",
+                        prompt_line="\x1b[1;33m-> Execute this block? [y/n] · e(dit)/i(nfo):\x1b[0m",
                         term_cols=36,
                     )
                     _assert_box_fits(col_wrap_box, 36, "COLOR_PROMPT@36")
-                    self.assertIn("\x1b[0m\n\x1b[93m│\x1b[0m    \x1b[1;93m", col_wrap_box)
+                    self.assertIn("\x1b[0m\n\x1b[33m│\x1b[0m    \x1b[1;33m", col_wrap_box)
                     self.assertEqual(col_wrap_off, self.mod.display_width(col_wrap_box.splitlines()[-2]))
             finally:
                 if saved_nc is not None:
@@ -1597,8 +1590,8 @@ class TestStepCardSections(RunBlockTestCase):
         finally:
             if saved_nc is not None:
                 os.environ["NO_COLOR"] = saved_nc
-        self.assertIn("     \x1b[1;94m[read]\x1b[0m    \x1b[94mcat a.txt\x1b[0m", col_box)
-        self.assertNotIn("\x1b[2m└─ \x1b[0m\x1b[1;94m[read]\x1b[0m    \x1b[94mcat a.txt", col_box)
+        self.assertIn("     \x1b[1;36m[read]\x1b[0m    \x1b[36mcat a.txt\x1b[0m", col_box)
+        self.assertNotIn("\x1b[2m└─ \x1b[0m\x1b[1;36m[read]\x1b[0m    \x1b[36mcat a.txt", col_box)
         self.assertIn("  3. \x1b[1;33m[write]\x1b[0m   \x1b[33mrm -f a.txt\x1b[0m", col_box)
 
         # 6. Legacy summary dict without operation_items preserves [python] AST children without marking other unnumbered ops
@@ -1774,11 +1767,11 @@ class TestStepCardSections(RunBlockTestCase):
         self.assertTrue(all("\x1b[" not in ln for ln in nc_ops))
         self.assertEqual(
             colored_ops[1],
-            "     \x1b[2m│\x1b[0m            \x1b[94mgamma.txt, delta.txt,\x1b[0m",
+            "     \x1b[2m│\x1b[0m            \x1b[36mgamma.txt, delta.txt,\x1b[0m",
         )
         self.assertEqual(
             colored_ops[2],
-            "     \x1b[2m│\x1b[0m            \x1b[94mepsilon.txt\x1b[0m",
+            "     \x1b[2m│\x1b[0m            \x1b[36mepsilon.txt\x1b[0m",
         )
         self.assertEqual(
             colored_ops[4],
@@ -1786,10 +1779,10 @@ class TestStepCardSections(RunBlockTestCase):
         )
         self.assertEqual(
             colored_ops[6],
-            "     \x1b[2m│\x1b[0m            \x1b[94mreads: b.py\x1b[0m\x1b[32m; calls: ast.parse\x1b[0m",
+            "     \x1b[2m│\x1b[0m            \x1b[36mreads: b.py\x1b[0m\x1b[32m; calls: ast.parse\x1b[0m",
         )
-        self.assertEqual(colored_ops[8], "\x1b[94m                  tail_two.txt\x1b[0m")
-        self.assertEqual(colored_ops[10], "\x1b[35m                  | grep ok\x1b[0m")
+        self.assertEqual(colored_ops[8], "\x1b[36m                  tail_two.txt\x1b[0m")
+        self.assertEqual(colored_ops[10], "\x1b[31m                  | grep ok\x1b[0m")
 
 
 class TestTerminalTextColors(RunBlockTestCase):
@@ -1920,10 +1913,20 @@ class TestTerminalTextColors(RunBlockTestCase):
                 os.environ["NO_COLOR"] = saved_nc
         sys_ln = next(ln for ln in colored if "[system]" in ln)
         usr_ln = next(ln for ln in colored if "[user]" in ln)
-        self.assertIn(f"{self.mod._BUNDLE_TAG_COLORS['system']}[system]{self.mod._ANSI_RESET}", sys_ln)
-        self.assertIn(f"{self.mod._BUNDLE_TAG_COLORS['user']}[user]{self.mod._ANSI_RESET}", usr_ln)
-        self.assertNotIn(self.mod._WARN_COLOR, sys_ln)
-        self.assertNotIn(self.mod._WARN_COLOR, usr_ln)
+        sys_col, usr_col, warn_col = (self.mod.theme_style(role, bold=True) for role in ("sys", "usr", "warn"))
+        self.assertEqual((sys_col, usr_col), ("\x1b[1;36m", "\x1b[1;32m"))
+        self.assertEqual((self.mod._BUNDLE_TAG_ROLES["system"], self.mod._BUNDLE_TAG_ROLES["user"]), ("sys", "usr"))
+        self.assertIn(f"{sys_col}[system]{self.mod._ANSI_RESET}", sys_ln)
+        self.assertIn(f"{usr_col}[user]{self.mod._ANSI_RESET}", usr_ln)
+        self.assertNotIn(warn_col, sys_ln)
+        self.assertNotIn(warn_col, usr_ln)
+
+    def test_tui_sources_have_no_saturated_sgr_literals(self):
+        saturated = re.compile(r"\\x1b\[(?:1;)?(?:3[0-7]|4[0-7]|9[0-7]|10[0-7])m")
+        sources = [ROOT / "src" / "ui.py", *sorted((ROOT / "src").glob("ui_*.py"))]
+        for path in sources:
+            with self.subTest(source=path.name):
+                self.assertEqual(len(saturated.findall(path.read_text(encoding="utf-8"))), 0)
 
 
 if __name__ == "__main__":

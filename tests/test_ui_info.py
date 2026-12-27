@@ -293,7 +293,7 @@ class TestUiInfo(RunBlockTestCase):
         self.assertIn(self.mod._TABLE_HEADER_STYLE, col_tbl[0])
         self.assertNotIn("\x1b[7m", col_tbl[0])
         row1_col = next(ln for ln in col_tbl if "vitalio/run-block:run" in ln)
-        self.assertIn(f"{self.mod._KEY_COLOR}1 {self.mod._ANSI_RESET}{self.mod._WARN_COLOR}", row1_col)
+        self.assertIn(f"{self.mod._KEY_COLOR}1 {self.mod._ANSI_RESET}{self.mod.theme_style('warn', bold=True)}", row1_col)
 
         # Verify top-to-bottom selectable rows 1..7 and folder viewer on row 3 (pkg (2)) and row 4 (sub (2))
         b0_raw = sdir / "0.raw"

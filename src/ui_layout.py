@@ -50,9 +50,10 @@ def theme_sgr(name: str, *, bg: bool = False) -> str:
     return _theme_sgr_at(name, depth, bg) if depth else ""
 
 
-def theme_style(name: str, *, bg: bool = False) -> str:
+def theme_style(name: str, *, bg: bool = False, bold: bool = False) -> str:
     """Role SGR for text its caller already chose to color: 16-color codes when the depth reports no color."""
-    return _theme_sgr_at(name, theme_color_depth() or 4, bg)
+    sgr = _theme_sgr_at(name, theme_color_depth() or 4, bg)
+    return "\x1b[1;" + sgr[2:] if bold else sgr
 
 
 def theme_paint(text: str, fg: str | None = None, bg: str | None = None, *, bold: bool = False) -> str:

@@ -323,7 +323,7 @@ class TestBundleParse(RunBlockTestCase):
         )
 
         # 3. Empty canonical prompt fragments are flagged with fragment_empty;
-        #    removed legacy aliases (ruleset, include, task, context) are not aliased or in _BUNDLE_TAG_COLORS
+        #    removed legacy aliases (ruleset, include, task, context) are not aliased or in _BUNDLE_TAG_ROLES
         empty_body = (
             f"<!-- bundle:{nonce}:part {{\"kind\": \"prompt\", \"name\": \"F2\"}} -->\n"
             f"<!-- bundle:{nonce}:end -->\n"
@@ -334,7 +334,7 @@ class TestBundleParse(RunBlockTestCase):
         for removed_kind in ("ruleset", "include", "task", "context"):
             with self.subTest(removed_kind=removed_kind):
                 self.assertEqual(self.mod.normalize_fragment_kind(removed_kind), removed_kind)
-                self.assertNotIn(removed_kind, self.mod._BUNDLE_TAG_COLORS)
+                self.assertNotIn(removed_kind, self.mod._BUNDLE_TAG_ROLES)
 
     def test_embedded_rules_require_intent_in_reasoning(self):
         for name, rule in (

@@ -1,7 +1,7 @@
-### 🎯 [NEXT] F181: Muted gruvbox-style green theme
+### 🔎 [REVIEW] F181: Muted gruvbox-style green theme
 
 > - **Depends on:** `F180`
-> - **Note:** changes requested: saturated hardcoded colors remain in src/ui.py; findings and badges inconsistent with theme roles
+> - **Note:** ui.py titles, tags, findings, badges, and token grades resolve through theme roles; tests pin 16-color and TrueColor output
 
 Implements decision 9 of `docs/adr/0004-two-card-tui-layout.md`.
 
@@ -112,3 +112,13 @@ Acceptance criteria:
 - Non-nested behavior is unchanged; build and unit tests are green.
 
 - Bump: PATCH
+
+---
+
+### ⚪ [NEW] B61: Theme roles for runner progress line colors
+
+Problem: `src/runner.py` progress lines hardcode SGR codes (`\x1b[90m` for progress, `\x1b[31m` for failures) instead of the theme roles from `THEME_PALETTE` in `src/ui_layout.py`.
+
+Context: found while moving `src/ui.py` card colors to theme roles; the runner module is outside the `src/ui_*.py` scope of the muted green theme.
+
+Impact: step progress lines keep basic 16-color codes on TrueColor terminals and can drift from the `muted` / `err` theme roles.

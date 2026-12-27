@@ -113,6 +113,7 @@ class TestUiLayout(RunBlockTestCase):
         self.assertEqual((self.mod.theme_sgr("accent"), self.mod.theme_row_highlight()), ("", ""))
         self.assertEqual(self.mod.pill_text("s1"), "[s1]")
         self.assertEqual(self.mod.theme_style("accent"), "\x1b[92m")
+        self.assertEqual(self.mod.theme_style("warn", bold=True), "\x1b[1;33m")
 
     def test_theme_palette_roles(self):
         roles = {
