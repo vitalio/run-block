@@ -1,3 +1,20 @@
+### ✅ [DONE] F182: Update documentation and embedded execution rules for the inspector laboratory
+
+> - **Depends on:** `F181`, `F186`
+> - **Note:** 2026-12-28, Review pass: README, ADR 0004, embedded rules, and --help tables contain no stale current-behavior mentions; build check and 445 tests pass. No release: no shipped files changed.
+
+Final consistency pass after the layout, editing, mouse, and theme tasks.
+
+Files: `README.md` (`i(nfo)` section, hotkeys, `mouse` option, removed `card_min_cols`), `docs/adr/0004-two-card-tui-layout.md` (status and filename reference check), `agents/run.md` and `agents/run-api.md` (embedded into the `run` build) only if they mention removed behavior, `--help` tables in `src/header.py`. `AGENTS.md` is out of scope.
+
+- Bump: PATCH
+
+Acceptance criteria:
+- No document describes as current behavior the `Actions` panel or dialogue, `Execute script` or `Paste from clipboard` in the fullscreen view, `card_min_cols`, the multi-card ribbon window, or the built-in editor; historical mentions in ADR status, context, and rejected-alternative sections, and the `src/ui_ribbon.py` module name, remain allowed.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F181: Muted gruvbox-style green theme
 
 > - **Depends on:** `F180`
@@ -330,21 +347,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F184: Run CI on ubuntu-latest only
-
-> - **Note:** 2026-12-25, review passed: ci.yml has no macos runner, release job keeps needs: test and tag condition, docs make no macOS CI claim; build check and 440 tests pass; no release since only CI config changed
-
-- Bump: `PATCH`
-- Affected files/symbols: `.github/workflows/ci.yml` (`jobs.test.strategy.matrix.os`, `jobs.test.runs-on`), `AGENTS.md` / `README.md` only if they state macOS CI coverage.
-- Problem: the `test` job runs on `[ubuntu-latest, macos-latest]`. macOS arm64 runners are frequently not acquired (job waits 15 minutes and fails with "The job was not acquired by Runner"), and a failure on either OS cancels the other and skips the tag-gated `release` job, so releases are blocked by runner capacity rather than by code.
-- Change: run the `test` job on `ubuntu-latest` only (drop the matrix or reduce it to the single Linux entry). The tag-versus-`VERSION` check and the `release` job stay unchanged.
-- Acceptance criteria:
-  - `.github/workflows/ci.yml` contains no `macos-*` runner; the `release` job still has `needs: test` and the `refs/tags/v*` condition.
-  - No documentation claims macOS CI coverage.
-  - Local verification commands of the project pass.
-
----
-
+- ✅ [DONE] F184: Run CI on ubuntu-latest only — *2026-12-25, review passed: ci.yml has no macos runner, release job keeps needs: test and tag condition, docs make no macOS CI claim; build check and 440 tests pass; no release since only CI config changed*
 - ✅ [DONE] F183: Add run --reopen to continue a completed session before proposing — *2026-12-25, reviewed: reopen shares one decision with step runs, archive preserved on decline and session_completed, tests/build/denylist green*
 - ✅ [DONE] D13: Design fullscreen i(nfo) as a read-only inspector with a muted gruvbox-style green theme — *2026-12-24, Design agreed; see revised ADR 0004 and tasks F174..F182*
 - ❌ [CANCELED] F169: Review handoff=tool: Paste from clipboard still probes clipboard utilities — *2026-12-24, Superseded by D13: the Paste from clipboard dialogue choice is removed with the Actions dialogue* · depends: `D13`
