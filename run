@@ -9901,21 +9901,21 @@ def _open_operation_viewer(
 # chain tab strip, rounded cards with content-fitted panels, and the single-line footer. Pure rendering only;
 # ui_ribbon.py owns the view loop and keys, ui_sections.py builds sections.
 LAYOUT_FOOTER_ROWS = 1
-# Muted gruvbox-style green roles: TrueColor hex, then the 16-color SGR fallback (256 colors derive from hex).
+# Cool Nord-style roles: TrueColor hex, then the 16-color SGR fallback (256 colors derive from hex).
 THEME_PALETTE = {
-    "text": ("#d5c4a1", 37),
-    "muted": ("#928374", 90),
-    "accent": ("#8ec07c", 92),
-    "ok": ("#a9b665", 32),
-    "warn": ("#d8a657", 33),
-    "err": ("#ea6962", 31),
-    "sys": ("#7daea3", 36),
-    "usr": ("#a9b665", 32),
-    "pill": ("#3c3836", 30),
-    "row": ("#32302f", 30),
-    "footer": ("#1d2021", 30),
-    "border": ("#504945", 90),
-    "dark": ("#282828", 30),
+    "text": ("#d8dee9", 37),
+    "muted": ("#8c97ad", 90),
+    "accent": ("#88c0d0", 92),
+    "ok": ("#a3be8c", 32),
+    "warn": ("#ebcb8b", 33),
+    "err": ("#bf616a", 31),
+    "sys": ("#81a1c1", 36),
+    "usr": ("#a3be8c", 32),
+    "pill": ("#3b4252", 30),
+    "row": ("#353c4a", 30),
+    "footer": ("#2e3440", 30),
+    "border": ("#4c566a", 90),
+    "dark": ("#2e3440", 30),
 }
 _LAYOUT_TONES = {"ok": "ok", "warn": "warn", "err": "err", "info": "accent", "accent": "accent"}
 

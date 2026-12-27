@@ -70,7 +70,7 @@ class TestUiMarkdown(RunBlockTestCase):
         m = self.mod
         with unittest.mock.patch.dict(m.os.environ, {"COLORTERM": "truecolor", "TERM": "xterm"}), \
                 unittest.mock.patch.object(m, "_use_color", return_value=True):
-            self.assertEqual(m._md_sgr("heading"), "\x1b[1m\x1b[38;2;142;192;124m")
+            self.assertEqual(m._md_sgr("heading"), "\x1b[1m\x1b[38;2;136;192;208m")
             self.assertEqual(m._md_sgr("code"), m.theme_sgr("sys"))
         with unittest.mock.patch.object(m, "_use_color", return_value=False):
             self.assertEqual((m._md_sgr("err"), m._md_sgr("bold")), ("\x1b[31m", "\x1b[1m"))

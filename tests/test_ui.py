@@ -490,10 +490,10 @@ class TestUi(RunBlockTestCase):
         with unittest.mock.patch.object(self.mod, "_use_color", return_value=True), \
              unittest.mock.patch.dict(os.environ, {"COLORTERM": "truecolor"}):
             self.assertEqual(
-                self.mod._block_colors("START STEP"), ("\x1b[1;38;2;216;166;87m", "\x1b[38;2;216;166;87m")
+                self.mod._block_colors("START STEP"), ("\x1b[1;38;2;235;203;139m", "\x1b[38;2;235;203;139m")
             )
-            self.assertEqual(self.mod._block_colors("END STEP", has_exit=True)[0], "\x1b[1;38;2;234;105;98m")
-            self.assertEqual(self.mod._stats_token_color(60_000), "\x1b[1;38;2;234;105;98m")
+            self.assertEqual(self.mod._block_colors("END STEP", has_exit=True)[0], "\x1b[1;38;2;191;97;106m")
+            self.assertEqual(self.mod._stats_token_color(60_000), "\x1b[1;38;2;191;97;106m")
 
         tty_stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
         tty_stream.isatty = lambda: True  # type: ignore[method-assign]

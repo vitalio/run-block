@@ -1,4 +1,6 @@
-### 🎯 [NEXT] F191: Switch the TUI theme palette from gruvbox-style green to a cool Nord-style palette
+### 🔎 [REVIEW] F191: Switch the TUI theme palette from gruvbox-style green to a cool Nord-style palette
+
+> - **Note:** Nord-style THEME_PALETTE with legibility test; README and ADR 0004 synced
 
 Problem: the muted gruvbox-style green palette in `THEME_PALETTE` (`src/ui_layout.py`) is not liked by the owner; a cool Nord-style palette replaces it.
 Scope: change only color values; role names, 16-color SGR fallbacks, inverse-video selection, `NO_COLOR` behavior, and the "no screen-wide background paint" rule stay unchanged.

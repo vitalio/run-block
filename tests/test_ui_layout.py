@@ -101,10 +101,10 @@ class TestUiLayout(RunBlockTestCase):
 
     def test_theme_color_depth_and_sgr_fallbacks(self):
         self._env(color=True, env={"COLORTERM": "truecolor", "TERM": "xterm"})
-        self.assertEqual(self.mod.theme_sgr("accent"), "\x1b[38;2;142;192;124m")
-        self.assertEqual(self.mod.theme_sgr("row", bg=True), "\x1b[48;2;50;48;47m")
+        self.assertEqual(self.mod.theme_sgr("accent"), "\x1b[38;2;136;192;208m")
+        self.assertEqual(self.mod.theme_sgr("row", bg=True), "\x1b[48;2;53;60;74m")
         self._env(color=True, env={"COLORTERM": "", "TERM": "xterm-256color"})
-        self.assertEqual(self.mod.theme_sgr("accent", bg=True), "\x1b[48;5;150m")
+        self.assertEqual(self.mod.theme_sgr("accent", bg=True), "\x1b[48;5;152m")
         self.assertEqual(self.mod.theme_row_highlight(), "\x1b[48;5;59m")
         self._env(color=True, env={"COLORTERM": "", "TERM": "xterm"})
         self.assertEqual((self.mod.theme_sgr("err"), self.mod.theme_sgr("err", bg=True)), ("\x1b[31m", "\x1b[41m"))
@@ -115,11 +115,28 @@ class TestUiLayout(RunBlockTestCase):
         self.assertEqual(self.mod.theme_style("accent"), "\x1b[92m")
         self.assertEqual(self.mod.theme_style("warn", bold=True), "\x1b[1;33m")
 
+    def test_theme_palette_legibility(self):
+        def luminance(hex_rgb):
+            chans = [int(hex_rgb[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            lin = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in chans]
+            return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+        def contrast(fg, bg):
+            hi, lo = sorted((luminance(fg), luminance(bg)), reverse=True)
+            return (hi + 0.05) / (lo + 0.05)
+
+        floors = {"text": 4.5, "muted": 3.0, "err": 2.4}
+        for fg, floor in floors.items():
+            for bg in ("pill", "row"):
+                with self.subTest(fg=fg, bg=bg):
+                    ratio = contrast(self.mod.THEME_PALETTE[fg][0], self.mod.THEME_PALETTE[bg][0])
+                    self.assertGreaterEqual(ratio, floor)
+
     def test_theme_palette_roles(self):
         roles = {
-            "text": "#d5c4a1", "muted": "#928374", "accent": "#8ec07c", "ok": "#a9b665", "warn": "#d8a657",
-            "err": "#ea6962", "sys": "#7daea3", "usr": "#a9b665", "pill": "#3c3836", "row": "#32302f",
-            "footer": "#1d2021", "border": "#504945", "dark": "#282828",
+            "text": "#d8dee9", "muted": "#8c97ad", "accent": "#88c0d0", "ok": "#a3be8c", "warn": "#ebcb8b",
+            "err": "#bf616a", "sys": "#81a1c1", "usr": "#a3be8c", "pill": "#3b4252", "row": "#353c4a",
+            "footer": "#2e3440", "border": "#4c566a", "dark": "#2e3440",
         }
         self.assertEqual({k: v[0] for k, v in self.mod.THEME_PALETTE.items()}, roles)
         self._env(color=True, env={"COLORTERM": "", "TERM": "xterm"})
