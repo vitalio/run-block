@@ -1,18 +1,29 @@
-### 🔎 [REVIEW] B58: Make n cancel the session start at the START SESSION card with --confirm
+### 🔵 [WIP] B58: Make n cancel the session start at the START SESSION card with --confirm
 
-> - **Note:** n and no cancel the start at the START SESSION card with --confirm
+> - **Note:** changes requested: START SESSION prompt must use the [Y/n] convention instead of spelling out keys
 
 Problem: with `--start --confirm` the START SESSION card asks "Send output to model? [Y/n/p(rompt)/e(dit)/i(nfo)]:" (or "Copy to clipboard?" without the tool handoff), but only q, Esc, Ctrl+C, Ctrl+D and EOF cancel the start and `n` is treated as `skip`: the status line says "Skipped model handoff." and the start proceeds, so the caller launches the model anyway. The prompt shows `n` and does not show `q`, so the operator who answers `n` expects nothing to be sent.
-Outcome: in `--confirm` mode `n` and `no` cancel the start exactly like `q`: the session is marked cancelled, the command exits with 130 and the `cancelled` error code in the `--json-out` document, and no payload is handed off. The prompt line of the card tells that `n` or `q` cancels and Enter or `y` continues, and the cancel status line reads "Cancelled." Without `--confirm` nothing changes: `n` still means skip (no clipboard copy or model handoff) and the prompt text is the same as before.
+Outcome: in `--confirm` mode `n` and `no` cancel the start exactly like `q`: the session is marked cancelled, the command exits with 130 and the `cancelled` error code in the `--json-out` document, and no payload is handed off. The prompt line of the card follows the common `[Y/n]` convention (default in uppercase, as on the other cards) and does not spell out the keys in words: `-> Send output to model? [Y/n] · p(rompt)/e(dit)/i(nfo):` (or `Copy to clipboard?` without the tool handoff). The cancel status line reads "Cancelled." Without `--confirm` nothing changes: `n` still means skip (no clipboard copy or model handoff) and the prompt text is the same as before.
 Files and symbols: `src/ui_prompt.py` (`read_clipboard_key()` key and line parsing for `n`/`no` when `confirm` is set; `confirm_start_continue()` prompt text and result mapping; `offer_clipboard_copy()` status line for the cancel action), `src/ui.py` (`_clipboard_prompt_line()` gains a confirm variant), `src/bundle.py` (`render_start_session_card()`, `_render_start_card()` pass `confirm` through both the clipboard-prompt branch and the branch that calls `confirm_start_continue()`), the `--confirm` help line in `src/cli.py` and `README.md`, `tests/`.
 Acceptance criteria:
 - With `--start --confirm` on a terminal, pressing `n`, `N` or typing `no` + Enter at the card cancels the start: exit code 130, `cancelled` error in the `--json-out` document, the session carries the cancelled marker, and no clipboard copy or model handoff happens. Both card paths are covered (the clipboard/handoff prompt and the `Continue?` prompt).
 - `q`, Esc, Ctrl+C, Ctrl+D and EOF still cancel; Enter and `y` still continue; `p`, `e` and `i` behave as before.
-- The prompt line in `--confirm` mode names the cancel keys and the continue keys, with wording that matches the handoff mode (model handoff vs clipboard).
+- The prompt line in `--confirm` mode reads `-> <question> [Y/n] · p(rompt)/e(dit)/i(nfo):`, with `<question>` matching the handoff mode (model handoff vs clipboard); it contains no `Enter/y continue, n/q cancel` wording, and tests assert the exact line.
 - Without `--confirm`, `n` still returns `skip` with "Skipped model handoff." / "Skipped clipboard copy." and the prompt text is unchanged; tests assert this.
 - Help for `--confirm` and the README describe `n` and `q` as cancel keys.
 - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` are green.
 - Bump: PATCH
+
+---
+
+### 🎯 [NEXT] L6: Define the unified interactive prompt format in AGENTS.md
+
+Problem: interactive cards use inconsistent prompt formats (`START STEP` shows `[Y/n] · e(dit)/i(nfo):`, `END STEP` puts extra actions inside the brackets, the `--confirm` START SESSION card spelled out keys in words, `[y/N]` is used for dangerous confirmations). README describes part of this, but `AGENTS.md` has no invariant, so new cards drift.
+Outcome: `AGENTS.md` states one invariant for the prompt line of every interactive card: `-> <Question>? [Y/n] · <action>/<action>:`. The yes/no decision stands alone in the brackets; `[Y/n]` (default in uppercase, Enter accepts) is for safe actions, `[y/n]` with no default (Enter ignored, explicit `y` or `n` required) is for dangerous actions, and `[y/N]` is not used. Extra actions follow `·` as mnemonics such as `p(rompt)/e(dit)/i(nfo)/r(epair)`. Keys are never spelled out in words on the prompt line; their meaning lives in `README.md`.
+Files and symbols: `AGENTS.md` (Cross-File Invariants, Dialogue confirmations section).
+Acceptance criteria:
+- `AGENTS.md` carries the invariant above in a concise form without implementation detail.
+- Existing statements in `AGENTS.md` do not contradict it.
 
 ---
 
@@ -45,6 +56,22 @@ Acceptance criteria:
     2. `src/ui_info.py` docstring of the output operation table helper says "or the live output of a running step"; no running step exists in the view any more, reword.
     3. `src/ui_dialogue.py` `fullscreen_handoff()` docstring says "an in-place conflict run"; the conflict now runs inline after the view is left, reword.
     4. Re-run `python3 build.py && python3 build.py --check` and the unit tests.
+
+---
+
+### 🎯 [NEXT] F185: Align interactive card prompts with the unified [Y/n] / [y/n] format
+
+> - **Depends on:** `L6`
+
+Problem: card prompt lines differ in structure and dangerous confirmations use `[y/N]`, which lets Enter pick a default for destructive actions.
+Outcome: every interactive card prompt follows the invariant from `AGENTS.md`: `-> <Question>? [Y/n] · <action>/<action>:` for safe actions and `[y/n]` without a default for dangerous ones (`CLEAN SESSIONS` archive/purge, `Discard unsaved changes?`, `START STEP` with safety warnings). Extra actions sit after `·`, never inside the brackets. Enter is ignored on `[y/n]` prompts; EOF and non-interactive input still cancel rather than answer.
+Files and symbols: `src/ui.py` (`_clipboard_prompt_line()` and other prompt-line builders), `src/ui_prompt.py`, `src/ui_editor.py` (discard confirmation), `src/ui_dialogue.py`, `src/cli.py` (`--clean` confirmation), `README.md` (interactive prompt table), `tests/`. Modal TUI confirmations (`view.confirm`) are reviewed for the same rule.
+Acceptance criteria:
+- Every card prompt line matches the unified format; tests assert the exact lines for `START SESSION`, `START STEP` (clean and warning), `END STEP`, `CLEAN SESSIONS`, and the discard confirmation.
+- `[y/n]` prompts ignore Enter and require an explicit `y` or `n`; EOF and non-interactive input cancel.
+- `README.md` prompt table matches the new lines.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` are green.
+- Bump: PATCH
 
 ---
 
