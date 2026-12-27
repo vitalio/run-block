@@ -1,3 +1,21 @@
+### ✅ [DONE] B58: Make n cancel the session start at the START SESSION card with --confirm
+
+> - **Note:** 2026-12-27, review passed: n/no/q cancel with --confirm, prompt uses [Y/n] convention; tests green in a clean env
+
+Problem: with `--start --confirm` the START SESSION card asks "Send output to model? [Y/n/p(rompt)/e(dit)/i(nfo)]:" (or "Copy to clipboard?" without the tool handoff), but only q, Esc, Ctrl+C, Ctrl+D and EOF cancel the start and `n` is treated as `skip`: the status line says "Skipped model handoff." and the start proceeds, so the caller launches the model anyway. The prompt shows `n` and does not show `q`, so the operator who answers `n` expects nothing to be sent.
+Outcome: in `--confirm` mode `n` and `no` cancel the start exactly like `q`: the session is marked cancelled, the command exits with 130 and the `cancelled` error code in the `--json-out` document, and no payload is handed off. The prompt line of the card follows the common `[Y/n]` convention (default in uppercase, as on the other cards) and does not spell out the keys in words: `-> Send output to model? [Y/n] · p(rompt)/e(dit)/i(nfo):` (or `Copy to clipboard?` without the tool handoff). The cancel status line reads "Cancelled." Without `--confirm` nothing changes: `n` still means skip (no clipboard copy or model handoff) and the prompt text is the same as before.
+Files and symbols: `src/ui_prompt.py` (`read_clipboard_key()` key and line parsing for `n`/`no` when `confirm` is set; `confirm_start_continue()` prompt text and result mapping; `offer_clipboard_copy()` status line for the cancel action), `src/ui.py` (`_clipboard_prompt_line()` gains a confirm variant), `src/bundle.py` (`render_start_session_card()`, `_render_start_card()` pass `confirm` through both the clipboard-prompt branch and the branch that calls `confirm_start_continue()`), the `--confirm` help line in `src/cli.py` and `README.md`, `tests/`.
+Acceptance criteria:
+- With `--start --confirm` on a terminal, pressing `n`, `N` or typing `no` + Enter at the card cancels the start: exit code 130, `cancelled` error in the `--json-out` document, the session carries the cancelled marker, and no clipboard copy or model handoff happens. Both card paths are covered (the clipboard/handoff prompt and the `Continue?` prompt).
+- `q`, Esc, Ctrl+C, Ctrl+D and EOF still cancel; Enter and `y` still continue; `p`, `e` and `i` behave as before.
+- The prompt line in `--confirm` mode reads `-> <question> [Y/n] · p(rompt)/e(dit)/i(nfo):`, with `<question>` matching the handoff mode (model handoff vs clipboard); it contains no `Enter/y continue, n/q cancel` wording, and tests assert the exact line.
+- Without `--confirm`, `n` still returns `skip` with "Skipped model handoff." / "Skipped clipboard copy." and the prompt text is unchanged; tests assert this.
+- Help for `--confirm` and the README describe `n` and `q` as cancel keys.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` are green.
+- Bump: PATCH
+
+---
+
 ### ✅ [DONE] B57: Make the compound parity test independent of the bash version
 
 > - **Depends on:** `F184`
@@ -290,31 +308,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F159: Add auto-confirm settings for START STEP and END STEP cards
-
-> - **Depends on:** `F158`, `F161`, `F162`
-> - **Note:** 2026-12-24, Review passed: settings, exclusions, min() rule and json-out budget covered; build and 420 tests pass
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/config.py` (`_SETTING_SPECS`; keep all new keys out of `PROJECT_SETTING_ALLOWLIST`), `src/header.py`, `src/ui_prompt.py` (`confirm_execution()`, `offer_clipboard_copy()` and the END STEP flow), `src/safety.py` (risk category names), `src/runner.py`, `README.md`, `tests/test_ui_prompt.py`, `tests/test_cli.py`.
-- Today only the per-invocation `-y` / `--yes` flag and `RUN_BLOCK_APPROVE_CMD` skip the prompts; no persistent setting exists. Add three independent settings (env, user config; default keeps current behavior):
-  - `auto_confirm_start` (`RUN_BLOCK_AUTO_CONFIRM_START`, `off` | `clean`, default `off`): with `clean`, START STEP with no safety findings starts without the Enter press; the card is still rendered.
-  - `auto_confirm_allow` (`RUN_BLOCK_AUTO_CONFIRM_ALLOW`, comma-separated risk categories such as `git-history,git-push`, default empty): findings in listed categories are still shown on the card but no longer require an explicit `y`; with `auto_confirm_start=clean` such a step also starts without Enter. Unknown names fail explicitly in `--config`. `unicode-spoof` can never be allowed. This differs from `safety_disable`, which hides the category entirely.
-  - `auto_confirm_end_bytes` (`RUN_BLOCK_AUTO_CONFIRM_END_BYTES`, integer, `0` = off, default `0`): END STEP output handoff is confirmed automatically when the payload is at most this many bytes; larger payloads keep the manual prompt, and above `large_output_bytes` (`F158`) the explicit `y` stays. The effective limit is `min(auto_confirm_end_bytes, large_output_bytes)`.
-- Never auto-confirm START STEP when: a finding outside `auto_confirm_allow` exists, a step conflict exists, or the script has a syntax error.
-- Verify and document whether the END STEP prompt exists in `--json-out` mode (`run_step_json_out()`, `strict`) and apply the end budget there as well.
-- Acceptance criteria:
-  - Tests cover each setting, every exclusion above, the `min()` rule, and unchanged behavior with defaults and with `-y`.
-  - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
-- Review (e84a21d — changes requested):
-  - Delivered & verified: three settings in `src/config.py` (kept out of `PROJECT_SETTING_ALLOWLIST`), `--config` validation of unknown categories in `src/cli.py`, `confirm_execution()` auto-start and `offer_clipboard_copy()` END budget with the `min()` rule, README/help entries; build, `--check` and 418 unit tests pass.
-  - To fix:
-    1. `tests/test_runner.py` (or `tests/test_ui_prompt.py`): add a test that a script with a syntax error is never auto-started with `auto_confirm_start=clean` (syntax validation runs before `confirm_execution()` in `src/runner.py`), as required by "every exclusion above".
-    2. `tests/test_json_api.py`: add a test covering `--json-out` with `RUN_BLOCK_AUTO_CONFIRM_END_BYTES` (END STEP budget applied, large_output_bytes cap kept) so the README claim "Also applies with --json-out" is verified, not just asserted.
-
----
-
+- ✅ [DONE] F159: Add auto-confirm settings for START STEP and END STEP cards — *2026-12-24, Review passed: settings, exclusions, min() rule and json-out budget covered; build and 420 tests pass* · depends: `F158`, `F161`, `F162`
 - ✅ [DONE] F162: Limit git-history to mutating stash/notes subcommands — *2026-12-24, Review passed: read-only stash/notes forms no longer flagged, mutating forms (incl. git -C) still flagged; build and tests pass*
 - ✅ [DONE] F158: Make the large-output warning threshold a byte setting — *2026-12-24, Review passed: setting, allowlist, label and tests verified; build and 415 tests pass*
 - ✅ [DONE] F154: Drop the deprecated -P/--profile error handling and legacy profile config warning — *2026-12-24, Review passed: shims removed from src/cli.py and src/config.py, README and AGENTS.md updated, unknown-option test added, build check and 413 tests pass* · depends: `F153`
