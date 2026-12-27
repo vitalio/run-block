@@ -1,21 +1,3 @@
-### 🔎 [REVIEW] F175: Remove the Actions dialogue, paste queue, and held alternate screen
-
-> - **Depends on:** `F174`
-> - **Note:** Actions dialogue, paste queue and held alternate screen removed; build, --check and 428 unit tests green.
-
-Implements decisions 2, 6, and 7 of `docs/adr/0004-two-card-tui-layout.md`.
-
-Files and symbols: delete `src/ui_dialogue.py` (move `payload_stats`, `large_output_warning`, `large_copy_prompt` next to the `c` copy code first), `RIBBON_PANELS` `a(ctions)` and `Actions` focus in `src/ui_ribbon.py`, `action_pill_rows()` and the status badge `phase_badge()` / `ribbon_workflow_status()` in `src/ui_layout.py` and `src/ui_ribbon.py`, `fullscreen_handoff()`, `queue_pasted_reply()` and the held-screen branches in `src/ui_prompt.py`, `main_screen_write()` / `alt_screen_held()` in `src/ui_pager.py`, `src/runner.py`, `src/fix.py`, the `dialogue` argument of `_show_info_view()` / `_show_info_fullscreen()`, `src/ui_history.py`.
-
-Acceptance criteria:
-- `i` enters the alternate screen and leaving restores the main buffer; inline cards are redrawn normally and nothing is held or swallowed.
-- The fullscreen view has no choices: no `Copy`, `Paste from clipboard`, `Append`/`Overwrite`, and no conflict handling; the inline cards keep their own choices and `run -r` / `-rc` pasted replies are unaffected.
-- `c` (copy the current file) and its large-copy confirmation, and the `Leave fullscreen TUI?` confirmation, keep working.
-- `F169` is canceled (its target is gone); no clipboard utility is probed from the fullscreen view.
-- Dead tests removed; build, `--check`, and unit tests are green.
-
----
-
 ### 🎯 [NEXT] F176: Single-card inspector layout with a tab strip and goto
 
 > - **Depends on:** `F175`
@@ -206,12 +188,6 @@ Outcome: the full history of every ref and tag contains no absolute home-directo
 Acceptance criteria:
 - `git log --all -p --format="%an %ae %cn %ce%n%B"` and `git for-each-ref --format="%(contents)"` show no absolute home-directory paths and no internal tool or host names.
 - Tags match the rewritten commits and the build still verifies.
-
----
-
-### ⚪ [NEW] F189: Unused clipboard_reply_error after Actions dialogue removal
-
-clipboard_reply_error() in src/reply.py has no callers outside tests since the fullscreen Paste choice was removed (F175). Decide whether to delete it with its tests or reuse it for run -r validation.
 
 ---
 

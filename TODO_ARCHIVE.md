@@ -1,3 +1,29 @@
+### ✅ [DONE] F175: Remove the Actions dialogue, paste queue, and held alternate screen
+
+> - **Depends on:** `F174`
+> - **Note:** 2026-12-27, Review passed: Actions dialogue, paste queue, held alternate screen removed; build, --check and 428 tests green; no stale references. Dead clipboard_reply_error tracked in F190.
+
+Implements decisions 2, 6, and 7 of `docs/adr/0004-two-card-tui-layout.md`.
+
+Files and symbols: delete `src/ui_dialogue.py` (move `payload_stats`, `large_output_warning`, `large_copy_prompt` next to the `c` copy code first), `RIBBON_PANELS` `a(ctions)` and `Actions` focus in `src/ui_ribbon.py`, `action_pill_rows()` and the status badge `phase_badge()` / `ribbon_workflow_status()` in `src/ui_layout.py` and `src/ui_ribbon.py`, `fullscreen_handoff()`, `queue_pasted_reply()` and the held-screen branches in `src/ui_prompt.py`, `main_screen_write()` / `alt_screen_held()` in `src/ui_pager.py`, `src/runner.py`, `src/fix.py`, the `dialogue` argument of `_show_info_view()` / `_show_info_fullscreen()`, `src/ui_history.py`.
+
+Acceptance criteria:
+- `i` enters the alternate screen and leaving restores the main buffer; inline cards are redrawn normally and nothing is held or swallowed.
+- The fullscreen view has no choices: no `Copy`, `Paste from clipboard`, `Append`/`Overwrite`, and no conflict handling; the inline cards keep their own choices and `run -r` / `-rc` pasted replies are unaffected.
+- `c` (copy the current file) and its large-copy confirmation, and the `Leave fullscreen TUI?` confirmation, keep working.
+- `F169` is canceled (its target is gone); no clipboard utility is probed from the fullscreen view.
+- Dead tests removed; build, `--check`, and unit tests are green.
+
+---
+
+### ❌ [CANCELED] F189: Unused clipboard_reply_error after Actions dialogue removal
+
+> - **Note:** 2026-12-27, duplicate of F190
+
+clipboard_reply_error() in src/reply.py has no callers outside tests since the fullscreen Paste choice was removed (F175). Decide whether to delete it with its tests or reuse it for run -r validation.
+
+---
+
 ### ✅ [DONE] L5: Review AGENTS.md: remove implementation details
 
 > - **Depends on:** `D14`
@@ -310,34 +336,8 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F167: Add auto_confirm_hold_file: a file that suspends every auto-confirm
-
-> - **Depends on:** `F166`
-> - **Note:** 2026-12-24, Reviewed: all four decisions honor the hold file at decision time; tests, build check pass
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/config.py` (`_SETTING_SPECS`; env and user config only, not in `PROJECT_SETTING_ALLOWLIST`), `src/ui_prompt.py` (`confirm_execution()`, `_end_auto_confirmed()`), `src/runner.py` (reopen check), `src/header.py`, `README.md`, tests.
-- Add `auto_confirm_hold_file` (`RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE`, path, default empty). While the file exists at the moment an auto-confirm decision is taken, all `auto_confirm_*` decisions (`start`, `allow`, `end_bytes`, `reopen`) are ignored and the normal prompts are shown; `-y` and `RUN_BLOCK_APPROVE_CMD` are unchanged. The file is checked at each decision (not once at start), and `run` never creates or deletes it.
-- Acceptance criteria:
-  - Tests cover each of the four decisions with and without the file, creating the file between START STEP and END STEP, and unchanged behavior with an empty setting.
-  - `--config` lists the key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
-### ✅ [DONE] F166: Add auto_confirm_reopen setting to skip the Reopen session question
-
-> - **Depends on:** `F164`
-> - **Note:** 2026-12-24, Review passed: setting wired in config/runner/help/README, tests and build check pass
-
-- Bump: `MINOR`
-- Affected files/symbols: `src/runner.py` (completed-session reopen check before `prompt_yes_no_box("SESSION COMPLETED", ...)`), `src/config.py` (`_SETTING_SPECS`; not in `PROJECT_SETTING_ALLOWLIST`), `src/header.py`, `README.md`, tests.
-- Today the `Reopen session?` question (default No) is skipped only by `-y` / `--yes`, which also auto-confirms START STEP. Add `auto_confirm_reopen` (`RUN_BLOCK_AUTO_CONFIRM_REOPEN`, `off` | `on`, default `off`): with `on`, a step run on a completed session clears the completed flag without asking; the card for the step is still rendered and START STEP is unaffected.
-- Acceptance criteria:
-  - Default and `-y` behavior unchanged; with `on` no prompt is shown, the session is reopened, and START STEP still asks.
-  - `--config` lists the key; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F167: Add auto_confirm_hold_file: a file that suspends every auto-confirm — *2026-12-24, Reviewed: all four decisions honor the hold file at decision time; tests, build check pass* · depends: `F166`
+- ✅ [DONE] F166: Add auto_confirm_reopen setting to skip the Reopen session question — *2026-12-24, Review passed: setting wired in config/runner/help/README, tests and build check pass* · depends: `F164`
 - ✅ [DONE] F164: Add handoff=tool setting: model-oriented card labels without clipboard use — *2026-12-24, Reviewed: handoff=tool setting verified; labels switch, no clipboard lookup/spawn, default unchanged, build and 429 tests pass* · depends: `F165`
 - ✅ [DONE] F165: Add run --start --json-out PATH: render START SESSION card and write the start document — *2026-12-24, Reviewed: --start --json-out renders card then writes start doc/error envelope atomically, also on declined card; tests, build check pass* · depends: `B54`
 - ✅ [DONE] B54: Strip shell redirections from the cd target in BLOCK PLAN and START STEP Workdir line — *2026-12-24, Review passed: redirections stripped from cd target; build, check and 424 tests pass*
