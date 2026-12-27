@@ -331,7 +331,7 @@ class TestUiInfo(RunBlockTestCase):
         self.assertTrue(res_folder["edited"])
         folder_out = self.mod.ANSI_RE.sub("", tty_w_folder.getvalue())
         self.assertIn("BUNDLE 2/7 · s77/0", folder_out)
-        self.assertIn("Source: pkg (2) (bundle)", folder_out)
+        self.assertIn("Source: pkg (2) · 2 sys / 0 usr (bundle)", folder_out)
         self.assertIn("===== [part 2/5] [rule] pkg:r1 (lines ", folder_out)
         self.assertIn("===== [part 3/5] [rule] pkg:r2 (lines ", folder_out)
         self.assertIn("BUNDLE 3/7 · s77/0", folder_out)
@@ -451,10 +451,11 @@ class TestUiInfo(RunBlockTestCase):
         # Frame 2: bottom in tree mode -> Part 7/7
         self.assertIn("Part 7/7", frames[2])
         self.assertIn("[bundle]  pkg (2)", frames[2])
-        # Frame 3: toggled to model order -> Part 5/5, [system] / [user], Part log stays on #5 Prompt
+        # Frame 3: toggled to model order -> Part 5/5, [system] / [session] / [user], Part log stays on #5 Prompt
         self.assertIn("Part 5/5", frames[3])
-        self.assertIn("[system]  3 parts", frames[3])
-        self.assertIn("[user]    2 parts", frames[3])
+        self.assertRegex(frames[3], r"\[system\]\s+system \| 3 parts \| ")
+        self.assertRegex(frames[3], r"\[session\]\s+Session \| 1 part \| ")
+        self.assertRegex(frames[3], r"\[user\]\s+user \| 1 part \| ")
         self.assertIn("Prompt unique text", frames[3])
         # Frame 4: Enter opens PART 5/5 viewer
         self.assertIn("PART 5/5 · s_tog/0", frames[4])

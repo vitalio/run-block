@@ -22,6 +22,8 @@ def _new_tree_node(name: str, chain: list[str]) -> dict[str, object]:
         "share_pct": 0.0,
         "kinds": [],
         "rc_errors": 0,
+        "sys_count": 0,
+        "usr_count": 0,
     }
 
 
@@ -44,6 +46,8 @@ def _add_part_to_node(node: dict[str, object], entry: dict[str, object]) -> None
     rc_val = entry.get("rc")
     if isinstance(rc_val, int) and rc_val != 0:
         node["rc_errors"] = int(node["rc_errors"]) + 1
+    scope_key = "sys_count" if entry.get("scope") == "system" else "usr_count"
+    node[scope_key] = int(node[scope_key]) + 1
 
 
 def _build_bundle_tree(parts: list[dict[str, object]]) -> list[tuple[str, dict[str, object]]]:
@@ -70,6 +74,45 @@ def _build_bundle_tree(parts: list[dict[str, object]]) -> list[tuple[str, dict[s
             cur_node["items"].append(("part", entry))  # type: ignore[union-attr]
             cur_node["direct_parts"].append(entry)  # type: ignore[union-attr]
     return root_items
+
+
+SCOPE_BADGES = {"system": "sys", "user": "usr"}
+SCOPE_BADGE_RE = re.compile(r"^(" + "|".join(SCOPE_BADGES.values()) + r") ")
+_ORDER_GROUP_LABELS = {"system": "system", "session": "Session", "user": "user"}
+
+
+def _assign_view_scopes(parts: list[dict[str, object]]) -> None:
+    """Set each view part's delivery scope in place, resolved by classify_bundle_parts_for_api (legacy plans too)."""
+    tagged = [{**p, "view_pos": pos} for pos, p in enumerate(parts)]
+    sys_parts, _ = classify_bundle_parts_for_api({"parts": tagged})
+    sys_pos = {p["view_pos"] for p in sys_parts}
+    for pos, p in enumerate(parts):
+        p["scope"] = "system" if pos in sys_pos else "user"
+
+
+def _scope_badge_label(p: dict[str, object], label: str) -> str:
+    return f"{SCOPE_BADGES['system' if p.get('scope') == 'system' else 'user']} {label}"
+
+
+def _scope_summary(node: dict[str, object]) -> str:
+    return (
+        f"{int(node.get('sys_count') or 0)} {SCOPE_BADGES['system']} / "
+        f"{int(node.get('usr_count') or 0)} {SCOPE_BADGES['user']}"
+    )
+
+
+def bundle_part_details(plan: dict[str, object], index: int) -> str:
+    """Scope, chain, and 1-based line_start..line_end of view part index, or "" when it is unknown."""
+    parts = _normalize_plan_parts_for_view(plan)
+    _assign_view_scopes(parts)
+    for p in parts:
+        if p.get("index") != index:
+            continue
+        chain = _resolve_part_chain(p)
+        ls, le = p.get("line_start"), p.get("line_end")
+        rng = f"{ls}..{le}" if isinstance(ls, int) and isinstance(le, int) else "-"
+        return f"scope: {p['scope']} · chain: {' -> '.join(chain) or '(root)'} · lines: {rng}"
+    return ""
 
 
 HEAVY_WARN_SHARE = 25.0
@@ -102,7 +145,7 @@ def bundle_row_heavy_level(line: str) -> str:
     m = _TABLE_ROW_RE.match(line)
     if not m:
         return ""
-    if m.group(3) in ("total", "system", "user"):
+    if m.group(3) in ("total", *_ORDER_GROUP_LABELS):
         return ""
     return _heavy_level(float(m.group(1)), _parse_tok_hi(m.group(2)))
 
@@ -155,13 +198,15 @@ def _part_extras_suffix(p: dict[str, object]) -> str:
 
 
 def _collect_hierarchy_rows(
-    plan: dict[str, object], *, edited: bool = False, totals: bool = True
+    plan: dict[str, object], *, edited: bool = False, totals: bool = True, scopes: bool = False
 ) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     parts = _normalize_plan_parts_for_view(plan)
 
     if not parts:
         return []
+    if scopes:
+        _assign_view_scopes(parts)
 
     row_counter = 0
 
@@ -181,6 +226,7 @@ def _collect_hierarchy_rows(
         raw_lbl = _part_label(p)
         lbl = _child_rel_label(parent_name, raw_lbl) if parent_name else raw_lbl
         lbl += _part_extras_suffix(p)
+        lbl = _scope_badge_label(p, lbl) if scopes else lbl
         idx_val = p.get("index")
         p_indices = [idx_val] if isinstance(idx_val, int) and idx_val > 0 else []
         rows.append(
@@ -213,6 +259,7 @@ def _collect_hierarchy_rows(
             if p_kind == "rule":
                 p_kind = "bundle"
             lbl = _join_chain_label([str(node["name"])], _part_label(p)) + _part_extras_suffix(p)
+            lbl = _scope_badge_label(p, lbl) if scopes else lbl
             idx_val = p.get("index")
             p_indices = [idx_val] if isinstance(idx_val, int) and idx_val > 0 else []
             rows.append(
@@ -233,6 +280,7 @@ def _collect_hierarchy_rows(
         cnt = int(node.get("total_count") or 0)
         rc_errs = int(node.get("rc_errors") or 0)
         lbl = f"{node['name']} ({cnt})" + (f" ({rc_errs} rc!=0)" if rc_errs else "")
+        lbl += f" · {_scope_summary(node)}" if scopes else ""
         node_indices = [int(i) for i in (node.get("part_indices") or []) if isinstance(i, int) and i > 0]
         rows.append(
             _make_table_row(
@@ -307,41 +355,63 @@ def _bundle_total_row(
     )
 
 
+def _order_groups(
+    parts: list[dict[str, object]], *, scopes: bool
+) -> list[tuple[str, list[dict[str, object]]]]:
+    sys_parts, usr_parts = classify_bundle_parts_for_api({"parts": parts})
+    if not scopes:
+        return [("system", sys_parts), ("user", usr_parts)]
+
+    def _is_hdr(p: dict[str, object]) -> bool:
+        return normalize_fragment_kind(p.get("kind"), default="part") == "header"
+
+    groups = [
+        ("system", sys_parts),
+        ("session", [p for p in usr_parts if _is_hdr(p)]),
+        ("user", [p for p in usr_parts if not _is_hdr(p)]),
+    ]
+    return [(kind, grp) for kind, grp in groups if grp]
+
+
+def _order_group_row(
+    group_kind: str, grp_parts: list[dict[str, object]], tot_chars: int, *, scopes: bool
+) -> dict[str, object]:
+    grp_chars = sum(_part_chars(p) for p in grp_parts)
+    grp_share = (
+        round(grp_chars * 100.0 / tot_chars, 1)
+        if tot_chars > 0
+        else round(sum(float(p.get("share_pct") or 0.0) for p in grp_parts), 1)
+    )
+    rc_errs = sum(1 for p in grp_parts if isinstance(p.get("rc"), int) and int(p["rc"]) != 0)
+    cnt = len(grp_parts)
+    cnt_desc = f"{cnt} part{'s' if cnt != 1 else ''}"
+    rc_desc = f" ({rc_errs} rc!=0)" if rc_errs else ""
+    row = _make_table_row(
+        kind=group_kind,
+        desc=cnt_desc + rc_desc,
+        chars_cnt=grp_chars,
+        gpt_cnt=sum(int(p.get("gpt") or 0) for p in grp_parts),
+        claude_cnt=sum(int(p.get("claude") or 0) for p in grp_parts),
+        share_pct=grp_share,
+        part_num="",
+        depth=0,
+        part_indices=[int(p["index"]) for p in grp_parts if isinstance(p.get("index"), int) and int(p["index"]) > 0],
+    )
+    if scopes:
+        row["desc"] = f"{_ORDER_GROUP_LABELS[group_kind]} | {cnt_desc} | {row['chars_str']}{rc_desc}"
+    return row
+
+
 def _collect_order_rows(
-    plan: dict[str, object], *, edited: bool = False, totals: bool = True
+    plan: dict[str, object], *, edited: bool = False, totals: bool = True, scopes: bool = False
 ) -> list[dict[str, object]]:
     parts = _normalize_plan_parts_for_view(plan)
     if not parts:
         return []
     tot_chars, tot_row = _bundle_total_row(plan, parts, edited=edited)
-    sys_parts, usr_parts = classify_bundle_parts_for_api({"parts": parts})
     rows: list[dict[str, object]] = []
-    for scope_kind, grp_parts in (("system", sys_parts), ("user", usr_parts)):
-        grp_chars = sum(_part_chars(p) for p in grp_parts)
-        grp_gpt = sum(int(p.get("gpt") or 0) for p in grp_parts)
-        grp_claude = sum(int(p.get("claude") or 0) for p in grp_parts)
-        grp_share = (
-            round(grp_chars * 100.0 / tot_chars, 1)
-            if tot_chars > 0
-            else round(sum(float(p.get("share_pct") or 0.0) for p in grp_parts), 1)
-        )
-        rc_errs = sum(1 for p in grp_parts if isinstance(p.get("rc"), int) and int(p["rc"]) != 0)
-        cnt = len(grp_parts)
-        grp_desc = f"{cnt} part{'s' if cnt != 1 else ''}" + (f" ({rc_errs} rc!=0)" if rc_errs else "")
-        grp_indices = [int(p["index"]) for p in grp_parts if isinstance(p.get("index"), int) and int(p["index"]) > 0]
-        rows.append(
-            _make_table_row(
-                kind=scope_kind,
-                desc=grp_desc,
-                chars_cnt=grp_chars,
-                gpt_cnt=grp_gpt,
-                claude_cnt=grp_claude,
-                share_pct=grp_share,
-                part_num="",
-                depth=0,
-                part_indices=grp_indices,
-            )
-        )
+    for group_kind, grp_parts in _order_groups(parts, scopes=scopes):
+        rows.append(_order_group_row(group_kind, grp_parts, tot_chars, scopes=scopes))
         for pos, p in enumerate(grp_parts):
             p_idx = int(p.get("index") or (pos + 1))
             rows.append(
@@ -362,11 +432,12 @@ def _collect_order_rows(
 
 
 def _collect_bundle_rows(
-    plan: dict[str, object], *, mode: str = "tree", edited: bool = False, totals: bool = True
+    plan: dict[str, object], *, mode: str = "tree", edited: bool = False, totals: bool = True, scopes: bool = False
 ) -> list[dict[str, object]]:
+    """Tree or Order table rows; scopes adds sys/usr badges, node summaries, and a Session group (TUI only)."""
     if mode == "order":
-        return _collect_order_rows(plan, edited=edited, totals=totals)
-    return _collect_hierarchy_rows(plan, edited=edited, totals=totals)
+        return _collect_order_rows(plan, edited=edited, totals=totals, scopes=scopes)
+    return _collect_hierarchy_rows(plan, edited=edited, totals=totals, scopes=scopes)
 
 
 def _render_bundle_table(rows: list[dict[str, object]], max_width: int, indent: str = "  ") -> list[str]:
@@ -457,9 +528,16 @@ def format_operation_table_lines(
     return _render_bundle_table(rows, max_width=max_width)
 
 def format_bundle_parts_lines(
-    plan: dict[str, object], max_width: int = 120, *, edited: bool = False, totals: bool = True, mode: str = "tree"
+    plan: dict[str, object],
+    max_width: int = 120,
+    *,
+    edited: bool = False,
+    totals: bool = True,
+    mode: str = "tree",
+    scopes: bool = False,
 ) -> list[str]:
-    return _render_bundle_table(_collect_bundle_rows(plan, mode=mode, edited=edited, totals=totals), max_width=max_width)
+    rows = _collect_bundle_rows(plan, mode=mode, edited=edited, totals=totals, scopes=scopes)
+    return _render_bundle_table(rows, max_width=max_width)
 
 
 def format_bundle_warning_items(plan: dict[str, object]) -> list[tuple[str, str]]:

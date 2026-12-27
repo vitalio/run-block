@@ -265,16 +265,28 @@ class TestUiRibbon(RunBlockTestCase):
 
         tree_panels = self.mod.ribbon_bundle_panels(view, rib, "s_rib_ord/0", 90)
         tree_txt = "\n".join(self.mod.ANSI_RE.sub("", ln) for ln in tree_panels["Script"]["subs"][0]["lines"])
-        self.assertIn("[bundle]  pkg (2)", tree_txt)
-        self.assertNotIn("[system]", tree_txt)
+        self.assertEqual(tree_txt.count("[bundle]  pkg (2) · 2 sys / 0 usr"), 1)
+        self.assertEqual(tree_txt.count("[system]"), 0)
 
         st.bundle_mode = "order"
         ord_panels = self.mod.ribbon_bundle_panels(view, rib, "s_rib_ord/0", 90)
         self.assertIsNot(ord_panels, tree_panels)
         ord_txt = "\n".join(self.mod.ANSI_RE.sub("", ln) for ln in ord_panels["Script"]["subs"][0]["lines"])
-        self.assertIn("[system]  3 parts", ord_txt)
-        self.assertIn("[user]    2 parts", ord_txt)
+        self.assertRegex(ord_txt, r"\[system\]\s+system \| 3 parts \| \S+\n")
+        self.assertRegex(ord_txt, r"\[session\]\s+Session \| 1 part \| \S+\n")
+        self.assertRegex(ord_txt, r"\[user\]\s+user \| 1 part \| \S+(\n|$)")
+        self.assertLess(ord_txt.index("system |"), ord_txt.index("Session |"))
+        self.assertLess(ord_txt.index("Session |"), ord_txt.index("user |"))
         self.assertNotIn("[bundle]", ord_txt)
+
+        st.log_view[self.mod.BUNDLE_LOG] = [
+            m for m in self.mod.LOG_PANELS[self.mod.BUNDLE_LOG] if m in self.mod.PART_LOG_MODES
+        ][0]
+        st.cursor = 1
+        part_panels = self.mod.ribbon_bundle_panels(view, rib, "s_rib_ord/0", 90)
+        log_txt = [self.mod.ANSI_RE.sub("", ln) for ln in part_panels[self.mod.BUNDLE_LOG]["subs"][0]["lines"]]
+        self.assertRegex(log_txt[0], r"^  scope: system · chain: .+ · lines: \d+\.\.\d+$")
+        self.assertEqual(log_txt[1].strip(), "")
 
         tail_b = self.mod.ribbon_footer_tail(view, st, [], True, role="bundle")
         tail_i = self.mod.ribbon_footer_tail(view, st, [], True, role="input")

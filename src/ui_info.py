@@ -455,6 +455,7 @@ def _collect_info_report(
     edited: bool | None = None,
     for_sections: bool = False,
     bundle_mode: str = "tree",
+    scopes: bool = False,
 ) -> tuple[list[str], list[str]]:
     kind = title_kind.strip()
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, out_path or script_path)
@@ -512,6 +513,7 @@ def _collect_info_report(
                 plan=plan_obj,
                 edited=b_edited,
                 mode=bundle_mode,
+                scopes=scopes,
             )
             if breakdown:
                 body_sections.extend(breakdown)

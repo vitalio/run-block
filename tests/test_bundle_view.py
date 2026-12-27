@@ -226,10 +226,10 @@ class TestBundleView(RunBlockTestCase):
         self.assertNotIn("╭─ INFO", tty_out)
         self.assertNotIn("Parts (7 parts):", tty_out)
         self.assertNotIn("[total]", tty_out)
-        self.assertIn("[rule]    ├─ r:bash", tty_out)
+        self.assertIn("[rule]    ├─ sys r:bash", tty_out)
         self.assertIn("%   CHARS", tty_out)
-        self.assertIn("[header]  Session", tty_out)
-        self.assertIn("[cmd]     └─ failing_cmd", tty_out)
+        self.assertIn("[header]  usr Session", tty_out)
+        self.assertIn("[cmd]     └─ usr failing_cmd", tty_out)
         self.assertIn("rc=2", tty_out)
         self.assertIn("Skipped clipboard copy.", tty_out)
 
@@ -480,6 +480,113 @@ class TestBundleView(RunBlockTestCase):
         self.assertEqual(self.mod.bundle_row_heavy_level(plain[2]), "warn")
         self.assertEqual(self.mod.bundle_row_heavy_level(plain[1]), "accent")
 
+
+    @staticmethod
+    def _scope_part(idx, kind, name, chain, scope=None, line_start=None):
+        part = {
+            "index": idx, "kind": kind, "name": name, "chain": chain, "lines": 1,
+            "chars": 100, "bytes": 100, "gpt": 25, "claude": 33, "share_pct": 25.0,
+        }
+        if scope is not None:
+            part["scope"] = scope
+        if line_start is not None:
+            part["line_start"], part["line_end"] = line_start, line_start + 2
+        return part
+
+    def _scope_plan(self, parts):
+        return {
+            "protocol": "boundary", "part_count": len(parts), "lines": len(parts), "chars": 100 * len(parts),
+            "bytes": 100 * len(parts), "gpt": 25 * len(parts), "claude": 33 * len(parts), "parts": parts,
+        }
+
+    def test_scope_badges_and_mixed_scope_node_summary(self):
+        plan = self._scope_plan([
+            self._scope_part(1, "rule", "r1", ["pkg"], "system", 1),
+            self._scope_part(2, "header", "Session", [], "user", 4),
+            self._scope_part(3, "file", "notes.md", ["pkg"], "user", 7),
+            self._scope_part(4, "prompt", "Prompt", [], "user", 10),
+        ])
+        rows = self.mod._collect_hierarchy_rows(plan, totals=False, scopes=True)
+        self.assertEqual([r["kind"] for r in rows], ["bundle", "rule", "file", "header", "prompt"])
+        self.assertEqual(rows[0]["desc"], "pkg (2) · 1 sys / 1 usr")
+        self.assertEqual([str(r["desc"]).split(" ", 1)[0] for r in rows[1:]], ["sys", "usr", "usr", "usr"])
+        self.assertEqual([r["num_str"] for r in rows], ["1", "2", "3", "4", "5"])
+
+        plain_rows = self.mod._collect_hierarchy_rows(plan, totals=False)
+        self.assertEqual(plain_rows[0]["desc"], "pkg (2)")
+        self.assertEqual([r["num_str"] for r in plain_rows], [r["num_str"] for r in rows])
+        self.assertFalse(any(str(r["desc"]).startswith(("sys ", "usr ")) for r in plain_rows))
+
+        lines = self.mod.format_bundle_parts_lines(plan, scopes=True)
+        self.assertEqual(sum(1 for ln in lines if "· 1 sys / 1 usr" in ln), 1)
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=False):
+            self.assertEqual(self.mod._colorize_bundle_lines(lines), lines)
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=True):
+            colored = self.mod._colorize_bundle_lines(lines)
+        sys_badge = f"{self.mod._BUNDLE_TAG_COLORS['system']}sys{self.mod._ANSI_RESET} "
+        usr_badge = f"{self.mod._BUNDLE_TAG_COLORS['user']}usr{self.mod._ANSI_RESET} "
+        self.assertEqual(sum(ln.count(sys_badge) for ln in colored), 1)
+        self.assertEqual(sum(ln.count(usr_badge) for ln in colored), 3)
+
+        text = self.mod.format_bundle_plan_text(plan)
+        self.assertEqual(text.count(" sys / "), 0)
+        self.assertEqual(text.count("sys r1"), 0)
+        self.assertEqual(self.mod.format_bundle_plan_text(plan, mode="order").count("Session |"), 0)
+
+    def test_order_scope_groups_follow_delivery_with_count_and_size(self):
+        plan = self._scope_plan([
+            self._scope_part(1, "rule", "r1", ["pkg"], "system"),
+            self._scope_part(2, "header", "Session", [], "user"),
+            self._scope_part(3, "file", "notes.md", ["pkg"], "user"),
+            self._scope_part(4, "prompt", "Prompt", [], "user"),
+        ])
+        rows = self.mod._collect_order_rows(plan, totals=False, scopes=True)
+        groups = [r for r in rows if r["depth"] == 0]
+        self.assertEqual([g["kind"] for g in groups], ["system", "session", "user"])
+        self.assertEqual(
+            [g["desc"] for g in groups],
+            [f"system | 1 part | {groups[0]['chars_str']}", f"Session | 1 part | {groups[1]['chars_str']}",
+             f"user | 2 parts | {groups[2]['chars_str']}"],
+        )
+        self.assertEqual([g["part_indices"] for g in groups], [[1], [2], [3, 4]])
+        size_200 = self.mod._make_table_row(
+            kind="user", desc="", chars_cnt=200, gpt_cnt=0, claude_cnt=0, share_pct=0.0
+        )["chars_str"]
+        self.assertEqual(groups[2]["chars_str"], size_200)
+        self.assertEqual([r["num_str"] for r in rows if r["depth"] == 1], ["1", "2", "3", "4"])
+        for line in self.mod.format_bundle_parts_lines(plan, mode="order", scopes=True):
+            if "|" in line:
+                self.assertEqual(self.mod.bundle_row_heavy_level(line), "")
+
+    def test_empty_scopes_and_legacy_plans_without_scope(self):
+        usr_only = self._scope_plan([
+            self._scope_part(1, "file", "a.md", ["pkg"], "user"),
+            self._scope_part(2, "prompt", "Prompt", ["pkg"], "user"),
+        ])
+        self.assertEqual(self.mod._collect_hierarchy_rows(usr_only, totals=False, scopes=True)[0]["desc"],
+                         "pkg (2) · 0 sys / 2 usr")
+        order = self.mod._collect_order_rows(usr_only, totals=False, scopes=True)
+        self.assertEqual([r["kind"] for r in order if r["depth"] == 0], ["user"])
+        legacy_order = self.mod._collect_order_rows(usr_only, totals=False)
+        self.assertEqual([(r["kind"], r["desc"]) for r in legacy_order if r["depth"] == 0],
+                         [("system", "0 parts"), ("user", "2 parts")])
+        self.assertEqual(self.mod._collect_hierarchy_rows({"parts": []}, scopes=True), [])
+        self.assertEqual(self.mod._collect_order_rows({"parts": []}, scopes=True), [])
+
+        legacy = self._scope_plan([
+            self._scope_part(1, "rule", "r1", ["pkg"]),
+            self._scope_part(2, "file", "AGENTS.md", []),
+            self._scope_part(3, "file", "AGENTS.md", []),
+            self._scope_part(4, "text", "notes", ["pkg"], line_start=5),
+        ])
+        rows = self.mod._collect_hierarchy_rows(legacy, totals=False, scopes=True)
+        self.assertEqual(rows[0]["desc"], "pkg (2) · 1 sys / 1 usr")
+        badges = {r["part_indices"][0]: str(r["desc"]).split(" ", 1)[0] for r in rows if r["kind"] != "bundle"}
+        self.assertEqual(badges, {1: "sys", 2: "sys", 3: "usr", 4: "usr"})
+        self.assertNotIn("scope", legacy["parts"][0])
+        self.assertEqual(self.mod.bundle_part_details(legacy, 4), "scope: user · chain: pkg · lines: 5..7")
+        self.assertEqual(self.mod.bundle_part_details(legacy, 2), "scope: system · chain: (root) · lines: -")
+        self.assertEqual(self.mod.bundle_part_details(legacy, 9), "")
 
     def test_bundle_plan_order_mode_grouping_metrics_and_cli_flags(self):
         nonce = "ord106"

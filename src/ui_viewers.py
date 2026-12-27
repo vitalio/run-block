@@ -6,7 +6,7 @@ def _info_table_rows(
     plan = load_session_bundle_plan(sdir, bundle_path)
     if not isinstance(plan, dict):
         return None, []
-    all_rows = _collect_order_rows(plan) if mode == "order" else _collect_hierarchy_rows(plan)
+    all_rows = _collect_bundle_rows(plan, mode=mode, scopes=True)
     numbered = [r for r in all_rows if isinstance(r, dict) and str(r.get("num_str") or "").isdigit()]
     return plan, numbered
 
@@ -213,7 +213,7 @@ def bundle_row_part(
     plan, numbered_rows = _info_table_rows(sdir, bundle_path, mode=mode)
     res: dict[str, object] = {
         "entry": None, "folder_entries": [], "lines": [], "error": "", "row": None, "indices": [],
-        "total_rows": len(numbered_rows), "total_parts": 0,
+        "total_rows": len(numbered_rows), "total_parts": 0, "details": "",
     }
     if not isinstance(plan, dict) or bundle_path is None or not numbered_rows:
         res["total_rows"] = 0
@@ -229,6 +229,7 @@ def bundle_row_part(
     try:
         bundle_txt = bundle_path.read_text(encoding="utf-8", errors="replace")
         if len(p_indices) == 1:
+            res["details"] = bundle_part_details(plan, p_indices[0])
             entry, chunk = extract_bundle_part(plan, bundle_txt, p_indices[0])
             res["entry"] = entry
             body_lines = chunk.splitlines()

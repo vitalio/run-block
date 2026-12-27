@@ -393,7 +393,7 @@ def bundle_card_panels(sdir: Path | None, label: str, state: PanelState, width: 
     if edit is not None:
         _, table = _collect_info_report(
             title_kind="START SESSION", label=label, max_content_w=width, sdir=sdir, out_path=bundle,
-            bundle_mode=b_mode,
+            bundle_mode=b_mode, scopes=True,
         )
     mode = state.log_view.get(BUNDLE_LOG, LOG_PANELS[BUNDLE_LOG][0])
     part = state.cursor if mode in PART_LOG_MODES else None
@@ -401,7 +401,11 @@ def bundle_card_panels(sdir: Path | None, label: str, state: PanelState, width: 
     full_lines = [f"  {ln}" for ln in data.decode("utf-8", errors="replace").splitlines()] or ["  (empty bundle)"]
     part_badge = ""
     if part is not None:
-        row_obj = bundle_row_part(sdir, bundle, part, mode=b_mode).get("row")
+        row_info = bundle_row_part(sdir, bundle, part, mode=b_mode)
+        row_obj = row_info.get("row")
+        details = str(row_info.get("details") or "")
+        if details:
+            log_lines = [f"{_KEY_COLOR}{details}{_ANSI_RESET}" if _use_color() else details, "", *log_lines]
         num_lbl = str(row_obj.get("num_str") or part) if isinstance(row_obj, dict) else str(part)
         part_badge = f" · #{num_lbl}"
     log_title = _log_tabs_title(BUNDLE_LOG, mode, log_data) + part_badge

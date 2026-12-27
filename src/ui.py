@@ -101,6 +101,7 @@ _BUNDLE_TAG_COLORS = {
     "total": "\x1b[1;97m",
     "system": "\x1b[1;36m",
     "user": "\x1b[1;34m",
+    "session": "\x1b[2m",
     "header": "\x1b[2m",
     "bundle": "\x1b[1;34m",
     "group": "\x1b[1;34m",
@@ -469,6 +470,15 @@ def _colorize_warning_lines(lines: list[str]) -> list[str]:
 _TABLE_HEADER_STYLE = "\x1b[1m"
 
 
+def _color_scope_badge(text: str) -> str:
+    """Color a leading sys/usr scope badge of a bundle table label with its scope tag color."""
+    m = SCOPE_BADGE_RE.match(text)
+    if not m:
+        return text
+    scope = next(k for k, v in SCOPE_BADGES.items() if v == m.group(1))
+    return f"{_BUNDLE_TAG_COLORS[scope]}{m.group(1)}{_ANSI_RESET}{text[m.end(1):]}"
+
+
 def _colorize_bundle_lines(lines: list[str]) -> list[str]:
     if not _use_color():
         return lines
@@ -501,9 +511,10 @@ def _colorize_bundle_lines(lines: list[str]) -> list[str]:
             if m_tree:
                 tree_cont = _tree_continuation_indent(m_tree.group(1))
                 last_tree_indent = ((" " * cols_w) + tree_cont) if ("│" in tree_cont or "|" in tree_cont) else ""
-                rest = f"{_KEY_COLOR}{m_tree.group(1)}{_ANSI_RESET}{m_tree.group(2)}"
+                rest = f"{_KEY_COLOR}{m_tree.group(1)}{_ANSI_RESET}{_color_scope_badge(m_tree.group(2))}"
             else:
                 last_tree_indent = ""
+                rest = _color_scope_badge(rest)
             out.append(f"{num_col_s}{metrics_prefix}{t_col}{tag_br}{_ANSI_RESET}{spaces}{rest}")
             continue
         m = re.match(r"^(\s*)(\d+\.\s+)?(\[([a-z0-9_-]+)\])(\s+)(.*)$", line)
@@ -1262,6 +1273,7 @@ def _build_start_bundle_parts(
     edited: bool = False,
     totals: bool = True,
     mode: str = "tree",
+    scopes: bool = False,
 ) -> tuple[list[str], list[str]]:
     if plan is None:
         loaded = load_session_bundle_plan(sdir, bundle_path)
@@ -1272,7 +1284,9 @@ def _build_start_bundle_parts(
     max_row_len = max_width if max_width is not None else max(24, _hr_width() - 2)
     breakdown: list[str] = []
     if details:
-        part_lines = format_bundle_parts_lines(plan, max_width=max_row_len, edited=edited, totals=totals, mode=mode)
+        part_lines = format_bundle_parts_lines(
+            plan, max_width=max_row_len, edited=edited, totals=totals, mode=mode, scopes=scopes
+        )
         if part_lines:
             breakdown.extend(_colorize_bundle_lines(part_lines))
     warnings_sec: list[str] = []
