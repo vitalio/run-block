@@ -1,3 +1,15 @@
+### ✅ [DONE] L7: Remove the stale dialogue-choices statement from the fullscreen TUI invariant
+
+> - **Note:** 2026-12-28, Review pass: AGENTS.md has no dialogue mention; remaining Fullscreen TUI invariant unchanged; build check and 446 tests OK. No release: AGENTS.md is not a shipped deliverable
+
+The `AGENTS.md` Fullscreen TUI invariant still says "Dialogue choices come only from an explicit dialogue argument, never from history views", but `src/ui_dialogue.py` is deleted and `src/*.py` has no dialogue references (`docs/adr/0004-two-card-tui-layout.md` decisions 6 and 10), so the sentence should be dropped, leaving the invariant limited to the single alternate-screen switch point, no step spawning, and staying in the TUI on `i`.
+
+Acceptance criteria:
+- `AGENTS.md` contains no mention of dialogue.
+- The remaining Fullscreen TUI invariant statements are unchanged.
+
+---
+
 ### ✅ [DONE] F191: Switch the TUI theme palette from gruvbox-style green to a cool Nord-style palette
 
 > - **Note:** 2026-12-28, review passed: Nord palette values, docs and legibility test verified; 446 tests pass
@@ -325,24 +337,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] B58: Make n cancel the session start at the START SESSION card with --confirm
-
-> - **Note:** 2026-12-27, review passed: n/no/q cancel with --confirm, prompt uses [Y/n] convention; tests green in a clean env
-
-Problem: with `--start --confirm` the START SESSION card asks "Send output to model? [Y/n/p(rompt)/e(dit)/i(nfo)]:" (or "Copy to clipboard?" without the tool handoff), but only q, Esc, Ctrl+C, Ctrl+D and EOF cancel the start and `n` is treated as `skip`: the status line says "Skipped model handoff." and the start proceeds, so the caller launches the model anyway. The prompt shows `n` and does not show `q`, so the operator who answers `n` expects nothing to be sent.
-Outcome: in `--confirm` mode `n` and `no` cancel the start exactly like `q`: the session is marked cancelled, the command exits with 130 and the `cancelled` error code in the `--json-out` document, and no payload is handed off. The prompt line of the card follows the common `[Y/n]` convention (default in uppercase, as on the other cards) and does not spell out the keys in words: `-> Send output to model? [Y/n] · p(rompt)/e(dit)/i(nfo):` (or `Copy to clipboard?` without the tool handoff). The cancel status line reads "Cancelled." Without `--confirm` nothing changes: `n` still means skip (no clipboard copy or model handoff) and the prompt text is the same as before.
-Files and symbols: `src/ui_prompt.py` (`read_clipboard_key()` key and line parsing for `n`/`no` when `confirm` is set; `confirm_start_continue()` prompt text and result mapping; `offer_clipboard_copy()` status line for the cancel action), `src/ui.py` (`_clipboard_prompt_line()` gains a confirm variant), `src/bundle.py` (`render_start_session_card()`, `_render_start_card()` pass `confirm` through both the clipboard-prompt branch and the branch that calls `confirm_start_continue()`), the `--confirm` help line in `src/cli.py` and `README.md`, `tests/`.
-Acceptance criteria:
-- With `--start --confirm` on a terminal, pressing `n`, `N` or typing `no` + Enter at the card cancels the start: exit code 130, `cancelled` error in the `--json-out` document, the session carries the cancelled marker, and no clipboard copy or model handoff happens. Both card paths are covered (the clipboard/handoff prompt and the `Continue?` prompt).
-- `q`, Esc, Ctrl+C, Ctrl+D and EOF still cancel; Enter and `y` still continue; `p`, `e` and `i` behave as before.
-- The prompt line in `--confirm` mode reads `-> <question> [Y/n] · p(rompt)/e(dit)/i(nfo):`, with `<question>` matching the handoff mode (model handoff vs clipboard); it contains no `Enter/y continue, n/q cancel` wording, and tests assert the exact line.
-- Without `--confirm`, `n` still returns `skip` with "Skipped model handoff." / "Skipped clipboard copy." and the prompt text is unchanged; tests assert this.
-- Help for `--confirm` and the README describe `n` and `q` as cancel keys.
-- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` are green.
-- Bump: PATCH
-
----
-
+- ✅ [DONE] B58: Make n cancel the session start at the START SESSION card with --confirm — *2026-12-27, review passed: n/no/q cancel with --confirm, prompt uses [Y/n] convention; tests green in a clean env*
 - ✅ [DONE] B57: Make the compound parity test independent of the bash version — *2026-12-25, Review pass: wrapper ${V:-$(...)} is valid in every bash; 440 tests and build check pass locally on bash 5.2.21. Runner CI not reachable offline; verified by the tag push.* · depends: `F184`
 - ✅ [DONE] F184: Run CI on ubuntu-latest only — *2026-12-25, review passed: ci.yml has no macos runner, release job keeps needs: test and tag condition, docs make no macOS CI claim; build check and 440 tests pass; no release since only CI config changed*
 - ✅ [DONE] F183: Add run --reopen to continue a completed session before proposing — *2026-12-25, reviewed: reopen shares one decision with step runs, archive preserved on decline and session_completed, tests/build/denylist green*
