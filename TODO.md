@@ -1,7 +1,7 @@
-### 🔎 [REVIEW] F181: Muted gruvbox-style green theme
+### 🎯 [NEXT] F181: Muted gruvbox-style green theme
 
 > - **Depends on:** `F180`
-> - **Note:** Muted gruvbox-style green palette roles (sys, usr, border added), role-resolved Markdown, search, rule, badge, and finding colors; tests and README updated
+> - **Note:** changes requested: saturated hardcoded colors remain in src/ui.py; findings and badges inconsistent with theme roles
 
 Implements decision 9 of `docs/adr/0004-two-card-tui-layout.md`.
 
@@ -12,6 +12,14 @@ Acceptance criteria:
 - The terminal background is never painted; surfaces use backgrounds only for pills, selected rows, and the footer; 16-color selection stays inverse video; `NO_COLOR` and non-TTY output stay plain.
 - Focus, status, `sys` / `usr` badges, and findings use consistent roles; no saturated pure colors remain in `src/ui_*.py`.
 - Tests assert palette roles and fallbacks; build and unit tests are green.
+
+- Review (f218ec6 — changes requested):
+  - Delivered & verified: `THEME_PALETTE` roles and fallbacks, role-resolved `src/ui_markdown.py`, `src/ui_pager.py` search styles, `src/ui_sections.py` rules, `border` frame role; build, `build.py --check`, and 444 unit tests pass; keep all of it.
+  - To fix:
+    1. `src/ui.py` `_TITLE_COLORS`, `_BORDER_COLOR`, `_ERROR_COLOR`, `_WARN_COLOR`, `_HIGHLIGHT_COLOR`, `_PROMPT_WARN_COLOR`, `_TAG_COLORS`, `_STATS_TOK_*_COLOR`, and `_block_colors` still use saturated SGR codes (`1;91`, `1;93`, `1;96`, `1;31`, ...); resolve them through theme roles (`accent`, `ok`, `warn`, `err`, `muted`) so no saturated pure colors remain in the TUI color code.
+    2. Findings are inconsistent: `src/ui_info.py` `_format_safety_warning_lines` uses role `warn`, but `src/ui.py` safety/bundle warning headers (about lines 1296 and 2149, `_colorize_warning_lines`) use `_WARN_COLOR` (`1;31`, red); use the same role for all findings.
+    3. `sys` / `usr` badges are inconsistent: `_color_scope_badge` uses roles `sys` / `usr`, while `_colorize_bundle_lines` tags (about lines 508 and 524) use `_BUNDLE_TAG_COLORS["system"]` (`1;36`) and `["user"]` (`1;34`); map them to the `sys` / `usr` roles.
+    4. Add tests asserting that `src/ui.py` title, tag, finding, and badge colors follow the theme roles (including 16-color fallbacks) and that no saturated SGR literals remain.
 
 ---
 
