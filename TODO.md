@@ -1,3 +1,25 @@
+### 🎯 [NEXT] B61: Theme roles for runner progress line colors
+
+> - **Depends on:** `F191`
+
+Problem: `src/runner.py` progress lines hardcode SGR codes (`\x1b[90m` for progress, `\x1b[31m` for failures) instead of the theme roles from `THEME_PALETTE` in `src/ui_layout.py`.
+
+Context: found while moving `src/ui.py` card colors to theme roles; the runner module is outside the `src/ui_*.py` scope of the muted green theme.
+
+Impact: step progress lines keep basic 16-color codes on TrueColor terminals and can drift from the `muted` / `err` theme roles.
+
+Files and symbols: `src/runner.py` (the progress start line and `_format_step_done`, which hardcode `\x1b[90m` and `\x1b[31m`), `THEME_PALETTE` and `theme_paint` / `theme_style` in `src/ui_layout.py` (already earlier in the build module order), `tests/test_runner.py`.
+
+Acceptance criteria:
+- Progress start and done lines take their color from the `muted` role, and failed done lines from the `err` role; `src/runner.py` has no hardcoded `\x1b[90m` or `\x1b[31m` left.
+- Without color support (`NO_COLOR` or no TTY) the lines stay plain as before; with TrueColor they use the role colors.
+- A test in `tests/test_runner.py` covers the role colors for normal and failed lines.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` are green.
+
+- Bump: PATCH
+
+---
+
 ### 🎯 [NEXT] L7: Remove the stale dialogue-choices statement from the fullscreen TUI invariant
 
 The `AGENTS.md` Fullscreen TUI invariant still says "Dialogue choices come only from an explicit dialogue argument, never from history views", but `src/ui_dialogue.py` is deleted and `src/*.py` has no dialogue references (`docs/adr/0004-two-card-tui-layout.md` decisions 6 and 10), so the sentence should be dropped, leaving the invariant limited to the single alternate-screen switch point, no step spawning, and staying in the TUI on `i`.
@@ -83,15 +105,3 @@ Outcome: the full history of every ref and tag contains no absolute home-directo
 Acceptance criteria:
 - `git log --all -p --format="%an %ae %cn %ce%n%B"` and `git for-each-ref --format="%(contents)"` show no absolute home-directory paths and no internal tool or host names.
 - Tags match the rewritten commits and the build still verifies.
-
----
-
-### ⚪ [NEW] B61: Theme roles for runner progress line colors
-
-> - **Depends on:** `F191`
-
-Problem: `src/runner.py` progress lines hardcode SGR codes (`\x1b[90m` for progress, `\x1b[31m` for failures) instead of the theme roles from `THEME_PALETTE` in `src/ui_layout.py`.
-
-Context: found while moving `src/ui.py` card colors to theme roles; the runner module is outside the `src/ui_*.py` scope of the muted green theme.
-
-Impact: step progress lines keep basic 16-color codes on TrueColor terminals and can drift from the `muted` / `err` theme roles.
