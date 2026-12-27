@@ -113,14 +113,14 @@ def read_clipboard_key(
 ) -> str:
     """Wait for a single key: returns 'copy', 'skip', 'prompt', 'repair', 'edit', 'info', or a history key.
 
-    With `confirm`, q, Esc, Ctrl+C, Ctrl+D and EOF return 'cancel' instead of 'skip'.
+    With `confirm`, n, no, q, Esc, Ctrl+C, Ctrl+D and EOF return 'cancel' instead of 'skip'.
     """
     quit_action = "cancel" if confirm else "skip"
     if flush:
         flush_tty_input(tty_r)
 
     def _parse_line_ans(ans: str) -> str:
-        if confirm and ans in ("q", "quit", "esc", "\x1b"):
+        if confirm and ans in ("n", "no", "q", "quit", "esc", "\x1b"):
             return "cancel"
         if allow_repair and ans in ("r", "repair"):
             return "repair"
@@ -168,7 +168,7 @@ def read_clipboard_key(
             if ch in (b"q", b"Q", b"\x03", b"\x04"):
                 return quit_action
             if ch in (b"n", b"N"):
-                return "skip"
+                return "cancel" if confirm else "skip"
             if ch == b"\x1b":
                 # Distinguish standalone Esc from multi-byte escape sequences (like arrow keys)
                 rlist, _, _ = select.select([fd], [], [], 0.05)
@@ -1182,13 +1182,13 @@ def _box_rows_above_prompt(box_text: str, term_cols: int) -> int:
 
 
 def confirm_start_continue() -> bool:
-    """Ask on the terminal whether to continue; q, Ctrl+C and EOF cancel (returns False)."""
+    """Ask on the terminal whether to continue; n, q, Ctrl+C and EOF cancel (returns False)."""
     try:
         tty_w, tty_r = open_tty()
     except OSError:
         return True
     with tty_w, tty_r:
-        tty_w.write("Continue? [Enter] continue, [q] cancel ")
+        tty_w.write("Continue? [Enter/y] continue, [n/q] cancel ")
         tty_w.flush()
         while True:
             action = read_clipboard_key(tty_r, confirm=True)
@@ -1274,6 +1274,7 @@ def offer_clipboard_copy(
         term_rows=max(6, prev_rows - 1),
         allow_repair=allow_repair,
         allow_edit=allow_edit,
+        confirm=confirm,
     )
     _, border_col = _block_colors(title_kind, has_exit=(rc is not None and rc != 0))
     bottom = _format_bottom_rule(rule_width, border_color=border_col)
@@ -1323,6 +1324,7 @@ def offer_clipboard_copy(
                     term_rows=max(6, new_rows - 1),
                     allow_repair=allow_repair,
                     allow_edit=allow_edit,
+                    confirm=confirm,
                 )
                 bottom = _format_bottom_rule(rule_width, border_color=border_col)
                 move_up = f"\033[{up_rows}A" if up_rows > 0 else ""

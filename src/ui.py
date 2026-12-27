@@ -1545,8 +1545,13 @@ def build_box_body_lines(
     return base_lines
 
 
-def _clipboard_prompt_line(title_kind: str, *, allow_repair: bool = False, allow_edit: bool = False) -> str:
+def _clipboard_prompt_line(
+    title_kind: str, *, allow_repair: bool = False, allow_edit: bool = False, confirm: bool = False
+) -> str:
     edit = "/e(dit)" if allow_edit or title_kind.strip() == "START SESSION" else ""
+    if confirm:
+        question = "Send output to model?" if handoff_tool() else "Copy to clipboard?"
+        return f"-> {question} Enter/y continue, n/q cancel · p(rompt){edit}/i(nfo):"
     if handoff_tool():
         if allow_repair:
             return f"-> Send output to model? [Y/n/p(rompt){edit}/r(epair)] · i(nfo):"
@@ -1575,6 +1580,7 @@ def format_clipboard_box(
     *,
     allow_repair: bool = False,
     allow_edit: bool = False,
+    confirm: bool = False,
 ) -> tuple[str, int, int]:
     if term_cols is None or term_rows is None:
         det_cols, det_rows = _term_size()
@@ -1598,7 +1604,9 @@ def format_clipboard_box(
         bundle_details=bundle_details,
         max_width=max(24, card_cols(term_cols) - 2),
     )
-    prompt_line = _clipboard_prompt_line(title_kind, allow_repair=allow_repair, allow_edit=allow_edit)
+    prompt_line = _clipboard_prompt_line(
+        title_kind, allow_repair=allow_repair, allow_edit=allow_edit, confirm=confirm
+    )
     return _render_block(
         title_kind,
         body_lines,

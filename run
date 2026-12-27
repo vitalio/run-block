@@ -109,7 +109,7 @@ HELP_OPTIONS = (
     ("-p, --prompt TEXT", "Embed repeatable prompt text into the started session bundle (===== Prompt =====)"),
     ("--sandbox [MODE]", "Set the sandbox mode for the run or started session (off, strict, nonet); bare flag means strict"),
     ("--json-out PATH", "Interactive <session>/<step>: on exit atomically write the --json result document to PATH (also for reject, abort, Ctrl+C); with --start: render START SESSION, then write the start document"),
-    ("--confirm", "With --start: ask at the START SESSION card (Enter continues; q, Ctrl+C, EOF cancel with exit 130, error code cancelled)"),
+    ("--confirm", "With --start: ask at the START SESSION card (Enter/y continue; n, q, Ctrl+C, EOF cancel with exit 130, error code cancelled)"),
     ("--expect-sha256 H", "Abort with sha256_mismatch (exit 2, nothing changed) unless the script about to run has SHA-256 H"),
     ("-V, --version", "Print version and exit 0"),
     ("-h, --help", "Print this usage and exit 0"),
@@ -6645,8 +6645,13 @@ def build_box_body_lines(
     return base_lines
 
 
-def _clipboard_prompt_line(title_kind: str, *, allow_repair: bool = False, allow_edit: bool = False) -> str:
+def _clipboard_prompt_line(
+    title_kind: str, *, allow_repair: bool = False, allow_edit: bool = False, confirm: bool = False
+) -> str:
     edit = "/e(dit)" if allow_edit or title_kind.strip() == "START SESSION" else ""
+    if confirm:
+        question = "Send output to model?" if handoff_tool() else "Copy to clipboard?"
+        return f"-> {question} Enter/y continue, n/q cancel · p(rompt){edit}/i(nfo):"
     if handoff_tool():
         if allow_repair:
             return f"-> Send output to model? [Y/n/p(rompt){edit}/r(epair)] · i(nfo):"
@@ -6675,6 +6680,7 @@ def format_clipboard_box(
     *,
     allow_repair: bool = False,
     allow_edit: bool = False,
+    confirm: bool = False,
 ) -> tuple[str, int, int]:
     if term_cols is None or term_rows is None:
         det_cols, det_rows = _term_size()
@@ -6698,7 +6704,9 @@ def format_clipboard_box(
         bundle_details=bundle_details,
         max_width=max(24, card_cols(term_cols) - 2),
     )
-    prompt_line = _clipboard_prompt_line(title_kind, allow_repair=allow_repair, allow_edit=allow_edit)
+    prompt_line = _clipboard_prompt_line(
+        title_kind, allow_repair=allow_repair, allow_edit=allow_edit, confirm=confirm
+    )
     return _render_block(
         title_kind,
         body_lines,
@@ -12951,14 +12959,14 @@ def read_clipboard_key(
 ) -> str:
     """Wait for a single key: returns 'copy', 'skip', 'prompt', 'repair', 'edit', 'info', or a history key.
 
-    With `confirm`, q, Esc, Ctrl+C, Ctrl+D and EOF return 'cancel' instead of 'skip'.
+    With `confirm`, n, no, q, Esc, Ctrl+C, Ctrl+D and EOF return 'cancel' instead of 'skip'.
     """
     quit_action = "cancel" if confirm else "skip"
     if flush:
         flush_tty_input(tty_r)
 
     def _parse_line_ans(ans: str) -> str:
-        if confirm and ans in ("q", "quit", "esc", "\x1b"):
+        if confirm and ans in ("n", "no", "q", "quit", "esc", "\x1b"):
             return "cancel"
         if allow_repair and ans in ("r", "repair"):
             return "repair"
@@ -13006,7 +13014,7 @@ def read_clipboard_key(
             if ch in (b"q", b"Q", b"\x03", b"\x04"):
                 return quit_action
             if ch in (b"n", b"N"):
-                return "skip"
+                return "cancel" if confirm else "skip"
             if ch == b"\x1b":
                 # Distinguish standalone Esc from multi-byte escape sequences (like arrow keys)
                 rlist, _, _ = select.select([fd], [], [], 0.05)
@@ -14020,13 +14028,13 @@ def _box_rows_above_prompt(box_text: str, term_cols: int) -> int:
 
 
 def confirm_start_continue() -> bool:
-    """Ask on the terminal whether to continue; q, Ctrl+C and EOF cancel (returns False)."""
+    """Ask on the terminal whether to continue; n, q, Ctrl+C and EOF cancel (returns False)."""
     try:
         tty_w, tty_r = open_tty()
     except OSError:
         return True
     with tty_w, tty_r:
-        tty_w.write("Continue? [Enter] continue, [q] cancel ")
+        tty_w.write("Continue? [Enter/y] continue, [n/q] cancel ")
         tty_w.flush()
         while True:
             action = read_clipboard_key(tty_r, confirm=True)
@@ -14112,6 +14120,7 @@ def offer_clipboard_copy(
         term_rows=max(6, prev_rows - 1),
         allow_repair=allow_repair,
         allow_edit=allow_edit,
+        confirm=confirm,
     )
     _, border_col = _block_colors(title_kind, has_exit=(rc is not None and rc != 0))
     bottom = _format_bottom_rule(rule_width, border_color=border_col)
@@ -14161,6 +14170,7 @@ def offer_clipboard_copy(
                     term_rows=max(6, new_rows - 1),
                     allow_repair=allow_repair,
                     allow_edit=allow_edit,
+                    confirm=confirm,
                 )
                 bottom = _format_bottom_rule(rule_width, border_color=border_col)
                 move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
@@ -22953,7 +22963,7 @@ def cmd_start(
 
 
 def render_start_session_card(sdir: Path, *, offer_copy: bool = True, confirm: bool = False) -> None:
-    """Render the START SESSION card; with `confirm` on a terminal, q/Ctrl+C/EOF raise StartCancelled."""
+    """Render the START SESSION card; with `confirm` on a terminal, n/q/Ctrl+C/EOF raise StartCancelled."""
     confirm = confirm and offer_copy and not in_run_block() and sys.stdout.isatty()
     try:
         proceed = _render_start_card(sdir, offer_copy=offer_copy, confirm=confirm)

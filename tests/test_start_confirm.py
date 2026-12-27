@@ -16,6 +16,11 @@ class _Tty(io.StringIO):
         return True
 
 
+class _KeepOpen(io.StringIO):
+    def close(self):
+        self.flush()
+
+
 class StartConfirmTests(RunBlockTestCase):
     def _start(self, argv, *, tty=True, confirm_result=True, name="s1", mode="never"):
         out = _Tty() if tty else io.StringIO()
@@ -94,12 +99,57 @@ class StartConfirmTests(RunBlockTestCase):
 
     def test_confirm_keys(self):
         mod = self.mod
-        cases = (("q\n", "cancel"), ("", "cancel"), ("\n", "copy"), ("n\n", "skip"))
+        cases = (
+            ("q\n", "cancel"), ("", "cancel"), ("\n", "copy"), ("y\n", "copy"),
+            ("n\n", "cancel"), ("N\n", "cancel"), ("no\n", "cancel"), ("p\n", "prompt"),
+        )
         with unittest.mock.patch.object(mod, "HAS_PTY", False):
             for text, want in cases:
                 with self.subTest(text=text):
                     self.assertEqual(mod.read_clipboard_key(io.StringIO(text), confirm=True), want)
-            self.assertEqual(mod.read_clipboard_key(io.StringIO("q\n")), "skip")
+            for text in ("q\n", "n\n", "no\n"):
+                with self.subTest(text=text, confirm=False):
+                    self.assertEqual(mod.read_clipboard_key(io.StringIO(text)), "skip")
+
+    def test_confirm_raw_keys(self):
+        mod = self.mod
+        for key, confirm, want in (
+            (b"n", True, "cancel"), (b"N", True, "cancel"), (b"q", True, "cancel"),
+            (b"\x03", True, "cancel"), (b"\x04", True, "cancel"), (b"y", True, "copy"),
+            (b"\r", True, "copy"), (b"n", False, "skip"), (b"N", False, "skip"), (b"q", False, "skip"),
+        ):
+            with self.subTest(key=key, confirm=confirm), \
+                    unittest.mock.patch.object(mod, "HAS_PTY", True), \
+                    unittest.mock.patch.object(mod.termios, "tcgetattr", return_value=[]), \
+                    unittest.mock.patch.object(mod.termios, "tcsetattr"), \
+                    unittest.mock.patch.object(mod.tty, "setraw"), \
+                    unittest.mock.patch.object(mod.os, "read", return_value=key):
+                tty_r = unittest.mock.Mock()
+                tty_r.fileno.return_value = 0
+                self.assertEqual(mod.read_clipboard_key(tty_r, flush=False, confirm=confirm), want)
+
+    def test_continue_prompt_cancels_on_no(self):
+        mod = self.mod
+        for text, want, status in (("n\n", False, "Cancelled."), ("no\n", False, "Cancelled."),
+                                   ("q\n", False, "Cancelled."), ("y\n", True, ""), ("\n", True, "")):
+            with self.subTest(text=text):
+                tty_w = _KeepOpen()
+                with unittest.mock.patch.object(mod, "HAS_PTY", False), \
+                        unittest.mock.patch.object(mod, "open_tty", return_value=(tty_w, io.StringIO(text))):
+                    self.assertEqual(mod.confirm_start_continue(), want)
+                self.assertIn("[Enter/y] continue, [n/q] cancel", tty_w.getvalue())
+                self.assertEqual("Cancelled." in tty_w.getvalue(), bool(status))
+
+    def test_confirm_prompt_line_names_cancel_and_continue_keys(self):
+        mod = self.mod
+        for tool, question in ((None, "Copy to clipboard?"), ("x", "Send output to model?")):
+            with self.subTest(tool=tool), unittest.mock.patch.object(mod, "handoff_tool", return_value=tool):
+                self.assertEqual(
+                    mod._clipboard_prompt_line("START SESSION", confirm=True),
+                    f"-> {question} Enter/y continue, n/q cancel · p(rompt)/e(dit)/i(nfo):",
+                )
+                plain = mod._clipboard_prompt_line("START SESSION")
+                self.assertEqual(plain, f"-> {question} [Y/n/p(rompt)/e(dit)/i(nfo)]:")
 
 
 if __name__ == "__main__":

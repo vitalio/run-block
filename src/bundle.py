@@ -316,7 +316,7 @@ def cmd_start(
 
 
 def render_start_session_card(sdir: Path, *, offer_copy: bool = True, confirm: bool = False) -> None:
-    """Render the START SESSION card; with `confirm` on a terminal, q/Ctrl+C/EOF raise StartCancelled."""
+    """Render the START SESSION card; with `confirm` on a terminal, n/q/Ctrl+C/EOF raise StartCancelled."""
     confirm = confirm and offer_copy and not in_run_block() and sys.stdout.isatty()
     try:
         proceed = _render_start_card(sdir, offer_copy=offer_copy, confirm=confirm)

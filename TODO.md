@@ -1,4 +1,6 @@
-### 🎯 [NEXT] B58: Make n cancel the session start at the START SESSION card with --confirm
+### 🔎 [REVIEW] B58: Make n cancel the session start at the START SESSION card with --confirm
+
+> - **Note:** n and no cancel the start at the START SESSION card with --confirm
 
 Problem: with `--start --confirm` the START SESSION card asks "Send output to model? [Y/n/p(rompt)/e(dit)/i(nfo)]:" (or "Copy to clipboard?" without the tool handoff), but only q, Esc, Ctrl+C, Ctrl+D and EOF cancel the start and `n` is treated as `skip`: the status line says "Skipped model handoff." and the start proceeds, so the caller launches the model anyway. The prompt shows `n` and does not show `q`, so the operator who answers `n` expects nothing to be sent.
 Outcome: in `--confirm` mode `n` and `no` cancel the start exactly like `q`: the session is marked cancelled, the command exits with 130 and the `cancelled` error code in the `--json-out` document, and no payload is handed off. The prompt line of the card tells that `n` or `q` cancels and Enter or `y` continues, and the cancel status line reads "Cancelled." Without `--confirm` nothing changes: `n` still means skip (no clipboard copy or model handoff) and the prompt text is the same as before.
