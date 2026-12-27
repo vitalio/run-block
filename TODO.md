@@ -1,3 +1,14 @@
+### 🎯 [NEXT] B59: Test suite leaks RUN_BLOCK_* environment when run inside a step
+
+Running `python3 -m unittest discover -s tests` from inside a `run` step fails (39 failures, 3 errors). The code is fine: the child environment carries `IN_RUN_BLOCK` and `RUN_BLOCK_*` settings (`RUN_BLOCK_AUTO_CONFIRM_START`, `RUN_BLOCK_AUTO_CONFIRM_ALLOW`, `RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE`, `RUN_BLOCK_AUTO_CONFIRM_END_BYTES`, `RUN_BLOCK_AUTO_CONFIRM_REOPEN`, `RUN_BLOCK_HANDOFF`, `RUN_BLOCK_LARGE_OUTPUT_BYTES`, `RUN_BLOCK_PARENT_*`), and `tests/helpers.py` clears only a fixed subset of them. Leaked values make `get_setting` report source `env` instead of `default` and trigger auto-confirmation in UI tests. With every `RUN_BLOCK_*` variable and `IN_RUN_BLOCK` unset, all 443 tests pass.
+
+Acceptance criteria:
+- `tests/helpers.py` isolates tests from every environment variable with the `RUN_BLOCK_` prefix plus `IN_RUN_BLOCK` (prefix-based, not a hand-maintained list), so new settings need no helper update.
+- `python3 -m unittest discover -s tests` passes when started from inside a running step with those variables set, and on a clean shell.
+- Isolation is restored after each test (no leakage into the parent process environment).
+
+---
+
 ### 🎯 [NEXT] F174: Remove in-place fullscreen execution and live step state
 
 > - **Depends on:** `D13`
@@ -222,12 +233,6 @@ Acceptance criteria:
 - Nothing needed to work correctly on the project is lost.
 - `git grep -i denylist` over tracked files finds nothing outside `TODO.md` and `TODO_ARCHIVE.md`.
 - The repository verification commands and todo --check pass.
-
----
-
-### ⚪ [NEW] B59: Test suite fails on a clean tree (39 failures, 3 errors)
-
-Running python3 -m unittest discover -s tests fails identically before and after the L6 commit (for example test_ui_sections test_ribbon_panel_hotkeys_zoom_fullscreen_prompt_and_esc asserts approved is false but gets True). Impact: the verification gate is red; the cause is not yet investigated.
 
 ---
 
