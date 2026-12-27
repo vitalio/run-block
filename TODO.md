@@ -250,3 +250,29 @@ Running python3 -m unittest discover -s tests fails identically before and after
 ### ⚪ [NEW] F186: Align README prompt tables with the unified prompt line
 
 README.md prompt table (lines around 197-213) still shows [y/N] for SESSION COMPLETED and CLEAN SESSIONS and puts extra actions inside brackets for START SESSION and END STEP, contradicting the AGENTS.md invariant. Impact: docs and card rendering drift from the invariant until the cards and README are aligned.
+
+---
+
+### ⚪ [NEW] F187: Remove absolute home-directory paths from tracked files
+
+Problem: tracked files, including source and tests, contain absolute home-directory paths of a developer machine. The repository must stay free of machine-specific paths.
+
+Outcome: no tracked file contains an absolute path under a user home directory; tests and code that need such paths build them from a temporary directory or a neutral placeholder, and their meaning is preserved.
+
+Acceptance criteria:
+- `git grep -i -E "/home/"` over tracked files prints nothing.
+- The full test suite and the repository's documented verification pass.
+
+---
+
+### ⚪ [NEW] F188: Remove internal paths and names from the full history
+
+> - **Depends on:** `F187`
+
+Problem: earlier commits (messages, diffs, tags, or author data) contain absolute home-directory paths and names of internal tools or hosts that must not be published.
+
+Outcome: the full history of every ref and tag contains no absolute home-directory paths and no names of internal tools or hosts; remaining commit content is unchanged apart from neutral replacements, and release tags still point to equivalent commits. The rewritten history needs explicit owner approval before any force-push.
+
+Acceptance criteria:
+- `git log --all -p --format="%an %ae %cn %ce%n%B"` and `git for-each-ref --format="%(contents)"` show no absolute home-directory paths and no internal tool or host names.
+- Tags match the rewritten commits and the build still verifies.
