@@ -5,240 +5,89 @@ rules are loaded via `.context.bundle`.
 
 ## Product & Architectural Philosophy
 
-- Human-in-the-loop terminal execution protocol: `run` (`vitalio/run-block`) is
-  the execution stage of the `todo | context | run` pipeline. It ingests a
-  `context-bundle-protocol` v1 bundle into `<session>/0` (or initializes a
-  rule-only session on bare TTY invocation) and executes numbered agent blocks
-  (`<session>/1`, `<session>/2`, ...) or full model replies (`-r` / `--run`) in
-  isolated subshells with syntax checks, AST/regex safety scanning, interactive
-  TUI cards, fullscreen `i(nfo)` inspection, targeted `--fix` patching, and
-  clipboard handoff, and a machine-readable `--json` runner contract.
-- Explicit visibility & pre-execution safety: every step is parsed and
-  classified for risk before running (`--plan`), rendered in an open-right
-  inline `START STEP` preview card (`MAX_CARD_COLS`, `RULE_COLS`; with
-  operation breakdown, reasoning preview, and explicit `[y/n]` confirmation on
-  safety warnings or
-  step conflicts), and
-  captured into `<session>/<step>/out` over a shared PTY/pipe descriptor
-  preserving interleaved `stdout`/`stderr` order.
-- Embedded execution rules (`agents/run.md` & `agents/run-api.md`): keep both
-  embedded rules (`<= 80` columns, injected into `src/header.py` by `build.py`)
-  strictly scoped to the in-session `{{cmd:run}}` block/tool execution protocol
-  (`<session>/<step>`, `--fix` / `fix_target`, the `[<session>] DONE` completion
-  marker, sandbox boundaries, and the untrusted output data boundary) without
-  host operator flags (`-r`, `-c`,
-  `--bundle-plan`, `--config`, `| run`) or general workflow rules from
-  `agents-rules`. Update both files together whenever step numbering, `--fix`
-  constraints, or session completion rules change.
+- Human-in-the-loop execution: `run` is the execution stage of the
+  `todo | context | run` pipeline. Every step is parsed and risk-classified
+  before running, shown in a preview card, and confirmed explicitly when
+  safety warnings or conflicts exist.
 - Scope boundary (`docs/adr/0005-json-runner-contract-and-api-client-extraction.md`):
   `run` is a session ledger, static risk scanner, OS sandbox executor,
-  clipboard handler, and the fullscreen `i(nfo)` inspector laboratory
-  (`docs/adr/0004-two-card-tui-layout.md`): it studies and edits artifacts through an external
-  editor but never executes steps, pastes replies, or resolves conflicts. Do not add
-  new LLM transport, model routing, or autopilot loops; external frontends
-  integrate through the `--json` CLI and filesystem contract.
-- Version line: the project stays on `0.x` during active development. Breaking
-  changes ship as `MINOR` releases; never plan or cut a `MAJOR` release (`1.0.0`
-  and above) unless the owner explicitly requests it.
+  clipboard handler, and artifact inspector
+  (`docs/adr/0004-two-card-tui-layout.md`). Do not add LLM transport, model
+  routing, or autopilot loops; external frontends integrate through the
+  `--json` CLI and filesystem contract.
+- Embedded execution rules (`agents/run.md` and `agents/run-api.md`): keep both
+  strictly scoped to the in-session block/tool execution protocol (step
+  numbering, `--fix` / `fix_target`, the completion marker, sandbox
+  boundaries, the untrusted output boundary), without host operator flags or
+  general workflow rules. Update both together whenever step numbering,
+  `--fix` constraints, or session completion rules change.
+- Version line: the project stays on `0.x` during active development.
+  Breaking changes ship as `MINOR` releases; never plan or cut a `MAJOR`
+  release unless the owner explicitly requests it.
 
 ## Cross-File Invariants
 
-- Tool-agnostic tree: the repository, docs, tests, task text, and commit
-  messages never name internal tools, hosts, home-directory paths, or the
-  owning company; use neutral wording such as "an external frontend". The
-  denylist lives in a local file outside the repository (for example under
-  `$XDG_CONFIG_HOME`), and verification includes a case-insensitive
-  `git grep -i -f <denylist>` over tracked files that must find nothing.
-
-- Single-header stdlib imports & module order: declare all standard library
-  imports, version/repository markers, `--help` tables, and embedded rule
-  placeholders in `src/header.py` so `build.py` can strip intra-package imports
-  and verify top-down `MODULE_ORDER` dependency ordering.
-- Config precedence & secret isolation: resolve every setting in priority order
-  `env > project .run-block.json > user config.json > default`. Filter
-  repository `.run-block.json` through `PROJECT_CONFIG_ALLOWLIST` (never
-  allowing hooks, commands, safety switches, sandbox, paths, or `update_url`);
-  keep user `config.json` at `0600`; never reintroduce model profiles; and
-  strip `SCRUBBED_ENV_VARS` (provider and AWS credentials) in
-  `scrub_child_env()` across every sandbox mode.
-- Nested `IN_RUN_BLOCK=1` guard: inside a running step, nested step execution
-  (`<session>/<step>`, `--fix`, `--retry`), session initialization (`--start` or
-  piped bundle), `--clean`, `--config` mutations, and `--sandbox` mutations
-  exit `2`.
-  `--done` marks `<session>/meta.json` completed (`completed`, `completed_at`,
-  `completed_note`, `completed_report`) and queues a deferred `end_session`
-  card in `<parent_sdir>/<parent_step>/deferred.json` so `END STEP` renders
-  before `END SESSION`. Running a block on a completed session prompts for
-  confirmation (`SESSION COMPLETED`, default `No`, or `-y`/`--yes`) before
-  clearing completion. Models never call `--done`: a reply ending with a
-  standalone `[<session>] DONE` line and no runnable block
-  (`extract_done_marker()`)
-  completes the session via `run -r` or `Paste from clipboard`, storing the
-  preceding prose as `completed_report` for the `END SESSION` card and the
-  `DONE` ribbon mark. When `auto_archive` (`RUN_BLOCK_AUTO_ARCHIVE`, default
-  `true`) is enabled, completed sessions are packed (with `reply.raw`)
-  into `<base_dir>/archive/<session>.tar.gz` after `END SESSION`
-  or leaving fullscreen TUI; `--list [--archive]` and read-only `--sandbox`
-  read archives in memory, while `-i`, `--show`, `--retry`, `--sandbox <mode>`,
-  and step execution unpack them on access.
-- Cancelled session start (`--start --confirm`): `q`, Ctrl+C, or EOF at the
-  `START SESSION` card call `mark_session_cancelled()` (the only writer of the
-  session `cancelled` marker; the session directory is kept) and exit `130`;
-  with `--json-out` the document is `ok: false`, error code `cancelled`, and
-  never `ok: true`. Step execution, `--fix`, and `--retry` on a cancelled
-  session exit `2` without a `SESSION COMPLETED` prompt, and `--list` / `--clean`
-  treat it like an aborted session. Without `--confirm` the card, exit codes,
-  and json documents stay unchanged; the embedded rules do not mention it.
-- Step outcomes & artifacts: persist structured `"outcome"` (`"ok"`, `"failed"`,
-  `"syntax-error"`, `"not-run"`, `"aborted"`, `"saved"`, `"proposed"` —
-  written by `--propose`, moved to `not-run` by `--reject`, run by
-  `--headless`), `"exit_code"`, `"duration_ms"`, ISO-8601 UTC `"started_at"` /
-  `"completed_at"`, optional `"reason"`, `"fix_target"`, and `"reasoning"`
-  (also saved to `<step>/plan.md`) in `<session>/<step>/meta.json` (plus
-  `"created_at"` in `<session>/meta.json`, set once on session
-  initialization). Keep `[<session>/<step>] END (...)` exclusively as the
-  stream marker inside `<step>/out`, while human/CLI status labels render
-  `ok (<duration>)`, `exit <rc> (<duration>)`, `syntax-error (exit <rc>)`,
-  `proposed (awaiting run)`, `not-run`, `aborted`, or `saved`.
-- Verbatim model replies & `Log` views: `cmd_run_reply()` passes the untouched
-  `run -r` / `-rc` reply to `cmd_normal()` / `cmd_fix()`, which persist it
-  as `<step>/reply.raw` (reset with the step artifacts, never written for manual
-  blocks). The `Output Log` `Raw` tab reuses `step_payload()` /
-  `clipboard_payload()` (`src/ui_prompt.py`) for the current step so it matches
-  the copied bytes exactly; `Term` and `Part` tabs come from the single
-  `term_log_parts()` split, and each Log panel keeps its own tab in
-  `PanelState.log_view` (`PART_LOG_MODES`).
-- Bundle Input Protocol: keep `Bundle-*` transport headers (`Bundle-Name`,
-  `Bundle-Command`, `Bundle-Protocol`, `Bundle-Boundary`, `Bundle-Workdir`,
-  `Bundle-Mount`, `Bundle-Pre-Run`, `Bundle-Post-Run`) in
-  `<session>/meta.json` only, forwarding non-transport preamble headers into
-  `<session>/0` without overriding `Session`, `Next-Block`, `Workdir`,
-  `Sandbox`, or `Date`. Persist `"scope": "system" | "user"` on every `bundle_plan["parts"]` entry
-  (`classify_bundle_parts_for_api()` in `src/bundle_plan.py`), and assemble
-  `<session>/0` (and `0.raw`) in `[system] -> ===== Session ===== -> [user]`
-  delivery order while keeping header readers compatible with legacy
-  top-of-file preambles. When `Bundle-Boundary: <nonce>` is present,
-  deduplicate identical or contained non-root fragments, strip markers from
-  `<session>/0` (keeping raw markers in `0.raw`), and store 1-based
-  `line_start`/`line_end` offsets (never fragment text) in `bundle_plan`. Merge `-p`/`--prompt` and
-  interactive `p(rompt)` notes only into a trailing root user `prompt` fragment
-  (`chain: []`, `name: "Prompt"`), otherwise appending a new root `Prompt` part.
-  Execute `Bundle-Pre-Run` (`get_session_pre_run()`) inside each step's shell
-  process with `stdout` redirected to `/dev/null` and fail fast with
-  `[<session>/<step>] PRE-RUN ERROR (exit <rc>)` on non-zero exit; run
-  `Bundle-Post-Run` (`get_session_post_run()`) with `scrub_child_env()` on
-  `<session>/0` and step output (`<step>/out`, `<step>/out.ansi`), failing
-  closed with `[<label>] POST-RUN ERROR (exit <rc>): output suppressed by
-  Bundle-Post-Run (<stderr_summary>)`.
-- Shell lexing & static risk triage vs OS sandbox (`src/shell_lex.py`,
-  `src/safety.py`, `src/sandbox.py`): `src/shell_lex.py` owns the single
-  stack-based Bash quote/expansion/compound state machine (shared across
-  top-level scripts, `$(...)`, `"$(...)"`, `${...}`, and `$((...))` /
-  `((...))` without `_DP_CACHE` or speculative bare-`((` subshell
-  disambiguation, with barrier-scoped double-quote inheritance and closer
-  recovery), logical-line/heredoc folding, pure variable/array assignment
-  parsing, and top-level (`depth == 0`) progress marker instrumentation
-  (stopping `__RB_STEP__` markers on ambiguous nested `((` or unclosed
-  constructs). `src/safety.py` consumes `src/shell_lex.py` primitives without
-  duplicating quote or compound tokenizers, running `_analyze_python_ast()` on
-  Python heredocs and standalone bare `python`/`python3 -c` literals without
-  shell substitutions (masking only the decoded literal span so trailing tails
-  still pass through `RISK_RULES`), while routing wrapped, chained, subshell,
-  interpolated, attached-flag (`-Bc`, `-Ic`, `-Rc`), and opaque (`env -S`)
-  `python -c` invocations through `_SHELL_EXEC_CMD_RE` and fail-closed
-  `RISK_RULES` regex triage. Treat static risk scanning strictly as
-  best-effort advisory triage; `scan_script_risks()` does not guarantee
-  detection of backslash-escaped Python code outside quotes (such as
-  `python3 -cimport\ os\;os.remove\('/tmp/x'\)` or `python3 -ceval\('1+1'\)`)
-  or quoted executable names (such as `'python3' -c '...'`), because runtime
-  isolation is enforced by `src/sandbox.py` (`bwrap` / `sandbox-exec` and
-  `scrub_child_env()`). Keep shell analysis zero-dependency (no third-party
-  Bash parser dependencies) and do not expand `_SHELL_EXEC_CMD_RE` or
-  `_scan_shell()` to emulate full Bash option, redirection, or
-  command-position grammar; prefer coarse fail-closed `RISK_RULES` matching
-  (accepting rare false positives on inert mentions or non-`-c` script flags)
-  and early `stop_markers` degradation over growing heuristics.
-- Sandbox mounts: resolve the session working directory from `Bundle-Workdir`
-  (falling back only to `Workdir` in `<session>/0`) and writable mounts only via
-  `get_session_mounts()`, which drops `/`, `$HOME`, ancestors of `Workdir` or
-  `$HOME`, the session base dir, secret subpaths, `.git` paths,
-  `.context.bundle`, and `.run-block.json`. `build_sandbox_exec()` binds mounts
-  after `Workdir` and before re-masking `.git/hooks`, `.context.bundle`, the
-  base dir (read-only), and secret subpaths (hidden), so later masks win.
-- External editor handoff: every external editor launch from the fullscreen
-  TUI (`E`, built-in editor `Ctrl-E`, `p(rompt)`, `m(eta)`, non-`Prompt`
-  `e(dit)`) runs inside `_ExternalEditorScreen` (`src/ui_editor.py`), the
-  single owner of terminal-mode switches around the child editor (cursor,
-  alternate screen, and the Alternate Scroll Mode `?1007h` that
-  `_show_info_view()` enables, with no mouse tracking); `e` opens the built-in
-  editor only for `Prompt` (`prompt.md`); built-in editor writes create the
-  `*.orig` backup via `_artifact_backup_path()` before the first disk write and
-  drop it when the artifact ends unchanged
-  (`docs/adr/0002-inline-editor-and-editor-handoff.md`).
-- Fullscreen step dialogue: `Actions` dialogue choices come only from an
-  explicit `dialogue` argument (`session` from the `START SESSION` card,
-  `start` from `confirm_execution()`, `end` from the `END STEP` card and
-  `run -i`), never from history views. `START STEP` choices return
-  `{"action": "decision"}` to `confirm_execution()`; validated pastes
-  (`clipboard_reply_error()` in `src/reply.py`) are queued with
-  `queue_pasted_reply()` and run by the `main()` loop after the current step
-  (never recursively from the finished step), opening the next `START STEP`
-  directly in the dialogue.
-- Held alternate screen (`src/ui_pager.py`): only `alt_screen_enter()` /
-  `alt_screen_release()` switch `?1049h`. `fullscreen_handoff()` results (a
-  paste, a conflict `Append` / `Overwrite`) keep it held across the main
-  loop; inline cards write through `main_screen_write()`, which keeps only
-  the first write (the line closing the card under the TUI) and makes
-  `confirm_execution()` / `offer_clipboard_copy()` open the TUI directly.
-  Leaving (`q` -> `y`) prints that line and redraws the head's inline card,
-  `cli.main()` releases the screen in `finally`, and `i` never leaves the TUI
-  (`docs/adr/0004-two-card-tui-layout.md`). A conflict decided in the view
-  runs inline via `run_script(auto_start=True)`; the view never spawns a step.
-- Unified prompt line: every interactive card ends in one format,
-  `-> <Question>? [Y/n] · <action>/<action>:`. Only the yes/no decision sits
-  in the brackets: `[Y/n]` (Enter accepts) for safe actions, `[y/n]` with no
-  default (Enter ignored, explicit `y` or `n` required) for dangerous ones;
-  `[y/N]` is never used. Extra actions follow `·` as mnemonics such as
-  `p(rompt)/e(dit)/i(nfo)/r(epair)`. Never spell keys out in words on the
-  prompt line; their meaning lives in `README.md`.
-- Dialogue confirmations & skips (`src/ui_dialogue.py`): `START STEP` has no
-  skip choice; `Copy prompt only` records `not-run` via
-  `record_prompt_only_skip()` and `confirm_execution()` returns
-  `PROMPT_ONLY_SKIP`, so `run_script()` neither runs nor re-records the step.
-  `Execute` with safety findings, `q` / `Ctrl+C`
-  (`quit_key="quit"`), copies above `large_output_bytes()`, and conflict
-  `Overwrite step` / `Append as` require a modal Bottom Bar confirmation
-  (`view.confirm`, `footer_line(modal=...)`; `y`/`Enter` confirm, other keys
-  cancel), kept apart from expiring toasts (`TOAST_TTL_S`, monotonic deadline);
-  `Esc`, `i`, and EOF never prompt, so
-  line-mode input and card flows keep returning immediately.
+- Single-header stdlib imports: declare all standard library imports,
+  version/repository markers, `--help` tables, and embedded rule placeholders
+  in the header module so the build can verify module order.
+- Config precedence and secret isolation: `env > project .run-block.json >
+  user config.json > default`. The project file is filtered through an
+  allowlist and never sets hooks, commands, safety switches, sandbox, paths,
+  or the update URL. Provider and cloud credentials are scrubbed from every
+  child environment in every sandbox mode. Never reintroduce model profiles.
+- Nested-run guard: inside a running step, nested step execution, session
+  initialization, `--clean`, and config or sandbox mutations exit `2`. Models
+  never call `--done`; a session completes through the standalone
+  `[<session>] DONE` marker in a reply with no runnable block
+  (`docs/adr/0006-risk-triage-session-lifecycle-and-bundle-transport.md`).
+- Cancelled session start: `--start --confirm` abandoned by the operator keeps
+  the session, exits `130`, and never reports success; steps on a cancelled
+  session exit `2`. Without `--confirm` behavior is unchanged, and the
+  embedded rules do not mention it (same ADR).
+- Step artifacts: every step persists a structured outcome in its
+  `meta.json`. `[<session>/<step>] END (...)` is only the stream marker inside
+  `<step>/out`; human and CLI status labels are rendered separately.
+- Verbatim replies: a model reply passed through `run -r` is persisted
+  untouched, and any view of the copied payload shows exactly the copied
+  bytes.
+- Bundle transport (same ADR): `Bundle-*` headers live only in
+  `<session>/meta.json` and never override session headers in
+  `<session>/0`. Parts are delivered `system` first, then `Session`, then
+  `user`. Bundle plan stores offsets, never fragment text. Prompt notes merge
+  only into a trailing root user `Prompt` part. `Bundle-Pre-Run` failures
+  fail fast; `Bundle-Post-Run` failures fail closed with output suppressed.
+- Risk triage versus sandbox (same ADR): static scanning is best-effort
+  advisory triage; isolation is enforced by the OS sandbox and environment
+  scrubbing. Keep shell analysis zero-dependency, share one shell lexer
+  between modules, and prefer coarse fail-closed risk rules (accepting rare
+  false positives) over growing heuristics or emulating full Bash grammar.
+- Sandbox mounts: the working directory comes from `Bundle-Workdir` (falling
+  back to `Workdir`). Writable mounts never include `/`, `$HOME`, their
+  ancestors, the session base dir, secret paths, `.git`, `.context.bundle`,
+  or `.run-block.json`; later masks always win over earlier mounts.
 - Terminal colors: `<step>/out`, clipboard copies, and `tool_result` payloads
-  stay free of ANSI escapes (`clean_terminal_text()`); `_StepExecution.finish()`
-  writes the SGR-only, line-aligned `<step>/out.ansi` only when the child
-  emitted SGR (deleting a stale copy otherwise), and the TUI uses it only while
-  it is not older than `out`.
-- Fullscreen layout & caching: `src/ui_layout.py` is pure rendering (theme,
-  Session Panel, cards, pills, footer, ribbon geometry); `src/ui_ribbon.py`
-  models the card ribbon (`Step 0`, `Step #: Input`, `Step #: Output`) and
-  runs `_run_sections()`, which rebuilds head sections only when
-  `_sections_key()` changes (step files, live `revision`, log views, width)
-  and caches Step 0 / history card panels per label in `RibbonState.cache`
-  keyed on the files, `PanelState.bundle_mode` (`o` model/tree toggle on
-  `Step 0`), log tabs, and part cursor they read, with per-card
-  focus state in `RibbonState.states` keyed by `(label, role)`
-  (`docs/adr/0004-two-card-tui-layout.md`).
-- Inline cards: `MAX_CARD_COLS: int | None = None` defaults to full terminal
-  width, wrapping body, prompt, and status rows to `term_cols - 2` content
-  columns (setting a positive integer `N` caps rows at
-  `min(term_cols, N) - 2`), while `RULE_COLS = 48` sizes the top and bottom
-  rules (`rule_cols()`). Inline cards never draw a right border, right corner,
-  or right padding, and inline prompts (`prompt_yes_no_box()`,
-  `confirm_execution()`, `offer_clipboard_copy()`) never watch `SIGWINCH`:
-  they redraw only after an in-place artifact edit. Fullscreen TUI views keep
-  handling resize (`docs/adr/0004-two-card-tui-layout.md`).
+  stay free of ANSI escapes; colored output lives only in a separate artifact
+  used by the TUI.
+- Editor handoff
+  (`docs/adr/0002-inline-editor-and-editor-handoff.md`): a single component
+  owns terminal-mode switches around every external editor launch.
+- Fullscreen TUI (`docs/adr/0004-two-card-tui-layout.md`): the alternate
+  screen is entered and released in one place only; the view never spawns a
+  step itself and never leaves the TUI on `i`. Dialogue choices come only from
+  an explicit dialogue argument, never from history views.
+- Confirmation rules: `START STEP` has no skip choice. Dangerous actions
+  (execute with safety findings, quit, large copies, conflict overwrite or
+  append) need an explicit modal confirmation; `Esc`, `i`, and EOF never
+  prompt.
+- Unified prompt line: every interactive card ends in
+  `-> <Question>? [Y/n] · <action>/<action>:`. Only the yes/no decision sits
+  in brackets: `[Y/n]` for safe actions, `[y/n]` with no default for
+  dangerous ones; `[y/N]` is never used. Never spell keys out on the prompt
+  line.
+- Inline cards never draw a right border and never watch window resize;
+  fullscreen views handle resize.
 
 ## Verification
 
 - `python3 build.py && python3 build.py --check`
-- `git grep -i -f <local denylist>` finds nothing (see Tool-agnostic tree)
 - `python3 -m unittest discover -s tests`

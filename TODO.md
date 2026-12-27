@@ -1,6 +1,7 @@
-### 🎯 [NEXT] L5: Review AGENTS.md: remove implementation details
+### 🔎 [REVIEW] L5: Review AGENTS.md: remove implementation details
 
 > - **Depends on:** `D14`
+> - **Note:** AGENTS.md slimmed to invariants; rationale lives in ADR 0006
 
 Problem: AGENTS.md of this repository contains implementation details (source files, modules, functions, step-by-step behavior) that go stale on refactors and duplicate code, README and help text. It also carries a rule built around a local denylist that was only meant as a one-off history cleanup.
 
