@@ -1,3 +1,9 @@
+### 🎯 [NEXT] F186: Align README prompt tables with the unified prompt line
+
+README.md prompt table (lines around 197-213) still shows [y/N] for SESSION COMPLETED and CLEAN SESSIONS and puts extra actions inside brackets for START SESSION and END STEP, contradicting the AGENTS.md invariant. Impact: docs and card rendering drift from the invariant until the cards and README are aligned.
+
+---
+
 ### 🎯 [NEXT] F176: Single-card inspector layout with a tab strip and goto
 
 > - **Depends on:** `F175`
@@ -98,7 +104,7 @@ Acceptance criteria:
 
 ### 🎯 [NEXT] F182: Update documentation and agent rules for the inspector laboratory
 
-> - **Depends on:** `F181`
+> - **Depends on:** `F181`, `F186`
 
 Final consistency pass after the layout, editing, mouse, and theme tasks.
 
@@ -156,12 +162,6 @@ Acceptance criteria:
 
 - Explore an optional pre-flight simulation mode (`src/config.py`, `src/runner.py`) that executes a candidate block inside a temporary lightweight `git worktree` (or isolated copy) before touching the main working tree.
 - Define how actual mutated files and diff summaries are presented in inline `START STEP` (`src/ui.py`, `src/safety.py`) and returned in pre-flight / proposed-step `--json` output (`D9`), how cleanup and non-Git fallbacks behave, and how to test safely in `tests/test_runner.py` and `tests/test_safety.py`.
-
----
-
-### ⚪ [NEW] F186: Align README prompt tables with the unified prompt line
-
-README.md prompt table (lines around 197-213) still shows [y/N] for SESSION COMPLETED and CLEAN SESSIONS and puts extra actions inside brackets for START SESSION and END STEP, contradicting the AGENTS.md invariant. Impact: docs and card rendering drift from the invariant until the cards and README are aligned.
 
 ---
 
