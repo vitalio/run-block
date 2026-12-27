@@ -1,3 +1,20 @@
+### 🔎 [REVIEW] F182: Update documentation and embedded execution rules for the inspector laboratory
+
+> - **Depends on:** `F181`, `F186`
+> - **Note:** Audit found README, ADR 0004, embedded rules, and --help tables already consistent; no document changes needed. Build check and 445 tests pass.
+
+Final consistency pass after the layout, editing, mouse, and theme tasks.
+
+Files: `README.md` (`i(nfo)` section, hotkeys, `mouse` option, removed `card_min_cols`), `docs/adr/0004-two-card-tui-layout.md` (status and filename reference check), `agents/run.md` and `agents/run-api.md` (embedded into the `run` build) only if they mention removed behavior, `--help` tables in `src/header.py`. `AGENTS.md` is out of scope.
+
+- Bump: PATCH
+
+Acceptance criteria:
+- No document describes as current behavior the `Actions` panel or dialogue, `Execute script` or `Paste from clipboard` in the fullscreen view, `card_min_cols`, the multi-card ribbon window, or the built-in editor; historical mentions in ADR status, context, and rejected-alternative sections, and the `src/ui_ribbon.py` module name, remain allowed.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### 🎯 [NEXT] L7: Remove the stale dialogue-choices statement from the fullscreen TUI invariant
 
 The `AGENTS.md` Fullscreen TUI invariant still says "Dialogue choices come only from an explicit dialogue argument, never from history views", but `src/ui_dialogue.py` is deleted and `src/*.py` has no dialogue references (`docs/adr/0004-two-card-tui-layout.md` decisions 6 and 10), so the sentence should be dropped, leaving the invariant limited to the single alternate-screen switch point, no step spawning, and staying in the TUI on `i`.
@@ -20,22 +37,6 @@ Acceptance criteria:
 - Non-nested behavior is unchanged; build and unit tests are green.
 
 - Bump: PATCH
-
----
-
-### 🎯 [NEXT] F182: Update documentation and embedded execution rules for the inspector laboratory
-
-> - **Depends on:** `F181`, `F186`
-
-Final consistency pass after the layout, editing, mouse, and theme tasks.
-
-Files: `README.md` (`i(nfo)` section, hotkeys, `mouse` option, removed `card_min_cols`), `docs/adr/0004-two-card-tui-layout.md` (status and filename reference check), `agents/run.md` and `agents/run-api.md` (embedded into the `run` build) only if they mention removed behavior, `--help` tables in `src/header.py`. `AGENTS.md` is out of scope.
-
-- Bump: PATCH
-
-Acceptance criteria:
-- No document describes as current behavior the `Actions` panel or dialogue, `Execute script` or `Paste from clipboard` in the fullscreen view, `card_min_cols`, the multi-card ribbon window, or the built-in editor; historical mentions in ADR status, context, and rejected-alternative sections, and the `src/ui_ribbon.py` module name, remain allowed.
-- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
 ---
 
