@@ -878,20 +878,20 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         new_scroll = _apply_pager_scroll(key, state.scroll.get(scroll_name, 0), height)
         if new_scroll is not None:
             state.scroll[scroll_name] = new_scroll
-        elif key in ("edit", "edit_external") and act_role == RIBBON_BUNDLE and sec_name == "Prompt":
+        elif key == "edit" and act_role == RIBBON_BUNDLE and sec_name == "Prompt":
             if target is not None:
                 rej = _reject(view, _prompt_artifact(view, target))
                 if rej:
                     return rej
-        elif key in ("edit", "edit_external") and sec_name == "Prompt" and edit_path is None:
+        elif key == "edit" and sec_name == "Prompt" and edit_path is None:
             if is_head_label:
                 _edit_view_prompt(view)
             elif sdir_now is not None and "/" in act_label:
                 act_p = _step_dir(sdir_now, act_label.split("/", 1)[1]) / STEP_PROMPT_FILE
                 if act_p.parent.is_dir():
-                    _edit_step_prompt_inline(view, act_p)
-        elif key in ("edit", "edit_external") and edit_path is not None:
-            rej = _reject(view, _edit_for_key(view, edit_path, key))
+                    _edit_step_prompt_file(view, act_p)
+        elif key == "edit" and edit_path is not None:
+            rej = _reject(view, _edit_artifact(view, edit_path))
             if rej:
                 return rej
         elif key == "meta" and meta_file is not None:

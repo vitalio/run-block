@@ -360,8 +360,8 @@ def _open_part_viewer(
             part_scroll = 0
         elif key == "meta":
             _open_meta(view, meta_file)
-        elif key in ("edit", "edit_external") and view.edit_target is not None and view.edit_target.is_file():
-            return row_no, _edit_for_key(view, view.edit_target, key)
+        elif key == "edit" and view.edit_target is not None and view.edit_target.is_file():
+            return row_no, _edit_artifact(view, view.edit_target)
         elif key in ("back", "esc", "tab"):
             return row_no, None
 
@@ -492,10 +492,10 @@ def _open_operation_viewer(
             op_scroll = 0
         elif key == "meta":
             _open_meta(view, meta_file)
-        elif key in ("edit", "edit_external", "output", "script"):
-            to_out = use_out and key in ("edit", "edit_external", "output") and view.out_path is not None
+        elif key in ("edit", "output", "script"):
+            to_out = use_out and key in ("edit", "output") and view.out_path is not None
             target = view.out_path if to_out and view.out_path is not None else script
-            cb_edit = _edit_for_key(view, target, key)
+            cb_edit = _edit_artifact(view, target)
             op_scroll = 0
             if cb_edit and cb_edit.get("reject_msg"):
                 return op_no, cb_edit

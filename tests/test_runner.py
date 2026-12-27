@@ -1230,6 +1230,19 @@ class TestStepExecution(RunBlockTestCase):
         self.assertNotEqual(rc_bad, 0)
         self.assertIn("syntax error", out.read_text(encoding="utf-8"))
 
+    def test_run_script_records_reasoning_edited_before_execution(self):
+        script, out = self._step("echo hi\n")
+        plan = script.parent / self.mod.STEP_PLAN_FILE
+
+        def fake_confirm(_label, _text, **_kwargs):
+            plan.write_text("edited plan\n", encoding="utf-8")
+            return True, ""
+
+        with unittest.mock.patch.object(self.mod, "confirm_execution", side_effect=fake_confirm), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.run_script("s1/1", script, out, auto_yes=False, reasoning="old plan"), 0)
+        self.assertEqual(self.mod.read_step_meta(script.parent).get("reasoning"), "edited plan")
+
 
 class TestStepOutputColors(RunBlockTestCase):
     def test_sgr_colors_persist_to_out_ansi_while_out_stays_clean(self):

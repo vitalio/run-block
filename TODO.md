@@ -1,12 +1,7 @@
-### 🎯 [NEXT] F186: Align README prompt tables with the unified prompt line
-
-README.md prompt table (lines around 197-213) still shows [y/N] for SESSION COMPLETED and CLEAN SESSIONS and puts extra actions inside brackets for START SESSION and END STEP, contradicting the AGENTS.md invariant. Impact: docs and card rendering drift from the invariant until the cards and README are aligned.
-
----
-
-### 🎯 [NEXT] F179: Edit every artifact in the external editor and drop the built-in editor
+### 🔎 [REVIEW] F179: Edit every artifact in the external editor and drop the built-in editor
 
 > - **Depends on:** `F178`
+> - **Note:** Every artifact edits in the external editor; built-in editor, E and Ctrl-E removed; Reasoning edits plan.md and syncs step meta
 
 Implements decision 5 of `docs/adr/0004-two-card-tui-layout.md`.
 
@@ -17,6 +12,12 @@ Acceptance criteria:
 - `*.orig` is created before the first change and dropped when the artifact ends unchanged; after an edit syntax (`bash -n`) and safety findings are re-evaluated and the `edited` mark is set.
 - There is no editing inside panels and no `Alternate Scroll` / editor terminal-mode code left outside `_ExternalEditorScreen`.
 - Unit tests for the removed editor are deleted; build and tests are green; the `README.md` hotkey table is updated.
+
+---
+
+### 🎯 [NEXT] F186: Align README prompt tables with the unified prompt line
+
+README.md prompt table (lines around 197-213) still shows [y/N] for SESSION COMPLETED and CLEAN SESSIONS and puts extra actions inside brackets for START SESSION and END STEP, contradicting the AGENTS.md invariant. Impact: docs and card rendering drift from the invariant until the cards and README are aligned.
 
 ---
 

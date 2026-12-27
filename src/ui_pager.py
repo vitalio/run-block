@@ -31,8 +31,6 @@ def _parse_pager_line(line: str) -> str:
         return "headers"
     if ans in ("r", "reasoning"):
         return "reasoning"
-    if raw == "E":
-        return "edit_external"
     if ans in ("e", "edit"):
         return "edit"
     if ans in ("p", "prompt"):
@@ -150,20 +148,6 @@ class _RawTty:
             pass
         self._fd = None
 
-    def suspend(self) -> None:
-        if self._fd is not None:
-            try:
-                termios.tcsetattr(self._fd, termios.TCSADRAIN, self._attrs)
-            except Exception:
-                pass
-
-    def resume(self) -> None:
-        if self._fd is not None:
-            try:
-                tty.setraw(self._fd, termios.TCSANOW)
-            except Exception:
-                pass
-
 
 def _read_pager_key(
     tty_r,
@@ -230,8 +214,6 @@ def _read_pager_key(
                     return "reasoning"
                 if ch == b"e":
                     return "edit"
-                if ch == b"E":
-                    return "edit_external"
                 if ch in (b"p", b"P"):
                     return "prompt"
                 if ch in (b"s", b"S"):

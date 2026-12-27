@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Offline unit tests for src/ui_artifacts.py: artifact backups and built-in/external edit dispatch."""
+"""Offline unit tests for src/ui_artifacts.py: artifact backups and external editor edits."""
 
 import io
+import json
 import types
 import unittest
 import unittest.mock
@@ -33,94 +34,74 @@ class TestUiArtifacts(RunBlockTestCase):
         self.assertEqual(self.mod._artifact_backup_path(d / "out").name, "out.orig")
         self.assertEqual(self.mod._artifact_backup_path(d / "prompt.md").name, "prompt.md.orig")
 
-    def test_inline_edit_backs_up_once_and_applies_callbacks(self):
-        script = self._script()
-        titles = []
+    def _external(self, text):
+        return unittest.mock.patch.object(
+            self.mod, "open_script_in_editor", side_effect=lambda p, _r, _w: p.write_text(text, encoding="utf-8")
+        )
 
-        def stub(path, _r, _w, *, title, before_write=None):
-            titles.append(title)
-            before_write()
-            path.write_text("new\n", encoding="utf-8")
-            return True
-
-        view = self._view()
-        with unittest.mock.patch.object(self.mod, "run_inline_editor", side_effect=stub):
-            self.assertIsNone(self.mod._edit_artifact_inline(view, script))
-        self.assertEqual((script.parent / "block.orig.sh").read_text(encoding="utf-8"), "old\n")
-        self.assertTrue(view.any_edited)
-        self.assertEqual(titles[0].count("EDIT · s1/1 · "), 1)
-
-    def test_inline_edit_without_changes_drops_new_backup(self):
-        script = self._script()
-
-        def stub(path, _r, _w, *, title, before_write=None):
-            before_write()
-            return False
-
-        view = self._view()
-        with unittest.mock.patch.object(self.mod, "run_inline_editor", side_effect=stub):
-            self.assertIsNone(self.mod._edit_artifact_inline(view, script))
-        self.assertFalse((script.parent / "block.orig.sh").exists())
-        self.assertFalse(view.any_edited)
-
-    def test_inline_edit_falls_back_to_external_editor_without_tty(self):
+    def test_external_edit_backs_up_once_and_applies_callbacks(self):
         script = self._script()
         out = io.StringIO()
-
-        def stub_external(path, _r, _w):
-            path.write_text("ext\n", encoding="utf-8")
-
-        view = self._view(tty_w=out)
-        with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_external):
-            self.mod._edit_artifact_inline(view, script)
-        self.assertEqual(script.read_text(encoding="utf-8"), "ext\n")
+        seen = []
+        view = self._view(tty_w=out, on_edit_callback=lambda p: seen.append(p) or {"edited": True})
+        with self._external("new\n"):
+            self.assertIsNone(self.mod._edit_artifact(view, script))
+        with self._external("newer\n"):
+            self.assertIsNone(self.mod._edit_artifact(view, script))
+        self.assertEqual(script.read_text(encoding="utf-8"), "newer\n")
         self.assertEqual((script.parent / "block.orig.sh").read_text(encoding="utf-8"), "old\n")
-        self.assertTrue(view.any_edited)
+        self.assertEqual((seen, view.any_edited, view.cur_edited), ([script, script], True, True))
         self.assertTrue(out.getvalue().startswith(self.mod._EDITOR_HANDOFF_ENTER))
         self.assertEqual(out.getvalue().count("\033[?1049l"), 0)
 
-    def test_step_prompt_inline_editor_creates_and_drops_empty_prompt(self):
+    def test_external_edit_without_changes_creates_no_backup(self):
+        script = self._script()
+        view = self._view()
+        with self._external("old\n"):
+            self.assertIsNone(self.mod._edit_artifact(view, script))
+        self.assertFalse((script.parent / "block.orig.sh").exists())
+        self.assertEqual((view.any_edited, view.cur_edited), (False, None))
+
+    def test_reasoning_edit_syncs_step_meta_and_summary(self):
+        plan = self._script().parent / self.mod.STEP_PLAN_FILE
+        plan.write_text("old plan\n", encoding="utf-8")
+        meta = plan.parent / "meta.json"
+        meta.write_text(json.dumps({"outcome": "ok", "reasoning": "old plan"}), encoding="utf-8")
+        view = self._view(cur_summary={"reasoning": "old plan", "ops": 1})
+        with self._external("new plan\n"):
+            self.mod._edit_artifact(view, plan)
+        self.assertEqual(json.loads(meta.read_text(encoding="utf-8")), {"outcome": "ok", "reasoning": "new plan"})
+        self.assertEqual(view.cur_summary, {"reasoning": "new plan", "ops": 1})
+        self.assertEqual((plan.parent / "plan.md.orig").read_text(encoding="utf-8"), "old plan\n")
+        with self._external("  \n"):
+            self.mod._edit_artifact(view, plan)
+        self.assertEqual(json.loads(meta.read_text(encoding="utf-8")), {"outcome": "ok"})
+        self.assertEqual(view.cur_summary, {"ops": 1})
+
+    def test_reasoning_edit_without_meta_reasoning_leaves_meta_untouched(self):
+        plan = self._script().parent / self.mod.STEP_PLAN_FILE
+        plan.write_text("old plan\n", encoding="utf-8")
+        view = self._view()
+        with self._external("new plan\n"):
+            self.mod._edit_artifact(view, plan)
+        self.assertFalse((plan.parent / "meta.json").exists())
+        self.assertIsNone(view.cur_summary)
+
+    def test_step_prompt_file_creates_and_drops_empty_prompt(self):
         step = self.tmp / "s1" / "1"
         step.mkdir(parents=True)
         prompt = step / self.mod.STEP_PROMPT_FILE
         view = types.SimpleNamespace(label="s1/1", tty_r=io.StringIO(), tty_w=io.StringIO(), any_edited=False)
-
-        def editor(text):
-            return unittest.mock.patch.object(
-                self.mod, "open_script_in_editor", side_effect=lambda p, _r, _w: p.write_text(text, encoding="utf-8")
-            )
-
-        with editor("plan\n"):
-            self.assertTrue(self.mod._edit_step_prompt_inline(view, prompt))
+        with self._external("plan\n"):
+            self.assertTrue(self.mod._edit_step_prompt_file(view, prompt))
         self.assertEqual((prompt.read_text(encoding="utf-8"), view.any_edited), ("plan\n", True))
-        with editor("   \n"):
-            self.assertTrue(self.mod._edit_step_prompt_inline(view, prompt))
+        with self._external("   \n"):
+            self.assertTrue(self.mod._edit_step_prompt_file(view, prompt))
         self.assertFalse(prompt.exists())
         view.any_edited = False
         with unittest.mock.patch.object(self.mod, "open_script_in_editor"):
-            self.assertFalse(self.mod._edit_step_prompt_inline(view, prompt))
+            self.assertFalse(self.mod._edit_step_prompt_file(view, prompt))
         self.assertEqual((prompt.exists(), view.any_edited), (False, False))
-
-    def test_edit_key_opens_builtin_editor_only_for_prompt(self):
-        bundle = self.tmp / "0"
-        bundle.write_text("bundle\n", encoding="utf-8")
-        script = self._script()
-        out = script.parent / "out"
-        out.write_text("log\n", encoding="utf-8")
-        meta = script.parent / "meta.json"
-        meta.write_text("{}\n", encoding="utf-8")
-        prompt = script.parent / "prompt.md"
-        prompt.write_text("note\n", encoding="utf-8")
-        opened, inline = [], []
-        with unittest.mock.patch.object(self.mod, "run_inline_editor", side_effect=lambda p, *_a, **_k: inline.append(p) or False), \
-             unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=lambda p, _r, _w: opened.append(p)):
-            self.assertIsNone(self.mod._edit_for_key(self._view(kind="START SESSION", label="s1/0"), bundle, "edit"))
-            for target in (script, out, meta):
-                self.assertIsNone(self.mod._edit_for_key(self._view(), target, "edit"))
-            self.assertIsNone(self.mod._edit_for_key(self._view(), prompt, "edit_external"))
-            self.assertIsNone(self.mod._edit_for_key(self._view(), prompt, "edit"))
-        self.assertEqual(opened, [bundle, script, out, meta, prompt])
-        self.assertEqual(inline, [prompt])
 
 
 if __name__ == "__main__":

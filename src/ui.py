@@ -609,6 +609,7 @@ RULE_COLS = 48
 STEP_CARD_TITLES = ("START STEP", "END STEP")
 SECTION_PREVIEW_LINES = 6
 STEP_PROMPT_FILE = "prompt.md"
+STEP_PLAN_FILE = "plan.md"
 STEP_REPLY_RAW_FILE = "reply.raw"
 STEP_OUT_ANSI_FILE = "out.ansi"
 
@@ -2031,7 +2032,7 @@ def _resolve_step_reasoning(
         meta = read_step_meta(target_dir)
         if isinstance(meta.get("reasoning"), str) and str(meta["reasoning"]).strip():
             return str(meta["reasoning"]).strip()
-        plan_md = target_dir / "plan.md"
+        plan_md = target_dir / STEP_PLAN_FILE
         if plan_md.is_file():
             try:
                 txt = plan_md.read_text(encoding="utf-8", errors="replace").strip()

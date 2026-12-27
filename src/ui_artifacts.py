@@ -27,8 +27,30 @@ def _is_bundle_target(view: InfoViewState, target: Path) -> bool:
     ))
 
 
+def _sync_step_reasoning(view: InfoViewState, plan_path: Path) -> None:
+    """Mirror an edited <step>/plan.md into the step meta.json reasoning and the shown summary."""
+    text = _read_bytes(plan_path).decode("utf-8", errors="replace").strip()
+    meta = read_step_meta(plan_path.parent)
+    if isinstance(meta.get("reasoning"), str):
+        if text:
+            meta["reasoning"] = text
+        else:
+            meta.pop("reasoning")
+        payload = json.dumps(meta, indent=2, ensure_ascii=False) + "\n"
+        write_private(plan_path.parent / "meta.json", payload, overwrite=True)
+    if isinstance(view.cur_summary, dict) and "reasoning" in view.cur_summary:
+        summary = dict(view.cur_summary)
+        if text:
+            summary["reasoning"] = text
+        else:
+            summary.pop("reasoning")
+        view.cur_summary = summary
+
+
 def _apply_edit_callbacks(view: InfoViewState, target: Path) -> dict[str, object] | None:
     view.any_edited = True
+    if target.name == STEP_PLAN_FILE:
+        _sync_step_reasoning(view, target)
     is_bundle = _is_bundle_target(view, target)
     if is_bundle and view.kind != "START SESSION":
         refresh_bundle_meta(target)
@@ -120,44 +142,13 @@ def _open_meta(view: InfoViewState, target: Path | None) -> None:
         open_script_in_editor(target, view.tty_r, view.tty_w)
 
 
-def _edit_artifact_inline(view: InfoViewState, target: Path) -> dict[str, object] | None:
-    if not target.is_file():
-        return None
-    try:
-        before = target.read_bytes()
-    except OSError:
-        return _edit_artifact(view, target)
-    orig_p = _artifact_backup_path(target)
-    created: list[bool] = []
-
-    def before_write() -> None:
-        if not created and not orig_p.exists():
-            _write_orig_backup_once(orig_p, before)
-            created.append(True)
-
-    title = f"EDIT · {view.label} · {_shorten_home_path(target)}"
-    if run_inline_editor(target, view.tty_r, view.tty_w, title=title, before_write=before_write) is None:
-        return _edit_artifact(view, target)
-    try:
-        after: bytes | None = target.read_bytes()
-    except OSError:
-        after = None
-    if after is None or after == before:
-        if created:
-            orig_p.unlink(missing_ok=True)
-        return None
-    return _apply_edit_callbacks(view, target)
-
-
-def _edit_step_prompt_inline(view: InfoViewState, prompt_path: Path) -> bool:
-    """Create or edit <step>/prompt.md in the built-in editor (external without a raw TTY); empty drops it."""
+def _edit_step_prompt_file(view: InfoViewState, prompt_path: Path) -> bool:
+    """Create or edit <step>/prompt.md in the external editor; an empty result drops the file."""
     before = prompt_path.read_bytes() if prompt_path.is_file() else None
     if before is None:
         write_private(prompt_path, "", overwrite=False)
-    title = f"PROMPT · {view.label} · {_shorten_home_path(prompt_path)}"
-    if run_inline_editor(prompt_path, view.tty_r, view.tty_w, title=title) is None:
-        with _ExternalEditorScreen(view.tty_w):
-            open_script_in_editor(prompt_path, view.tty_r, view.tty_w)
+    with _ExternalEditorScreen(view.tty_w):
+        open_script_in_editor(prompt_path, view.tty_r, view.tty_w)
     after = _read_bytes(prompt_path)
     if not after.strip():
         prompt_path.unlink(missing_ok=True)
@@ -167,10 +158,3 @@ def _edit_step_prompt_inline(view: InfoViewState, prompt_path: Path) -> bool:
     if changed:
         view.any_edited = True
     return changed
-
-
-def _edit_for_key(view: InfoViewState, target: Path, key: str) -> dict[str, object] | None:
-    """Open Prompt (prompt.md) in the built-in editor on e; everything else and E use the external editor."""
-    if key == "edit" and target.name == STEP_PROMPT_FILE:
-        return _edit_artifact_inline(view, target)
-    return _edit_artifact(view, target)

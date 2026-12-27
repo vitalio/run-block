@@ -978,8 +978,8 @@ def _show_info_view(
             new_scroll = _apply_pager_scroll(key, scroll_top, viewport_rows)
             if new_scroll is not None:
                 scroll_top = new_scroll
-            elif key in ("edit", "edit_external") and edit_target is not None and edit_target.is_file():
-                cb = _edit_for_key(view, edit_target, key)
+            elif key == "edit" and edit_target is not None and edit_target.is_file():
+                cb = _edit_artifact(view, edit_target)
                 if cb and cb.get("reject_msg"):
                     return {"action": "reject", "edited": view.any_edited, "reject_msg": cb["reject_msg"]}
             elif key == "prompt" and allow_copy and edit_target is not None and edit_target.is_file():

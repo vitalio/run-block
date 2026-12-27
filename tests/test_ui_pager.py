@@ -23,7 +23,7 @@ class TestUiPager(RunBlockTestCase):
             ("m\n", "meta"),
             ("meta\n", "meta"),
             ("e\n", "edit"),
-            ("E\n", "edit_external"),
+            ("E\n", "edit"),
             ("o\n", "output"),
             ("n\n", "next_part"),
             ("N\n", "prev_part"),

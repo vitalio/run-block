@@ -136,7 +136,7 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(by_name["Prompt"]["lines"], ["  next?"])
         self.assertEqual(by_name["Prompt"]["edit"], step_dir / self.mod.STEP_PROMPT_FILE)
         self.assertEqual(by_name["Script"]["edit"], step_dir / "block.sh")
-        self.assertIsNone(by_name["Reasoning"]["edit"])
+        self.assertEqual(by_name["Reasoning"]["edit"], step_dir / "plan.md")
         self.assertTrue(str(by_name["Output"]["title"]).startswith("Output ("))
         self.assertTrue(str(by_name["Script"]["title"]).startswith("Input ("))
         self.assertTrue(str(by_name["Output Log"]["title"]).startswith("Output Log · [Term] Part Raw ("))
@@ -230,7 +230,7 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual(frames_focus[0].count("Esc: back"), 1)
         self.assertEqual(frames_focus[1].count("q: quit"), 1)
 
-        # p focuses p(rompt); e writes prompt.md in the built-in editor; Enter opens it fullscreen
+        # p focuses p(rompt); e writes prompt.md in the external editor; Enter opens it fullscreen
         def stub_editor(p, _r, _w):
             p.write_text("what next?\n", encoding="utf-8")
 

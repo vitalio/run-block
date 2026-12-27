@@ -402,6 +402,7 @@ def build_step_sections(
         sess_meta = read_session_meta(resolved_sdir)
         reasoning = str(sess_meta.get("completed_report") or sess_meta.get("completed_note") or "").strip()
     prompt_path = step_dir / STEP_PROMPT_FILE if step_dir is not None else None
+    plan_path = step_dir / STEP_PLAN_FILE if step_dir is not None else None
     prompt_bytes = _read_bytes(prompt_path)
     script_bytes = _read_bytes(script)
     out_bytes = _read_bytes(out_path) if has_out else b""
@@ -425,7 +426,7 @@ def build_step_sections(
             sections.append(_section(name, b"", lines, None))
         elif name == "Reasoning":
             lines = _format_reasoning_lines(reasoning, cols, max_lines=None)[1:] if reasoning else ["  (no reasoning)"]
-            sections.append(_section(name, reasoning.encode("utf-8"), lines, None))
+            sections.append(_section(name, reasoning.encode("utf-8"), lines, plan_path))
         elif name == "Script":
             script_text = script_bytes.decode("utf-8", errors="replace")
             full = [f"  {ln}" for ln in script_text.splitlines()] or ["  (no script)"]
@@ -692,7 +693,7 @@ def _action_items(
 ) -> list[tuple[str, str]]:
     items: list[tuple[str, str]] = []
     if edit_path is not None:
-        items.append(("e(dit)", f"edit {edit_path.name} (E: external editor)"))
+        items.append(("e(dit)", f"edit {edit_path.name} in the external editor"))
         if sec_name == "Prompt":
             items.append(("d(elete)", "delete the saved prompt"))
     if not has_prompt and view.resolved_sdir is not None:
@@ -919,7 +920,7 @@ def _step_prompt_file(view: InfoViewState) -> Path | None:
 
 
 def _edit_view_prompt(view: InfoViewState) -> None:
-    """Create or re-edit <step>/prompt.md of the viewed step in the built-in editor."""
+    """Create or re-edit <step>/prompt.md of the viewed step in the external editor."""
     path = _step_prompt_file(view)
     if path is not None:
-        _edit_step_prompt_inline(view, path)
+        _edit_step_prompt_file(view, path)

@@ -18,7 +18,7 @@ def session_history_labels(sdir: Path) -> list[str]:
             m = re.fullmatch(r"(\d+)(?:_(\d+))?", path.name)
             if not m or not path.is_dir() or int(m.group(1)) < 1:
                 continue
-            if (path / "out").is_file() or _find_step_script(sdir, path.name).exists() or (path / "plan.md").is_file():
+            if (path / "out").is_file() or _find_step_script(sdir, path.name).exists() or (path / STEP_PLAN_FILE).is_file():
                 steps.append((int(m.group(1)), int(m.group(2) or 0), path.name))
     labels.extend(f"{sdir.name}/{name}" for _, _, name in sorted(steps))
     return labels

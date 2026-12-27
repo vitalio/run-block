@@ -127,7 +127,7 @@ HELP_ENV = (
     ("RUN_BLOCK_CONFIG=PATH", "User config file (default: XDG_CONFIG_HOME/run-block/config.json)"),
     ("RUN_BLOCK_CWD=auto|cwd|PATH", "Working directory (auto prefers piped/session Workdir, project root, or $PWD)"),
     ("RUN_BLOCK_PAGER=cat|inherit", "Non-interactive pager for child steps (PAGER, GIT_PAGER, GH_PAGER, MANPAGER, ...; inherit/off keeps parent env)"),
-    ("VISUAL / EDITOR", "External editor for E / Ctrl-E, p(rompt), m(eta), and bundle e(dit) inside i(nfo) (keeps *.orig backups)"),
+    ("VISUAL / EDITOR", "External editor for e(dit), p(rompt), and m(eta) inside i(nfo) (keeps *.orig backups)"),
 )
 
 
@@ -5690,6 +5690,7 @@ RULE_COLS = 48
 STEP_CARD_TITLES = ("START STEP", "END STEP")
 SECTION_PREVIEW_LINES = 6
 STEP_PROMPT_FILE = "prompt.md"
+STEP_PLAN_FILE = "plan.md"
 STEP_REPLY_RAW_FILE = "reply.raw"
 STEP_OUT_ANSI_FILE = "out.ansi"
 
@@ -7112,7 +7113,7 @@ def _resolve_step_reasoning(
         meta = read_step_meta(target_dir)
         if isinstance(meta.get("reasoning"), str) and str(meta["reasoning"]).strip():
             return str(meta["reasoning"]).strip()
-        plan_md = target_dir / "plan.md"
+        plan_md = target_dir / STEP_PLAN_FILE
         if plan_md.is_file():
             try:
                 txt = plan_md.read_text(encoding="utf-8", errors="replace").strip()
@@ -7514,8 +7515,6 @@ def _parse_pager_line(line: str) -> str:
         return "headers"
     if ans in ("r", "reasoning"):
         return "reasoning"
-    if raw == "E":
-        return "edit_external"
     if ans in ("e", "edit"):
         return "edit"
     if ans in ("p", "prompt"):
@@ -7633,20 +7632,6 @@ class _RawTty:
             pass
         self._fd = None
 
-    def suspend(self) -> None:
-        if self._fd is not None:
-            try:
-                termios.tcsetattr(self._fd, termios.TCSADRAIN, self._attrs)
-            except Exception:
-                pass
-
-    def resume(self) -> None:
-        if self._fd is not None:
-            try:
-                tty.setraw(self._fd, termios.TCSANOW)
-            except Exception:
-                pass
-
 
 def _read_pager_key(
     tty_r,
@@ -7713,8 +7698,6 @@ def _read_pager_key(
                     return "reasoning"
                 if ch == b"e":
                     return "edit"
-                if ch == b"E":
-                    return "edit_external"
                 if ch in (b"p", b"P"):
                     return "prompt"
                 if ch in (b"s", b"S"):
@@ -8026,32 +8009,10 @@ def _handle_search_key(search: PagerSearch | None, key: str, tty_r, tty_w) -> bo
     return False
 
 
-# Explicit 1;1H keeps the bare ESC[H frame-start marker unique to pager and editor frames.
+# Explicit 1;1H keeps the bare ESC[H frame-start marker unique to pager frames.
 _EDITOR_HANDOFF_ENTER = _ALT_SCROLL_OFF + _ANSI_RESET + "\033[2J\033[1;1H\033[?25h"
 _EDITOR_HANDOFF_EXIT = "\033[?1049h" + _ANSI_RESET + "\033[2J\033[?25l" + _ALT_SCROLL_ON
 _LINE_ARG_EDITORS = frozenset({"vi", "vim", "nvim", "view", "nano", "emacs"})
-_EDITOR_TAB_STOP = 8
-_EDITOR_TICK_S = 1.0
-_EDITOR_MOVE_KEYS = frozenset({"up", "down", "left", "right", "home", "end", "pgup", "pgdn"})
-_EDITOR_CTRL_KEYS = {
-    b"\x13": "save",
-    b"\x05": "external",
-    b"\x0b": "kill",
-    b"\x01": "home",
-    b"\x03": "esc",
-    b"\r": "enter",
-    b"\n": "enter",
-    b"\x7f": "backspace",
-    b"\x08": "backspace",
-    b"\t": "\t",
-}
-_EDITOR_ESC_KEYS = {
-    b"[A": "up", b"OA": "up", b"[B": "down", b"OB": "down",
-    b"[C": "right", b"OC": "right", b"[D": "left", b"OD": "left",
-    b"[H": "home", b"OH": "home", b"[1~": "home", b"[7~": "home",
-    b"[F": "end", b"OF": "end", b"[4~": "end", b"[8~": "end",
-    b"[3~": "delete", b"[5~": "pgup", b"[6~": "pgdn",
-}
 
 
 class _ExternalEditorScreen:
@@ -8075,384 +8036,6 @@ def _editor_command_with_line(cmd: list[str], line: int | None) -> list[str]:
     if line and cmd and Path(cmd[0]).name in _LINE_ARG_EDITORS:
         return [*cmd, f"+{line}"]
     return list(cmd)
-
-
-def _file_fingerprint(path: Path) -> tuple[int, int, str] | None:
-    try:
-        st = path.stat()
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    except OSError:
-        return None
-    return st.st_mtime_ns, st.st_size, digest
-
-
-def _disk_change(path: Path, baseline: tuple[int, int, str] | None) -> tuple[bool, tuple[int, int, str] | None]:
-    try:
-        st = path.stat()
-    except OSError:
-        return baseline is not None, None
-    if baseline is not None and (st.st_mtime_ns, st.st_size) == baseline[:2]:
-        return False, baseline
-    fp = _file_fingerprint(path)
-    if fp is None:
-        return baseline is not None, None
-    return baseline is None or fp[2] != baseline[2], fp
-
-
-def _read_editor_text(path: Path) -> str:
-    try:
-        return path.read_bytes().decode("utf-8", errors="surrogateescape")
-    except OSError:
-        return ""
-
-
-class EditorBuffer:
-    """In-memory multiline text buffer with a character-indexed cursor."""
-
-    __slots__ = ("lines", "row", "col", "dirty", "trailing_newline")
-
-    def __init__(self, text: str) -> None:
-        self.lines = [""]
-        self.row = 0
-        self.col = 0
-        self.dirty = False
-        self.trailing_newline = False
-        self.load(text)
-
-    def load(self, text: str, *, keep_cursor: bool = False) -> None:
-        self.trailing_newline = text.endswith("\n") or text == ""
-        self.lines = (text[:-1] if text.endswith("\n") else text).split("\n")
-        if keep_cursor:
-            self.row = min(self.row, len(self.lines) - 1)
-            self.col = min(self.col, len(self.lines[self.row]))
-        else:
-            self.row = self.col = 0
-        self.dirty = False
-
-    def text(self) -> str:
-        body = "\n".join(self.lines)
-        return body + "\n" if self.trailing_newline and body else body
-
-    def insert(self, text: str) -> None:
-        for idx, part in enumerate(text.split("\n")):
-            if idx:
-                line = self.lines[self.row]
-                self.lines[self.row] = line[: self.col]
-                self.lines.insert(self.row + 1, line[self.col :])
-                self.row += 1
-                self.col = 0
-            line = self.lines[self.row]
-            self.lines[self.row] = line[: self.col] + part + line[self.col :]
-            self.col += len(part)
-        self.dirty = True
-
-    def backspace(self) -> None:
-        if self.col > 0:
-            line = self.lines[self.row]
-            self.lines[self.row] = line[: self.col - 1] + line[self.col :]
-            self.col -= 1
-        elif self.row > 0:
-            prev = self.lines[self.row - 1]
-            self.lines[self.row - 1] = prev + self.lines.pop(self.row)
-            self.row -= 1
-            self.col = len(prev)
-        else:
-            return
-        self.dirty = True
-
-    def delete(self) -> None:
-        line = self.lines[self.row]
-        if self.col < len(line):
-            self.lines[self.row] = line[: self.col] + line[self.col + 1 :]
-        elif self.row + 1 < len(self.lines):
-            self.lines[self.row] = line + self.lines.pop(self.row + 1)
-        else:
-            return
-        self.dirty = True
-
-    def kill(self) -> None:
-        line = self.lines[self.row]
-        if self.col < len(line):
-            self.lines[self.row] = line[: self.col]
-            self.dirty = True
-        else:
-            self.delete()
-
-    def move(self, key: str, page: int = 10) -> None:
-        line_len = len(self.lines[self.row])
-        if key == "left":
-            if self.col > 0:
-                self.col -= 1
-            elif self.row > 0:
-                self.row -= 1
-                self.col = len(self.lines[self.row])
-        elif key == "right":
-            if self.col < line_len:
-                self.col += 1
-            elif self.row + 1 < len(self.lines):
-                self.row += 1
-                self.col = 0
-        elif key in ("up", "down", "pgup", "pgdn"):
-            delta = {"up": -1, "down": 1, "pgup": -max(1, page), "pgdn": max(1, page)}[key]
-            self.row = max(0, min(len(self.lines) - 1, self.row + delta))
-            self.col = min(self.col, len(self.lines[self.row]))
-        elif key == "home":
-            self.col = 0
-        elif key == "end":
-            self.col = line_len
-
-
-def _editor_cells(line: str) -> list[tuple[str, int]]:
-    cells: list[tuple[str, int]] = []
-    x = 0
-    for ch in line:
-        if ch == "\t":
-            width = _EDITOR_TAB_STOP - x % _EDITOR_TAB_STOP
-            glyph = " " * width
-        elif "\udc80" <= ch <= "\udcff":
-            glyph, width = "?", 1
-        elif ord(ch) < 0x20 or ch == "\x7f":
-            glyph, width = "^" + chr((ord(ch) + 64) % 128), 2
-        else:
-            glyph, width = ch, char_width(ch)
-        cells.append((glyph, width))
-        x += width
-    return cells
-
-
-def _editor_slice(cells: list[tuple[str, int]], left: int, width: int) -> str:
-    out: list[str] = []
-    x = 0
-    right = left + width
-    for glyph, w in cells:
-        if w == 0:
-            if left <= x < right:
-                out.append(glyph)
-        elif x >= left and x + w <= right:
-            out.append(glyph)
-        elif x < left < x + w:
-            out.append(" " * min(x + w - left, width))
-        x += w
-        if x >= right:
-            break
-    return "".join(out)
-
-
-class InlineEditor:
-    """Built-in editor session: buffer edits, saves, disk-change detection, and external-editor handoff."""
-
-    __slots__ = (
-        "path", "title", "buf", "baseline", "acked", "status", "prompt",
-        "top", "left", "page_rows", "before_write", "backed_up", "saved",
-    )
-
-    def __init__(self, path: Path, title: str, before_write=None) -> None:
-        self.path = path
-        self.title = title
-        self.buf = EditorBuffer(_read_editor_text(path))
-        self.baseline = _file_fingerprint(path)
-        self.acked = None
-        self.status = ""
-        self.prompt = None
-        self.top = 0
-        self.left = 0
-        self.page_rows = 10
-        self.before_write = before_write
-        self.backed_up = False
-        self.saved = False
-
-    def _ensure_backup(self) -> None:
-        if callable(self.before_write) and not self.backed_up:
-            self.before_write()
-            self.backed_up = True
-
-    def _write(self) -> None:
-        self._ensure_backup()
-        self.path.write_bytes(self.buf.text().encode("utf-8", errors="surrogateescape"))
-        self.baseline = _file_fingerprint(self.path)
-        self.acked = None
-        self.buf.dirty = False
-        self.saved = True
-
-    def _reload(self) -> None:
-        self.buf.load(_read_editor_text(self.path), keep_cursor=True)
-        self.baseline = _file_fingerprint(self.path)
-        self.acked = None
-
-    def _check_disk(self) -> bool:
-        changed, fp = _disk_change(self.path, self.baseline)
-        if not changed:
-            if fp is not None:
-                self.baseline = fp
-            return False
-        if self.acked == (fp,):
-            return False
-        if not self.buf.dirty:
-            self._reload()
-            self.status = "Reloaded: file changed on disk"
-            return False
-        self.prompt = "conflict"
-        return True
-
-    def _resolve_conflict(self, key: str) -> None:
-        if key in ("o", "O"):
-            self.prompt = None
-            self._write()
-            self.status = "Overwrote external changes"
-        elif key in ("r", "R"):
-            self.prompt = None
-            self._reload()
-            self.status = "Reloaded from disk"
-        elif key == "esc":
-            self.prompt = None
-            self.acked = (_file_fingerprint(self.path),)
-            self.status = "Kept buffer; Ctrl-S overwrites the file on disk"
-
-    def handle(self, key: str, handoff=None) -> bool:
-        if key == "eof":
-            return True
-        if self.prompt == "discard":
-            if key in ("y", "Y"):
-                self.prompt = None
-                return True
-            if key in ("n", "N", "esc"):
-                self.prompt = None
-            return False
-        if self.prompt == "conflict":
-            self._resolve_conflict(key)
-            return False
-        self.status = ""
-        if self._check_disk():
-            return False
-        buf = self.buf
-        if key == "esc":
-            if not buf.dirty:
-                return True
-            self.prompt = "discard"
-        elif key == "save":
-            if buf.dirty:
-                self._write()
-                self.status = "Saved"
-            else:
-                self.status = "No changes"
-        elif key == "external":
-            if handoff is not None:
-                if buf.dirty:
-                    self._write()
-                else:
-                    self._ensure_backup()
-                handoff(self.path, buf.row + 1)
-                self._reload()
-                self.status = "Reloaded after external editor"
-        elif key in _EDITOR_MOVE_KEYS:
-            buf.move(key, self.page_rows)
-        elif key == "enter":
-            buf.insert("\n")
-        elif key == "backspace":
-            buf.backspace()
-        elif key == "delete":
-            buf.delete()
-        elif key == "kill":
-            buf.kill()
-        elif len(key) == 1 and (key.isprintable() or key == "\t"):
-            buf.insert(key)
-        return False
-
-
-def _editor_footer(ed: InlineEditor) -> str:
-    if ed.prompt == "conflict":
-        return " File changed on disk: o(verwrite) · r(eload) · Esc: keep editing"
-    if ed.prompt == "discard":
-        return " Discard unsaved changes? [y/n]"
-    parts = [f"Ln {ed.buf.row + 1}/{len(ed.buf.lines)} Col {ed.buf.col + 1}"]
-    if ed.status:
-        parts.append(ed.status)
-    parts.extend(["Ctrl-S: save", "Esc: close", "Ctrl-E: external editor"])
-    return " " + " · ".join(parts)
-
-
-def _render_editor_frame(ed: InlineEditor, cols: int, rows: int) -> str:
-    buf = ed.buf
-    body_rows = max(1, rows - 2)
-    ed.page_rows = body_rows
-    if buf.row < ed.top:
-        ed.top = buf.row
-    elif buf.row >= ed.top + body_rows:
-        ed.top = buf.row - body_rows + 1
-    cur_x = sum(w for _, w in _editor_cells(buf.lines[buf.row])[: buf.col])
-    if cur_x < ed.left:
-        ed.left = cur_x
-    elif cur_x >= ed.left + cols:
-        ed.left = cur_x - cols + 1
-    title = ed.title + (" [+]" if buf.dirty else "")
-    title = _truncate_display_width(title, cols) if display_width(title) > cols else title
-    color = _use_color()
-    body = [_editor_slice(_editor_cells(ln), ed.left, cols) for ln in buf.lines[ed.top : ed.top + body_rows]]
-    body.extend([""] * (body_rows - len(body)))
-    foot = _editor_footer(ed)
-    foot = _truncate_display_width(foot, cols) if display_width(foot) > cols else foot
-    frame_lines = [
-        f"{_HIGHLIGHT_COLOR}{title}{_ANSI_RESET}" if color else title,
-        *body,
-        f"\x1b[7m{foot.ljust(cols)}\x1b[0m" if color else foot,
-    ]
-    cursor = f"\033[{buf.row - ed.top + 2};{cur_x - ed.left + 1}H\033[?25h"
-    return "\033[H" + "\r\n".join(f"{ln}\033[K" for ln in frame_lines) + cursor
-
-
-def _read_editor_key(fd: int, win_fd: int | None = None, timeout: float = _EDITOR_TICK_S) -> str:
-    watch = [fd] if win_fd is None else [fd, win_fd]
-    try:
-        rlist, _, _ = select.select(watch, [], [], timeout)
-    except (InterruptedError, OSError):
-        return "tick"
-    if not rlist:
-        return "tick"
-    if win_fd is not None and win_fd in rlist:
-        _drain_and_debounce_sigwinch(win_fd)
-        return "resize"
-    ch = os.read(fd, 1)
-    if not ch:
-        return "eof"
-    if ch in _EDITOR_CTRL_KEYS:
-        return _EDITOR_CTRL_KEYS[ch]
-    if ch == b"\x1b":
-        rlist, _, _ = select.select([fd], [], [], 0.05)
-        if not rlist:
-            return "esc"
-        return _EDITOR_ESC_KEYS.get(_read_escape_seq(fd), "")
-    if ch[0] < 0x20:
-        return ""
-    return _read_utf8_char(fd, ch)
-
-
-def run_inline_editor(path: Path, tty_r, tty_w, *, title: str, before_write=None) -> bool | None:
-    """Edit path in place on the alternate screen; returns None when no raw TTY is available."""
-    raw = _RawTty(tty_r)
-    with raw as fd:
-        if fd is None:
-            return None
-        ed = InlineEditor(path, title, before_write)
-
-        def handoff(target: Path, line: int) -> None:
-            raw.suspend()
-            try:
-                with _ExternalEditorScreen(tty_w):
-                    open_script_in_editor(target, tty_r, tty_w, line=line)
-            finally:
-                raw.resume()
-
-        try:
-            with _SigwinchWatcher() as win_fd:
-                while True:
-                    cols, rows = _term_size()
-                    tty_w.write(_render_editor_frame(ed, cols, rows))
-                    tty_w.flush()
-                    if ed.handle(_read_editor_key(fd, win_fd), handoff):
-                        return ed.saved
-        finally:
-            tty_w.write("\033[?25l")
-            tty_w.flush()
 
 
 _STEP_INFO_KINDS = ("START STEP", "END STEP", "SYNTAX ERROR", "NOT RUN")
@@ -9435,8 +9018,8 @@ def _show_info_view(
             new_scroll = _apply_pager_scroll(key, scroll_top, viewport_rows)
             if new_scroll is not None:
                 scroll_top = new_scroll
-            elif key in ("edit", "edit_external") and edit_target is not None and edit_target.is_file():
-                cb = _edit_for_key(view, edit_target, key)
+            elif key == "edit" and edit_target is not None and edit_target.is_file():
+                cb = _edit_artifact(view, edit_target)
                 if cb and cb.get("reject_msg"):
                     return {"action": "reject", "edited": view.any_edited, "reject_msg": cb["reject_msg"]}
             elif key == "prompt" and allow_copy and edit_target is not None and edit_target.is_file():
@@ -9490,8 +9073,30 @@ def _is_bundle_target(view: InfoViewState, target: Path) -> bool:
     ))
 
 
+def _sync_step_reasoning(view: InfoViewState, plan_path: Path) -> None:
+    """Mirror an edited <step>/plan.md into the step meta.json reasoning and the shown summary."""
+    text = _read_bytes(plan_path).decode("utf-8", errors="replace").strip()
+    meta = read_step_meta(plan_path.parent)
+    if isinstance(meta.get("reasoning"), str):
+        if text:
+            meta["reasoning"] = text
+        else:
+            meta.pop("reasoning")
+        payload = json.dumps(meta, indent=2, ensure_ascii=False) + "\n"
+        write_private(plan_path.parent / "meta.json", payload, overwrite=True)
+    if isinstance(view.cur_summary, dict) and "reasoning" in view.cur_summary:
+        summary = dict(view.cur_summary)
+        if text:
+            summary["reasoning"] = text
+        else:
+            summary.pop("reasoning")
+        view.cur_summary = summary
+
+
 def _apply_edit_callbacks(view: InfoViewState, target: Path) -> dict[str, object] | None:
     view.any_edited = True
+    if target.name == STEP_PLAN_FILE:
+        _sync_step_reasoning(view, target)
     is_bundle = _is_bundle_target(view, target)
     if is_bundle and view.kind != "START SESSION":
         refresh_bundle_meta(target)
@@ -9583,44 +9188,13 @@ def _open_meta(view: InfoViewState, target: Path | None) -> None:
         open_script_in_editor(target, view.tty_r, view.tty_w)
 
 
-def _edit_artifact_inline(view: InfoViewState, target: Path) -> dict[str, object] | None:
-    if not target.is_file():
-        return None
-    try:
-        before = target.read_bytes()
-    except OSError:
-        return _edit_artifact(view, target)
-    orig_p = _artifact_backup_path(target)
-    created: list[bool] = []
-
-    def before_write() -> None:
-        if not created and not orig_p.exists():
-            _write_orig_backup_once(orig_p, before)
-            created.append(True)
-
-    title = f"EDIT · {view.label} · {_shorten_home_path(target)}"
-    if run_inline_editor(target, view.tty_r, view.tty_w, title=title, before_write=before_write) is None:
-        return _edit_artifact(view, target)
-    try:
-        after: bytes | None = target.read_bytes()
-    except OSError:
-        after = None
-    if after is None or after == before:
-        if created:
-            orig_p.unlink(missing_ok=True)
-        return None
-    return _apply_edit_callbacks(view, target)
-
-
-def _edit_step_prompt_inline(view: InfoViewState, prompt_path: Path) -> bool:
-    """Create or edit <step>/prompt.md in the built-in editor (external without a raw TTY); empty drops it."""
+def _edit_step_prompt_file(view: InfoViewState, prompt_path: Path) -> bool:
+    """Create or edit <step>/prompt.md in the external editor; an empty result drops the file."""
     before = prompt_path.read_bytes() if prompt_path.is_file() else None
     if before is None:
         write_private(prompt_path, "", overwrite=False)
-    title = f"PROMPT · {view.label} · {_shorten_home_path(prompt_path)}"
-    if run_inline_editor(prompt_path, view.tty_r, view.tty_w, title=title) is None:
-        with _ExternalEditorScreen(view.tty_w):
-            open_script_in_editor(prompt_path, view.tty_r, view.tty_w)
+    with _ExternalEditorScreen(view.tty_w):
+        open_script_in_editor(prompt_path, view.tty_r, view.tty_w)
     after = _read_bytes(prompt_path)
     if not after.strip():
         prompt_path.unlink(missing_ok=True)
@@ -9630,13 +9204,6 @@ def _edit_step_prompt_inline(view: InfoViewState, prompt_path: Path) -> bool:
     if changed:
         view.any_edited = True
     return changed
-
-
-def _edit_for_key(view: InfoViewState, target: Path, key: str) -> dict[str, object] | None:
-    """Open Prompt (prompt.md) in the built-in editor on e; everything else and E use the external editor."""
-    if key == "edit" and target.name == STEP_PROMPT_FILE:
-        return _edit_artifact_inline(view, target)
-    return _edit_artifact(view, target)
 
 
 def _info_table_rows(
@@ -10001,8 +9568,8 @@ def _open_part_viewer(
             part_scroll = 0
         elif key == "meta":
             _open_meta(view, meta_file)
-        elif key in ("edit", "edit_external") and view.edit_target is not None and view.edit_target.is_file():
-            return row_no, _edit_for_key(view, view.edit_target, key)
+        elif key == "edit" and view.edit_target is not None and view.edit_target.is_file():
+            return row_no, _edit_artifact(view, view.edit_target)
         elif key in ("back", "esc", "tab"):
             return row_no, None
 
@@ -10133,10 +9700,10 @@ def _open_operation_viewer(
             op_scroll = 0
         elif key == "meta":
             _open_meta(view, meta_file)
-        elif key in ("edit", "edit_external", "output", "script"):
-            to_out = use_out and key in ("edit", "edit_external", "output") and view.out_path is not None
+        elif key in ("edit", "output", "script"):
+            to_out = use_out and key in ("edit", "output") and view.out_path is not None
             target = view.out_path if to_out and view.out_path is not None else script
-            cb_edit = _edit_for_key(view, target, key)
+            cb_edit = _edit_artifact(view, target)
             op_scroll = 0
             if cb_edit and cb_edit.get("reject_msg"):
                 return op_no, cb_edit
@@ -10943,6 +10510,7 @@ def build_step_sections(
         sess_meta = read_session_meta(resolved_sdir)
         reasoning = str(sess_meta.get("completed_report") or sess_meta.get("completed_note") or "").strip()
     prompt_path = step_dir / STEP_PROMPT_FILE if step_dir is not None else None
+    plan_path = step_dir / STEP_PLAN_FILE if step_dir is not None else None
     prompt_bytes = _read_bytes(prompt_path)
     script_bytes = _read_bytes(script)
     out_bytes = _read_bytes(out_path) if has_out else b""
@@ -10966,7 +10534,7 @@ def build_step_sections(
             sections.append(_section(name, b"", lines, None))
         elif name == "Reasoning":
             lines = _format_reasoning_lines(reasoning, cols, max_lines=None)[1:] if reasoning else ["  (no reasoning)"]
-            sections.append(_section(name, reasoning.encode("utf-8"), lines, None))
+            sections.append(_section(name, reasoning.encode("utf-8"), lines, plan_path))
         elif name == "Script":
             script_text = script_bytes.decode("utf-8", errors="replace")
             full = [f"  {ln}" for ln in script_text.splitlines()] or ["  (no script)"]
@@ -11233,7 +10801,7 @@ def _action_items(
 ) -> list[tuple[str, str]]:
     items: list[tuple[str, str]] = []
     if edit_path is not None:
-        items.append(("e(dit)", f"edit {edit_path.name} (E: external editor)"))
+        items.append(("e(dit)", f"edit {edit_path.name} in the external editor"))
         if sec_name == "Prompt":
             items.append(("d(elete)", "delete the saved prompt"))
     if not has_prompt and view.resolved_sdir is not None:
@@ -11460,10 +11028,10 @@ def _step_prompt_file(view: InfoViewState) -> Path | None:
 
 
 def _edit_view_prompt(view: InfoViewState) -> None:
-    """Create or re-edit <step>/prompt.md of the viewed step in the built-in editor."""
+    """Create or re-edit <step>/prompt.md of the viewed step in the external editor."""
     path = _step_prompt_file(view)
     if path is not None:
-        _edit_step_prompt_inline(view, path)
+        _edit_step_prompt_file(view, path)
 
 
 # Fullscreen card chain: the ordered session cards (Step 0, Step #: Input, Step #: Output) shown one at a time
@@ -12346,20 +11914,20 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
         new_scroll = _apply_pager_scroll(key, state.scroll.get(scroll_name, 0), height)
         if new_scroll is not None:
             state.scroll[scroll_name] = new_scroll
-        elif key in ("edit", "edit_external") and act_role == RIBBON_BUNDLE and sec_name == "Prompt":
+        elif key == "edit" and act_role == RIBBON_BUNDLE and sec_name == "Prompt":
             if target is not None:
                 rej = _reject(view, _prompt_artifact(view, target))
                 if rej:
                     return rej
-        elif key in ("edit", "edit_external") and sec_name == "Prompt" and edit_path is None:
+        elif key == "edit" and sec_name == "Prompt" and edit_path is None:
             if is_head_label:
                 _edit_view_prompt(view)
             elif sdir_now is not None and "/" in act_label:
                 act_p = _step_dir(sdir_now, act_label.split("/", 1)[1]) / STEP_PROMPT_FILE
                 if act_p.parent.is_dir():
-                    _edit_step_prompt_inline(view, act_p)
-        elif key in ("edit", "edit_external") and edit_path is not None:
-            rej = _reject(view, _edit_for_key(view, edit_path, key))
+                    _edit_step_prompt_file(view, act_p)
+        elif key == "edit" and edit_path is not None:
+            rej = _reject(view, _edit_artifact(view, edit_path))
             if rej:
                 return rej
         elif key == "meta" and meta_file is not None:
@@ -12413,7 +11981,7 @@ def session_history_labels(sdir: Path) -> list[str]:
             m = re.fullmatch(r"(\d+)(?:_(\d+))?", path.name)
             if not m or not path.is_dir() or int(m.group(1)) < 1:
                 continue
-            if (path / "out").is_file() or _find_step_script(sdir, path.name).exists() or (path / "plan.md").is_file():
+            if (path / "out").is_file() or _find_step_script(sdir, path.name).exists() or (path / STEP_PLAN_FILE).is_file():
                 steps.append((int(m.group(1)), int(m.group(2) or 0), path.name))
     labels.extend(f"{sdir.name}/{name}" for _, _, name in sorted(steps))
     return labels
@@ -17302,7 +16870,7 @@ def _persist_step_reasoning(step_dir: Path, reasoning: str | None) -> str | None
     if not clean:
         return None
     step_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    write_private(step_dir / "plan.md", clean + "\n", overwrite=True)
+    write_private(step_dir / STEP_PLAN_FILE, clean + "\n", overwrite=True)
     return clean
 
 
@@ -17815,6 +17383,9 @@ def run_script(
             outcome=None,
         )
     aborted_marker.unlink(missing_ok=True)
+    clean_reasoning = _resolve_step_reasoning(step_dir=step_dir) or clean_reasoning
+    if clean_reasoning:
+        summary_obj["reasoning"] = clean_reasoning
 
     if script_path.is_file():
         updated_text = script_path.read_text(encoding="utf-8")

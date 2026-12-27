@@ -1,6 +1,8 @@
 # ADR 0002: Built-in Inline Editor and External Editor Handoff
 
-- **Status:** Accepted
+- **Status:** Superseded in part by `docs/adr/0004-two-card-tui-layout.md`
+  (decision 5): the built-in editor, `E`, and `Ctrl-E` are removed; every
+  artifact opens in the external editor through `_ExternalEditorScreen`.
 - **Date:** 2026-12-02
 - **Task:** F117
 

@@ -920,7 +920,7 @@ def _persist_step_reasoning(step_dir: Path, reasoning: str | None) -> str | None
     if not clean:
         return None
     step_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    write_private(step_dir / "plan.md", clean + "\n", overwrite=True)
+    write_private(step_dir / STEP_PLAN_FILE, clean + "\n", overwrite=True)
     return clean
 
 
@@ -1433,6 +1433,9 @@ def run_script(
             outcome=None,
         )
     aborted_marker.unlink(missing_ok=True)
+    clean_reasoning = _resolve_step_reasoning(step_dir=step_dir) or clean_reasoning
+    if clean_reasoning:
+        summary_obj["reasoning"] = clean_reasoning
 
     if script_path.is_file():
         updated_text = script_path.read_text(encoding="utf-8")
