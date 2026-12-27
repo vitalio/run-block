@@ -1,3 +1,22 @@
+### ✅ [DONE] F176: Single-card inspector layout with a tab strip and goto
+
+> - **Depends on:** `F175`
+> - **Note:** 2026-12-27, review passed: single-card tab strip, goto, expand, config removal verified; build and 432 tests green
+
+Implements decisions 1, 2, and 10 of `docs/adr/0004-two-card-tui-layout.md`.
+
+Files and symbols: `src/ui_layout.py` (remove `ribbon_visible_count`, `ribbon_card_widths`, `ribbon_clamp`, `ribbon_shift`, `join_card_row`, `RIBBON_ZOOM_KEYS` card zoom; add a tab-strip renderer), `src/ui_ribbon.py` (`RibbonState.window` / `slot` / `zoom`, `ribbon_nav`, `ribbon_sync`, `render_ribbon`, `_run_sections`; add `g` prompt), `src/ui_pager.py` (key map: `g`, `Home`, `End`, `f`/`Enter` panel expansion, `Tab` / `Shift+Tab`), `src/config.py` (drop `card_min_cols`), `README.md` options table.
+
+Acceptance criteria:
+- Exactly one card is rendered; a tab strip lists the chain (`0:bundle | 1:in 1:out | ...`), highlights the active card, and collapses around it with `<` `>` on narrow widths.
+- `[` / `]`, `{` / `}`, `Home` / `End` move; `g` opens a footer prompt accepting `0`, `3`, `3o`, `2_1`, with `Esc` cancelling and unknown targets reported in the footer.
+- `f` / `Enter` expand the focused panel to the whole screen and `Esc` closes it, search, or the `g` prompt but never leaves the view; `q` / `Ctrl+C` still confirm.
+- Entering with `i` focuses `b(undle)` on `Step 0`, `s(cript)` on Input, and `r(esult)` on Output.
+- `card_min_cols` and `RUN_BLOCK_CARD_MIN_COLS` are removed from code, README, and tests; a stale key in `config.json` is ignored without an error.
+- Resize keeps the active card; `_sections_key()` and caches still key on every input; build and unit tests are green.
+
+---
+
 ### ✅ [DONE] F175: Remove the Actions dialogue, paste queue, and held alternate screen
 
 > - **Depends on:** `F174`
@@ -318,24 +337,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] B55: Handle leading and attached redirections in the cd target
-
-> - **Note:** 2026-12-24, Reviewed: redirections stripped via unquoted-position regex; acceptance cases covered; build and 432 tests pass
-
-Problem: `_split_cd_tail()` (`src/safety.py`) truncates `cd 2>/dev/null /path` to an empty target (the path is lost) and leaves `cd /path>f` unstripped. Impact: rare wrong `cd_dirs` in the Workdir line and the BLOCK PLAN; advisory only.
-
-Approach (keep it minimal): in the redirection-stripping loop of `_split_cd_tail()`, stop truncating `head` at the first redirection. Instead remove each unquoted redirection operator together with its target word (one regex sub over unquoted positions, reusing `_unquoted_chars` and the existing operator pattern), and also match an operator attached to a word (`/path>f`). A digit fd prefix counts only at a word start. No new tokenizer, no new helpers, no extra Bash grammar.
-
-Affected: `_split_cd_tail()` in `src/safety.py`; cases in the `redir_*` table of `tests/test_safety.py`.
-
-Acceptance criteria:
-- `cd 2>/dev/null /path && rm -rf build` gives `cd_dirs == ["/path"]`.
-- `cd /path>f && rm -rf build` and `cd /path 2>f` give `["/path"]`; `cd >f /path` gives `["/path"]`.
-- Quoted `cd "/a>b"` keeps its target unchanged; existing `redir_*` cases still pass.
-- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] B55: Handle leading and attached redirections in the cd target — *2026-12-24, Reviewed: redirections stripped via unquoted-position regex; acceptance cases covered; build and 432 tests pass*
 - ✅ [DONE] F167: Add auto_confirm_hold_file: a file that suspends every auto-confirm — *2026-12-24, Reviewed: all four decisions honor the hold file at decision time; tests, build check pass* · depends: `F166`
 - ✅ [DONE] F166: Add auto_confirm_reopen setting to skip the Reopen session question — *2026-12-24, Review passed: setting wired in config/runner/help/README, tests and build check pass* · depends: `F164`
 - ✅ [DONE] F164: Add handoff=tool setting: model-oriented card labels without clipboard use — *2026-12-24, Reviewed: handoff=tool setting verified; labels switch, no clipboard lookup/spawn, default unchanged, build and 429 tests pass* · depends: `F165`
