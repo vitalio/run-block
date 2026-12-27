@@ -1,3 +1,19 @@
+### ✅ [DONE] F190: Remove unused clipboard_reply_error from src/reply.py
+
+> - **Note:** 2026-12-28, Review passed: clipboard_reply_error removed, parser coverage kept via extract_reply_block; build, --check and 429 tests green. Patch release cut.
+
+`clipboard_reply_error` in `src/reply.py` has no callers outside tests since the fullscreen paste flow was removed. Impact: dead code and tests that exercise only it.
+
+Files and symbols: `src/reply.py` (`clipboard_reply_error`), `tests/test_reply.py` (`test_clipboard_reply_error_validates_session_and_block` and the call near line 662), `tests/test_reply_parse.py` (calls near lines 460, 479, 544, 634, 782).
+
+Acceptance criteria:
+- `clipboard_reply_error` and any helper used only by it are removed from `src/reply.py`.
+- Tests that exist only to cover it are deleted; tests in `tests/test_reply_parse.py` that also guard reply parsing (complex standard reply, fix with a block, done marker, wrong session, invalid reply) are kept by switching them to the parser entry points still in use, so coverage is not lost.
+- `git grep clipboard_reply_error` over source and tests prints nothing.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F179: Edit every artifact in the external editor and drop the built-in editor
 
 > - **Depends on:** `F178`
@@ -323,23 +339,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] B56: Remove internal tool and company references from the tree; keep run-block abstract
-
-> - **Note:** 2026-12-24, Reviewed: denylist scan of tracked files is clean, ADR neutralized, AGENTS.md rule and verification added; todo --check, build --check and 441 tests pass. Note: older commit message 33c7839 still names a tool (history rewrite not done).
-
-Problem: `docs/adr/0005-json-runner-contract-and-api-client-extraction.md` names an internal agent extension and host path (two occurrences, in the Context and Consequences/ownership sections). `run-block` must stay a generic tool and never name internal tools, hosts, home-directory paths, or the owning company.
-
-Affected: `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`, `AGENTS.md`, `TODO.md`, `TODO_ARCHIVE.md`, any other tracked file found by the scan.
-- Replace each reference with neutral wording (for example "an external frontend extension", "an external broker") or drop the sentence; keep the contract details.
-- Edit backlog text only through `todo` (`--edit`, `--append`); if an archived card cannot be edited that way, reword the offending sentence in the smallest possible change and re-run `todo --check`.
-- Add a rule to `AGENTS.md`: the repository, docs, tests, task text, and commit messages stay tool-agnostic and never name internal tools, hosts, home-directory paths, or the owning company; a case-insensitive scan against a local denylist is part of verification. The rule must not list the forbidden names.
-
-Acceptance criteria:
-- `git grep -i -f <denylist>` over all tracked files finds nothing; the denylist is a local file kept outside the repository (for example under `$XDG_CONFIG_HOME`), and `AGENTS.md` describes the scan without the names.
-- `todo --check` and the test suite pass.
-
----
-
+- ✅ [DONE] B56: Remove internal tool and company references from the tree; keep run-block abstract — *2026-12-24, Reviewed: denylist scan of tracked files is clean, ADR neutralized, AGENTS.md rule and verification added; todo --check, build --check and 441 tests pass. Note: older commit message 33c7839 still names a tool (history rewrite not done).*
 - ✅ [DONE] F170: Cancel a session start from the START SESSION card (--start --confirm) — *2026-12-24, Reviewed: README and AGENTS.md updated, embedded rules untouched, build and 441 tests green* · depends: `F171`, `F172`
 - ✅ [DONE] F172: Add run --start --confirm: confirmation at START SESSION card and cancelled start result — *2026-12-24, Review passed: tests green, build check ok, cancel path/json/help verified* · depends: `F171`
 - ✅ [DONE] F171: Mark a session as cancelled: cancelled marker, --list/--clean handling, step refusal — *2026-12-24, Review passed: marker, list/JSON, step refusal verified; build, 434 tests, todo --check OK*
