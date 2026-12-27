@@ -1,3 +1,20 @@
+### ✅ [DONE] F185: Align interactive card prompts with the unified [Y/n] / [y/n] format
+
+> - **Depends on:** `L6`
+> - **Note:** 2026-12-27, Review passed: unified [Y/n] / [y/n] prompts, Enter ignored on dangerous confirmations, tests and README aligned
+
+Problem: card prompt lines differ in structure and dangerous confirmations use `[y/N]`, which lets Enter pick a default for destructive actions.
+Outcome: every interactive card prompt follows the invariant from `AGENTS.md`: `-> <Question>? [Y/n] · <action>/<action>:` for safe actions and `[y/n]` without a default for dangerous ones (`CLEAN SESSIONS` archive/purge, `Discard unsaved changes?`, `START STEP` with safety warnings). Extra actions sit after `·`, never inside the brackets. Enter is ignored on `[y/n]` prompts; EOF and non-interactive input still cancel rather than answer.
+Files and symbols: `src/ui.py` (`_clipboard_prompt_line()` and other prompt-line builders), `src/ui_prompt.py`, `src/ui_editor.py` (discard confirmation), `src/ui_dialogue.py`, `src/cli.py` (`--clean` confirmation), `README.md` (interactive prompt table), `tests/`. Modal TUI confirmations (`view.confirm`) are reviewed for the same rule.
+Acceptance criteria:
+- Every card prompt line matches the unified format; tests assert the exact lines for `START SESSION`, `START STEP` (clean and warning), `END STEP`, `CLEAN SESSIONS`, and the discard confirmation.
+- `[y/n]` prompts ignore Enter and require an explicit `y` or `n`; EOF and non-interactive input cancel.
+- `README.md` prompt table matches the new lines.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` are green.
+- Bump: PATCH
+
+---
+
 ### ✅ [DONE] L6: Define the unified interactive prompt format in AGENTS.md
 
 > - **Note:** 2026-12-27, review passed: AGENTS.md states the unified prompt line invariant without contradictions; docs-only change, no release
@@ -290,23 +307,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F163: Refresh ADR 0005 wording after profile shim removal
-
-> - **Note:** 2026-12-24, review passed: ADR 0005 section 7 refreshed, no stale MAJOR/deprecation claims; build check and 422 tests pass
-
-Update `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`, section 7 (Extraction and compatibility), the "breaking change: `MAJOR` release" bullet, and keep Consequences consistent.
-
-- Replace the `MAJOR` claim with: the removal shipped as a breaking `MINOR` release, since the project stays on `0.x` (see `AGENTS.md` version line).
-- Replace the deprecation-error and `--config` warning wording for `-P` / `--profile` and the legacy `profiles`, `default_profile`, `roles` keys with a statement that the shims are removed. The flag is now an unknown option, and legacy keys are no longer special-cased.
-- Drop the "A later task drops the deprecated flag handling" sentence.
-- Keep the ADR in English and do not change the other sections.
-
-Acceptance criteria:
-- `grep -n "MAJOR\|deprecat" docs/adr/0005-*.md` finds no stale claims.
-- `python3 build.py --check` and `python3 -m unittest discover -s tests` still pass.
-
----
-
+- ✅ [DONE] F163: Refresh ADR 0005 wording after profile shim removal — *2026-12-24, review passed: ADR 0005 section 7 refreshed, no stale MAJOR/deprecation claims; build check and 422 tests pass*
 - ✅ [DONE] F160: Auto-append conflicting step when reopening a session — *2026-12-24, Review passed: auto_append setting appends conflicting step without prompt; tests, build check pass* · depends: `F159`
 - ✅ [DONE] F159: Add auto-confirm settings for START STEP and END STEP cards — *2026-12-24, Review passed: settings, exclusions, min() rule and json-out budget covered; build and 420 tests pass* · depends: `F158`, `F161`, `F162`
 - ✅ [DONE] F162: Limit git-history to mutating stash/notes subcommands — *2026-12-24, Review passed: read-only stash/notes forms no longer flagged, mutating forms (incl. git -C) still flagged; build and tests pass*
