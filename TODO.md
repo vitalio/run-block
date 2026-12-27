@@ -1,3 +1,13 @@
+### 🎯 [NEXT] L7: Remove the stale dialogue-choices statement from the fullscreen TUI invariant
+
+The `AGENTS.md` Fullscreen TUI invariant still says "Dialogue choices come only from an explicit dialogue argument, never from history views", but `src/ui_dialogue.py` is deleted and `src/*.py` has no dialogue references (`docs/adr/0004-two-card-tui-layout.md` decisions 6 and 10), so the sentence should be dropped, leaving the invariant limited to the single alternate-screen switch point, no step spawning, and staying in the TUI on `i`.
+
+Acceptance criteria:
+- `AGENTS.md` contains no mention of dialogue.
+- The remaining Fullscreen TUI invariant statements are unchanged.
+
+---
+
 ### 🎯 [NEXT] B60: Restore the previous SIGTSTP handler across nested alt_screen_enter calls
 
 src/ui_pager.py: `alt_screen_enter()` installs the suspend handler via `_install_suspend_handler()` and overwrites `_SCREEN_STATE["prev_tstp"]` without checking for an earlier save. A second enter without a matching `alt_screen_release()` would lose the original handler, so `_restore_suspend_handler()` would put back the view handler instead of the original. No current caller nests, so the impact is latent; a future nested fullscreen view would leave a stale handler after exit.
