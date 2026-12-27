@@ -2,18 +2,19 @@
 
 > - **Depends on:** `F191`
 
-Problem: `src/runner.py` progress lines hardcode SGR codes (`\x1b[90m` for progress, `\x1b[31m` for failures) instead of the theme roles from `THEME_PALETTE` in `src/ui_layout.py`.
+Problem: `src/runner.py` hardcodes SGR codes in its step progress lines (`\x1b[90m` for the step banner and for successful done lines, `\x1b[31m` for failed done lines) instead of using the `muted` and `err` roles of `THEME_PALETTE` in `src/ui_layout.py`.
 
-Context: found while moving `src/ui.py` card colors to theme roles; the runner module is outside the `src/ui_*.py` scope of the muted green theme.
+Context: found while moving `src/ui.py` card colors to theme roles; `src/runner.py` was outside the `src/ui_*.py` modules covered by that palette work.
 
-Impact: step progress lines keep basic 16-color codes on TrueColor terminals and can drift from the `muted` / `err` theme roles.
+Impact: on TrueColor and 256-color terminals the step progress lines keep basic 16-color codes and can drift from the `muted` / `err` roles.
 
-Files and symbols: `src/runner.py` (the progress start line and `_format_step_done`, which hardcode `\x1b[90m` and `\x1b[31m`), `THEME_PALETTE` and `theme_paint` / `theme_style` in `src/ui_layout.py` (already earlier in the build module order), `tests/test_runner.py`.
+Files and symbols: `src/runner.py` (`_format_step_banner`, `_format_step_done`), `THEME_PALETTE`, `theme_paint` and `theme_style` in `src/ui_layout.py` (listed before `src/runner.py` in `MODULE_ORDER` of `build.py`), `tests/test_runner.py`.
 
 Acceptance criteria:
-- Progress start and done lines take their color from the `muted` role, and failed done lines from the `err` role; `src/runner.py` has no hardcoded `\x1b[90m` or `\x1b[31m` left.
-- Without color support (`NO_COLOR` or no TTY) the lines stay plain as before; with TrueColor they use the role colors.
-- A test in `tests/test_runner.py` covers the role colors for normal and failed lines.
+- The step banner and successful done lines use the `muted` role, and failed done lines use the `err` role; `src/runner.py` contains neither `\x1b[90m` nor `\x1b[31m`.
+- When `_use_color()` in `src/ui.py` is false (`NO_COLOR` set, `TERM=dumb`, or the stream is not a TTY), the lines stay plain exactly as before; at TrueColor depth they carry the TrueColor SGR of the role.
+- The reset sequence and the cursor-control prefix of collapsed done lines are unchanged.
+- A test in `tests/test_runner.py` covers the role colors for banner, successful done, and failed done lines.
 - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` are green.
 
 - Bump: PATCH
@@ -32,13 +33,13 @@ Acceptance criteria:
 
 ### 🎯 [NEXT] B60: Restore the previous SIGTSTP handler across nested alt_screen_enter calls
 
-src/ui_pager.py: `alt_screen_enter()` installs the suspend handler via `_install_suspend_handler()` and overwrites `_SCREEN_STATE["prev_tstp"]` without checking for an earlier save. A second enter without a matching `alt_screen_release()` would lose the original handler, so `_restore_suspend_handler()` would put back the view handler instead of the original. No current caller nests, so the impact is latent; a future nested fullscreen view would leave a stale handler after exit.
+`src/ui_pager.py`: `alt_screen_enter()` installs the suspend handler via `_install_suspend_handler()` and overwrites `_SCREEN_STATE["prev_tstp"]` without checking for an earlier save. A second enter without a matching `alt_screen_release()` would lose the original handler, so `_restore_suspend_handler()` would put back the view handler instead of the original. The only current caller is in `src/ui_info.py` and does not nest, so the impact is latent; a future nested fullscreen view would leave a stale handler after exit.
 
 Files and symbols: `src/ui_pager.py` (`alt_screen_enter`, `alt_screen_release`, `_install_suspend_handler`, `_restore_suspend_handler`, `_SCREEN_STATE`), `tests/test_ui_pager.py`.
 
 Acceptance criteria:
-- A nested `alt_screen_enter` keeps the first saved SIGTSTP handler, and the matching releases restore the original handler only after the outermost release.
-- A test covers two enters followed by two releases and asserts the original handler is back.
+- A nested `alt_screen_enter` keeps the first saved SIGTSTP handler, and the original handler is restored only by the outermost `alt_screen_release`.
+- A test covers two enters followed by two releases and asserts the original handler is back after the second release.
 - Non-nested behavior is unchanged; build and unit tests are green.
 
 - Bump: PATCH
