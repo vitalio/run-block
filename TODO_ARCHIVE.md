@@ -1,3 +1,19 @@
+### ✅ [DONE] F192: Add full-frame mode for inline cards via card_frame setting
+
+> - **Depends on:** `L8`, `D15`
+> - **Note:** 2026-12-28, review passed: card_frame full/open verified, tests and build check pass
+
+Problem: inline cards draw only top, left and bottom rules; some frontends need a fully enclosed card.
+Outcome: a new setting `card_frame` (env `RUN_BLOCK_CARD_FRAME`, values `open` and `full`, default `open`) is registered in the settings table in `src/config.py` with env > user config > default precedence and is not accepted from the project `.run-block.json`. In `full` mode inline cards drawn in `src/ui.py` (and the matching info card in `src/ui_info.py`) get a complete frame on all four sides, with the right border placed using the terminal width at render time; no resize handling is added, and already printed cards are not redrawn. Plain `<step>/out`, clipboard copies and `tool_result` payloads stay unchanged and free of ANSI escapes. Invalid values fail explicitly like other enum settings.
+Acceptance criteria:
+- Default output of inline cards is byte-identical to the current output.
+- With `RUN_BLOCK_CARD_FRAME=full`, every row of a card has equal display width and ends with the right border, including wide characters, colored rows, clamped bodies and prompt rows.
+- The setting is listed in `README.md` configuration reference and covered by tests in `tests/test_config.py` and `tests/test_ui.py`.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+- Bump: MINOR
+
+---
+
 ### ✅ [DONE] D15: Revise ADR 0004 inline card layout for the opt-in full-frame mode
 
 > - **Depends on:** `L8`
@@ -308,36 +324,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F174: Remove in-place fullscreen execution and live step state
-
-> - **Depends on:** `D13`
-> - **Note:** 2026-12-27, review passed: fullscreen view never spawns steps; build, build --check, 443 tests, denylist grep clean
-
-Implements `docs/adr/0004-two-card-tui-layout.md` (revised) and the superseded `docs/adr/0003-in-place-fullscreen-execution.md`.
-
-Files and symbols: `src/ui_dialogue.py` (`_begin_live`, `_pump_live`, `_finish_live`, `_enter_end_step`, `live_status_line`, `Execute script` and `Stop execution (SIGINT)` choices), `src/ui_ribbon.py` (`view.live`, `wake`/`tick` keys, live revision in `_sections_key()`), `src/ui_pager.py` (`wake_fd` / `timeout` of `_read_pager_key()`), `src/runner.py` (`_StepExecution(live=True)`, `_execute_in_place()`), `src/ui_prompt.py` (`confirm_execution()` executor callback), `src/ui_info.py`.
-
-Acceptance criteria:
-- The fullscreen view never spawns a step: no `live=True` path, no executor argument, no `RUNNING` state; `_StepExecution` keeps serving inline runs unchanged (same `out`, `out.ansi`, `meta.json`).
-- Inline `START STEP` / `END STEP` behavior and `--json` output are unchanged.
-- Dead tests removed together with the code; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` are green.
-
-- Review (6dca3bf — changes requested):
-  - Delivered & verified: live/executor/wake/Stop-SIGINT plumbing removed from src and tests; build, build --check and 431 unit tests green; AGENTS.md in-place bullet removed; inline runs unchanged.
-  - To fix:
-    1. `src/ui_layout.py` (card header segment styling, `seg.startswith("RUNNING")` branch) is dead: no RUNNING status exists any more; remove it.
-    2. `README.md` ribbon shortcuts row (`1`..`9`, `Tab`...) still says "these keys also work while a step runs, and a pasted or executed step appends its card and focuses it"; drop the running/executed wording.
-    3. Re-run `python3 build.py && python3 build.py --check` and the unit tests.
-
-- Review (a931fdb — changes requested):
-  - Delivered & verified: RUNNING branch removed from `src/ui_layout.py`, README ribbon row cleaned, `python3 build.py && python3 build.py --check` green, 440 unit tests green, no live/executor/wake/SIGINT code left in src or tests.
-  - To fix:
-    1. `src/ui_info.py` docstring of the output operation table helper says "or the live output of a running step"; no running step exists in the view any more, reword.
-    2. `src/ui_dialogue.py` `fullscreen_handoff()` docstring says "an in-place conflict run"; the conflict now runs inline after the view is left, reword.
-    3. Re-run `python3 build.py && python3 build.py --check` and the unit tests.
-
----
-
+- ✅ [DONE] F174: Remove in-place fullscreen execution and live step state — *2026-12-27, review passed: fullscreen view never spawns steps; build, build --check, 443 tests, denylist grep clean* · depends: `D13`
 - ✅ [DONE] D14: Record rationale of AGENTS.md invariants in one ADR — *2026-12-27, ADR 0006 records rationale for static risk triage vs sandbox, session lifecycle, and bundle transport headers; gaps marked not recorded*
 - ✅ [DONE] B59: Test suite leaks RUN_BLOCK_* environment when run inside a step — *2026-12-27, Review passed: tests isolate RUN_BLOCK_\* and IN_RUN_BLOCK by prefix, restore after each test; 443 tests pass in a leaky step env and a clean env. No release: tests-only change.*
 - ✅ [DONE] F185: Align interactive card prompts with the unified [Y/n] / [y/n] format — *2026-12-27, Review passed: unified [Y/n] / [y/n] prompts, Enter ignored on dangerous confirmations, tests and README aligned* · depends: `L6`
