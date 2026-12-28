@@ -1,23 +1,3 @@
-### 🔎 [REVIEW] B62: Make p edit the existing prompt on START SESSION and step cards instead of appending
-
-> - **Note:** p on START SESSION edits the root user Prompt part in place (prefilled, empty save removes it, unchanged save writes nothing); NOT RUN / SYNTAX ERROR / END STEP edit and copy prompt.md without touching out
-
-- Problem: on `START SESSION`, `NOT RUN`, and `SYNTAX ERROR` (inline cards and the fullscreen view) `p` opens an empty temporary file and appends the saved text — into the root `Prompt` part of `<session>/0` for `START SESSION`, into `<step>/out` for step cards — so the current prompt can never be edited and each press stacks more text.
-- `START SESSION` (inline card and fullscreen `Step 0`): `p` opens the editor prefilled with the current text of the trailing root user `Prompt` part; the saved text replaces that part's content in `<session>/0` and `0.raw`; an empty save removes the part; an unchanged save writes nothing; the `0.orig` backup is still written once. Upstream (non-user) `Prompt` parts are neither edited nor shown in the editor.
-- `END STEP`, `NOT RUN`, `SYNTAX ERROR` (inline, fullscreen, and the head card reopened after `run -i`): `p` always edits `<step>/prompt.md` (create, edit, remove on empty save); `<step>/out` is never modified; clipboard copy and model handoff on all these cards send `out` plus `prompt.md`.
-- Keep the create/edit/remove-on-empty `prompt.md` logic in one function (currently duplicated in `edit_step_prompt` and `_edit_step_prompt_file`).
-- Affected: `src/ui_prompt.py` (`_prompt_append_text`, `append_note_to_file`, `edit_step_prompt`, `offer_clipboard_copy`, `is_end_box` checks), `src/ui_artifacts.py` (`_prompt_artifact`), `src/ui_sections.py` (`_edit_step_prompt_file`), `src/bundle_parse.py` (read/replace of the root user `Prompt` part next to `inject_embedded_prompt`), `README.md` (`p` rows in Prompt Action Keys and the card table).
-- Bump: PATCH
-
-Acceptance criteria:
-- After saving a prompt on `START SESSION`, pressing `p` again shows the same text; the edited text replaces the previous one instead of being appended (tests for boundary-framed and plain bundles).
-- An empty save removes the user `Prompt` part; upstream parts stay unchanged.
-- On `NOT RUN` and `SYNTAX ERROR`, `p` edits `prompt.md`, `out` stays byte-identical, and the copied payload includes `prompt.md`.
-- `README.md` describes the new behavior.
-- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🎯 [NEXT] F188: Remove internal paths and names from the full history
 
 > - **Depends on:** `F187`

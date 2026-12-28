@@ -1,3 +1,23 @@
+### ✅ [DONE] B62: Make p edit the existing prompt on START SESSION and step cards instead of appending
+
+> - **Note:** 2026-12-28, review passed: p edits the root user Prompt part in place and step result cards edit prompt.md; build, check and 455 tests pass
+
+- Problem: on `START SESSION`, `NOT RUN`, and `SYNTAX ERROR` (inline cards and the fullscreen view) `p` opens an empty temporary file and appends the saved text — into the root `Prompt` part of `<session>/0` for `START SESSION`, into `<step>/out` for step cards — so the current prompt can never be edited and each press stacks more text.
+- `START SESSION` (inline card and fullscreen `Step 0`): `p` opens the editor prefilled with the current text of the trailing root user `Prompt` part; the saved text replaces that part's content in `<session>/0` and `0.raw`; an empty save removes the part; an unchanged save writes nothing; the `0.orig` backup is still written once. Upstream (non-user) `Prompt` parts are neither edited nor shown in the editor.
+- `END STEP`, `NOT RUN`, `SYNTAX ERROR` (inline, fullscreen, and the head card reopened after `run -i`): `p` always edits `<step>/prompt.md` (create, edit, remove on empty save); `<step>/out` is never modified; clipboard copy and model handoff on all these cards send `out` plus `prompt.md`.
+- Keep the create/edit/remove-on-empty `prompt.md` logic in one function (currently duplicated in `edit_step_prompt` and `_edit_step_prompt_file`).
+- Affected: `src/ui_prompt.py` (`_prompt_append_text`, `append_note_to_file`, `edit_step_prompt`, `offer_clipboard_copy`, `is_end_box` checks), `src/ui_artifacts.py` (`_prompt_artifact`), `src/ui_sections.py` (`_edit_step_prompt_file`), `src/bundle_parse.py` (read/replace of the root user `Prompt` part next to `inject_embedded_prompt`), `README.md` (`p` rows in Prompt Action Keys and the card table).
+- Bump: PATCH
+
+Acceptance criteria:
+- After saving a prompt on `START SESSION`, pressing `p` again shows the same text; the edited text replaces the previous one instead of being appended (tests for boundary-framed and plain bundles).
+- An empty save removes the user `Prompt` part; upstream parts stay unchanged.
+- On `NOT RUN` and `SYNTAX ERROR`, `p` edits `prompt.md`, `out` stays byte-identical, and the copied payload includes `prompt.md`.
+- `README.md` describes the new behavior.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] F192: Add full-frame mode for inline cards via card_frame setting
 
 > - **Depends on:** `L8`, `D15`
@@ -301,29 +321,7 @@ clipboard_reply_error() in src/reply.py has no callers outside tests since the f
 
 ---
 
-### ✅ [DONE] L5: Review AGENTS.md: remove implementation details
-
-> - **Depends on:** `D14`
-> - **Note:** 2026-12-27, Review passed: AGENTS.md reduced to invariants, rationale in ADR 0006, denylist rule removed; build, 443 tests, todo --check green. No release: AGENTS.md is not a shipped deliverable
-
-Problem: AGENTS.md of this repository contains implementation details (source files, modules, functions, step-by-step behavior) that go stale on refactors and duplicate code, README and help text. It also carries a rule built around a local denylist that was only meant as a one-off history cleanup.
-
-Outcome: AGENTS.md holds only what belongs in project agent guidance under the current authoring rules for such files: philosophy, invariants, negative constraints, boundaries and verification. No invariant is lost; the rationale of removed text is preserved in `docs/adr/`.
-
-Agreed decisions:
-- Rationale is recorded in one ADR in `docs/adr/` by the prerequisite design task before this task starts. This task only slims AGENTS.md and keeps ADR references where they apply. Pure implementation detail (function and file names, `meta.json` field lists, render order) is dropped, not moved; user-facing behavior stays in `README.md`, the rest in code docstrings. Existing ADR references in AGENTS.md stay where they still apply.
-- The "Tool-agnostic tree" rule is removed from AGENTS.md without replacement; a shared rule is discussed separately in the shared rules repository.
-- The embedded-rules sync invariant (`agents/run.md` and `agents/run-api.md`) and the verification commands stay.
-- Worker tasks no longer edit AGENTS.md (already removed from the F174..F182 criteria).
-
-Acceptance criteria:
-- AGENTS.md has no implementation inventories or walk-throughs: no per-function or per-file behavior lists, no field-by-field artifact layouts, no step-by-step flows.
-- Every statement removed from AGENTS.md is either kept as a shorter invariant, covered by the ADR from the prerequisite task, or deliberately dropped as implementation detail.
-- AGENTS.md contains no "Tool-agnostic tree" rule and no denylist-based verification; `git grep -i denylist` over tracked files finds nothing outside `TODO.md` and `TODO_ARCHIVE.md`.
-- `python3 build.py && python3 build.py --check`, `python3 -m unittest discover -s tests`, and `todo --check` pass.
-
----
-
+- ✅ [DONE] L5: Review AGENTS.md: remove implementation details — *2026-12-27, Review passed: AGENTS.md reduced to invariants, rationale in ADR 0006, denylist rule removed; build, 443 tests, todo --check green. No release: AGENTS.md is not a shipped deliverable* · depends: `D14`
 - ✅ [DONE] F174: Remove in-place fullscreen execution and live step state — *2026-12-27, review passed: fullscreen view never spawns steps; build, build --check, 443 tests, denylist grep clean* · depends: `D13`
 - ✅ [DONE] D14: Record rationale of AGENTS.md invariants in one ADR — *2026-12-27, ADR 0006 records rationale for static risk triage vs sandbox, session lifecycle, and bundle transport headers; gaps marked not recorded*
 - ✅ [DONE] B59: Test suite leaks RUN_BLOCK_* environment when run inside a step — *2026-12-27, Review passed: tests isolate RUN_BLOCK_\* and IN_RUN_BLOCK by prefix, restore after each test; 443 tests pass in a leaky step env and a clean env. No release: tests-only change.*
