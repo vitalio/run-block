@@ -1,3 +1,20 @@
+### ✅ [DONE] B60: Restore the previous SIGTSTP handler across nested alt_screen_enter calls
+
+> - **Note:** 2026-12-28, review passed: nested enters keep the first saved handler, outermost release restores it, tests cover nesting and unmatched release
+
+`src/ui_pager.py`: `alt_screen_enter()` installs the suspend handler via `_install_suspend_handler()` and overwrites `_SCREEN_STATE["prev_tstp"]` without checking for an earlier save. A second enter without a matching `alt_screen_release()` would lose the original handler, so `_restore_suspend_handler()` would put back the view handler instead of the original. The only current caller is in `src/ui_info.py` and does not nest, so the impact is latent; a future nested fullscreen view would leave a stale handler after exit.
+
+Files and symbols: `src/ui_pager.py` (`alt_screen_enter`, `alt_screen_release`, `_install_suspend_handler`, `_restore_suspend_handler`, `_SCREEN_STATE`), `tests/test_ui_pager.py`.
+
+Acceptance criteria:
+- A nested `alt_screen_enter` keeps the first saved SIGTSTP handler, and the original handler is restored only by the outermost `alt_screen_release`.
+- A test covers two enters followed by two releases and asserts the original handler is back after the second release.
+- Non-nested behavior is unchanged; build and unit tests are green.
+
+- Bump: PATCH
+
+---
+
 ### ✅ [DONE] L7: Remove the stale dialogue-choices statement from the fullscreen TUI invariant
 
 > - **Note:** 2026-12-28, Review pass: AGENTS.md has no dialogue mention; remaining Fullscreen TUI invariant unchanged; build check and 446 tests OK. No release: AGENTS.md is not a shipped deliverable
@@ -324,19 +341,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] L6: Define the unified interactive prompt format in AGENTS.md
-
-> - **Note:** 2026-12-27, review passed: AGENTS.md states the unified prompt line invariant without contradictions; docs-only change, no release
-
-Problem: interactive cards use inconsistent prompt formats (`START STEP` shows `[Y/n] · e(dit)/i(nfo):`, `END STEP` puts extra actions inside the brackets, the `--confirm` START SESSION card spelled out keys in words, `[y/N]` is used for dangerous confirmations). README describes part of this, but `AGENTS.md` has no invariant, so new cards drift.
-Outcome: `AGENTS.md` states one invariant for the prompt line of every interactive card: `-> <Question>? [Y/n] · <action>/<action>:`. The yes/no decision stands alone in the brackets; `[Y/n]` (default in uppercase, Enter accepts) is for safe actions, `[y/n]` with no default (Enter ignored, explicit `y` or `n` required) is for dangerous actions, and `[y/N]` is not used. Extra actions follow `·` as mnemonics such as `p(rompt)/e(dit)/i(nfo)/r(epair)`. Keys are never spelled out in words on the prompt line; their meaning lives in `README.md`.
-Files and symbols: `AGENTS.md` (Cross-File Invariants, Dialogue confirmations section).
-Acceptance criteria:
-- `AGENTS.md` carries the invariant above in a concise form without implementation detail.
-- Existing statements in `AGENTS.md` do not contradict it.
-
----
-
+- ✅ [DONE] L6: Define the unified interactive prompt format in AGENTS.md — *2026-12-27, review passed: AGENTS.md states the unified prompt line invariant without contradictions; docs-only change, no release*
 - ✅ [DONE] B58: Make n cancel the session start at the START SESSION card with --confirm — *2026-12-27, review passed: n/no/q cancel with --confirm, prompt uses [Y/n] convention; tests green in a clean env*
 - ✅ [DONE] B57: Make the compound parity test independent of the bash version — *2026-12-25, Review pass: wrapper ${V:-$(...)} is valid in every bash; 440 tests and build check pass locally on bash 5.2.21. Runner CI not reachable offline; verified by the tag push.* · depends: `F184`
 - ✅ [DONE] F184: Run CI on ubuntu-latest only — *2026-12-25, review passed: ci.yml has no macos runner, release job keeps needs: test and tag condition, docs make no macOS CI claim; build check and 440 tests pass; no release since only CI config changed*

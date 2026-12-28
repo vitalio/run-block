@@ -1,20 +1,3 @@
-### 🔎 [REVIEW] B60: Restore the previous SIGTSTP handler across nested alt_screen_enter calls
-
-> - **Note:** Nested alt_screen_enter keeps the first saved SIGTSTP handler; only the outermost alt_screen_release restores it
-
-`src/ui_pager.py`: `alt_screen_enter()` installs the suspend handler via `_install_suspend_handler()` and overwrites `_SCREEN_STATE["prev_tstp"]` without checking for an earlier save. A second enter without a matching `alt_screen_release()` would lose the original handler, so `_restore_suspend_handler()` would put back the view handler instead of the original. The only current caller is in `src/ui_info.py` and does not nest, so the impact is latent; a future nested fullscreen view would leave a stale handler after exit.
-
-Files and symbols: `src/ui_pager.py` (`alt_screen_enter`, `alt_screen_release`, `_install_suspend_handler`, `_restore_suspend_handler`, `_SCREEN_STATE`), `tests/test_ui_pager.py`.
-
-Acceptance criteria:
-- A nested `alt_screen_enter` keeps the first saved SIGTSTP handler, and the original handler is restored only by the outermost `alt_screen_release`.
-- A test covers two enters followed by two releases and asserts the original handler is back after the second release.
-- Non-nested behavior is unchanged; build and unit tests are green.
-
-- Bump: PATCH
-
----
-
 ### 🎯 [NEXT] B61: Theme roles for runner progress line colors
 
 > - **Depends on:** `F191`
