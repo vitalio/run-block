@@ -1,3 +1,12 @@
+### 🎯 [NEXT] L8: Allow a right border on inline cards in full-frame mode
+
+Problem: the invariant "Inline cards never draw a right border and never watch window resize" in `AGENTS.md` forbids the opt-in full-frame card mode.
+Outcome: the invariant states that inline cards have no right border in the default open mode and that the full-frame mode draws one using the terminal width at render time; inline cards still never watch window resize.
+Acceptance criteria:
+- `AGENTS.md` no longer contradicts a full-frame inline card mode and keeps the no-resize-watching rule.
+
+---
+
 ### 🎯 [NEXT] F188: Remove internal paths and names from the full history
 
 > - **Depends on:** `F187`
@@ -26,6 +35,21 @@ Additional acceptance criteria:
 - Recreating tags and force-pushing happen only after explicit owner approval in the working session; clearing hosting-side caches and forks is out of scope and is listed as a follow-up for the owner.
 
 Agreed scope (names): the owner's list of internal tool names was checked against the full history, ref names, tag messages, and file names with a case-insensitive scan and produced no matches. The worker repeats that scan with the owner-supplied list kept outside the repository and confirms it stays empty after the rewrite.
+
+---
+
+### 🎯 [NEXT] F192: Add full-frame mode for inline cards via card_frame setting
+
+> - **Depends on:** `L8`
+
+Problem: inline cards draw only top, left and bottom rules; some frontends need a fully enclosed card.
+Outcome: a new setting `card_frame` (env `RUN_BLOCK_CARD_FRAME`, values `open` and `full`, default `open`) is registered in the settings table in `src/config.py` with env > user config > default precedence and is not accepted from the project `.run-block.json`. In `full` mode inline cards drawn in `src/ui.py` (and the matching info card in `src/ui_info.py`) get a complete frame on all four sides, with the right border placed using the terminal width at render time; no resize handling is added, and already printed cards are not redrawn. Plain `<step>/out`, clipboard copies and `tool_result` payloads stay unchanged and free of ANSI escapes. Invalid values fail explicitly like other enum settings.
+Acceptance criteria:
+- Default output of inline cards is byte-identical to the current output.
+- With `RUN_BLOCK_CARD_FRAME=full`, every row of a card has equal display width and ends with the right border, including wide characters, colored rows, clamped bodies and prompt rows.
+- The setting is listed in `README.md` configuration reference and covered by tests in `tests/test_config.py` and `tests/test_ui.py`.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+- Bump: MINOR
 
 ---
 
