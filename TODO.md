@@ -1,3 +1,25 @@
+### 🎯 [NEXT] F194: Syntax-highlight scripts and bundle parts in the fullscreen log and part viewers
+
+> - **Note:** Agreed: own tokenizer, bundle included, minimal complexity
+
+Problem: `highlight_raw_lines` in `src/ui_markdown.py` colors whole lines only (comment lines, status words, diffs); script text in the Input Log (`src/ui_sections.py`) and in bundle part views (`src/ui_viewers.py`) has no token-level highlighting.
+
+Outcome: shell script lines are colored per token (comments, quoted strings, `$var` / `${var}` expansions, control keywords, operators and redirects) in the Input Log and the part viewer; bundle parts get the same treatment (script parts as shell, Markdown parts through the existing Markdown/raw path).
+
+Design constraints (keep it simple):
+- One small stdlib-only, regex-based, per-line highlighter next to `highlight_raw_lines` in `src/ui_markdown.py`; colors come from `_md_style` / theme roles, no new color tables or settings.
+- No pygmentize or other external tool, no emulation of full Bash grammar; an unterminated quote simply colors to the end of the line. It is display-only and must not touch the risk-triage lexer in `src/shell_lex.py`.
+- Displayed text is unchanged: stripping ANSI from the result yields the input lines exactly; search highlighting and wrapping in `src/ui_pager.py` keep working on the colored lines.
+- No ANSI escapes reach `<step>/out`, clipboard copies, or `tool_result` payloads; no color when colors are disabled.
+
+Acceptance criteria:
+- Unit tests in `tests/test_ui_markdown.py` cover each token kind, ANSI-stripped identity, and the no-color path; a test in `tests/test_ui_viewers.py` or `tests/test_ui_sections.py` covers a bundle script part.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+- `README.md` mentions the highlighting where the log views are described.
+- Bump: MINOR
+
+---
+
 ### 🎯 [NEXT] F188: Remove internal paths and names from the full history
 
 > - **Depends on:** `F187`, `L9`
