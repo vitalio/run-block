@@ -1,3 +1,24 @@
+### ✅ [DONE] D16: Record the interrupted step outcome in the JSON runner contract ADR
+
+> - **Note:** 2026-12-28, ADR 0005 records the interrupted outcome for headless --json and --json-out; card cancellation stays not-run / aborted
+
+Problem: `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`
+describes the `--json-out` and headless `--json` result documents, but lists
+only `not-run` / `aborted` for reject, abort, and `Ctrl+C` at the cards. Since
+F193 a running step stopped by `SIGINT` yields the distinct outcome
+`interrupted` (exit `130`) with the output captured so far, and this path of
+the contract is missing from the ADR.
+
+Acceptance criteria:
+- ADR 0005 states that a running step stopped by `SIGINT` yields
+  `outcome: "interrupted"` with the captured `output` in both the headless
+  `--json` and the `--json-out` documents, distinct from `failed` and
+  `aborted`.
+- The ADR keeps card cancellation (`START STEP` or reopen) as `not-run` /
+  `aborted` and does not contradict `AGENTS.md`, `README.md`, or `--help`.
+
+---
+
 ### ✅ [DONE] L9: Record the step interruption invariant in AGENTS.md
 
 > - **Depends on:** `F193`, `B64`
@@ -348,22 +369,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F178: Script laboratory: findings in the margin and part details
-
-> - **Depends on:** `F177`
-> - **Note:** 2026-12-27, review passed: margin severity markers and Part log details verified; build and 441 tests green; safety.py and shell_lex.py untouched
-
-Implements decision 4 of `docs/adr/0004-two-card-tui-layout.md`.
-
-Files and symbols: `src/ui_info.py` (`_format_safety_warning_lines`, `_script_operation_metrics`), `src/ui_sections.py` (`_mark_parts`, `part_log_section`), `src/ui_viewers.py` (`step_part_lines`), `src/safety.py` findings consumed read-only.
-
-Acceptance criteria:
-- Script part rows carry a margin marker for `src/safety.py` findings (severity-coded, text marker under `NO_COLOR`).
-- The Part log shows the exact part text, its operations, and its findings.
-- `src/safety.py` and `src/shell_lex.py` are not modified; tests cover safe, risky, and unparsable scripts; build and unit tests are green.
-
----
-
+- ✅ [DONE] F178: Script laboratory: findings in the margin and part details — *2026-12-27, review passed: margin severity markers and Part log details verified; build and 441 tests green; safety.py and shell_lex.py untouched* · depends: `F177`
 - ✅ [DONE] F177: Bundle laboratory: sys/usr scope badges, summaries, and part details — *2026-12-27, review passed: scope badges, node summaries, delivery-ordered Order groups, and Part log details verified; build and 435 tests green; plain output unchanged* · depends: `F176`
 - ✅ [DONE] F176: Single-card inspector layout with a tab strip and goto — *2026-12-27, review passed: single-card tab strip, goto, expand, config removal verified; build and 432 tests green* · depends: `F175`
 - ✅ [DONE] F175: Remove the Actions dialogue, paste queue, and held alternate screen — *2026-12-27, Review passed: Actions dialogue, paste queue, held alternate screen removed; build, --check and 428 tests green; no stale references. Dead clipboard_reply_error tracked in F190.* · depends: `F174`

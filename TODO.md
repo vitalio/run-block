@@ -1,22 +1,3 @@
-### 🎯 [NEXT] D16: Record the interrupted step outcome in the JSON runner contract ADR
-
-Problem: `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`
-describes the `--json-out` and headless `--json` result documents, but lists
-only `not-run` / `aborted` for reject, abort, and `Ctrl+C` at the cards. Since
-F193 a running step stopped by `SIGINT` yields the distinct outcome
-`interrupted` (exit `130`) with the output captured so far, and this path of
-the contract is missing from the ADR.
-
-Acceptance criteria:
-- ADR 0005 states that a running step stopped by `SIGINT` yields
-  `outcome: "interrupted"` with the captured `output` in both the headless
-  `--json` and the `--json-out` documents, distinct from `failed` and
-  `aborted`.
-- The ADR keeps card cancellation (`START STEP` or reopen) as `not-run` /
-  `aborted` and does not contradict `AGENTS.md`, `README.md`, or `--help`.
-
----
-
 ### 🎯 [NEXT] F188: Remove internal paths and names from the full history
 
 > - **Depends on:** `F187`, `L9`
