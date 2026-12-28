@@ -1,11 +1,3 @@
-### 🔎 [REVIEW] B64: Move test classes placed after the __main__ guard
-
-> - **Note:** Moved trailing test classes above the __main__ guard; folded the inspect stats test into TestInspectCmd
-
-tests/test_runner.py (TestStepInterrupt), tests/test_session_meta.py (TestStepOutcomes) and tests/test_inspect_cmd.py (TestInterruptedStats) are defined after the `if __name__ == "__main__"` block, so they are skipped when a file is run directly. Move them above the guard; fold the inspect stats test into the existing suite class.
-
----
-
 ### 🎯 [NEXT] L9: Record the step interruption invariant in AGENTS.md
 
 > - **Depends on:** `F193`, `B64`

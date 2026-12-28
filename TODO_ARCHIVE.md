@@ -1,3 +1,11 @@
+### ✅ [DONE] B64: Move test classes placed after the __main__ guard
+
+> - **Note:** 2026-12-28, Review passed: trailing test classes now above the __main__ guard, inspect stats test folded into TestInspectCmd; 469 tests pass. No release: test-only change
+
+tests/test_runner.py (TestStepInterrupt), tests/test_session_meta.py (TestStepOutcomes) and tests/test_inspect_cmd.py (TestInterruptedStats) are defined after the `if __name__ == "__main__"` block, so they are skipped when a file is run directly. Move them above the guard; fold the inspect stats test into the existing suite class.
+
+---
+
 ### ✅ [DONE] F193: Interrupt a running step on SIGINT without losing the captured output
 
 > - **Note:** 2026-12-28, review passed: SIGINT ladder, interrupted outcome, JSON and END STEP behavior verified; build and 469 tests pass
@@ -351,25 +359,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F176: Single-card inspector layout with a tab strip and goto
-
-> - **Depends on:** `F175`
-> - **Note:** 2026-12-27, review passed: single-card tab strip, goto, expand, config removal verified; build and 432 tests green
-
-Implements decisions 1, 2, and 10 of `docs/adr/0004-two-card-tui-layout.md`.
-
-Files and symbols: `src/ui_layout.py` (remove `ribbon_visible_count`, `ribbon_card_widths`, `ribbon_clamp`, `ribbon_shift`, `join_card_row`, `RIBBON_ZOOM_KEYS` card zoom; add a tab-strip renderer), `src/ui_ribbon.py` (`RibbonState.window` / `slot` / `zoom`, `ribbon_nav`, `ribbon_sync`, `render_ribbon`, `_run_sections`; add `g` prompt), `src/ui_pager.py` (key map: `g`, `Home`, `End`, `f`/`Enter` panel expansion, `Tab` / `Shift+Tab`), `src/config.py` (drop `card_min_cols`), `README.md` options table.
-
-Acceptance criteria:
-- Exactly one card is rendered; a tab strip lists the chain (`0:bundle | 1:in 1:out | ...`), highlights the active card, and collapses around it with `<` `>` on narrow widths.
-- `[` / `]`, `{` / `}`, `Home` / `End` move; `g` opens a footer prompt accepting `0`, `3`, `3o`, `2_1`, with `Esc` cancelling and unknown targets reported in the footer.
-- `f` / `Enter` expand the focused panel to the whole screen and `Esc` closes it, search, or the `g` prompt but never leaves the view; `q` / `Ctrl+C` still confirm.
-- Entering with `i` focuses `b(undle)` on `Step 0`, `s(cript)` on Input, and `r(esult)` on Output.
-- `card_min_cols` and `RUN_BLOCK_CARD_MIN_COLS` are removed from code, README, and tests; a stale key in `config.json` is ignored without an error.
-- Resize keeps the active card; `_sections_key()` and caches still key on every input; build and unit tests are green.
-
----
-
+- ✅ [DONE] F176: Single-card inspector layout with a tab strip and goto — *2026-12-27, review passed: single-card tab strip, goto, expand, config removal verified; build and 432 tests green* · depends: `F175`
 - ✅ [DONE] F175: Remove the Actions dialogue, paste queue, and held alternate screen — *2026-12-27, Review passed: Actions dialogue, paste queue, held alternate screen removed; build, --check and 428 tests green; no stale references. Dead clipboard_reply_error tracked in F190.* · depends: `F174`
 - ❌ [CANCELED] F189: Unused clipboard_reply_error after Actions dialogue removal — *2026-12-27, duplicate of F190*
 - ✅ [DONE] L5: Review AGENTS.md: remove implementation details — *2026-12-27, Review passed: AGENTS.md reduced to invariants, rationale in ADR 0006, denylist rule removed; build, 443 tests, todo --check green. No release: AGENTS.md is not a shipped deliverable* · depends: `D14`
