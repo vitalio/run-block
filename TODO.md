@@ -1,3 +1,23 @@
+### 🎯 [NEXT] B63: Render prompt.md on NOT RUN and SYNTAX ERROR inline cards
+
+Problem: only the END STEP inline card body (`_build_end_step_lines` in `src/ui.py`) renders the step Prompt section and counts `prompt.md` in its stats; NOT RUN and SYNTAX ERROR cards (built in `src/runner.py` with `extra_lines`, sourced from `<step>/error` and `<step>/out`) now let `p` edit `<step>/prompt.md` and send it with the copied output, but the card shows neither the prompt text nor its size. Impact: the operator cannot see what will be sent with the output without opening the editor or the fullscreen view.
+
+Outcome: when `<step>/prompt.md` is non-empty, NOT RUN and SYNTAX ERROR inline cards include the prompt size in their `Stats:` line and show a `Prompt (<stats>):` section with a text preview after the detail lines, matching END STEP.
+
+Affected: `build_box_body_lines` in `src/ui.py` (reuse a shared helper with `_build_end_step_lines` instead of duplicating the prompt rendering; `step_prompt_path` already resolves both `out` and `error`).
+
+Acceptance criteria:
+- NOT RUN and SYNTAX ERROR cards with a non-empty `prompt.md` show the Prompt section and count the prompt in `Stats:`.
+- With an empty or missing `prompt.md`, both cards render exactly as before.
+- After editing the prompt via `p`, the redrawn card shows the updated prompt text.
+- `<step>/out` and clipboard copies stay free of ANSI escapes.
+- Tests in `tests/test_ui.py` and `tests/test_ui_prompt.py` cover the cases above.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Bump: PATCH
+
+---
+
 ### 🎯 [NEXT] F188: Remove internal paths and names from the full history
 
 > - **Depends on:** `F187`
@@ -75,9 +95,3 @@ Agreed scope (names): the owner's list of internal tool names was checked agains
 
 - Explore an optional pre-flight simulation mode (`src/config.py`, `src/runner.py`) that executes a candidate block inside a temporary lightweight `git worktree` (or isolated copy) before touching the main working tree.
 - Define how actual mutated files and diff summaries are presented in inline `START STEP` (`src/ui.py`, `src/safety.py`) and returned in pre-flight / proposed-step `--json` output (`D9`), how cleanup and non-Git fallbacks behave, and how to test safely in `tests/test_runner.py` and `tests/test_safety.py`.
-
----
-
-### ⚪ [NEW] B63: Render prompt.md on NOT RUN and SYNTAX ERROR inline cards
-
-Problem: only the END STEP inline card body (_build_end_step_lines in src/ui.py) renders the step Prompt section and counts prompt.md in its stats; NOT RUN and SYNTAX ERROR cards now let p edit <step>/prompt.md and send it with the copied output, but the card shows neither the prompt text nor its size. Impact: the operator cannot see what will be sent with the output without opening the editor or the fullscreen view.
