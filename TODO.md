@@ -1,6 +1,7 @@
-### 🎯 [NEXT] L9: Record the step interruption invariant in AGENTS.md
+### 🔎 [REVIEW] L9: Record the step interruption invariant in AGENTS.md
 
 > - **Depends on:** `F193`, `B64`
+> - **Note:** Step interruption invariant recorded in AGENTS.md, consistent with F193 as implemented
 
 Problem: the JSON runner contract consumed by external frontends (outcome and
 output from `--json-out`) gains an interruption path that must survive

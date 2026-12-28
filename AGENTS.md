@@ -47,6 +47,11 @@ rules are loaded via `.context.bundle`.
 - Step artifacts: every step persists a structured outcome in its
   `meta.json`. `[<session>/<step>] END (...)` is only the stream marker inside
   `<step>/out`; human and CLI status labels are rendered separately.
+- Step interruption: interrupting a running step never loses the output
+  captured so far, `interrupted` stays an outcome distinct from `failed` and
+  `aborted`, and the result of such a step still reaches the handoff
+  (`END STEP` interactively, the result document with `--json` or
+  `--json-out`). Cancellation before the step starts is not covered.
 - Verbatim replies: a model reply passed through `run -r` is persisted
   untouched, and any view of the copied payload shows exactly the copied
   bytes.
