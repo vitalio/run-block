@@ -64,7 +64,7 @@ def render_end_session_card(sdir: Path, *, headless: bool = False) -> None:
     name = sdir.name
     meta = read_session_meta(sdir)
     lines = format_session_header_lines(
-        label=name, sdir=sdir, clamp_width=card_cols() - 2, extra=_session_stats_lines(meta)
+        label=name, sdir=sdir, clamp_width=card_content_cols(), extra=_session_stats_lines(meta)
     )
     report = str(meta.get("completed_report") or "").strip()
     if report:

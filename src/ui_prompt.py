@@ -224,12 +224,18 @@ def _format_closing_status(
             cols = 80
     else:
         cols = term_cols
-    max_content_w = max(1, card_cols(cols) - 2)
+    full = card_frame_full()
+    # A full frame keeps the width the card was rendered with, taken from its bottom rule.
+    frame_w = display_width(bottom) if full else 0
+    max_content_w = max(1, frame_w - 4) if full else card_content_cols(cols, full=False)
     raw_lines = status_line.splitlines() or [status_line]
     rows: list[str] = []
     for raw_line in raw_lines:
         for wline in _wrap_box_line(raw_line, max_content_w):
-            rows.append(f"\r\033[K{_prefix_block_line(wline, border_color=border_color)}\n")
+            row = _prefix_block_line(wline, border_color=border_color)
+            if full:
+                row = _close_block_row(row, frame_w, border_color=border_color)
+            rows.append(f"\r\033[K{row}\n")
     rows.append(f"\r\033[K{bottom}\n")
     return "".join(rows)
 
@@ -262,7 +268,7 @@ def prompt_yes_no_box(
     def _render(cols: int, rows: int) -> tuple[str, int, int]:
         return format_prompt_box(
             title,
-            _fit_prompt_content_lines(_lines(), max(24, card_cols(cols) - 2)),
+            _fit_prompt_content_lines(_lines(), max(24, card_content_cols(cols))),
             prompt_line,
             term_cols=cols,
             term_rows=rows,

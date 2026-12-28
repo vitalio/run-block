@@ -126,6 +126,7 @@ HELP_ENV = (
     ("RUN_BLOCK_HANDOFF=clipboard|tool", "Outbound handoff: clipboard copy (default) or model tool bridge without clipboard"),
     ("RUN_BLOCK_CONFIG=PATH", "User config file (default: XDG_CONFIG_HOME/run-block/config.json)"),
     ("RUN_BLOCK_CWD=auto|cwd|PATH", "Working directory (auto prefers piped/session Workdir, project root, or $PWD)"),
+    ("RUN_BLOCK_CARD_FRAME=open|full", "Inline cards: open-right layout (default open) or a full four-side frame"),
     ("RUN_BLOCK_MOUSE=on|off", "Fullscreen views: wheel scrolls the panel under the pointer, clicks focus and select, Shift+drag selects text; off keeps Alternate Scroll (default on)"),
     ("RUN_BLOCK_PAGER=cat|inherit", "Non-interactive pager for child steps (PAGER, GIT_PAGER, GH_PAGER, MANPAGER, ...; inherit/off keeps parent env)"),
     ("VISUAL / EDITOR", "External editor for e(dit), p(rompt), and m(eta) inside i(nfo) (keeps *.orig backups)"),
@@ -261,6 +262,11 @@ def _norm_on_off(raw: str) -> str | None:
     return val if val in ("off", "on") else None
 
 
+def _norm_card_frame(raw: str) -> str | None:
+    val = raw.strip().lower()
+    return val if val in ("open", "full") else None
+
+
 # Categories whose findings can never be auto-allowed.
 AUTO_CONFIRM_NEVER_CATEGORIES = frozenset({"unicode-spoof"})
 
@@ -287,6 +293,7 @@ _SETTING_SPECS: dict[str, tuple] = {
     "shell": ("RUN_BLOCK_SHELL", "bash", _norm_text, False),
     "editor": ("RUN_BLOCK_EDITOR", "auto", _norm_text, False),
     "mouse": ("RUN_BLOCK_MOUSE", "on", _norm_on_off, False),
+    "card_frame": ("RUN_BLOCK_CARD_FRAME", "open", _norm_card_frame, False),
     "safety_disable": ("RUN_BLOCK_SAFETY_DISABLE", "", _norm_text, True),
     "safety_rules": ("RUN_BLOCK_SAFETY_RULES", "", _norm_text, True),
     "sandbox": ("RUN_BLOCK_SANDBOX", "off", _norm_sandbox, False),
@@ -601,6 +608,11 @@ def auto_confirm_reopen() -> bool:
 def mouse_enabled() -> bool:
     """Whether fullscreen views track clicks and the wheel (mouse=on) instead of Alternate Scroll (off)."""
     return get_setting("mouse")[0] == "on"
+
+
+def card_frame_full() -> bool:
+    """Whether inline cards are enclosed on all four sides (card_frame=full) instead of open-right."""
+    return get_setting("card_frame")[0] == "full"
 
 
 def auto_confirm_allow() -> frozenset:
@@ -5693,6 +5705,12 @@ def rule_cols(term_cols: int | None = None) -> int:
     return max(1, min(cols, RULE_COLS))
 
 
+def card_content_cols(term_cols: int | None = None, *, full: bool | None = None) -> int:
+    """Wrap width of inline card rows: card_cols minus the left bar (and the right border in full-frame mode)."""
+    frame_full = card_frame_full() if full is None else full
+    return max(1, card_cols(term_cols) - (4 if frame_full else 2))
+
+
 def _term_rows() -> int:
     return _term_size()[1]
 
@@ -5702,16 +5720,17 @@ def _format_top_rule(
     width: int,
     title_color: str | None = None,
     border_color: str | None = None,
+    closed: bool = False,
 ) -> str:
     clean_title = title.strip()
     hdr = clean_title
-    right_len = max(4, width - 4 - display_width(hdr))
+    right_len = max(1, width - 5 - display_width(hdr)) if closed else max(4, width - 4 - display_width(hdr))
     if _supports_utf8():
         left = "╭─ "
-        fill = "─" * right_len
+        fill = "─" * right_len + ("╮" if closed else "")
     else:
         left = "+- "
-        fill = "-" * right_len
+        fill = "-" * right_len + ("+" if closed else "")
     if _use_color():
         default_t, default_b = _block_colors(clean_title)
         t_col = title_color or default_t
@@ -5720,9 +5739,15 @@ def _format_top_rule(
     return f"{left}{hdr} {fill}"
 
 
-def _format_bottom_rule(width: int, border_color: str | None = None) -> str:
-    dash_len = max(3, width - 1)
-    rule = f"╰{'─' * dash_len}" if _supports_utf8() else f"+{'-' * dash_len}"
+def _format_bottom_rule(width: int, border_color: str | None = None, closed: bool | None = None) -> str:
+    """Bottom rule of an inline card; closed (default: card_frame=full) adds the right corner."""
+    is_closed = card_frame_full() if closed is None else closed
+    if is_closed:
+        dash_len = max(1, width - 2)
+        rule = f"╰{'─' * dash_len}╯" if _supports_utf8() else f"+{'-' * dash_len}+"
+    else:
+        dash_len = max(3, width - 1)
+        rule = f"╰{'─' * dash_len}" if _supports_utf8() else f"+{'-' * dash_len}"
     if _use_color():
         b_col = border_color or theme_style("accent")
         return f"{b_col}{rule}{_ANSI_RESET}"
@@ -5736,6 +5761,16 @@ def _prefix_block_line(line: str, border_color: str | None = None) -> str:
         bar_str = f"{b_col}{bar}{_ANSI_RESET}"
         return f"{bar_str} {line}" if line else bar_str
     return f"{bar} {line}" if line else bar
+
+
+def _close_block_row(row: str, width: int, border_color: str | None = None) -> str:
+    """Pads a left-barred card row to `width` display columns and appends the right border."""
+    pad = " " * max(0, width - 1 - display_width(row))
+    bar = "│" if _supports_utf8() else "|"
+    if _use_color():
+        b_col = border_color or theme_style("accent")
+        return f"{row}{_ANSI_RESET}{pad}{b_col}{bar}{_ANSI_RESET}"
+    return f"{row}{pad}{bar}"
 
 
 _BOX_TAG_ITEM_RE = re.compile(
@@ -6107,8 +6142,9 @@ def _render_block(
     rows_limit = term_rows if term_rows is not None else _term_rows()
     if prompt_line is None and term_rows is None:
         rows_limit = max(6, rows_limit - 1)
-    width = rule_cols(term_cols)
-    max_content_w = max(1, cols - 2)
+    full = card_frame_full()
+    width = cols if full else rule_cols(term_cols)
+    max_content_w = card_content_cols(term_cols, full=full)
     split_content: list[str] = []
     for ln in content_lines:
         if "\n" in ln or "\r" in ln:
@@ -6121,8 +6157,8 @@ def _render_block(
     )
     has_exit = any(l.startswith("Exit:") for l in aligned_lines)
     title_color, border_color = _block_colors(clean_title, has_exit=has_exit)
-    top = _format_top_rule(title, width, title_color=title_color, border_color=border_color)
-    bottom = _format_bottom_rule(width, border_color=border_color)
+    top = _format_top_rule(title, width, title_color=title_color, border_color=border_color, closed=full)
+    bottom = _format_bottom_rule(width, border_color=border_color, closed=full)
     body_rows: list[str] = []
     for colored in _colorize_kv_lines(aligned_lines):
         for wline in _wrap_box_line(colored, max_content_w):
@@ -6151,6 +6187,8 @@ def _render_block(
         if body_rows:
             rows.append(_prefix_block_line("", border_color=border_color))
         rows.extend(prompt_rows)
+    if full:
+        rows = [_close_block_row(row, width, border_color=border_color) for row in rows]
     box = "\n".join([top, *rows, bottom])
     return box, width, cursor_col_offset
 
@@ -6512,7 +6550,7 @@ def _build_end_step_lines(
     op_timings: list[dict[str, object]] | None = None,
     failed_step: int | None = None,
 ) -> list[str]:
-    width = max_width if max_width is not None else max(24, card_cols() - 2)
+    width = max_width if max_width is not None else max(24, card_content_cols())
     out_bytes = _read_bytes(out_path)
     prompt_bytes = _read_bytes(step_prompt_path(err_src))
     stats_ln = _phase_stats_line(out_bytes + prompt_bytes, duration_str, edited)
@@ -6684,7 +6722,7 @@ def format_clipboard_box(
         failed_step=failed_step,
         title_kind=title_kind,
         bundle_details=bundle_details,
-        max_width=max(24, card_cols(term_cols) - 2),
+        max_width=max(24, card_content_cols(term_cols)),
     )
     prompt_line = _clipboard_prompt_line(
         title_kind, allow_repair=allow_repair, allow_edit=allow_edit, confirm=confirm
@@ -7139,7 +7177,7 @@ def format_safety_box(
             term_cols = det_cols
         if term_rows is None:
             term_rows = det_rows
-    max_row_len = max(24, card_cols(term_cols) - 2)
+    max_row_len = max(24, card_content_cols(term_cols))
 
     sdir = _resolve_session_dir(label, script_path)
     wdir = str(summary.get("work_dir") or "") if summary else ""
@@ -12640,12 +12678,18 @@ def _format_closing_status(
             cols = 80
     else:
         cols = term_cols
-    max_content_w = max(1, card_cols(cols) - 2)
+    full = card_frame_full()
+    # A full frame keeps the width the card was rendered with, taken from its bottom rule.
+    frame_w = display_width(bottom) if full else 0
+    max_content_w = max(1, frame_w - 4) if full else card_content_cols(cols, full=False)
     raw_lines = status_line.splitlines() or [status_line]
     rows: list[str] = []
     for raw_line in raw_lines:
         for wline in _wrap_box_line(raw_line, max_content_w):
-            rows.append(f"\r\033[K{_prefix_block_line(wline, border_color=border_color)}\n")
+            row = _prefix_block_line(wline, border_color=border_color)
+            if full:
+                row = _close_block_row(row, frame_w, border_color=border_color)
+            rows.append(f"\r\033[K{row}\n")
     rows.append(f"\r\033[K{bottom}\n")
     return "".join(rows)
 
@@ -12678,7 +12722,7 @@ def prompt_yes_no_box(
     def _render(cols: int, rows: int) -> tuple[str, int, int]:
         return format_prompt_box(
             title,
-            _fit_prompt_content_lines(_lines(), max(24, card_cols(cols) - 2)),
+            _fit_prompt_content_lines(_lines(), max(24, card_content_cols(cols))),
             prompt_line,
             term_cols=cols,
             term_rows=rows,
@@ -16563,7 +16607,7 @@ def not_run_exit(
             label=label,
             sdir=sdir,
             title_kind="NOT RUN",
-            max_width=max(24, card_cols() - 2),
+            max_width=max(24, card_content_cols()),
         )
         sys.stdout.write(format_info_box("NOT RUN", full_body) + "\n")
         sys.stdout.flush()
@@ -17202,7 +17246,7 @@ def _validate_step_script_syntax(
             label=label,
             sdir=sdir,
             title_kind="SYNTAX ERROR",
-            max_width=max(24, card_cols() - 2),
+            max_width=max(24, card_content_cols()),
         )
         sys.stdout.write(format_info_box("SYNTAX ERROR", full_body) + "\n")
         sys.stdout.flush()
@@ -21050,7 +21094,7 @@ def render_end_session_card(sdir: Path, *, headless: bool = False) -> None:
     name = sdir.name
     meta = read_session_meta(sdir)
     lines = format_session_header_lines(
-        label=name, sdir=sdir, clamp_width=card_cols() - 2, extra=_session_stats_lines(meta)
+        label=name, sdir=sdir, clamp_width=card_content_cols(), extra=_session_stats_lines(meta)
     )
     report = str(meta.get("completed_report") or "").strip()
     if report:
@@ -22448,7 +22492,7 @@ def _render_start_card(sdir: Path, *, offer_copy: bool, confirm: bool) -> bool:
             label=label0,
             sdir=sdir,
             title_kind="START SESSION",
-            max_width=max(24, card_cols() - 2),
+            max_width=max(24, card_content_cols()),
         )
         sys.stdout.write(format_info_box("START SESSION", full_body) + "\n")
         sys.stdout.flush()

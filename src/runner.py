@@ -262,7 +262,7 @@ def not_run_exit(
             label=label,
             sdir=sdir,
             title_kind="NOT RUN",
-            max_width=max(24, card_cols() - 2),
+            max_width=max(24, card_content_cols()),
         )
         sys.stdout.write(format_info_box("NOT RUN", full_body) + "\n")
         sys.stdout.flush()
@@ -901,7 +901,7 @@ def _validate_step_script_syntax(
             label=label,
             sdir=sdir,
             title_kind="SYNTAX ERROR",
-            max_width=max(24, card_cols() - 2),
+            max_width=max(24, card_content_cols()),
         )
         sys.stdout.write(format_info_box("SYNTAX ERROR", full_body) + "\n")
         sys.stdout.flush()

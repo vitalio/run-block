@@ -605,6 +605,12 @@ def rule_cols(term_cols: int | None = None) -> int:
     return max(1, min(cols, RULE_COLS))
 
 
+def card_content_cols(term_cols: int | None = None, *, full: bool | None = None) -> int:
+    """Wrap width of inline card rows: card_cols minus the left bar (and the right border in full-frame mode)."""
+    frame_full = card_frame_full() if full is None else full
+    return max(1, card_cols(term_cols) - (4 if frame_full else 2))
+
+
 def _term_rows() -> int:
     return _term_size()[1]
 
@@ -614,16 +620,17 @@ def _format_top_rule(
     width: int,
     title_color: str | None = None,
     border_color: str | None = None,
+    closed: bool = False,
 ) -> str:
     clean_title = title.strip()
     hdr = clean_title
-    right_len = max(4, width - 4 - display_width(hdr))
+    right_len = max(1, width - 5 - display_width(hdr)) if closed else max(4, width - 4 - display_width(hdr))
     if _supports_utf8():
         left = "╭─ "
-        fill = "─" * right_len
+        fill = "─" * right_len + ("╮" if closed else "")
     else:
         left = "+- "
-        fill = "-" * right_len
+        fill = "-" * right_len + ("+" if closed else "")
     if _use_color():
         default_t, default_b = _block_colors(clean_title)
         t_col = title_color or default_t
@@ -632,9 +639,15 @@ def _format_top_rule(
     return f"{left}{hdr} {fill}"
 
 
-def _format_bottom_rule(width: int, border_color: str | None = None) -> str:
-    dash_len = max(3, width - 1)
-    rule = f"╰{'─' * dash_len}" if _supports_utf8() else f"+{'-' * dash_len}"
+def _format_bottom_rule(width: int, border_color: str | None = None, closed: bool | None = None) -> str:
+    """Bottom rule of an inline card; closed (default: card_frame=full) adds the right corner."""
+    is_closed = card_frame_full() if closed is None else closed
+    if is_closed:
+        dash_len = max(1, width - 2)
+        rule = f"╰{'─' * dash_len}╯" if _supports_utf8() else f"+{'-' * dash_len}+"
+    else:
+        dash_len = max(3, width - 1)
+        rule = f"╰{'─' * dash_len}" if _supports_utf8() else f"+{'-' * dash_len}"
     if _use_color():
         b_col = border_color or theme_style("accent")
         return f"{b_col}{rule}{_ANSI_RESET}"
@@ -648,6 +661,16 @@ def _prefix_block_line(line: str, border_color: str | None = None) -> str:
         bar_str = f"{b_col}{bar}{_ANSI_RESET}"
         return f"{bar_str} {line}" if line else bar_str
     return f"{bar} {line}" if line else bar
+
+
+def _close_block_row(row: str, width: int, border_color: str | None = None) -> str:
+    """Pads a left-barred card row to `width` display columns and appends the right border."""
+    pad = " " * max(0, width - 1 - display_width(row))
+    bar = "│" if _supports_utf8() else "|"
+    if _use_color():
+        b_col = border_color or theme_style("accent")
+        return f"{row}{_ANSI_RESET}{pad}{b_col}{bar}{_ANSI_RESET}"
+    return f"{row}{pad}{bar}"
 
 
 _BOX_TAG_ITEM_RE = re.compile(
@@ -1019,8 +1042,9 @@ def _render_block(
     rows_limit = term_rows if term_rows is not None else _term_rows()
     if prompt_line is None and term_rows is None:
         rows_limit = max(6, rows_limit - 1)
-    width = rule_cols(term_cols)
-    max_content_w = max(1, cols - 2)
+    full = card_frame_full()
+    width = cols if full else rule_cols(term_cols)
+    max_content_w = card_content_cols(term_cols, full=full)
     split_content: list[str] = []
     for ln in content_lines:
         if "\n" in ln or "\r" in ln:
@@ -1033,8 +1057,8 @@ def _render_block(
     )
     has_exit = any(l.startswith("Exit:") for l in aligned_lines)
     title_color, border_color = _block_colors(clean_title, has_exit=has_exit)
-    top = _format_top_rule(title, width, title_color=title_color, border_color=border_color)
-    bottom = _format_bottom_rule(width, border_color=border_color)
+    top = _format_top_rule(title, width, title_color=title_color, border_color=border_color, closed=full)
+    bottom = _format_bottom_rule(width, border_color=border_color, closed=full)
     body_rows: list[str] = []
     for colored in _colorize_kv_lines(aligned_lines):
         for wline in _wrap_box_line(colored, max_content_w):
@@ -1063,6 +1087,8 @@ def _render_block(
         if body_rows:
             rows.append(_prefix_block_line("", border_color=border_color))
         rows.extend(prompt_rows)
+    if full:
+        rows = [_close_block_row(row, width, border_color=border_color) for row in rows]
     box = "\n".join([top, *rows, bottom])
     return box, width, cursor_col_offset
 
@@ -1424,7 +1450,7 @@ def _build_end_step_lines(
     op_timings: list[dict[str, object]] | None = None,
     failed_step: int | None = None,
 ) -> list[str]:
-    width = max_width if max_width is not None else max(24, card_cols() - 2)
+    width = max_width if max_width is not None else max(24, card_content_cols())
     out_bytes = _read_bytes(out_path)
     prompt_bytes = _read_bytes(step_prompt_path(err_src))
     stats_ln = _phase_stats_line(out_bytes + prompt_bytes, duration_str, edited)
@@ -1596,7 +1622,7 @@ def format_clipboard_box(
         failed_step=failed_step,
         title_kind=title_kind,
         bundle_details=bundle_details,
-        max_width=max(24, card_cols(term_cols) - 2),
+        max_width=max(24, card_content_cols(term_cols)),
     )
     prompt_line = _clipboard_prompt_line(
         title_kind, allow_repair=allow_repair, allow_edit=allow_edit, confirm=confirm
@@ -2051,7 +2077,7 @@ def format_safety_box(
             term_cols = det_cols
         if term_rows is None:
             term_rows = det_rows
-    max_row_len = max(24, card_cols(term_cols) - 2)
+    max_row_len = max(24, card_content_cols(term_cols))
 
     sdir = _resolve_session_dir(label, script_path)
     wdir = str(summary.get("work_dir") or "") if summary else ""

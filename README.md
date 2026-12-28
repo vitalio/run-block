@@ -152,6 +152,7 @@ variables override `.run-block.json` and `config.json` values:
 | `RUN_BLOCK_BUNDLE_MAX_TOKENS` | `100000` | Warn in `START SESSION` / `--bundle-plan` when total tokens exceed budget (`0` disables) |
 | `RUN_BLOCK_FRAGMENT_MAX_TOKENS` | `20000` | Warn in `START SESSION` / `--bundle-plan` when a single fragment exceeds limit (`0` disables) |
 | `RUN_BLOCK_MOUSE` | `on` | `on` makes fullscreen views track clicks and the wheel (SGR mode `?1000h` + `?1006h`, no drag reports; `Shift`+drag still selects text); `off` keeps Alternate Scroll Mode (`?1007h`). Other values fall back to `on`, and `run --config mouse=VALUE` rejects them (also `mouse` in `config.json`) |
+| `RUN_BLOCK_CARD_FRAME` | `open` | Inline card frame: `open` draws only the top and bottom rules (at most 48 columns) and the left bar; `full` encloses every card on all four sides, with the right border placed at the terminal width measured once at render time (no redraw on resize; `<step>/out`, clipboard copies, and `tool_result` payloads are unchanged). Other values fall back to `open`, and `run --config card_frame=VALUE` rejects them; not read from `.run-block.json` (also `card_frame` in `config.json`) |
 | `RUN_BLOCK_PAGER` | `cat` | Non-interactive pager command exported to child steps across `PAGER`, `GIT_PAGER`, `GH_PAGER`, `MANPAGER`, `SYSTEMD_PAGER`, `BAT_PAGER`, `AWS_PAGER`, `PSQL_PAGER`, and `DELTA_PAGER` (`inherit`/`off`/`0`/`false` preserves parent pager variables) |
 | `RUN_BLOCK_PROGRESS` | `1` | Show live `[N/M]` step progress markers and elapsed timings during interactive execution (`0`/`false` to disable) |
 | `RUN_BLOCK_MAX_FIX_ATTEMPTS` | `2` | Max consecutive failed `--fix` attempts per base step before requiring `<session>/<step+1>` |
@@ -190,7 +191,8 @@ All inline TUI cards clamp overflowing sections to the visible terminal height
 (`... +N more`) and wrap long lines to the full terminal width by default
 (with an optional in-code `MAX_CARD_COLS` cap in `src/ui.py`) behind an
 open-right `│ ` left bar (top and bottom rules are at most 48 columns wide; no
-right border is drawn). Inline cards do not redraw on terminal resize
+right border is drawn unless `RUN_BLOCK_CARD_FRAME=full` encloses the card at
+the terminal width). Inline cards do not redraw on terminal resize
 (`SIGWINCH`); they redraw only after an in-place edit, while fullscreen views
 keep reflowing.
 Bracketed prompts highlight the `Enter`

@@ -1889,6 +1889,61 @@ class TestTerminalTextColors(RunBlockTestCase):
             self.assertGreater(max(self.mod.display_width(ln) for ln in w_box.splitlines()[1:-1]), 70)
 
 
+    def test_inline_card_full_frame_rows_share_width_and_right_border(self):
+        body = ["Title: " + "word " * 60, "Wide: " + "日本語 " * 30, "", *[f"line {i}" for i in range(60)]]
+        strip = lambda s: self.mod.ANSI_RE.sub("", s)
+        for color in (False, True):
+            with self.subTest(color=color), unittest.mock.patch.object(
+                self.mod, "_use_color", return_value=color
+            ), unittest.mock.patch.dict(os.environ, {"RUN_BLOCK_CARD_FRAME": "full"}):
+                for cols in (40, 77, 120):
+                    box, width, cursor = self.mod._render_block(
+                        "START STEP", body, prompt_line="-> Go? [Y/n]:", term_cols=cols, term_rows=20
+                    )
+                    rows = box.splitlines()
+                    self.assertEqual(width, cols)
+                    self.assertTrue(any("more" in strip(ln) for ln in rows))
+                    self.assertTrue(any("日本語" in ln for ln in rows))
+                    self.assertTrue(strip(rows[0]).endswith("╮"))
+                    self.assertEqual(strip(rows[-1]), "╰" + "─" * (cols - 2) + "╯")
+                    for ln in rows:
+                        self.assertEqual(self.mod.display_width(ln), cols, msg=strip(ln))
+                    for ln in rows[1:-1]:
+                        self.assertTrue(strip(ln).startswith("│") and strip(ln).endswith("│"), msg=strip(ln))
+                    prompt_row = strip(rows[-2])
+                    self.assertTrue(prompt_row.startswith("│ -> Go? [Y/n]:"))
+                    self.assertEqual(cursor, self.mod.display_width("│ -> Go? [Y/n]:"))
+                    status = self.mod._format_closing_status("✓ " + "done " * 30, rows[-1], term_cols=cols)
+                    for ln in status.replace("\r\033[K", "").splitlines():
+                        self.assertEqual(self.mod.display_width(ln), cols, msg=strip(ln))
+                        self.assertTrue(strip(ln).endswith(("│", "╯")))
+                    s_box, s_width, _ = self.mod.format_safety_box(
+                        "s1/1", [], default_yes=True, note="word " * 40, term_cols=cols, term_rows=40
+                    )
+                    self.assertEqual(s_width, cols)
+                    self.assertEqual({self.mod.display_width(ln) for ln in s_box.splitlines()}, {cols})
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=False), unittest.mock.patch.object(
+            self.mod, "_supports_utf8", return_value=False
+        ), unittest.mock.patch.dict(os.environ, {"RUN_BLOCK_CARD_FRAME": "full"}):
+            rows = self.mod._render_block("NOT RUN", ["a"], term_cols=50, term_rows=20)[0].splitlines()
+            self.assertEqual([r[-1] for r in rows], ["+", "|", "+"])
+            self.assertEqual({len(r) for r in rows}, {50})
+
+    def test_inline_card_open_frame_is_default_and_ignores_invalid_values(self):
+        body = ["Title: " + "word " * 60, "Wide: 日本語"]
+        with unittest.mock.patch.object(self.mod, "_use_color", return_value=True):
+            with unittest.mock.patch.dict(os.environ, {"RUN_BLOCK_CARD_FRAME": ""}):
+                baseline = self.mod._render_block("END STEP", body, prompt_line="-> Copy? [Y/n]:", term_cols=90)
+                base_bottom = self.mod._format_bottom_rule(48)
+            for value in ("open", "boxed"):
+                with self.subTest(value=value), unittest.mock.patch.dict(os.environ, {"RUN_BLOCK_CARD_FRAME": value}):
+                    self.assertEqual(
+                        self.mod._render_block("END STEP", body, prompt_line="-> Copy? [Y/n]:", term_cols=90), baseline
+                    )
+                    self.assertEqual(self.mod._format_bottom_rule(48), base_bottom)
+                    self.assertEqual(self.mod.card_content_cols(90), 88)
+        self.assertNotIn("╯", baseline[0])
+
     def test_colorize_bundle_lines_styles_system_and_user_group_rows(self):
         plan = {
             "protocol": "boundary", "part_count": 2, "lines": 2, "chars": 1000,

@@ -127,6 +127,11 @@ def _norm_on_off(raw: str) -> str | None:
     return val if val in ("off", "on") else None
 
 
+def _norm_card_frame(raw: str) -> str | None:
+    val = raw.strip().lower()
+    return val if val in ("open", "full") else None
+
+
 # Categories whose findings can never be auto-allowed.
 AUTO_CONFIRM_NEVER_CATEGORIES = frozenset({"unicode-spoof"})
 
@@ -153,6 +158,7 @@ _SETTING_SPECS: dict[str, tuple] = {
     "shell": ("RUN_BLOCK_SHELL", "bash", _norm_text, False),
     "editor": ("RUN_BLOCK_EDITOR", "auto", _norm_text, False),
     "mouse": ("RUN_BLOCK_MOUSE", "on", _norm_on_off, False),
+    "card_frame": ("RUN_BLOCK_CARD_FRAME", "open", _norm_card_frame, False),
     "safety_disable": ("RUN_BLOCK_SAFETY_DISABLE", "", _norm_text, True),
     "safety_rules": ("RUN_BLOCK_SAFETY_RULES", "", _norm_text, True),
     "sandbox": ("RUN_BLOCK_SANDBOX", "off", _norm_sandbox, False),
@@ -467,6 +473,11 @@ def auto_confirm_reopen() -> bool:
 def mouse_enabled() -> bool:
     """Whether fullscreen views track clicks and the wheel (mouse=on) instead of Alternate Scroll (off)."""
     return get_setting("mouse")[0] == "on"
+
+
+def card_frame_full() -> bool:
+    """Whether inline cards are enclosed on all four sides (card_frame=full) instead of open-right."""
+    return get_setting("card_frame")[0] == "full"
 
 
 def auto_confirm_allow() -> frozenset:

@@ -132,6 +132,23 @@ class TestConfigSettings(RunBlockTestCase):
         self.mod.set_config_value("mouse", "off")
         self.assertEqual(self.mod.get_setting("mouse"), ("off", "config"))
 
+    def test_card_frame_setting_default_validation_and_project_isolation(self):
+        self.assertEqual(self.mod.get_setting("card_frame"), ("open", "default"))
+        self.assertFalse(self.mod.card_frame_full())
+        self.assertNotIn("card_frame", self.mod.PROJECT_SETTING_ALLOWLIST)
+        self._write_json(self.proj / ".run-block.json", {"card_frame": "full"})
+        self.assertEqual(self.mod.get_setting("card_frame"), ("open", "default"))
+        with self.assertRaises(ValueError):
+            self.mod.set_config_value("card_frame", "boxed")
+        self.mod.set_config_value("card_frame", "full")
+        self.assertEqual(self.mod.get_setting("card_frame"), ("full", "config"))
+        self.assertTrue(self.mod.card_frame_full())
+        os.environ["RUN_BLOCK_CARD_FRAME"] = " Open "
+        self.assertEqual(self.mod.get_setting("card_frame"), ("open", "env"))
+        os.environ["RUN_BLOCK_CARD_FRAME"] = "boxed"
+        self.assertEqual(self.mod.get_setting("card_frame"), ("full", "config"))
+        os.environ.pop("RUN_BLOCK_CARD_FRAME")
+
     def test_auto_confirm_hold_file_setting(self):
         self.assertEqual(self.mod.get_setting("auto_confirm_hold_file"), ("", "default"))
         self.assertFalse(self.mod.auto_confirm_held())

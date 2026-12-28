@@ -355,7 +355,7 @@ def _render_start_card(sdir: Path, *, offer_copy: bool, confirm: bool) -> bool:
             label=label0,
             sdir=sdir,
             title_kind="START SESSION",
-            max_width=max(24, card_cols() - 2),
+            max_width=max(24, card_content_cols()),
         )
         sys.stdout.write(format_info_box("START SESSION", full_body) + "\n")
         sys.stdout.flush()
