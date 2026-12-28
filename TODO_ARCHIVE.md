@@ -1,3 +1,25 @@
+### ✅ [DONE] F194: Syntax-highlight scripts and bundle parts in the fullscreen log and part viewers
+
+> - **Note:** 2026-12-29, Review passed: per-token shell highlighting verified (tests, build, README); display-only, no ANSI in artifacts
+
+Problem: `highlight_raw_lines` in `src/ui_markdown.py` colors whole lines only (comment lines, status words, diffs); script text in the Input Log (`src/ui_sections.py`) and in bundle part views (`src/ui_viewers.py`) has no token-level highlighting.
+
+Outcome: shell script lines are colored per token (comments, quoted strings, `$var` / `${var}` expansions, control keywords, operators and redirects) in the Input Log and the part viewer; bundle parts get the same treatment (script parts as shell, Markdown parts through the existing Markdown/raw path).
+
+Design constraints (keep it simple):
+- One small stdlib-only, regex-based, per-line highlighter next to `highlight_raw_lines` in `src/ui_markdown.py`; colors come from `_md_style` / theme roles, no new color tables or settings.
+- No pygmentize or other external tool, no emulation of full Bash grammar; an unterminated quote simply colors to the end of the line. It is display-only and must not touch the risk-triage lexer in `src/shell_lex.py`.
+- Displayed text is unchanged: stripping ANSI from the result yields the input lines exactly; search highlighting and wrapping in `src/ui_pager.py` keep working on the colored lines.
+- No ANSI escapes reach `<step>/out`, clipboard copies, or `tool_result` payloads; no color when colors are disabled.
+
+Acceptance criteria:
+- Unit tests in `tests/test_ui_markdown.py` cover each token kind, ANSI-stripped identity, and the no-color path; a test in `tests/test_ui_viewers.py` or `tests/test_ui_sections.py` covers a bundle script part.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+- `README.md` mentions the highlighting where the log views are described.
+- Bump: MINOR
+
+---
+
 ### ✅ [DONE] D16: Record the interrupted step outcome in the JSON runner contract ADR
 
 > - **Note:** 2026-12-28, ADR 0005 records the interrupted outcome for headless --json and --json-out; card cancellation stays not-run / aborted
@@ -352,23 +374,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F179: Edit every artifact in the external editor and drop the built-in editor
-
-> - **Depends on:** `F178`
-> - **Note:** 2026-12-27, Review pass: external-editor-only edits verified, built-in editor and E/Ctrl-E removed, reasoning sync covered by tests; build and 430 tests green
-
-Implements decision 5 of `docs/adr/0004-two-card-tui-layout.md`.
-
-Files and symbols: delete `src/ui_editor.py` `run_inline_editor` and the built-in editor, keep `_ExternalEditorScreen` (move it if the file empties), `src/ui_artifacts.py` (`_edit_artifact`, `_edit_artifact_inline`, `_edit_step_prompt_inline`, `_edit_for_key`, `_artifact_backup_path`), `src/ui_ribbon.py` edit keys (`e`, `E`, `m`, `Delete` in `Prompt`), `src/ui_pager.py` key map, `src/ui_prompt.py` inline `_edit_inline` untouched.
-
-Acceptance criteria:
-- `e` opens the external editor for the selected bundle part, script, `Prompt`, `Reasoning`, or result; `m` opens `meta`; `E` and `Ctrl-E` are gone.
-- `*.orig` is created before the first change and dropped when the artifact ends unchanged; after an edit syntax (`bash -n`) and safety findings are re-evaluated and the `edited` mark is set.
-- There is no editing inside panels and no `Alternate Scroll` / editor terminal-mode code left outside `_ExternalEditorScreen`.
-- Unit tests for the removed editor are deleted; build and tests are green; the `README.md` hotkey table is updated.
-
----
-
+- ✅ [DONE] F179: Edit every artifact in the external editor and drop the built-in editor — *2026-12-27, Review pass: external-editor-only edits verified, built-in editor and E/Ctrl-E removed, reasoning sync covered by tests; build and 430 tests green* · depends: `F178`
 - ✅ [DONE] F178: Script laboratory: findings in the margin and part details — *2026-12-27, review passed: margin severity markers and Part log details verified; build and 441 tests green; safety.py and shell_lex.py untouched* · depends: `F177`
 - ✅ [DONE] F177: Bundle laboratory: sys/usr scope badges, summaries, and part details — *2026-12-27, review passed: scope badges, node summaries, delivery-ordered Order groups, and Part log details verified; build and 435 tests green; plain output unchanged* · depends: `F176`
 - ✅ [DONE] F176: Single-card inspector layout with a tab strip and goto — *2026-12-27, review passed: single-card tab strip, goto, expand, config removal verified; build and 432 tests green* · depends: `F175`
