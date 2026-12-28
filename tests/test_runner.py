@@ -1760,6 +1760,18 @@ class TestStepInterrupt(RunBlockTestCase):
                 self.assertLess(elapsed, 5.0)
                 self.assertEqual(self.mod.read_step_meta(step_dir)["outcome"], "interrupted")
 
+    def test_stopped_step_is_continued_and_stops_within_grace(self):
+        script = (
+            'echo before\np=$PPID\n( sleep 0.3; kill -INT "$p" ) &\n'
+            'kill -STOP $$\nsleep 30\necho after\n'
+        )
+        rc, elapsed, step_dir = self._run_step("1", script, 60000)
+        self.assertEqual(rc, 130)
+        self.assertLess(elapsed, 5.0)
+        self.assertEqual(self.mod.read_step_meta(step_dir)["outcome"], "interrupted")
+        out = (step_dir / "out").read_text(encoding="utf-8")
+        self.assertEqual((out.count("before"), out.count("after")), (1, 0))
+
     def test_step_ended_by_sigint_is_interrupted(self):
         rc, _, step_dir = self._run_step("1", "echo self\nkill -INT $$\n", 5000)
         self.assertEqual(rc, 130)

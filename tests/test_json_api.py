@@ -504,6 +504,33 @@ class JsonStepExecutionTests(RunBlockTestCase):
         self.assertEqual((doc["outcome"], doc["exit_code"]), ("interrupted", 130))
         self.assertEqual(doc["output"].count("before"), 1)
 
+    def test_json_out_sigint_at_start_step_and_reopen_cards(self):
+        self._start()
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        tty_w = io.StringIO()
+        tty_w.close = lambda: None  # type: ignore[method-assign]
+        for name, step, completed in (("start step", "1", False), ("reopen", "2", True)):
+            with self.subTest(name):
+                if completed:
+                    self.mod.set_session_completed(self.tmp / "s1", note="done")
+                path = self.tmp / f"{step}.json"
+                with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+                     unittest.mock.patch.object(self.mod, "auto_confirm_reopen", return_value=False), \
+                     unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO(""))), \
+                     unittest.mock.patch.object(self.mod, "read_confirm_key", side_effect=KeyboardInterrupt), \
+                     unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 30))), \
+                     unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+                    rc = self.mod.run_step_json_out(
+                        f"s1/{step}", str(path), lambda: self.mod.cmd_normal(f"s1/{step}", "echo ran\n")
+                    )
+                self.assertEqual(rc, 130)
+                doc = json.loads(path.read_text(encoding="utf-8"))
+                self.assertFalse(doc["ok"])
+                self.assertEqual((doc["outcome"], doc["exit_code"]), ("aborted", 130))
+                self.assertEqual(doc["output"].count("NOT RUN"), 1)
+                self.assertEqual(doc["output"].count("ran"), 0)
+
     def test_headless_failure_and_syntax_error(self):
         self._start()
         self._propose("echo boom; exit 3\n")

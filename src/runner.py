@@ -1246,6 +1246,7 @@ class _StepExecution:
                 os.write(self._wake_w, b"\0")
 
     def _signal_group(self, sig: int) -> None:
+        """Signal the step group; SIGCONT follows SIGINT and SIGTERM so a stopped (Ctrl+Z) step handles them."""
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(self.proc.pid, sig)
             if sig != signal.SIGKILL:

@@ -1,6 +1,6 @@
 ### 🔎 [REVIEW] F193: Interrupt a running step on SIGINT without losing the captured output
 
-> - **Note:** SIGINT stops the step process group via SIGINT/SIGTERM/SIGKILL ladder (interrupt_grace_ms); outcome interrupted with captured output in END STEP and JSON
+> - **Note:** Stopped (Ctrl+Z) steps get SIGCONT after SIGINT/SIGTERM; second-SIGINT wording explicit; --json-out at START STEP and reopen pinned by tests
 
 Problem: a tool bridge stops a hung step by sending SIGINT only to the `run`
 process of the step, not to the terminal process group. The step child is
