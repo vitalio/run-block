@@ -1,3 +1,56 @@
+### ✅ [DONE] F193: Interrupt a running step on SIGINT without losing the captured output
+
+> - **Note:** 2026-12-28, review passed: SIGINT ladder, interrupted outcome, JSON and END STEP behavior verified; build and 469 tests pass
+
+Problem: a tool bridge stops a hung step by sending SIGINT only to the `run`
+process of the step, not to the terminal process group. The step child is
+spawned by `subprocess.Popen` in `_StepExecution` (`src/runner.py`) without its
+own process group, so its processes get no signal. With `--json-out` only
+`KeyboardInterrupt` is caught (`src/json_api.py`), and the document records
+`aborted` without the execution result.
+
+Required behavior:
+- The step runs in its own process group. While the step runs, that group is
+  the terminal foreground group (`tcsetpgrp`) when the child inherits the TTY,
+  so steps reading the terminal do not get `SIGTTIN`; the terminal foreground
+  is handed back to `run` after the step.
+- On the first SIGINT during execution `run` sends SIGINT to the step group,
+  then after the grace period SIGTERM, then after the same period SIGKILL. A
+  second SIGINT skips the grace period.
+- Grace period setting `interrupt_grace_ms` / `RUN_BLOCK_INTERRUPT_GRACE_MS`
+  in `_SETTING_SPECS` (`src/config.py`): non-negative integer, one canonical
+  default of 3000; `0` means SIGKILL immediately. It is not added to
+  `PROJECT_SETTING_ALLOWLIST` (a project `.run-block.json` cannot set it).
+- New step outcome `interrupted` (exit code 130) in `STEP_OUTCOMES`
+  (`src/session_meta.py`), distinct from `failed` and `aborted`. It is recorded
+  when `run` received SIGINT during execution or the step ended by SIGINT.
+  Stats, `inspect_cmd.py`, `fix.py`, `ui_layout.py`, and `ui_ribbon.py` show it.
+- `END STEP` shows the output captured so far and is confirmed as usual;
+  `auto_confirm_end_bytes` never auto-confirms an interrupted step.
+- `--json-out` and `--json` carry `outcome: "interrupted"` and the captured
+  output (`step_result_doc` in `src/json_api.py`).
+- SIGINT at `START STEP` or the reopen card cancels as Ctrl+C does today
+  (`not-run`). SIGINT at `END STEP` confirms the handoff like Enter.
+- `--help` (`src/header.py`) and `README.md` (options and settings tables)
+  document the SIGINT behavior, the grace setting, and the process-group
+  limitation (processes that call `setsid` leave the group).
+
+Acceptance criteria:
+- A step `sleep 300` run interactively with `--json-out` stops within the
+  grace period after `kill -INT <run pid>`; no `sleep` process survives,
+  `END STEP` shows, and the JSON has `outcome: "interrupted"` and the output.
+- The same holds with `--headless --json`, without the card.
+- A second SIGINT skips the grace period; `interrupt_grace_ms=0` kills at once.
+- A step reading the inherited terminal still works interactively.
+- Unit tests cover the outcome, the JSON documents, the END STEP auto-confirm
+  exclusion, and the allowlist exclusion, using a small grace value.
+- `python3 build.py && python3 build.py --check` and
+  `python3 -m unittest discover -s tests` pass.
+
+- Bump: MINOR
+
+---
+
 ### ✅ [DONE] B63: Render prompt.md on NOT RUN and SYNTAX ERROR inline cards
 
 > - **Note:** 2026-12-28, review passed: prompt section and stats shared via helper on NOT RUN/SYNTAX ERROR cards; tests and build check pass
@@ -317,24 +370,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F175: Remove the Actions dialogue, paste queue, and held alternate screen
-
-> - **Depends on:** `F174`
-> - **Note:** 2026-12-27, Review passed: Actions dialogue, paste queue, held alternate screen removed; build, --check and 428 tests green; no stale references. Dead clipboard_reply_error tracked in F190.
-
-Implements decisions 2, 6, and 7 of `docs/adr/0004-two-card-tui-layout.md`.
-
-Files and symbols: delete `src/ui_dialogue.py` (move `payload_stats`, `large_output_warning`, `large_copy_prompt` next to the `c` copy code first), `RIBBON_PANELS` `a(ctions)` and `Actions` focus in `src/ui_ribbon.py`, `action_pill_rows()` and the status badge `phase_badge()` / `ribbon_workflow_status()` in `src/ui_layout.py` and `src/ui_ribbon.py`, `fullscreen_handoff()`, `queue_pasted_reply()` and the held-screen branches in `src/ui_prompt.py`, `main_screen_write()` / `alt_screen_held()` in `src/ui_pager.py`, `src/runner.py`, `src/fix.py`, the `dialogue` argument of `_show_info_view()` / `_show_info_fullscreen()`, `src/ui_history.py`.
-
-Acceptance criteria:
-- `i` enters the alternate screen and leaving restores the main buffer; inline cards are redrawn normally and nothing is held or swallowed.
-- The fullscreen view has no choices: no `Copy`, `Paste from clipboard`, `Append`/`Overwrite`, and no conflict handling; the inline cards keep their own choices and `run -r` / `-rc` pasted replies are unaffected.
-- `c` (copy the current file) and its large-copy confirmation, and the `Leave fullscreen TUI?` confirmation, keep working.
-- `F169` is canceled (its target is gone); no clipboard utility is probed from the fullscreen view.
-- Dead tests removed; build, `--check`, and unit tests are green.
-
----
-
+- ✅ [DONE] F175: Remove the Actions dialogue, paste queue, and held alternate screen — *2026-12-27, Review passed: Actions dialogue, paste queue, held alternate screen removed; build, --check and 428 tests green; no stale references. Dead clipboard_reply_error tracked in F190.* · depends: `F174`
 - ❌ [CANCELED] F189: Unused clipboard_reply_error after Actions dialogue removal — *2026-12-27, duplicate of F190*
 - ✅ [DONE] L5: Review AGENTS.md: remove implementation details — *2026-12-27, Review passed: AGENTS.md reduced to invariants, rationale in ADR 0006, denylist rule removed; build, 443 tests, todo --check green. No release: AGENTS.md is not a shipped deliverable* · depends: `D14`
 - ✅ [DONE] F174: Remove in-place fullscreen execution and live step state — *2026-12-27, review passed: fullscreen view never spawns steps; build, build --check, 443 tests, denylist grep clean* · depends: `D13`

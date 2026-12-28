@@ -1,56 +1,3 @@
-### 🔎 [REVIEW] F193: Interrupt a running step on SIGINT without losing the captured output
-
-> - **Note:** Stopped (Ctrl+Z) steps get SIGCONT after SIGINT/SIGTERM; second-SIGINT wording explicit; --json-out at START STEP and reopen pinned by tests
-
-Problem: a tool bridge stops a hung step by sending SIGINT only to the `run`
-process of the step, not to the terminal process group. The step child is
-spawned by `subprocess.Popen` in `_StepExecution` (`src/runner.py`) without its
-own process group, so its processes get no signal. With `--json-out` only
-`KeyboardInterrupt` is caught (`src/json_api.py`), and the document records
-`aborted` without the execution result.
-
-Required behavior:
-- The step runs in its own process group. While the step runs, that group is
-  the terminal foreground group (`tcsetpgrp`) when the child inherits the TTY,
-  so steps reading the terminal do not get `SIGTTIN`; the terminal foreground
-  is handed back to `run` after the step.
-- On the first SIGINT during execution `run` sends SIGINT to the step group,
-  then after the grace period SIGTERM, then after the same period SIGKILL. A
-  second SIGINT skips the grace period.
-- Grace period setting `interrupt_grace_ms` / `RUN_BLOCK_INTERRUPT_GRACE_MS`
-  in `_SETTING_SPECS` (`src/config.py`): non-negative integer, one canonical
-  default of 3000; `0` means SIGKILL immediately. It is not added to
-  `PROJECT_SETTING_ALLOWLIST` (a project `.run-block.json` cannot set it).
-- New step outcome `interrupted` (exit code 130) in `STEP_OUTCOMES`
-  (`src/session_meta.py`), distinct from `failed` and `aborted`. It is recorded
-  when `run` received SIGINT during execution or the step ended by SIGINT.
-  Stats, `inspect_cmd.py`, `fix.py`, `ui_layout.py`, and `ui_ribbon.py` show it.
-- `END STEP` shows the output captured so far and is confirmed as usual;
-  `auto_confirm_end_bytes` never auto-confirms an interrupted step.
-- `--json-out` and `--json` carry `outcome: "interrupted"` and the captured
-  output (`step_result_doc` in `src/json_api.py`).
-- SIGINT at `START STEP` or the reopen card cancels as Ctrl+C does today
-  (`not-run`). SIGINT at `END STEP` confirms the handoff like Enter.
-- `--help` (`src/header.py`) and `README.md` (options and settings tables)
-  document the SIGINT behavior, the grace setting, and the process-group
-  limitation (processes that call `setsid` leave the group).
-
-Acceptance criteria:
-- A step `sleep 300` run interactively with `--json-out` stops within the
-  grace period after `kill -INT <run pid>`; no `sleep` process survives,
-  `END STEP` shows, and the JSON has `outcome: "interrupted"` and the output.
-- The same holds with `--headless --json`, without the card.
-- A second SIGINT skips the grace period; `interrupt_grace_ms=0` kills at once.
-- A step reading the inherited terminal still works interactively.
-- Unit tests cover the outcome, the JSON documents, the END STEP auto-confirm
-  exclusion, and the allowlist exclusion, using a small grace value.
-- `python3 build.py && python3 build.py --check` and
-  `python3 -m unittest discover -s tests` pass.
-
-- Bump: MINOR
-
----
-
 ### 🎯 [NEXT] F188: Remove internal paths and names from the full history
 
 > - **Depends on:** `F187`
@@ -150,3 +97,9 @@ Acceptance criteria:
 
 - Explore an optional pre-flight simulation mode (`src/config.py`, `src/runner.py`) that executes a candidate block inside a temporary lightweight `git worktree` (or isolated copy) before touching the main working tree.
 - Define how actual mutated files and diff summaries are presented in inline `START STEP` (`src/ui.py`, `src/safety.py`) and returned in pre-flight / proposed-step `--json` output (`D9`), how cleanup and non-Git fallbacks behave, and how to test safely in `tests/test_runner.py` and `tests/test_safety.py`.
+
+---
+
+### ⚪ [NEW] B64: Move test classes placed after the __main__ guard
+
+tests/test_runner.py (TestStepInterrupt), tests/test_session_meta.py (TestStepOutcomes) and tests/test_inspect_cmd.py (TestInterruptedStats) are defined after the `if __name__ == "__main__"` block, so they are skipped when a file is run directly. Move them above the guard; fold the inspect stats test into the existing suite class.
