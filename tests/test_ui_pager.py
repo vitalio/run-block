@@ -155,6 +155,31 @@ class TestUiPager(RunBlockTestCase):
                 enter, leave = "\033[?1049h\033[?25l" + on, off + "\033[?25h\033[?1049l"
                 self.assertEqual(buf.getvalue(), enter + leave + enter + leave)
 
+    def test_nested_alt_screen_restores_original_suspend_handler(self):
+        sig = signal.SIGTSTP
+        orig = signal.getsignal(sig)
+        buf = io.StringIO()
+        self.mod.alt_screen_enter(buf)
+        outer = signal.getsignal(sig)
+        self.mod.alt_screen_enter(buf)
+        inner = signal.getsignal(sig)
+        self.assertTrue(callable(inner) and inner is not orig)
+        self.assertEqual(self.mod._SCREEN_STATE["prev_tstp"], (sig, orig))
+        self.mod.alt_screen_release(buf)
+        self.assertIsNot(signal.getsignal(sig), orig)
+        self.assertTrue(callable(outer) and outer is not orig)
+        self.mod.alt_screen_release(buf)
+        self.assertEqual(signal.getsignal(sig), orig)
+        self.assertIsNone(self.mod._SCREEN_STATE["prev_tstp"])
+        self.assertEqual(self.mod._SCREEN_STATE["depth"], 0)
+
+    def test_unmatched_alt_screen_release_keeps_depth_at_zero(self):
+        sig = signal.SIGTSTP
+        orig = signal.getsignal(sig)
+        self.mod.alt_screen_release(io.StringIO())
+        self.assertEqual(self.mod._SCREEN_STATE["depth"], 0)
+        self.assertEqual(signal.getsignal(sig), orig)
+
     def test_read_pager_key_falls_back_to_line_parsing(self):
         self.assertEqual(self.mod._read_pager_key(io.StringIO("j\n")), "down")
         self.assertEqual(self.mod._read_pager_key(io.StringIO("")), "back")

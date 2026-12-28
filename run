@@ -7552,8 +7552,9 @@ _MOUSE_ON = "\033[?1000h\033[?1006h"
 _MOUSE_OFF = "\033[?1006l\033[?1000l"
 _SCREEN_ENTER = "\033[?1049h\033[?25l"
 _SCREEN_LEAVE = "\033[?25h\033[?1049l"
-# Pointer mode chosen when the alternate screen was entered, and the SIGTSTP handler it replaced.
-_SCREEN_STATE: dict[str, object] = {"mouse": False, "prev_tstp": None}
+# Pointer mode chosen when the alternate screen was entered, the SIGTSTP handler the outermost enter
+# replaced, and the alt_screen_enter nesting depth.
+_SCREEN_STATE: dict[str, object] = {"mouse": False, "prev_tstp": None, "depth": 0}
 
 
 def screen_input_on() -> str:
@@ -7585,7 +7586,8 @@ def _install_suspend_handler(tty_w) -> None:
         prev = signal.signal(sig, on_suspend)
     except (ValueError, OSError):
         return
-    _SCREEN_STATE["prev_tstp"] = (sig, prev)
+    if _SCREEN_STATE["prev_tstp"] is None:
+        _SCREEN_STATE["prev_tstp"] = (sig, prev)
 
 
 def _restore_suspend_handler() -> None:
@@ -7605,12 +7607,19 @@ def alt_screen_enter(tty_w) -> None:
     _SCREEN_STATE["mouse"] = mouse_enabled()
     tty_w.write(_SCREEN_ENTER + screen_input_on())
     tty_w.flush()
+    _SCREEN_STATE["depth"] = int(_SCREEN_STATE.get("depth", 0)) + 1
     _install_suspend_handler(tty_w)
 
 
 def alt_screen_release(tty_w) -> None:
-    """Leave the alternate screen; the main buffer comes back untouched."""
-    _restore_suspend_handler()
+    """Leave the alternate screen; the main buffer comes back untouched.
+
+    Only the outermost release restores the SIGTSTP handler saved before the first enter.
+    """
+    depth = max(int(_SCREEN_STATE.get("depth", 0)) - 1, 0)
+    _SCREEN_STATE["depth"] = depth
+    if depth == 0:
+        _restore_suspend_handler()
     tty_w.write(screen_input_off() + _SCREEN_LEAVE)
     tty_w.flush()
 
