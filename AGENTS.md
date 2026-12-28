@@ -83,8 +83,9 @@ rules are loaded via `.context.bundle`.
   in brackets: `[Y/n]` for safe actions, `[y/n]` with no default for
   dangerous ones; `[y/N]` is never used. Never spell keys out on the prompt
   line.
-- Inline cards never draw a right border and never watch window resize;
-  fullscreen views handle resize.
+- Inline cards draw no right border in the default open mode; the opt-in
+  full-frame mode draws one using the terminal width at render time.
+  Inline cards never watch window resize; fullscreen views handle resize.
 
 ## Verification
 

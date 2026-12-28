@@ -1,4 +1,6 @@
-### 🎯 [NEXT] L8: Allow a right border on inline cards in full-frame mode
+### 🔎 [REVIEW] L8: Allow a right border on inline cards in full-frame mode
+
+> - **Note:** AGENTS.md invariant now allows a right border in the opt-in full-frame mode and keeps no resize watching; ADR sync tracked in D15
 
 Problem: the invariant "Inline cards never draw a right border and never watch window resize" in `AGENTS.md` forbids the opt-in full-frame card mode.
 Outcome: the invariant states that inline cards have no right border in the default open mode and that the full-frame mode draws one using the terminal width at render time; inline cards still never watch window resize.
@@ -38,9 +40,20 @@ Agreed scope (names): the owner's list of internal tool names was checked agains
 
 ---
 
-### 🎯 [NEXT] F192: Add full-frame mode for inline cards via card_frame setting
+### 🎯 [NEXT] D15: Revise ADR 0004 inline card layout for the opt-in full-frame mode
 
 > - **Depends on:** `L8`
+
+Problem: the "Inline cards" section of `docs/adr/0004-two-card-tui-layout.md` states that inline cards never have a right border, right corner, or right padding at any terminal width, which contradicts the planned opt-in full-frame mode and the updated `AGENTS.md` invariant.
+Outcome: the section keeps the open-right layout as the default, records the opt-in full-frame mode that draws a right border using the terminal width at render time, and keeps the rejection of resize watching and in-place redraw on resize.
+Acceptance criteria:
+- `docs/adr/0004-two-card-tui-layout.md` no longer contradicts a full-frame inline card mode and still rejects resize watching for inline cards.
+
+---
+
+### 🎯 [NEXT] F192: Add full-frame mode for inline cards via card_frame setting
+
+> - **Depends on:** `L8`, `D15`
 
 Problem: inline cards draw only top, left and bottom rules; some frontends need a fully enclosed card.
 Outcome: a new setting `card_frame` (env `RUN_BLOCK_CARD_FRAME`, values `open` and `full`, default `open`) is registered in the settings table in `src/config.py` with env > user config > default precedence and is not accepted from the project `.run-block.json`. In `full` mode inline cards drawn in `src/ui.py` (and the matching info card in `src/ui_info.py`) get a complete frame on all four sides, with the right border placed using the terminal width at render time; no resize handling is added, and already printed cards are not redrawn. Plain `<step>/out`, clipboard copies and `tool_result` payloads stay unchanged and free of ANSI escapes. Invalid values fail explicitly like other enum settings.
