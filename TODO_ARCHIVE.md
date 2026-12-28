@@ -1,3 +1,25 @@
+### ✅ [DONE] B63: Render prompt.md on NOT RUN and SYNTAX ERROR inline cards
+
+> - **Note:** 2026-12-28, review passed: prompt section and stats shared via helper on NOT RUN/SYNTAX ERROR cards; tests and build check pass
+
+Problem: only the END STEP inline card body (`_build_end_step_lines` in `src/ui.py`) renders the step Prompt section and counts `prompt.md` in its stats; NOT RUN and SYNTAX ERROR cards (built in `src/runner.py` with `extra_lines`, sourced from `<step>/error` and `<step>/out`) now let `p` edit `<step>/prompt.md` and send it with the copied output, but the card shows neither the prompt text nor its size. Impact: the operator cannot see what will be sent with the output without opening the editor or the fullscreen view.
+
+Outcome: when `<step>/prompt.md` is non-empty, NOT RUN and SYNTAX ERROR inline cards include the prompt size in their `Stats:` line and show a `Prompt (<stats>):` section with a text preview after the detail lines, matching END STEP.
+
+Affected: `build_box_body_lines` in `src/ui.py` (reuse a shared helper with `_build_end_step_lines` instead of duplicating the prompt rendering; `step_prompt_path` already resolves both `out` and `error`).
+
+Acceptance criteria:
+- NOT RUN and SYNTAX ERROR cards with a non-empty `prompt.md` show the Prompt section and count the prompt in `Stats:`.
+- With an empty or missing `prompt.md`, both cards render exactly as before.
+- After editing the prompt via `p`, the redrawn card shows the updated prompt text.
+- `<step>/out` and clipboard copies stay free of ANSI escapes.
+- Tests in `tests/test_ui.py` and `tests/test_ui_prompt.py` cover the cases above.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Bump: PATCH
+
+---
+
 ### ✅ [DONE] B62: Make p edit the existing prompt on START SESSION and step cards instead of appending
 
 > - **Note:** 2026-12-28, review passed: p edits the root user Prompt part in place and step result cards edit prompt.md; build, check and 455 tests pass
@@ -313,14 +335,7 @@ Acceptance criteria:
 
 ---
 
-### ❌ [CANCELED] F189: Unused clipboard_reply_error after Actions dialogue removal
-
-> - **Note:** 2026-12-27, duplicate of F190
-
-clipboard_reply_error() in src/reply.py has no callers outside tests since the fullscreen Paste choice was removed (F175). Decide whether to delete it with its tests or reuse it for run -r validation.
-
----
-
+- ❌ [CANCELED] F189: Unused clipboard_reply_error after Actions dialogue removal — *2026-12-27, duplicate of F190*
 - ✅ [DONE] L5: Review AGENTS.md: remove implementation details — *2026-12-27, Review passed: AGENTS.md reduced to invariants, rationale in ADR 0006, denylist rule removed; build, 443 tests, todo --check green. No release: AGENTS.md is not a shipped deliverable* · depends: `D14`
 - ✅ [DONE] F174: Remove in-place fullscreen execution and live step state — *2026-12-27, review passed: fullscreen view never spawns steps; build, build --check, 443 tests, denylist grep clean* · depends: `D13`
 - ✅ [DONE] D14: Record rationale of AGENTS.md invariants in one ADR — *2026-12-27, ADR 0006 records rationale for static risk triage vs sandbox, session lifecycle, and bundle transport headers; gaps marked not recorded*
