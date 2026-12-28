@@ -1,3 +1,27 @@
+### ✅ [DONE] B61: Theme roles for runner progress line colors
+
+> - **Depends on:** `F191`
+> - **Note:** 2026-12-28, Review passed: progress lines use muted/err theme roles, plain without color, tests and build green
+
+Problem: `src/runner.py` hardcodes SGR codes in its step progress lines (`\x1b[90m` for the step banner and for successful done lines, `\x1b[31m` for failed done lines) instead of using the `muted` and `err` roles of `THEME_PALETTE` in `src/ui_layout.py`.
+
+Context: found while moving `src/ui.py` card colors to theme roles; `src/runner.py` was outside the `src/ui_*.py` modules covered by that palette work.
+
+Impact: on TrueColor and 256-color terminals the step progress lines keep basic 16-color codes and can drift from the `muted` / `err` roles.
+
+Files and symbols: `src/runner.py` (`_format_step_banner`, `_format_step_done`), `THEME_PALETTE`, `theme_paint` and `theme_style` in `src/ui_layout.py` (listed before `src/runner.py` in `MODULE_ORDER` of `build.py`), `tests/test_runner.py`.
+
+Acceptance criteria:
+- The step banner and successful done lines use the `muted` role, and failed done lines use the `err` role; `src/runner.py` contains neither `\x1b[90m` nor `\x1b[31m`.
+- When `_use_color()` in `src/ui.py` is false (`NO_COLOR` set, `TERM=dumb`, or the stream is not a TTY), the lines stay plain exactly as before; at TrueColor depth they carry the TrueColor SGR of the role.
+- The reset sequence and the cursor-control prefix of collapsed done lines are unchanged.
+- A test in `tests/test_runner.py` covers the role colors for banner, successful done, and failed done lines.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` are green.
+
+- Bump: PATCH
+
+---
+
 ### ✅ [DONE] B60: Restore the previous SIGTSTP handler across nested alt_screen_enter calls
 
 > - **Note:** 2026-12-28, review passed: nested enters keep the first saved handler, outermost release restores it, tests cover nesting and unmatched release
@@ -324,23 +348,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F185: Align interactive card prompts with the unified [Y/n] / [y/n] format
-
-> - **Depends on:** `L6`
-> - **Note:** 2026-12-27, Review passed: unified [Y/n] / [y/n] prompts, Enter ignored on dangerous confirmations, tests and README aligned
-
-Problem: card prompt lines differ in structure and dangerous confirmations use `[y/N]`, which lets Enter pick a default for destructive actions.
-Outcome: every interactive card prompt follows the invariant from `AGENTS.md`: `-> <Question>? [Y/n] · <action>/<action>:` for safe actions and `[y/n]` without a default for dangerous ones (`CLEAN SESSIONS` archive/purge, `Discard unsaved changes?`, `START STEP` with safety warnings). Extra actions sit after `·`, never inside the brackets. Enter is ignored on `[y/n]` prompts; EOF and non-interactive input still cancel rather than answer.
-Files and symbols: `src/ui.py` (`_clipboard_prompt_line()` and other prompt-line builders), `src/ui_prompt.py`, `src/ui_editor.py` (discard confirmation), `src/ui_dialogue.py`, `src/cli.py` (`--clean` confirmation), `README.md` (interactive prompt table), `tests/`. Modal TUI confirmations (`view.confirm`) are reviewed for the same rule.
-Acceptance criteria:
-- Every card prompt line matches the unified format; tests assert the exact lines for `START SESSION`, `START STEP` (clean and warning), `END STEP`, `CLEAN SESSIONS`, and the discard confirmation.
-- `[y/n]` prompts ignore Enter and require an explicit `y` or `n`; EOF and non-interactive input cancel.
-- `README.md` prompt table matches the new lines.
-- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` are green.
-- Bump: PATCH
-
----
-
+- ✅ [DONE] F185: Align interactive card prompts with the unified [Y/n] / [y/n] format — *2026-12-27, Review passed: unified [Y/n] / [y/n] prompts, Enter ignored on dangerous confirmations, tests and README aligned* · depends: `L6`
 - ✅ [DONE] L6: Define the unified interactive prompt format in AGENTS.md — *2026-12-27, review passed: AGENTS.md states the unified prompt line invariant without contradictions; docs-only change, no release*
 - ✅ [DONE] B58: Make n cancel the session start at the START SESSION card with --confirm — *2026-12-27, review passed: n/no/q cancel with --confirm, prompt uses [Y/n] convention; tests green in a clean env*
 - ✅ [DONE] B57: Make the compound parity test independent of the bash version — *2026-12-25, Review pass: wrapper ${V:-$(...)} is valid in every bash; 440 tests and build check pass locally on bash 5.2.21. Runner CI not reachable offline; verified by the tag push.* · depends: `F184`

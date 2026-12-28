@@ -1,27 +1,3 @@
-### 🔎 [REVIEW] B61: Theme roles for runner progress line colors
-
-> - **Depends on:** `F191`
-> - **Note:** Runner progress lines use muted/err theme roles via theme_paint; role colors covered in tests
-
-Problem: `src/runner.py` hardcodes SGR codes in its step progress lines (`\x1b[90m` for the step banner and for successful done lines, `\x1b[31m` for failed done lines) instead of using the `muted` and `err` roles of `THEME_PALETTE` in `src/ui_layout.py`.
-
-Context: found while moving `src/ui.py` card colors to theme roles; `src/runner.py` was outside the `src/ui_*.py` modules covered by that palette work.
-
-Impact: on TrueColor and 256-color terminals the step progress lines keep basic 16-color codes and can drift from the `muted` / `err` roles.
-
-Files and symbols: `src/runner.py` (`_format_step_banner`, `_format_step_done`), `THEME_PALETTE`, `theme_paint` and `theme_style` in `src/ui_layout.py` (listed before `src/runner.py` in `MODULE_ORDER` of `build.py`), `tests/test_runner.py`.
-
-Acceptance criteria:
-- The step banner and successful done lines use the `muted` role, and failed done lines use the `err` role; `src/runner.py` contains neither `\x1b[90m` nor `\x1b[31m`.
-- When `_use_color()` in `src/ui.py` is false (`NO_COLOR` set, `TERM=dumb`, or the stream is not a TTY), the lines stay plain exactly as before; at TrueColor depth they carry the TrueColor SGR of the role.
-- The reset sequence and the cursor-control prefix of collapsed done lines are unchanged.
-- A test in `tests/test_runner.py` covers the role colors for banner, successful done, and failed done lines.
-- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` are green.
-
-- Bump: PATCH
-
----
-
 ### ⚪ [NEW] D4: Design workspace state fingerprinting and drift detection across steps
 
 > - **Depends on:** `F92`, `F93`, `D9`, `F168`
