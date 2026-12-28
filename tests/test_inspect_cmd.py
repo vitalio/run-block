@@ -653,11 +653,10 @@ class TestInspectCmd(RunBlockTestCase):
         self.assertFalse((self.tmp / "s_int").exists())
         self.assertTrue(arch_int.is_file())
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-class TestInterruptedStats(RunBlockTestCase):
     def test_stats_line_counts_interrupted_steps(self):
         lines = self.mod._session_stats_lines({"stats": {"steps": 2, "ok": 1, "interrupted": 1}})
         self.assertEqual(lines[0], "Steps: 2 (1 ok, 1 interrupted)")
+
+
+if __name__ == "__main__":
+    unittest.main()

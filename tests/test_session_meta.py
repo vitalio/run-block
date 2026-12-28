@@ -501,10 +501,6 @@ class TestSessionMeta(RunBlockTestCase):
         self.assertEqual(self.mod._stream_bundle_header_lines(iter(unsep_mid.splitlines())), [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestStepOutcomes(RunBlockTestCase):
     def test_interrupted_outcome_counts_and_status(self):
         sdir = self.mod.start_session("s8")
@@ -520,3 +516,7 @@ class TestStepOutcomes(RunBlockTestCase):
         step_dir.mkdir()
         self.mod.write_step_meta(step_dir, duration_ms=10, exit_code=130, outcome="interrupted")
         self.assertEqual(self.mod.read_step_meta(step_dir)["outcome"], "interrupted")
+
+
+if __name__ == "__main__":
+    unittest.main()

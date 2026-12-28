@@ -1707,10 +1707,6 @@ class TestRepeatedMarkersAndFunctionProgress(RunBlockTestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestStepInterrupt(RunBlockTestCase):
     """SIGINT during execution: own process group, signal ladder, interrupted outcome."""
 
@@ -1789,3 +1785,7 @@ class TestStepInterrupt(RunBlockTestCase):
         pgids = [ln.strip() for ln in out.splitlines() if ln.strip().isdigit()]
         self.assertEqual(len(pgids), 1)
         self.assertNotEqual(int(pgids[0]), os.getpgrp())
+
+
+if __name__ == "__main__":
+    unittest.main()
