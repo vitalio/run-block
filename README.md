@@ -222,7 +222,7 @@ actions follow `·` (for example `[Y/n] · p(rompt)/i(nfo):`); EOF cancels.
 | :--- | :--- |
 | `Enter` / `y` | Accept the uppercase default action (run clean step or copy output/bundle to clipboard) |
 | `n` / `Esc` | Cancel or skip the current prompt without proceeding |
-| `p` (`p(rompt)`) | `END STEP`: open `<step>/prompt.md` in `$VISUAL`/`$EDITOR` (created on first use, re-edited on later presses, removed when saved empty); other cards: open a temporary `.md` file and append saved text to `===== Prompt =====` in `<session>/0` or step `out` (preserving `0.orig` / `out.orig`) |
+| `p` (`p(rompt)`) | `START SESSION`: open `$VISUAL`/`$EDITOR` prefilled with the trailing root user `Prompt` part of `<session>/0`; the saved text replaces that part in `<session>/0` and `0.raw` (preserving `0.orig`), an empty save removes the part, an unchanged save writes nothing, and upstream prompt parts are never shown or edited; `END STEP`, `NOT RUN`, `SYNTAX ERROR`: open `<step>/prompt.md` (created on first use, re-edited on later presses, removed when saved empty) without modifying `<step>/out`, and copies or model handoff send the output plus `prompt.md` |
 | `c` (`C(opy)`) | `START STEP` conflict: copy the existing step `out` (plus `prompt.md`) to the clipboard without running the block (default on `Enter`) |
 | `a` (`a(ppend)`) | `START STEP` conflict: run the block as the next free `<session>/<step>` at the session end and record a renumber notice in `out` |
 | `o` (`o(verwrite)`) | `START STEP` conflict: clear the existing step artifacts and run the block in its place |
@@ -247,7 +247,7 @@ actions follow `·` (for example `[Y/n] · p(rompt)/i(nfo):`); EOF cancels.
 | `n` / `N` | `PART` / `BUNDLE` viewer | Step forward or backward across sequential numbered rows `1..M` |
 | `e` (`e(dit)`) | `START SESSION` / step `i(nfo)` | Open the focused artifact in the external editor (`RUN_BLOCK_EDITOR`, `VISUAL`, or `EDITOR`) without leaving the alternate screen and re-parse it in place: `<session>/0.raw` with boundary markup and `0.orig` (bundle parts and `PART` views), `block.sh` with `block.orig.sh` (`s(cript)` and operation views), `plan.md` with `plan.md.orig` (`r(easoning)`; the step `meta.json` reasoning follows the edit), `out` with `out.orig` (`r(esult)`), and `prompt.md` with `prompt.md.orig` (`p(rompt)`); the `*.orig` backup is written only when the artifact changed, an edit re-evaluates the safety findings and sets the `edited` mark, and an edited script is re-checked with `bash -n` before it runs; there is no editing inside panels |
 | `s` (`s(cript)`) / `o` (`o(utput)`) | Non-step `i(nfo)` views (`SESSION COMPLETED`) | Edit the saved block script or captured step output in the external editor (preserving `*.orig` backups and updating stats) |
-| `p` (`p(rompt)`), `e` | `Step 0` card | `p` focuses `p(rompt)` (the trailing root user `Prompt` fragment of `<session>/0`); `e` there appends a prompt note via `$VISUAL`/`$EDITOR` and recalculates token stats |
+| `p` (`p(rompt)`), `e` | `Step 0` card | `p` focuses `p(rompt)` (the trailing root user `Prompt` fragment of `<session>/0`); `e` there edits that prompt in place via `$VISUAL`/`$EDITOR` (prefilled with its text; an empty save removes it) and recalculates token stats |
 | `p` (`p(rompt)`), `e` | `Step #: Output` card | `p` focuses `p(rompt)`; `e` there creates or edits `<step>/prompt.md` in the external editor (a new prompt left empty is not saved) |
 | `m` (`m(eta)`) | All `i(nfo)` views | Open `<session>/meta.json` (`START SESSION`) or `<session>/<step>/meta.json` (step cards) in `$VISUAL`/`$EDITOR` |
 | `y` / `c` / `Enter` | `Step 0` and `Step #: Output` cards | Copy `<session>/0`, or `out` plus `prompt.md`, to the clipboard in place with a toast and keep the TUI open; above 100 KB the copy first asks `Large output (<size>). Copy full output anyway?`, and `y` / `Enter` confirm a modal Bottom Bar confirmation (`[ Yes (y/Enter) ] [ No (n/Esc) ]`) |
@@ -293,10 +293,11 @@ actions follow `·` (for example `[Y/n] · p(rompt)/i(nfo):`); EOF cancels.
   kinds `rule`, `file`, `cmd`, and `prompt` and carry `"scope": "system" | "user"`
   (defaulting `rule` and legacy root `AGENTS.md` parts to `"system"`, and
   `===== Session =====` plus `cmd`, other `file`, and `prompt` parts to `"user"`). Repeatable
-  `-p`/`--prompt` text and interactive `p(rompt)` notes merge only into a
+  `-p`/`--prompt` text merges only into a
   trailing root user `prompt` fragment (`chain: []`, `name: "Prompt"`), or
-  append a new trailing root `Prompt` part after upstream producer `prompt`
-  fragments (such as `chain: ["vitalio/todo-md"]`), and any empty `prompt` fragment
+  appends a new trailing root `Prompt` part after upstream producer `prompt`
+  fragments (such as `chain: ["vitalio/todo-md"]`); interactive `p(rompt)` edits
+  replace or remove only that root fragment, and any empty `prompt` fragment
   raises a `fragment_empty` warning in `--bundle-plan` and `START SESSION`.
 - **Fragment deduplication & overlap warnings**: With a declared boundary,
   a fragment whose text (ignoring a leading `===== ... =====` header line and

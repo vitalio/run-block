@@ -192,25 +192,95 @@ def normalize_prompt_text(prompt: str | list[str] | tuple[str, ...] | None) -> s
     return "\n\n".join(cleaned)
 
 
-def _append_to_unframed_prompt_tail(
-    lines: list[str], start_idx: int, prompt_lines: list[str]
-) -> list[str] | None:
-    last_sec_idx: int | None = None
-    last_sec_title = ""
+def _trimmed_body_lines(raw_body: str) -> list[str]:
+    lines = (raw_body or "").replace("\r\n", "\n").splitlines()
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return lines
+
+
+def _is_prompt_header(match: re.Match[str] | None) -> bool:
+    return match is not None and match.group(1).strip().lower() == "prompt"
+
+
+def _unframed_prompt_slot(lines: list[str], start_idx: int) -> tuple[int, int, int, list[str]] | None:
+    last_sec: re.Match[str] | None = None
+    last_sec_idx = -1
     for idx in range(start_idx, len(lines)):
         m = SECTION_HEADER_RE.match(lines[idx].strip())
         if m:
-            last_sec_idx = idx
-            last_sec_title = m.group(1).strip().lower()
-    if last_sec_idx is None or last_sec_title != "prompt":
+            last_sec, last_sec_idx = m, idx
+    if not _is_prompt_header(last_sec):
         return None
-    trimmed = list(lines)
-    while trimmed and not trimmed[-1].strip():
-        trimmed.pop()
-    has_body = any(ln.strip() for ln in trimmed[last_sec_idx + 1 :])
-    if has_body:
-        return [*trimmed, "", *prompt_lines]
-    return [*trimmed[: last_sec_idx + 1], *prompt_lines]
+    return last_sec_idx, last_sec_idx + 1, len(lines), []
+
+
+def _framed_prompt_slot(lines: list[str], boundary: str) -> tuple[int, int, int, list[str]] | None:
+    esc = re.escape(boundary)
+    part_re = re.compile(rf"^\s*<!--\s*bundle:{esc}:part(?:\s+(\{{.*\}}))?\s*-->\s*$")
+    end_re = re.compile(rf"^\s*<!--\s*bundle:{esc}:end\s*-->\s*$")
+    end_idx = next((idx for idx in range(len(lines) - 1, -1, -1) if end_re.match(lines[idx])), None)
+    if end_idx is None:
+        return None
+    if any(ln.strip() for ln in lines[end_idx + 1 :]):
+        return _unframed_prompt_slot(lines, end_idx + 1)
+    part_idx: int | None = None
+    meta: dict[str, object] = {}
+    for idx in range(end_idx - 1, -1, -1):
+        m_part = part_re.match(lines[idx])
+        if m_part:
+            part_idx = idx
+            if m_part.group(1):
+                try:
+                    parsed = json.loads(m_part.group(1))
+                    if isinstance(parsed, dict):
+                        meta = parsed
+                except ValueError:
+                    pass
+            break
+    if part_idx is None or _fragment_meta_chain(meta):
+        return None
+    inner_idx = [j for j in range(part_idx + 1, end_idx) if lines[j].strip()]
+    m_inner_sec = SECTION_HEADER_RE.match(lines[inner_idx[0]].strip()) if inner_idx else None
+    prev_idx = next((j for j in range(part_idx - 1, -1, -1) if lines[j].strip()), None)
+    m_prev_sec = SECTION_HEADER_RE.match(lines[prev_idx].strip()) if prev_idx is not None else None
+    part_kind = normalize_fragment_kind(meta.get("kind"))
+    if not (
+        part_kind == "prompt"
+        or (part_kind in ("", "section") and (_is_prompt_header(m_inner_sec) or _is_prompt_header(m_prev_sec)))
+    ):
+        return None
+    body_start = inner_idx[0] + 1 if m_inner_sec is not None else part_idx + 1
+    body_end = max(body_start, inner_idx[-1] + 1 if inner_idx else part_idx + 1)
+    start = prev_idx if (m_inner_sec is None and prev_idx is not None and _is_prompt_header(m_prev_sec)) else part_idx
+    return start, body_start, body_end, [lines[end_idx]]
+
+
+def _root_prompt_slot(lines: list[str], boundary: str | None) -> tuple[int, int, int, list[str]] | None:
+    """Locate the trailing root user Prompt part of trimmed bundle lines.
+
+    Returns ``(start, body_start, body_end, suffix)``: ``lines[start:]`` is the whole part,
+    ``lines[body_start:body_end]`` its text below the section header, and ``suffix`` the lines
+    that close it (the part end marker); None when the bundle has no such part (upstream
+    prompt parts with a non-empty chain never qualify).
+    """
+    boundary_val = (boundary or "").strip()
+    return _framed_prompt_slot(lines, boundary_val) if boundary_val else _unframed_prompt_slot(lines, 0)
+
+
+def _with_new_prompt_part(lines: list[str], prompt_lines: list[str], boundary: str | None) -> list[str]:
+    boundary_val = (boundary or "").strip()
+    if boundary_val:
+        part_meta = json.dumps({"kind": "prompt", "name": "Prompt", "scope": "user"}, ensure_ascii=False)
+        block = [
+            f"<!-- bundle:{boundary_val}:part {part_meta} -->",
+            "===== Prompt =====",
+            *prompt_lines,
+            f"<!-- bundle:{boundary_val}:end -->",
+        ]
+    else:
+        block = ["===== Prompt =====", *prompt_lines]
+    return [*lines, "", *block] if lines else block
 
 
 def inject_embedded_prompt(
@@ -218,103 +288,48 @@ def inject_embedded_prompt(
     prompt: str | list[str] | tuple[str, ...] | None = None,
     boundary: str | None = None,
 ) -> str:
+    """Append ``prompt`` to the trailing root user Prompt part, creating the part when missing."""
     prompt_text = normalize_prompt_text(prompt)
     norm_body = (raw_body or "").replace("\r\n", "\n")
     if not prompt_text:
         return norm_body
+    lines = _trimmed_body_lines(norm_body)
     prompt_lines = prompt_text.splitlines()
-    boundary_val = (boundary or "").strip() or None
-    lines = norm_body.splitlines()
-    while lines and not lines[-1].strip():
-        lines.pop()
-
-    if boundary_val:
-        esc = re.escape(boundary_val)
-        part_re = re.compile(rf"^\s*<!--\s*bundle:{esc}:part(?:\s+(\{{.*\}}))?\s*-->\s*$")
-        end_re = re.compile(rf"^\s*<!--\s*bundle:{esc}:end\s*-->\s*$")
-        last_end_idx: int | None = None
-        for idx, line in enumerate(lines):
-            if end_re.match(line):
-                last_end_idx = idx
-        if last_end_idx is not None:
-            tail_after_end = lines[last_end_idx + 1 :]
-            if any(ln.strip() for ln in tail_after_end):
-                updated = _append_to_unframed_prompt_tail(lines, last_end_idx + 1, prompt_lines)
-                if updated is not None:
-                    return "\n".join(updated)
-            else:
-                last_part_idx: int | None = None
-                last_meta: dict[str, object] = {}
-                for idx in range(last_end_idx - 1, -1, -1):
-                    m_part = part_re.match(lines[idx])
-                    if m_part:
-                        last_part_idx = idx
-                        if m_part.group(1):
-                            try:
-                                parsed = json.loads(m_part.group(1))
-                                if isinstance(parsed, dict):
-                                    last_meta = parsed
-                            except ValueError:
-                                pass
-                        break
-                if last_part_idx is not None:
-                    part_kind = normalize_fragment_kind(last_meta.get("kind"))
-                    inner = list(lines[last_part_idx + 1 : last_end_idx])
-                    while inner and not inner[-1].strip():
-                        inner.pop()
-                    first_inner = next((ln.strip() for ln in inner if ln.strip()), "")
-                    m_inner_sec = SECTION_HEADER_RE.match(first_inner) if first_inner else None
-                    prev_nonempty = next(
-                        (lines[j].strip() for j in range(last_part_idx - 1, -1, -1) if lines[j].strip()),
-                        "",
-                    )
-                    m_prev_sec = SECTION_HEADER_RE.match(prev_nonempty) if prev_nonempty else None
-                    has_upstream_chain = bool(_fragment_meta_chain(last_meta))
-                    is_root_prompt_part = not has_upstream_chain and (
-                        part_kind == "prompt"
-                        or (
-                            part_kind in ("", "section")
-                            and (
-                                (m_inner_sec is not None and m_inner_sec.group(1).strip().lower() == "prompt")
-                                or (m_prev_sec is not None and m_prev_sec.group(1).strip().lower() == "prompt")
-                            )
-                        )
-                    )
-                    if is_root_prompt_part:
-                        non_empty_inner = [ln for ln in inner if ln.strip()]
-                        only_header = (
-                            len(non_empty_inner) == 1
-                            and SECTION_HEADER_RE.match(non_empty_inner[0].strip()) is not None
-                        )
-                        prefix = [*lines[: last_part_idx + 1], *inner]
-                        if non_empty_inner and not only_header:
-                            prefix.append("")
-                        return "\n".join([*prefix, *prompt_lines, lines[last_end_idx]])
-            part_meta = json.dumps({"kind": "prompt", "name": "Prompt", "scope": "user"}, ensure_ascii=False)
-            prompt_block = [
-                f"<!-- bundle:{boundary_val}:part {part_meta} -->",
-                "===== Prompt =====",
-                *prompt_lines,
-                f"<!-- bundle:{boundary_val}:end -->",
-            ]
-            if lines:
-                return "\n".join([*lines, "", *prompt_block])
-            return "\n".join(prompt_block)
-
-    updated_plain = _append_to_unframed_prompt_tail(lines, 0, prompt_lines)
-    if updated_plain is not None:
-        return "\n".join(updated_plain)
-    if lines:
-        return "\n".join([*lines, "", "===== Prompt =====", *prompt_lines])
-    return "\n".join(["===== Prompt =====", *prompt_lines])
+    slot = _root_prompt_slot(lines, boundary)
+    if slot is None:
+        return "\n".join(_with_new_prompt_part(lines, prompt_lines, boundary))
+    _, body_start, body_end, suffix = slot
+    sep = [""] if any(ln.strip() for ln in lines[body_start:body_end]) else []
+    return "\n".join([*lines[:body_end], *sep, *prompt_lines, *suffix])
 
 
-def append_note_to_raw_bundle(
+def user_prompt_text(raw_body: str, boundary: str | None = None) -> str:
+    """Text of the trailing root user Prompt part (without its section header), or ""."""
+    lines = _trimmed_body_lines(raw_body)
+    slot = _root_prompt_slot(lines, boundary)
+    if slot is None:
+        return ""
+    body = lines[slot[1] : slot[2]]
+    while body and not body[0].strip():
+        body.pop(0)
+    return "\n".join(body)
+
+
+def replace_user_prompt(
     raw_body: str,
-    note: str | list[str] | tuple[str, ...] | None = None,
+    prompt: str | list[str] | tuple[str, ...] | None = None,
     boundary: str | None = None,
 ) -> str:
-    return inject_embedded_prompt(raw_body, prompt=note, boundary=boundary)
+    """Replace the text of the trailing root user Prompt part; an empty prompt removes the part."""
+    prompt_text = normalize_prompt_text(prompt)
+    lines = _trimmed_body_lines(raw_body)
+    slot = _root_prompt_slot(lines, boundary)
+    if slot is None:
+        return inject_embedded_prompt(raw_body, prompt=prompt_text, boundary=boundary)
+    start, body_start, _, suffix = slot
+    if prompt_text:
+        return "\n".join([*lines[:body_start], *prompt_text.splitlines(), *suffix])
+    return "\n".join(_trimmed_body_lines("\n".join(lines[:start])))
 
 
 def extract_bundle_transport_headers(headers: list[tuple[str, str]]) -> dict[str, str]:

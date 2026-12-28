@@ -270,8 +270,8 @@ class TestBundleParse(RunBlockTestCase):
         )
         self.assertEqual(plan["warnings"], [])
 
-        # Appending a follow-up prompt note via append_note_to_raw_bundle merges into the trailing root Prompt part
-        merged2 = self.mod.append_note_to_raw_bundle(merged, note="second user note", boundary=nonce)
+        # Appending a follow-up prompt note merges into the trailing root Prompt part
+        merged2 = self.mod.inject_embedded_prompt(merged, prompt="second user note", boundary=nonce)
         clean2, plan2 = self.mod.parse_bundle_fragments(merged2, boundary=nonce)
         self.assertEqual(len(plan2["parts"]), 5)
         self.assertEqual(plan2["parts"][-1]["name"], "Prompt")
@@ -285,7 +285,7 @@ class TestBundleParse(RunBlockTestCase):
             "Task prompt from todo\n"
             f"<!-- bundle:{nonce}:end -->\n"
         )
-        with_note = self.mod.append_note_to_raw_bundle(upstream_only, note="user addition", boundary=nonce)
+        with_note = self.mod.inject_embedded_prompt(upstream_only, prompt="user addition", boundary=nonce)
         _, note_plan = self.mod.parse_bundle_fragments(with_note, boundary=nonce)
         self.assertEqual(
             [(p["kind"], p["name"], p.get("chain", [])) for p in note_plan["parts"]],
@@ -619,6 +619,68 @@ class TestBundleParse(RunBlockTestCase):
         p_codes = by_code(p_plan)
         self.assertEqual(len(p_codes["fragment_deduped"]), 1)
         self.assertEqual(p_codes["fragment_deduped"][0]["removed_name"], "F96_dup")
+
+    def test_user_prompt_read_replace_and_remove(self):
+        nonce = "n0nce"
+        sys_part = (
+            f'<!-- bundle:{nonce}:part {{"kind":"file","name":"POLICY.md","scope":"system"}} -->\n'
+            "===== File: POLICY.md =====\npolicy\n"
+            f"<!-- bundle:{nonce}:end -->"
+        )
+        framed = (
+            f"{sys_part}\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"prompt","name":"Prompt","scope":"user"}} -->\n'
+            "===== Prompt =====\nInitial prompt\n\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+        )
+        upstream = (
+            f'<!-- bundle:{nonce}:part {{"kind":"prompt","name":"F1","chain":["todo"]}} -->\n'
+            "===== Prompt =====\nTask prompt\n"
+            f"<!-- bundle:{nonce}:end -->"
+        )
+        outer_header = (
+            f"{sys_part}\n\n===== Prompt =====\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"section"}} -->\n'
+            "outer ask\n"
+            f"<!-- bundle:{nonce}:end -->"
+        )
+        tail = f"{sys_part}\n\n===== Prompt =====\nTail ask\n"
+        plain = "Session: s1\n\n===== Rules =====\nr\n\n===== Prompt =====\nOld\n"
+        read_cases = (
+            (framed, nonce, "Initial prompt"),
+            (upstream, nonce, ""),
+            (outer_header, nonce, "outer ask"),
+            (tail, nonce, "Tail ask"),
+            (plain, None, "Old"),
+            ("Session: s1\n\nbody\n", None, ""),
+        )
+        for body, boundary, expected in read_cases:
+            with self.subTest(read=expected):
+                self.assertEqual(self.mod.user_prompt_text(body, boundary), expected)
+        replace_cases = (
+            (framed, nonce, "New ask", framed.replace("Initial prompt\n\n", "New ask\n").rstrip("\n")),
+            (framed, nonce, "", sys_part),
+            (upstream, nonce, "", upstream),
+            (outer_header, nonce, "", sys_part),
+            (outer_header, nonce, "Better", outer_header.replace("outer ask", "Better")),
+            (tail, nonce, "", sys_part),
+            (plain, None, "New\n\n", plain.replace("Old\n", "New")),
+            (plain, None, " ", "Session: s1\n\n===== Rules =====\nr"),
+            ("Session: s1\n\nbody\n", None, "Ask", "Session: s1\n\nbody\n\n===== Prompt =====\nAsk"),
+        )
+        for body, boundary, prompt, expected in replace_cases:
+            with self.subTest(replace=prompt, body=body[-30:]):
+                self.assertEqual(self.mod.replace_user_prompt(body, prompt, boundary), expected)
+        # A replaced prompt reads back verbatim and replacing it again with the same text is a no-op
+        replaced = self.mod.replace_user_prompt(framed, "Second\n\nlines", nonce)
+        self.assertEqual(self.mod.user_prompt_text(replaced, nonce), "Second\n\nlines")
+        self.assertEqual(self.mod.replace_user_prompt(replaced, "Second\n\nlines", nonce), replaced)
+        # Upstream prompt parts stay intact; a user prompt becomes a new root Prompt part after them
+        added = self.mod.replace_user_prompt(upstream, "user ask", nonce)
+        self.assertTrue(added.startswith(upstream))
+        _, plan = self.mod.parse_bundle_fragments(added, boundary=nonce)
+        self.assertEqual([(p["name"], p.get("chain", [])) for p in plan["parts"]], [("F1", ["todo"]), ("Prompt", [])])
+        self.assertEqual(self.mod.user_prompt_text(added, nonce), "user ask")
 
 
 if __name__ == "__main__":

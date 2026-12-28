@@ -5688,6 +5688,7 @@ RULE_COLS = 48
 STEP_CARD_TITLES = ("START STEP", "END STEP")
 SECTION_PREVIEW_LINES = 6
 STEP_PROMPT_FILE = "prompt.md"
+STEP_RESULT_KINDS = ("END STEP", "NOT RUN", "SYNTAX ERROR")
 STEP_PLAN_FILE = "plan.md"
 STEP_REPLY_RAW_FILE = "reply.raw"
 STEP_OUT_ANSI_FILE = "out.ansi"
@@ -6414,7 +6415,8 @@ def _read_bytes(path: Path | None) -> bytes:
 
 
 def step_prompt_path(step_file: Path) -> Path | None:
-    return step_file.parent / STEP_PROMPT_FILE if step_file.name == "out" else None
+    """<step>/prompt.md for a step output or NOT RUN error file, else None."""
+    return step_file.parent / STEP_PROMPT_FILE if step_file.name in ("out", "error") else None
 
 
 def _key_text(text: str) -> str:
@@ -9406,11 +9408,10 @@ def _prompt_artifact(view: InfoViewState, target: Path) -> dict[str, object] | N
         return None
     is_bundle = _is_bundle_target(view, target)
     with _ExternalEditorScreen(view.tty_w):
-        if view.kind == "END STEP" and not is_bundle:
-            changed = edit_step_prompt(target, view.tty_r, view.tty_w)
+        if is_bundle:
+            changed = edit_bundle_prompt(target, view.tty_r, view.tty_w)
         else:
-            note_txt = _prompt_append_text(view.tty_r, view.tty_w)
-            changed = append_note_to_file(target, note_txt, as_prompt=is_bundle)
+            changed = edit_step_prompt(target, view.tty_r, view.tty_w)
     return _apply_edit_callbacks(view, target) if changed else None
 
 
@@ -9423,17 +9424,8 @@ def _open_meta(view: InfoViewState, target: Path | None) -> None:
 
 def _edit_step_prompt_file(view: InfoViewState, prompt_path: Path) -> bool:
     """Create or edit <step>/prompt.md in the external editor; an empty result drops the file."""
-    before = prompt_path.read_bytes() if prompt_path.is_file() else None
-    if before is None:
-        write_private(prompt_path, "", overwrite=False)
     with _ExternalEditorScreen(view.tty_w):
-        open_script_in_editor(prompt_path, view.tty_r, view.tty_w)
-    after = _read_bytes(prompt_path)
-    if not after.strip():
-        prompt_path.unlink(missing_ok=True)
-        changed = before is not None
-    else:
-        changed = after != before
+        changed = edit_prompt_file(prompt_path, view.tty_r, view.tty_w)
     if changed:
         view.any_edited = True
     return changed
@@ -13323,10 +13315,8 @@ def prompt_reply_in_editor(tty_streams: tuple[object, object] | None = None) -> 
             pass
 
 
-def edit_step_prompt(out_path: Path, tty_r, tty_w) -> bool:
-    prompt_path = step_prompt_path(out_path)
-    if prompt_path is None:
-        return False
+def edit_prompt_file(prompt_path: Path, tty_r, tty_w) -> bool:
+    """Create or re-edit a step prompt.md in the external editor; an empty save removes the file."""
     before = prompt_path.read_bytes() if prompt_path.is_file() else None
     if before is None:
         write_private(prompt_path, "", overwrite=False)
@@ -13336,6 +13326,11 @@ def edit_step_prompt(out_path: Path, tty_r, tty_w) -> bool:
         prompt_path.unlink(missing_ok=True)
         return before is not None
     return after != before
+
+
+def edit_step_prompt(out_path: Path, tty_r, tty_w) -> bool:
+    prompt_path = step_prompt_path(out_path)
+    return prompt_path is not None and edit_prompt_file(prompt_path, tty_r, tty_w)
 
 
 def _step_prompt_extra(out_path: Path) -> tuple[Path, ...]:
@@ -13429,15 +13424,17 @@ def step_payload(out_path: Path) -> bytes:
         return b""
 
 
-def _prompt_append_text(tty_r, tty_w) -> str:
-    fd, name = tempfile.mkstemp(prefix="run_block_append_", suffix=".md")
+def _edit_text_in_editor(initial: str, tty_r, tty_w) -> str:
+    """Edit ``initial`` in a temporary .md file; returns the saved text (``initial`` when unreadable)."""
+    fd, name = tempfile.mkstemp(prefix="run_block_prompt_", suffix=".md")
     os.close(fd)
     tmp_path = Path(name)
     try:
+        tmp_path.write_text(initial, encoding="utf-8")
         open_script_in_editor(tmp_path, tty_r, tty_w)
         return tmp_path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return ""
+        return initial
     finally:
         try:
             tmp_path.unlink()
@@ -13445,63 +13442,77 @@ def _prompt_append_text(tty_r, tty_w) -> str:
             pass
 
 
-def append_note_to_file(target: Path, note: str, *, as_prompt: bool) -> bool:
-    text = note.strip()
-    if not text or not target.is_file():
+def _framed_bundle_source(target: Path, current: str) -> tuple[Path, str, str, list[str], bool] | None:
+    """(0.raw path, raw body, boundary, header lines, scoped) when <session>/0 is the clean view of 0.raw."""
+    sdir = _resolve_session_dir(path_hint=target)
+    if sdir is None or target.name != "0" or not (sdir / "0.raw").is_file():
+        return None
+    raw_path = sdir / "0.raw"
+    meta = read_session_meta(sdir)
+    boundary = get_bundle_boundary(_meta_header_items_from_dict(meta))
+    if not boundary:
+        return None
+    raw_txt = raw_path.read_text(encoding="utf-8", errors="replace")
+    raw_hdrs, raw_body, raw_had_sec = split_bundle_session_section(
+        raw_txt, boundary=boundary, expected_session=sdir.name
+    )
+    curr_hdrs, curr_body, curr_had_sec = split_bundle_session_section(
+        current, expected_session=sdir.name, hint_range=_header_part_line_range(meta)
+    )
+    hdr_lines = [f"{k}: {v}" for k, v in (curr_hdrs or raw_hdrs)]
+    scoped = raw_had_sec or curr_had_sec
+    if scoped:
+        pre_clean, _, pre_plan = assemble_scoped_bundle(raw_body, hdr_lines, boundary=boundary)
+        shown = current
+    else:
+        pre_clean, pre_plan = parse_bundle_fragments(raw_body, boundary=boundary)
+        shown = curr_body
+    if pre_plan.get("protocol") != "boundary" or pre_clean.strip() != shown.strip():
+        return None
+    return raw_path, raw_body, boundary, hdr_lines, scoped
+
+
+def _join_header_block(hdr_block: str, body: str) -> str:
+    if hdr_block and body:
+        return hdr_block + "\n" + body + "\n"
+    return hdr_block + (body + "\n" if body else "")
+
+
+def _rebuild_framed_bundle(raw_body: str, boundary: str, hdr_lines: list[str], scoped: bool) -> tuple[str, str]:
+    """(clean <session>/0 text, full 0.raw text) for an updated raw bundle body."""
+    if scoped:
+        clean_full, raw_full, _ = assemble_scoped_bundle(raw_body, hdr_lines, boundary=boundary)
+        return clean_full, raw_full
+    clean_body, _ = parse_bundle_fragments(raw_body, boundary=boundary)
+    hdr_block = "\n".join(hdr_lines) + "\n" if hdr_lines else ""
+    return _join_header_block(hdr_block, clean_body), _join_header_block(hdr_block, raw_body.strip("\n"))
+
+
+def edit_bundle_prompt(target: Path, tty_r, tty_w) -> bool:
+    """Edit the trailing root user Prompt part of <session>/0 (and 0.raw) prefilled with its text.
+
+    The saved text replaces the part, an empty save removes it, and an unchanged save writes
+    nothing; the first change keeps the original as 0.orig. Returns True when files changed.
+    """
+    if not target.is_file():
         return False
     raw = target.read_bytes()
-    _write_orig_backup_once(_orig_file_backup_path(target), raw)
     current = raw.decode("utf-8", errors="replace")
-    if as_prompt:
-        updated: str | None = None
-        sdir = _resolve_session_dir(path_hint=target)
-        raw_path = (sdir / "0.raw") if (sdir is not None and target.name == "0") else None
-        if raw_path is not None and raw_path.is_file() and sdir is not None:
-            meta = read_session_meta(sdir)
-            boundary = get_bundle_boundary(_meta_header_items_from_dict(meta))
-            if boundary:
-                raw_txt = raw_path.read_text(encoding="utf-8", errors="replace")
-                raw_hdrs, raw_body, raw_had_sec = split_bundle_session_section(
-                    raw_txt, boundary=boundary, expected_session=sdir.name
-                )
-                curr_hdrs, curr_body, curr_had_sec = split_bundle_session_section(
-                    current,
-                    expected_session=sdir.name,
-                    hint_range=_header_part_line_range(meta),
-                )
-                hdr_lines = [f"{k}: {v}" for k, v in (curr_hdrs or raw_hdrs)]
-                if raw_had_sec or curr_had_sec:
-                    pre_clean, _, pre_plan = assemble_scoped_bundle(raw_body, hdr_lines, boundary=boundary)
-                    if pre_plan.get("protocol") == "boundary" and pre_clean.strip() == current.strip():
-                        new_raw_body = append_note_to_raw_bundle(raw_body, note=text, boundary=boundary)
-                        clean_full, new_raw_full, _ = assemble_scoped_bundle(
-                            new_raw_body, hdr_lines, boundary=boundary
-                        )
-                        write_private(raw_path, new_raw_full, overwrite=True)
-                        updated = clean_full
-                else:
-                    pre_clean_body, pre_plan = parse_bundle_fragments(raw_body, boundary=boundary)
-                    if pre_plan.get("protocol") == "boundary" and pre_clean_body.strip() == curr_body.strip():
-                        new_raw_body = append_note_to_raw_bundle(raw_body, note=text, boundary=boundary)
-                        new_clean_body, _ = parse_bundle_fragments(new_raw_body, boundary=boundary)
-                        hdr_block = "\n".join(hdr_lines) + "\n" if hdr_lines else ""
-                        raw_tail = new_raw_body.strip("\n")
-                        new_raw_full = hdr_block + (
-                            "\n" + raw_tail + "\n"
-                            if (hdr_block and raw_tail)
-                            else (raw_tail + "\n" if raw_tail else "")
-                        )
-                        write_private(raw_path, new_raw_full, overwrite=True)
-                        updated = hdr_block + (
-                            "\n" + new_clean_body + "\n"
-                            if (hdr_block and new_clean_body)
-                            else (new_clean_body + "\n" if new_clean_body else "")
-                        )
-        if updated is None:
-            updated = inject_embedded_prompt(current, prompt=text) + "\n"
-    else:
-        updated = current.rstrip("\n") + "\n\n" + text + "\n"
-    target.write_text(updated, encoding="utf-8")
+    src = _framed_bundle_source(target, current)
+    body, boundary = (src[1], src[2]) if src is not None else (current, None)
+    before = user_prompt_text(body, boundary)
+    edited = _edit_text_in_editor(before + "\n" if before else "", tty_r, tty_w)
+    if normalize_prompt_text(edited) == normalize_prompt_text(before):
+        return False
+    new_body = replace_user_prompt(body, edited, boundary)
+    _write_orig_backup_once(_orig_file_backup_path(target), raw)
+    if src is None:
+        target.write_text(new_body + "\n", encoding="utf-8")
+        return True
+    raw_path, _, src_boundary, hdr_lines, scoped = src
+    clean_full, raw_full = _rebuild_framed_bundle(new_body, src_boundary, hdr_lines, scoped)
+    write_private(raw_path, raw_full, overwrite=True)
+    target.write_text(clean_full, encoding="utf-8")
     return True
 
 
@@ -13559,6 +13570,7 @@ def offer_clipboard_copy(
         return None
     is_start_bundle = title_kind.strip() == "START SESSION"
     is_end_box = title_kind.strip() == "END STEP"
+    is_step_result = title_kind.strip() in STEP_RESULT_KINDS
     edit_target = out_path
     copy_target = edit_target
     if is_end_box and edit_target.is_file():
@@ -13573,7 +13585,7 @@ def offer_clipboard_copy(
         return None
     cmd, cmd_str = clip
     if mode == "auto":
-        auto_extra = _step_prompt_extra(edit_target) if is_end_box else ()
+        auto_extra = _step_prompt_extra(edit_target) if is_step_result else ()
         copied_auto = copy_file_to_clipboard(cmd, copy_target, *auto_extra)
         if copied_auto:
             sys.stdout.write(_copied_status(copy_target, auto_extra) + "\n")
@@ -13713,12 +13725,11 @@ def offer_clipboard_copy(
                     first_read = True
                     continue
                 if action == "prompt":
-                    if is_end_box:
-                        edit_step_prompt(edit_target, tty_r, tty_w)
-                    else:
-                        note = _prompt_append_text(tty_r, tty_w)
-                        if append_note_to_file(edit_target, note, as_prompt=is_start_bundle):
+                    if is_start_bundle:
+                        if edit_bundle_prompt(edit_target, tty_r, tty_w):
                             _on_clip_edit(edit_target)
+                    else:
+                        edit_step_prompt(edit_target, tty_r, tty_w)
                     _redraw_box()
                     continue
                 if action == "repair" and allow_repair:
@@ -13730,7 +13741,7 @@ def offer_clipboard_copy(
                     chosen_action = "cancel"
                     break
                 if action == "copy":
-                    copy_extra = _step_prompt_extra(edit_target) if is_end_box else ()
+                    copy_extra = _step_prompt_extra(edit_target) if is_step_result else ()
                     if copy_file_to_clipboard(cmd, copy_target, *copy_extra):
                         status_line = _copied_status(copy_target, copy_extra)
                         chosen_action = "copy"
@@ -13944,25 +13955,95 @@ def normalize_prompt_text(prompt: str | list[str] | tuple[str, ...] | None) -> s
     return "\n\n".join(cleaned)
 
 
-def _append_to_unframed_prompt_tail(
-    lines: list[str], start_idx: int, prompt_lines: list[str]
-) -> list[str] | None:
-    last_sec_idx: int | None = None
-    last_sec_title = ""
+def _trimmed_body_lines(raw_body: str) -> list[str]:
+    lines = (raw_body or "").replace("\r\n", "\n").splitlines()
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return lines
+
+
+def _is_prompt_header(match: re.Match[str] | None) -> bool:
+    return match is not None and match.group(1).strip().lower() == "prompt"
+
+
+def _unframed_prompt_slot(lines: list[str], start_idx: int) -> tuple[int, int, int, list[str]] | None:
+    last_sec: re.Match[str] | None = None
+    last_sec_idx = -1
     for idx in range(start_idx, len(lines)):
         m = SECTION_HEADER_RE.match(lines[idx].strip())
         if m:
-            last_sec_idx = idx
-            last_sec_title = m.group(1).strip().lower()
-    if last_sec_idx is None or last_sec_title != "prompt":
+            last_sec, last_sec_idx = m, idx
+    if not _is_prompt_header(last_sec):
         return None
-    trimmed = list(lines)
-    while trimmed and not trimmed[-1].strip():
-        trimmed.pop()
-    has_body = any(ln.strip() for ln in trimmed[last_sec_idx + 1 :])
-    if has_body:
-        return [*trimmed, "", *prompt_lines]
-    return [*trimmed[: last_sec_idx + 1], *prompt_lines]
+    return last_sec_idx, last_sec_idx + 1, len(lines), []
+
+
+def _framed_prompt_slot(lines: list[str], boundary: str) -> tuple[int, int, int, list[str]] | None:
+    esc = re.escape(boundary)
+    part_re = re.compile(rf"^\s*<!--\s*bundle:{esc}:part(?:\s+(\{{.*\}}))?\s*-->\s*$")
+    end_re = re.compile(rf"^\s*<!--\s*bundle:{esc}:end\s*-->\s*$")
+    end_idx = next((idx for idx in range(len(lines) - 1, -1, -1) if end_re.match(lines[idx])), None)
+    if end_idx is None:
+        return None
+    if any(ln.strip() for ln in lines[end_idx + 1 :]):
+        return _unframed_prompt_slot(lines, end_idx + 1)
+    part_idx: int | None = None
+    meta: dict[str, object] = {}
+    for idx in range(end_idx - 1, -1, -1):
+        m_part = part_re.match(lines[idx])
+        if m_part:
+            part_idx = idx
+            if m_part.group(1):
+                try:
+                    parsed = json.loads(m_part.group(1))
+                    if isinstance(parsed, dict):
+                        meta = parsed
+                except ValueError:
+                    pass
+            break
+    if part_idx is None or _fragment_meta_chain(meta):
+        return None
+    inner_idx = [j for j in range(part_idx + 1, end_idx) if lines[j].strip()]
+    m_inner_sec = SECTION_HEADER_RE.match(lines[inner_idx[0]].strip()) if inner_idx else None
+    prev_idx = next((j for j in range(part_idx - 1, -1, -1) if lines[j].strip()), None)
+    m_prev_sec = SECTION_HEADER_RE.match(lines[prev_idx].strip()) if prev_idx is not None else None
+    part_kind = normalize_fragment_kind(meta.get("kind"))
+    if not (
+        part_kind == "prompt"
+        or (part_kind in ("", "section") and (_is_prompt_header(m_inner_sec) or _is_prompt_header(m_prev_sec)))
+    ):
+        return None
+    body_start = inner_idx[0] + 1 if m_inner_sec is not None else part_idx + 1
+    body_end = max(body_start, inner_idx[-1] + 1 if inner_idx else part_idx + 1)
+    start = prev_idx if (m_inner_sec is None and prev_idx is not None and _is_prompt_header(m_prev_sec)) else part_idx
+    return start, body_start, body_end, [lines[end_idx]]
+
+
+def _root_prompt_slot(lines: list[str], boundary: str | None) -> tuple[int, int, int, list[str]] | None:
+    """Locate the trailing root user Prompt part of trimmed bundle lines.
+
+    Returns ``(start, body_start, body_end, suffix)``: ``lines[start:]`` is the whole part,
+    ``lines[body_start:body_end]`` its text below the section header, and ``suffix`` the lines
+    that close it (the part end marker); None when the bundle has no such part (upstream
+    prompt parts with a non-empty chain never qualify).
+    """
+    boundary_val = (boundary or "").strip()
+    return _framed_prompt_slot(lines, boundary_val) if boundary_val else _unframed_prompt_slot(lines, 0)
+
+
+def _with_new_prompt_part(lines: list[str], prompt_lines: list[str], boundary: str | None) -> list[str]:
+    boundary_val = (boundary or "").strip()
+    if boundary_val:
+        part_meta = json.dumps({"kind": "prompt", "name": "Prompt", "scope": "user"}, ensure_ascii=False)
+        block = [
+            f"<!-- bundle:{boundary_val}:part {part_meta} -->",
+            "===== Prompt =====",
+            *prompt_lines,
+            f"<!-- bundle:{boundary_val}:end -->",
+        ]
+    else:
+        block = ["===== Prompt =====", *prompt_lines]
+    return [*lines, "", *block] if lines else block
 
 
 def inject_embedded_prompt(
@@ -13970,103 +14051,48 @@ def inject_embedded_prompt(
     prompt: str | list[str] | tuple[str, ...] | None = None,
     boundary: str | None = None,
 ) -> str:
+    """Append ``prompt`` to the trailing root user Prompt part, creating the part when missing."""
     prompt_text = normalize_prompt_text(prompt)
     norm_body = (raw_body or "").replace("\r\n", "\n")
     if not prompt_text:
         return norm_body
+    lines = _trimmed_body_lines(norm_body)
     prompt_lines = prompt_text.splitlines()
-    boundary_val = (boundary or "").strip() or None
-    lines = norm_body.splitlines()
-    while lines and not lines[-1].strip():
-        lines.pop()
-
-    if boundary_val:
-        esc = re.escape(boundary_val)
-        part_re = re.compile(rf"^\s*<!--\s*bundle:{esc}:part(?:\s+(\{{.*\}}))?\s*-->\s*$")
-        end_re = re.compile(rf"^\s*<!--\s*bundle:{esc}:end\s*-->\s*$")
-        last_end_idx: int | None = None
-        for idx, line in enumerate(lines):
-            if end_re.match(line):
-                last_end_idx = idx
-        if last_end_idx is not None:
-            tail_after_end = lines[last_end_idx + 1 :]
-            if any(ln.strip() for ln in tail_after_end):
-                updated = _append_to_unframed_prompt_tail(lines, last_end_idx + 1, prompt_lines)
-                if updated is not None:
-                    return "\n".join(updated)
-            else:
-                last_part_idx: int | None = None
-                last_meta: dict[str, object] = {}
-                for idx in range(last_end_idx - 1, -1, -1):
-                    m_part = part_re.match(lines[idx])
-                    if m_part:
-                        last_part_idx = idx
-                        if m_part.group(1):
-                            try:
-                                parsed = json.loads(m_part.group(1))
-                                if isinstance(parsed, dict):
-                                    last_meta = parsed
-                            except ValueError:
-                                pass
-                        break
-                if last_part_idx is not None:
-                    part_kind = normalize_fragment_kind(last_meta.get("kind"))
-                    inner = list(lines[last_part_idx + 1 : last_end_idx])
-                    while inner and not inner[-1].strip():
-                        inner.pop()
-                    first_inner = next((ln.strip() for ln in inner if ln.strip()), "")
-                    m_inner_sec = SECTION_HEADER_RE.match(first_inner) if first_inner else None
-                    prev_nonempty = next(
-                        (lines[j].strip() for j in range(last_part_idx - 1, -1, -1) if lines[j].strip()),
-                        "",
-                    )
-                    m_prev_sec = SECTION_HEADER_RE.match(prev_nonempty) if prev_nonempty else None
-                    has_upstream_chain = bool(_fragment_meta_chain(last_meta))
-                    is_root_prompt_part = not has_upstream_chain and (
-                        part_kind == "prompt"
-                        or (
-                            part_kind in ("", "section")
-                            and (
-                                (m_inner_sec is not None and m_inner_sec.group(1).strip().lower() == "prompt")
-                                or (m_prev_sec is not None and m_prev_sec.group(1).strip().lower() == "prompt")
-                            )
-                        )
-                    )
-                    if is_root_prompt_part:
-                        non_empty_inner = [ln for ln in inner if ln.strip()]
-                        only_header = (
-                            len(non_empty_inner) == 1
-                            and SECTION_HEADER_RE.match(non_empty_inner[0].strip()) is not None
-                        )
-                        prefix = [*lines[: last_part_idx + 1], *inner]
-                        if non_empty_inner and not only_header:
-                            prefix.append("")
-                        return "\n".join([*prefix, *prompt_lines, lines[last_end_idx]])
-            part_meta = json.dumps({"kind": "prompt", "name": "Prompt", "scope": "user"}, ensure_ascii=False)
-            prompt_block = [
-                f"<!-- bundle:{boundary_val}:part {part_meta} -->",
-                "===== Prompt =====",
-                *prompt_lines,
-                f"<!-- bundle:{boundary_val}:end -->",
-            ]
-            if lines:
-                return "\n".join([*lines, "", *prompt_block])
-            return "\n".join(prompt_block)
-
-    updated_plain = _append_to_unframed_prompt_tail(lines, 0, prompt_lines)
-    if updated_plain is not None:
-        return "\n".join(updated_plain)
-    if lines:
-        return "\n".join([*lines, "", "===== Prompt =====", *prompt_lines])
-    return "\n".join(["===== Prompt =====", *prompt_lines])
+    slot = _root_prompt_slot(lines, boundary)
+    if slot is None:
+        return "\n".join(_with_new_prompt_part(lines, prompt_lines, boundary))
+    _, body_start, body_end, suffix = slot
+    sep = [""] if any(ln.strip() for ln in lines[body_start:body_end]) else []
+    return "\n".join([*lines[:body_end], *sep, *prompt_lines, *suffix])
 
 
-def append_note_to_raw_bundle(
+def user_prompt_text(raw_body: str, boundary: str | None = None) -> str:
+    """Text of the trailing root user Prompt part (without its section header), or ""."""
+    lines = _trimmed_body_lines(raw_body)
+    slot = _root_prompt_slot(lines, boundary)
+    if slot is None:
+        return ""
+    body = lines[slot[1] : slot[2]]
+    while body and not body[0].strip():
+        body.pop(0)
+    return "\n".join(body)
+
+
+def replace_user_prompt(
     raw_body: str,
-    note: str | list[str] | tuple[str, ...] | None = None,
+    prompt: str | list[str] | tuple[str, ...] | None = None,
     boundary: str | None = None,
 ) -> str:
-    return inject_embedded_prompt(raw_body, prompt=note, boundary=boundary)
+    """Replace the text of the trailing root user Prompt part; an empty prompt removes the part."""
+    prompt_text = normalize_prompt_text(prompt)
+    lines = _trimmed_body_lines(raw_body)
+    slot = _root_prompt_slot(lines, boundary)
+    if slot is None:
+        return inject_embedded_prompt(raw_body, prompt=prompt_text, boundary=boundary)
+    start, body_start, _, suffix = slot
+    if prompt_text:
+        return "\n".join([*lines[:body_start], *prompt_text.splitlines(), *suffix])
+    return "\n".join(_trimmed_body_lines("\n".join(lines[:start])))
 
 
 def extract_bundle_transport_headers(headers: list[tuple[str, str]]) -> dict[str, str]:

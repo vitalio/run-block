@@ -127,11 +127,10 @@ def _prompt_artifact(view: InfoViewState, target: Path) -> dict[str, object] | N
         return None
     is_bundle = _is_bundle_target(view, target)
     with _ExternalEditorScreen(view.tty_w):
-        if view.kind == "END STEP" and not is_bundle:
-            changed = edit_step_prompt(target, view.tty_r, view.tty_w)
+        if is_bundle:
+            changed = edit_bundle_prompt(target, view.tty_r, view.tty_w)
         else:
-            note_txt = _prompt_append_text(view.tty_r, view.tty_w)
-            changed = append_note_to_file(target, note_txt, as_prompt=is_bundle)
+            changed = edit_step_prompt(target, view.tty_r, view.tty_w)
     return _apply_edit_callbacks(view, target) if changed else None
 
 
@@ -144,17 +143,8 @@ def _open_meta(view: InfoViewState, target: Path | None) -> None:
 
 def _edit_step_prompt_file(view: InfoViewState, prompt_path: Path) -> bool:
     """Create or edit <step>/prompt.md in the external editor; an empty result drops the file."""
-    before = prompt_path.read_bytes() if prompt_path.is_file() else None
-    if before is None:
-        write_private(prompt_path, "", overwrite=False)
     with _ExternalEditorScreen(view.tty_w):
-        open_script_in_editor(prompt_path, view.tty_r, view.tty_w)
-    after = _read_bytes(prompt_path)
-    if not after.strip():
-        prompt_path.unlink(missing_ok=True)
-        changed = before is not None
-    else:
-        changed = after != before
+        changed = edit_prompt_file(prompt_path, view.tty_r, view.tty_w)
     if changed:
         view.any_edited = True
     return changed

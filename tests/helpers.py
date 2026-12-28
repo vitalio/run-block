@@ -301,14 +301,15 @@ class RunBlockTestCase(unittest.TestCase):
             )
         return tty_w.getvalue(), mock_copy, refresh_calls
 
-    def _offer_clipboard_prompt(self, target, keys, notes, title_kind, extra_lines=None, rc=None):
+    def _offer_clipboard_prompt(self, target, keys, notes, title_kind, extra_lines=None, rc=None, seen=None):
         editor_paths: list[Path] = []
         note_iter = iter(notes)
 
         def stub_editor(p, _r, _w):
             editor_paths.append(p)
             self.assertEqual(p.suffix, ".md")
-            self.assertEqual(p.read_text(encoding="utf-8"), "")
+            if seen is not None:
+                seen.append(p.read_text(encoding="utf-8"))
             p.write_text(next(note_iter), encoding="utf-8")
 
         class _KeepOpenStringIO(io.StringIO):
@@ -337,5 +338,6 @@ class RunBlockTestCase(unittest.TestCase):
                 extra_lines=extra_lines,
             )
         for p in editor_paths:
-            self.assertFalse(p.exists(), msg="temporary append file must be removed")
+            if p.name != self.mod.STEP_PROMPT_FILE:
+                self.assertFalse(p.exists(), msg="temporary prompt file must be removed")
         return tty_w.getvalue(), mock_copy, refresh_calls

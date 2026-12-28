@@ -103,6 +103,39 @@ class TestUiArtifacts(RunBlockTestCase):
             self.assertFalse(self.mod._edit_step_prompt_file(view, prompt))
         self.assertEqual((prompt.exists(), view.any_edited), (False, False))
 
+    def test_prompt_key_replaces_bundle_prompt_in_place(self):
+        sdir = self.tmp / "s1"
+        sdir.mkdir()
+        b0 = sdir / "0"
+        b0.write_text("Session: s1\n\n===== Prompt =====\nOld ask\n", encoding="utf-8")
+        seen, calls = [], []
+
+        def stub_editor(p, _r, _w):
+            seen.append(p.read_text(encoding="utf-8"))
+            p.write_text("New ask\n", encoding="utf-8")
+
+        view = self._view(kind="START SESSION", label="s1/0", resolved_sdir=sdir, on_edit_callback=calls.append)
+        with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_editor):
+            self.assertIsNone(self.mod._prompt_artifact(view, b0))
+            self.assertIsNone(self.mod._prompt_artifact(view, b0))
+        self.assertEqual(seen, ["Old ask\n", "New ask\n"])
+        self.assertEqual(b0.read_text(encoding="utf-8"), "Session: s1\n\n===== Prompt =====\nNew ask\n")
+        self.assertEqual(calls, [b0])
+
+    def test_prompt_key_on_step_result_edits_prompt_md_only(self):
+        step = self.tmp / "s1" / "1"
+        step.mkdir(parents=True)
+        out = step / "out"
+        out.write_bytes(b"[s1/1] NOT RUN: blocked\n")
+        for kind in ("NOT RUN", "SYNTAX ERROR", "END STEP"):
+            with self.subTest(kind=kind):
+                view = self._view(kind=kind)
+                with self._external(f"ask {kind}\n"):
+                    self.mod._prompt_artifact(view, out)
+                self.assertEqual((step / self.mod.STEP_PROMPT_FILE).read_text(encoding="utf-8"), f"ask {kind}\n")
+                self.assertEqual(out.read_bytes(), b"[s1/1] NOT RUN: blocked\n")
+                self.assertFalse((step / "out.orig").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

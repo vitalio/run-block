@@ -794,7 +794,7 @@ class TestBundle(RunBlockTestCase):
             else:
                 os.environ["RUN_BLOCK_CWD"] = old_cwd_env
 
-    def test_start_session_append_creates_prompt_section_and_backup(self):
+    def test_start_session_prompt_creates_section_then_replaces_it(self):
         sdir = self.tmp / "s1"
         sdir.mkdir(parents=True, exist_ok=True)
         bundle_file = sdir / "0"
@@ -808,17 +808,20 @@ class TestBundle(RunBlockTestCase):
         )
         bundle_file.write_text(initial_text, encoding="utf-8")
         initial_stats = self.mod.stats_line(bundle_file)
+        seen: list[str] = []
         tty_out, mock_copy, refresh_calls = self._offer_clipboard_prompt(
             bundle_file,
             "p\np\n\n",
             ["first note\n", "second note\n"],
             "START SESSION",
             extra_lines=[f"Bundle: {bundle_file}"],
+            seen=seen,
         )
-        text = bundle_file.read_text(encoding="utf-8")
-        self.assertEqual(text.count("===== Prompt ====="), 1)
-        self.assertTrue(text.startswith(initial_text.rstrip("\n")))
-        self.assertLess(text.index("first note"), text.index("second note"))
+        self.assertEqual(seen, ["", "first note\n"])
+        self.assertEqual(
+            bundle_file.read_text(encoding="utf-8"),
+            initial_text + "\n===== Prompt =====\nsecond note\n",
+        )
         orig = sdir / "0.orig"
         self.assertEqual(orig.read_text(encoding="utf-8"), initial_text)
         self.assertEqual(refresh_calls, [bundle_file, bundle_file])
@@ -828,27 +831,33 @@ class TestBundle(RunBlockTestCase):
         self.assertNotEqual(self.mod.stats_line(bundle_file), initial_stats)
         self.assertEqual(tty_out.count("╭─ START SESSION "), 3)
 
-    def test_start_session_append_extends_existing_prompt_section(self):
+    def test_start_session_prompt_edits_existing_section(self):
         sdir = self.tmp / "s1"
         sdir.mkdir(parents=True, exist_ok=True)
         bundle_file = sdir / "0"
-        initial_text = (
-            "Session: s1\n"
-            "Next-Block: s1/1\n\n"
-            "===== Rules =====\nsome rule\n\n"
-            "===== Prompt =====\nOriginal ask\n"
+        head = "Session: s1\nNext-Block: s1/1\n\n===== Rules =====\nsome rule\n"
+        initial_text = head + "\n===== Prompt =====\nOriginal ask\n"
+        cases = (
+            ("replace", "follow-up question\n", head + "\n===== Prompt =====\nfollow-up question\n"),
+            ("unchanged", "Original ask\n\n", initial_text),
+            ("remove", " \n\n", head),
         )
-        bundle_file.write_text(initial_text, encoding="utf-8")
-        self._offer_clipboard_prompt(
-            bundle_file, "p\n\n", ["follow-up question\n"], "START SESSION", extra_lines=[f"Bundle: {bundle_file}"]
-        )
-        text = bundle_file.read_text(encoding="utf-8")
-        self.assertEqual(text.count("===== Prompt ====="), 1)
-        self.assertLess(text.index("Original ask"), text.index("follow-up question"))
-        self.assertGreater(text.index("follow-up question"), text.index("===== Prompt ====="))
-        self.assertEqual((sdir / "0.orig").read_text(encoding="utf-8"), initial_text)
+        for name, saved, expected in cases:
+            with self.subTest(case=name):
+                bundle_file.write_text(initial_text, encoding="utf-8")
+                (sdir / "0.orig").unlink(missing_ok=True)
+                seen: list[str] = []
+                _, _, refresh_calls = self._offer_clipboard_prompt(
+                    bundle_file, "p\n\n", [saved], "START SESSION",
+                    extra_lines=[f"Bundle: {bundle_file}"], seen=seen,
+                )
+                self.assertEqual(seen, ["Original ask\n"])
+                self.assertEqual(bundle_file.read_text(encoding="utf-8"), expected)
+                changed = expected != initial_text
+                self.assertEqual((sdir / "0.orig").exists(), changed)
+                self.assertEqual(refresh_calls, [bundle_file] if changed else [])
 
-    def test_start_session_empty_append_leaves_files_untouched(self):
+    def test_start_session_empty_prompt_save_leaves_files_untouched(self):
         sdir = self.tmp / "s1"
         sdir.mkdir(parents=True, exist_ok=True)
         bundle_file = sdir / "0"
@@ -1058,14 +1067,17 @@ class TestBundle(RunBlockTestCase):
             self.assertEqual(self.mod.cmd_start(["--session", "s_pnote"], stdin_text=stdin_text), 0)
         b0_path = sdir / "0"
         raw_path = sdir / "0.raw"
-        self.assertTrue(
-            self.mod.append_note_to_file(
-                b0_path,
-                "First paragraph\n\n\n\nSecond paragraph",
-                as_prompt=True,
-            )
-        )
+        seen: list[str] = []
+
+        def stub_editor(p, _r, _w):
+            seen.append(p.read_text(encoding="utf-8"))
+            p.write_text("First paragraph\n\n\n\nSecond paragraph", encoding="utf-8")
+
+        with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_editor):
+            self.assertTrue(self.mod.edit_bundle_prompt(b0_path, io.StringIO(), io.StringIO()))
         self.mod.refresh_bundle_meta(b0_path)
+        self.assertEqual(seen, ["Initial prompt\n"])
+        self.assertEqual(b0_path.with_name("0.orig").read_text(encoding="utf-8").count("Initial prompt"), 1)
         self.assertTrue(raw_path.is_file())
         self.assertNotIn("\n\n\n", b0_path.read_text(encoding="utf-8"))
 
@@ -1088,10 +1100,21 @@ class TestBundle(RunBlockTestCase):
                 _, prm_txt = self.mod.extract_bundle_part(plan, b0_txt, by_name["Prompt"]["index"])
                 self.assertEqual(cmd_txt, f"{cmd_hdr}\n## main\n")
                 self.assertEqual(file_txt, "===== File: NOTES.md =====\nIntermediate user file\n")
-                self.assertEqual(
-                    prm_txt,
-                    "===== Prompt =====\nInitial prompt\n\nFirst paragraph\n\nSecond paragraph\n",
-                )
+                self.assertEqual(prm_txt, "===== Prompt =====\nFirst paragraph\n\nSecond paragraph\n")
+
+        with unittest.mock.patch.object(
+            self.mod, "open_script_in_editor", side_effect=lambda p, _r, _w: p.write_text("\n", encoding="utf-8")
+        ):
+            self.assertTrue(self.mod.edit_bundle_prompt(b0_path, io.StringIO(), io.StringIO()))
+        self.mod.refresh_bundle_meta(b0_path)
+        plan = self.mod.load_session_bundle_plan(sdir)
+        assert plan is not None
+        self.assertEqual([p.get("name") for p in plan["parts"]].count("Prompt"), 0)
+        self.assertIn("NOTES.md", [p.get("name") for p in plan["parts"]])
+        for path in (b0_path, raw_path):
+            with self.subTest(path=path.name):
+                text = path.read_text(encoding="utf-8")
+                self.assertEqual((text.count("First paragraph"), text.count("Intermediate user file")), (0, 1))
 
     def test_sandbox_header_reports_mount_count(self):
         fmt = self.mod.format_sandbox_header

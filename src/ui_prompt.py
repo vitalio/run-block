@@ -869,10 +869,8 @@ def prompt_reply_in_editor(tty_streams: tuple[object, object] | None = None) -> 
             pass
 
 
-def edit_step_prompt(out_path: Path, tty_r, tty_w) -> bool:
-    prompt_path = step_prompt_path(out_path)
-    if prompt_path is None:
-        return False
+def edit_prompt_file(prompt_path: Path, tty_r, tty_w) -> bool:
+    """Create or re-edit a step prompt.md in the external editor; an empty save removes the file."""
     before = prompt_path.read_bytes() if prompt_path.is_file() else None
     if before is None:
         write_private(prompt_path, "", overwrite=False)
@@ -882,6 +880,11 @@ def edit_step_prompt(out_path: Path, tty_r, tty_w) -> bool:
         prompt_path.unlink(missing_ok=True)
         return before is not None
     return after != before
+
+
+def edit_step_prompt(out_path: Path, tty_r, tty_w) -> bool:
+    prompt_path = step_prompt_path(out_path)
+    return prompt_path is not None and edit_prompt_file(prompt_path, tty_r, tty_w)
 
 
 def _step_prompt_extra(out_path: Path) -> tuple[Path, ...]:
@@ -975,15 +978,17 @@ def step_payload(out_path: Path) -> bytes:
         return b""
 
 
-def _prompt_append_text(tty_r, tty_w) -> str:
-    fd, name = tempfile.mkstemp(prefix="run_block_append_", suffix=".md")
+def _edit_text_in_editor(initial: str, tty_r, tty_w) -> str:
+    """Edit ``initial`` in a temporary .md file; returns the saved text (``initial`` when unreadable)."""
+    fd, name = tempfile.mkstemp(prefix="run_block_prompt_", suffix=".md")
     os.close(fd)
     tmp_path = Path(name)
     try:
+        tmp_path.write_text(initial, encoding="utf-8")
         open_script_in_editor(tmp_path, tty_r, tty_w)
         return tmp_path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return ""
+        return initial
     finally:
         try:
             tmp_path.unlink()
@@ -991,63 +996,77 @@ def _prompt_append_text(tty_r, tty_w) -> str:
             pass
 
 
-def append_note_to_file(target: Path, note: str, *, as_prompt: bool) -> bool:
-    text = note.strip()
-    if not text or not target.is_file():
+def _framed_bundle_source(target: Path, current: str) -> tuple[Path, str, str, list[str], bool] | None:
+    """(0.raw path, raw body, boundary, header lines, scoped) when <session>/0 is the clean view of 0.raw."""
+    sdir = _resolve_session_dir(path_hint=target)
+    if sdir is None or target.name != "0" or not (sdir / "0.raw").is_file():
+        return None
+    raw_path = sdir / "0.raw"
+    meta = read_session_meta(sdir)
+    boundary = get_bundle_boundary(_meta_header_items_from_dict(meta))
+    if not boundary:
+        return None
+    raw_txt = raw_path.read_text(encoding="utf-8", errors="replace")
+    raw_hdrs, raw_body, raw_had_sec = split_bundle_session_section(
+        raw_txt, boundary=boundary, expected_session=sdir.name
+    )
+    curr_hdrs, curr_body, curr_had_sec = split_bundle_session_section(
+        current, expected_session=sdir.name, hint_range=_header_part_line_range(meta)
+    )
+    hdr_lines = [f"{k}: {v}" for k, v in (curr_hdrs or raw_hdrs)]
+    scoped = raw_had_sec or curr_had_sec
+    if scoped:
+        pre_clean, _, pre_plan = assemble_scoped_bundle(raw_body, hdr_lines, boundary=boundary)
+        shown = current
+    else:
+        pre_clean, pre_plan = parse_bundle_fragments(raw_body, boundary=boundary)
+        shown = curr_body
+    if pre_plan.get("protocol") != "boundary" or pre_clean.strip() != shown.strip():
+        return None
+    return raw_path, raw_body, boundary, hdr_lines, scoped
+
+
+def _join_header_block(hdr_block: str, body: str) -> str:
+    if hdr_block and body:
+        return hdr_block + "\n" + body + "\n"
+    return hdr_block + (body + "\n" if body else "")
+
+
+def _rebuild_framed_bundle(raw_body: str, boundary: str, hdr_lines: list[str], scoped: bool) -> tuple[str, str]:
+    """(clean <session>/0 text, full 0.raw text) for an updated raw bundle body."""
+    if scoped:
+        clean_full, raw_full, _ = assemble_scoped_bundle(raw_body, hdr_lines, boundary=boundary)
+        return clean_full, raw_full
+    clean_body, _ = parse_bundle_fragments(raw_body, boundary=boundary)
+    hdr_block = "\n".join(hdr_lines) + "\n" if hdr_lines else ""
+    return _join_header_block(hdr_block, clean_body), _join_header_block(hdr_block, raw_body.strip("\n"))
+
+
+def edit_bundle_prompt(target: Path, tty_r, tty_w) -> bool:
+    """Edit the trailing root user Prompt part of <session>/0 (and 0.raw) prefilled with its text.
+
+    The saved text replaces the part, an empty save removes it, and an unchanged save writes
+    nothing; the first change keeps the original as 0.orig. Returns True when files changed.
+    """
+    if not target.is_file():
         return False
     raw = target.read_bytes()
-    _write_orig_backup_once(_orig_file_backup_path(target), raw)
     current = raw.decode("utf-8", errors="replace")
-    if as_prompt:
-        updated: str | None = None
-        sdir = _resolve_session_dir(path_hint=target)
-        raw_path = (sdir / "0.raw") if (sdir is not None and target.name == "0") else None
-        if raw_path is not None and raw_path.is_file() and sdir is not None:
-            meta = read_session_meta(sdir)
-            boundary = get_bundle_boundary(_meta_header_items_from_dict(meta))
-            if boundary:
-                raw_txt = raw_path.read_text(encoding="utf-8", errors="replace")
-                raw_hdrs, raw_body, raw_had_sec = split_bundle_session_section(
-                    raw_txt, boundary=boundary, expected_session=sdir.name
-                )
-                curr_hdrs, curr_body, curr_had_sec = split_bundle_session_section(
-                    current,
-                    expected_session=sdir.name,
-                    hint_range=_header_part_line_range(meta),
-                )
-                hdr_lines = [f"{k}: {v}" for k, v in (curr_hdrs or raw_hdrs)]
-                if raw_had_sec or curr_had_sec:
-                    pre_clean, _, pre_plan = assemble_scoped_bundle(raw_body, hdr_lines, boundary=boundary)
-                    if pre_plan.get("protocol") == "boundary" and pre_clean.strip() == current.strip():
-                        new_raw_body = append_note_to_raw_bundle(raw_body, note=text, boundary=boundary)
-                        clean_full, new_raw_full, _ = assemble_scoped_bundle(
-                            new_raw_body, hdr_lines, boundary=boundary
-                        )
-                        write_private(raw_path, new_raw_full, overwrite=True)
-                        updated = clean_full
-                else:
-                    pre_clean_body, pre_plan = parse_bundle_fragments(raw_body, boundary=boundary)
-                    if pre_plan.get("protocol") == "boundary" and pre_clean_body.strip() == curr_body.strip():
-                        new_raw_body = append_note_to_raw_bundle(raw_body, note=text, boundary=boundary)
-                        new_clean_body, _ = parse_bundle_fragments(new_raw_body, boundary=boundary)
-                        hdr_block = "\n".join(hdr_lines) + "\n" if hdr_lines else ""
-                        raw_tail = new_raw_body.strip("\n")
-                        new_raw_full = hdr_block + (
-                            "\n" + raw_tail + "\n"
-                            if (hdr_block and raw_tail)
-                            else (raw_tail + "\n" if raw_tail else "")
-                        )
-                        write_private(raw_path, new_raw_full, overwrite=True)
-                        updated = hdr_block + (
-                            "\n" + new_clean_body + "\n"
-                            if (hdr_block and new_clean_body)
-                            else (new_clean_body + "\n" if new_clean_body else "")
-                        )
-        if updated is None:
-            updated = inject_embedded_prompt(current, prompt=text) + "\n"
-    else:
-        updated = current.rstrip("\n") + "\n\n" + text + "\n"
-    target.write_text(updated, encoding="utf-8")
+    src = _framed_bundle_source(target, current)
+    body, boundary = (src[1], src[2]) if src is not None else (current, None)
+    before = user_prompt_text(body, boundary)
+    edited = _edit_text_in_editor(before + "\n" if before else "", tty_r, tty_w)
+    if normalize_prompt_text(edited) == normalize_prompt_text(before):
+        return False
+    new_body = replace_user_prompt(body, edited, boundary)
+    _write_orig_backup_once(_orig_file_backup_path(target), raw)
+    if src is None:
+        target.write_text(new_body + "\n", encoding="utf-8")
+        return True
+    raw_path, _, src_boundary, hdr_lines, scoped = src
+    clean_full, raw_full = _rebuild_framed_bundle(new_body, src_boundary, hdr_lines, scoped)
+    write_private(raw_path, raw_full, overwrite=True)
+    target.write_text(clean_full, encoding="utf-8")
     return True
 
 
@@ -1105,6 +1124,7 @@ def offer_clipboard_copy(
         return None
     is_start_bundle = title_kind.strip() == "START SESSION"
     is_end_box = title_kind.strip() == "END STEP"
+    is_step_result = title_kind.strip() in STEP_RESULT_KINDS
     edit_target = out_path
     copy_target = edit_target
     if is_end_box and edit_target.is_file():
@@ -1119,7 +1139,7 @@ def offer_clipboard_copy(
         return None
     cmd, cmd_str = clip
     if mode == "auto":
-        auto_extra = _step_prompt_extra(edit_target) if is_end_box else ()
+        auto_extra = _step_prompt_extra(edit_target) if is_step_result else ()
         copied_auto = copy_file_to_clipboard(cmd, copy_target, *auto_extra)
         if copied_auto:
             sys.stdout.write(_copied_status(copy_target, auto_extra) + "\n")
@@ -1259,12 +1279,11 @@ def offer_clipboard_copy(
                     first_read = True
                     continue
                 if action == "prompt":
-                    if is_end_box:
-                        edit_step_prompt(edit_target, tty_r, tty_w)
-                    else:
-                        note = _prompt_append_text(tty_r, tty_w)
-                        if append_note_to_file(edit_target, note, as_prompt=is_start_bundle):
+                    if is_start_bundle:
+                        if edit_bundle_prompt(edit_target, tty_r, tty_w):
                             _on_clip_edit(edit_target)
+                    else:
+                        edit_step_prompt(edit_target, tty_r, tty_w)
                     _redraw_box()
                     continue
                 if action == "repair" and allow_repair:
@@ -1276,7 +1295,7 @@ def offer_clipboard_copy(
                     chosen_action = "cancel"
                     break
                 if action == "copy":
-                    copy_extra = _step_prompt_extra(edit_target) if is_end_box else ()
+                    copy_extra = _step_prompt_extra(edit_target) if is_step_result else ()
                     if copy_file_to_clipboard(cmd, copy_target, *copy_extra):
                         status_line = _copied_status(copy_target, copy_extra)
                         chosen_action = "copy"

@@ -588,6 +588,7 @@ RULE_COLS = 48
 STEP_CARD_TITLES = ("START STEP", "END STEP")
 SECTION_PREVIEW_LINES = 6
 STEP_PROMPT_FILE = "prompt.md"
+STEP_RESULT_KINDS = ("END STEP", "NOT RUN", "SYNTAX ERROR")
 STEP_PLAN_FILE = "plan.md"
 STEP_REPLY_RAW_FILE = "reply.raw"
 STEP_OUT_ANSI_FILE = "out.ansi"
@@ -1314,7 +1315,8 @@ def _read_bytes(path: Path | None) -> bytes:
 
 
 def step_prompt_path(step_file: Path) -> Path | None:
-    return step_file.parent / STEP_PROMPT_FILE if step_file.name == "out" else None
+    """<step>/prompt.md for a step output or NOT RUN error file, else None."""
+    return step_file.parent / STEP_PROMPT_FILE if step_file.name in ("out", "error") else None
 
 
 def _key_text(text: str) -> str:

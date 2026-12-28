@@ -1,4 +1,6 @@
-### 🎯 [NEXT] B62: Make p edit the existing prompt on START SESSION and step cards instead of appending
+### 🔎 [REVIEW] B62: Make p edit the existing prompt on START SESSION and step cards instead of appending
+
+> - **Note:** p on START SESSION edits the root user Prompt part in place (prefilled, empty save removes it, unchanged save writes nothing); NOT RUN / SYNTAX ERROR / END STEP edit and copy prompt.md without touching out
 
 - Problem: on `START SESSION`, `NOT RUN`, and `SYNTAX ERROR` (inline cards and the fullscreen view) `p` opens an empty temporary file and appends the saved text — into the root `Prompt` part of `<session>/0` for `START SESSION`, into `<step>/out` for step cards — so the current prompt can never be edited and each press stacks more text.
 - `START SESSION` (inline card and fullscreen `Step 0`): `p` opens the editor prefilled with the current text of the trailing root user `Prompt` part; the saved text replaces that part's content in `<session>/0` and `0.raw`; an empty save removes the part; an unchanged save writes nothing; the `0.orig` backup is still written once. Upstream (non-user) `Prompt` parts are neither edited nor shown in the editor.
@@ -93,3 +95,9 @@ Agreed scope (names): the owner's list of internal tool names was checked agains
 
 - Explore an optional pre-flight simulation mode (`src/config.py`, `src/runner.py`) that executes a candidate block inside a temporary lightweight `git worktree` (or isolated copy) before touching the main working tree.
 - Define how actual mutated files and diff summaries are presented in inline `START STEP` (`src/ui.py`, `src/safety.py`) and returned in pre-flight / proposed-step `--json` output (`D9`), how cleanup and non-Git fallbacks behave, and how to test safely in `tests/test_runner.py` and `tests/test_safety.py`.
+
+---
+
+### ⚪ [NEW] B63: Render prompt.md on NOT RUN and SYNTAX ERROR inline cards
+
+Problem: only the END STEP inline card body (_build_end_step_lines in src/ui.py) renders the step Prompt section and counts prompt.md in its stats; NOT RUN and SYNTAX ERROR cards now let p edit <step>/prompt.md and send it with the copied output, but the card shows neither the prompt text nor its size. Impact: the operator cannot see what will be sent with the output without opening the editor or the fullscreen view.

@@ -1042,33 +1042,33 @@ class TestUiPrompt(RunBlockTestCase):
         self.assertIn(f"(edited) (original: {b_orig})", show1_out)
         self.assertRegex(show1_out, r"Output:\s+" + self.mod.re.escape(f"{f} (edited) (original: {orig_out})"))
 
-    def test_append_note_to_step_output_cards(self):
-        cases = (
-            ("SYNTAX ERROR", 2, "extra"),
-            ("NOT RUN", 3, "extra"),
-        )
-        for kind, rc, extra in cases:
-            with self.subTest(kind=kind):
-                f = self.tmp / kind.replace(" ", "_") / "s1" / "1" / "out"
-                f.parent.mkdir(parents=True, exist_ok=True)
+    def test_step_result_cards_edit_prompt_md_and_copy_it(self):
+        cases = (("SYNTAX ERROR", 2, "out"), ("NOT RUN", 3, "out"), ("NOT RUN", 3, "error"))
+        for kind, rc, name in cases:
+            with self.subTest(kind=kind, name=name):
+                step = self.tmp / f"{kind.replace(' ', '_')}_{name}" / "s1" / "1"
+                step.mkdir(parents=True, exist_ok=True)
+                f = step / name
                 initial_out = "[s1/1] START\nsome failure\n\n[s1/1] END (exit 2)\n"
                 f.write_text(initial_out, encoding="utf-8")
-                extra_lines = [f"Output: {f}", "Error: some failure"] if extra else None
+                seen: list[str] = []
                 tty_out, mock_copy, _ = self._offer_clipboard_prompt(
                     f,
                     "p\np\n\n",
                     ["why did this fail?\n", "second question\n"],
                     kind,
-                    extra_lines=extra_lines,
+                    extra_lines=[f"Output: {f}", "Error: some failure"],
                     rc=rc,
+                    seen=seen,
                 )
-                text = f.read_text(encoding="utf-8")
-                self.assertTrue(text.startswith(initial_out.rstrip("\n")))
-                self.assertLess(text.index("why did this fail?"), text.index("second question"))
-                self.assertEqual(f.with_name("out.orig").read_text(encoding="utf-8"), initial_out)
-                mock_copy.assert_called_once_with(["pbcopy"], f)
+                prompt_path = step / self.mod.STEP_PROMPT_FILE
+                self.assertEqual(seen, ["", "why did this fail?\n"])
+                self.assertEqual(prompt_path.read_text(encoding="utf-8"), "second question\n")
+                self.assertEqual(f.read_bytes(), initial_out.encode("utf-8"))
+                self.assertFalse(step.joinpath(f"{name}.orig").exists())
+                mock_copy.assert_called_once_with(["pbcopy"], f, prompt_path)
                 self.assertIn("p(rompt)", tty_out)
-                self.assertIn("(edited)", tty_out)
+                self.assertNotIn("(edited)", tty_out)
                 self.assertEqual(tty_out.count("╭─ " + kind + " "), 3)
 
     def test_start_session_inline_edit_refreshes_bundle_and_keeps_backup(self):
