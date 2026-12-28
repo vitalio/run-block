@@ -589,6 +589,8 @@ STEP_CARD_TITLES = ("START STEP", "END STEP")
 SECTION_PREVIEW_LINES = 6
 STEP_PROMPT_FILE = "prompt.md"
 STEP_RESULT_KINDS = ("END STEP", "NOT RUN", "SYNTAX ERROR")
+# Step-result cards built from caller detail lines that still preview <step>/prompt.md.
+PROMPT_DETAIL_KINDS = ("NOT RUN", "SYNTAX ERROR")
 STEP_PLAN_FILE = "plan.md"
 STEP_REPLY_RAW_FILE = "reply.raw"
 STEP_OUT_ANSI_FILE = "out.ansi"
@@ -1440,6 +1442,17 @@ def _format_output_operation_lines(
     return _colorize_operation_lines(lines)
 
 
+def _prompt_section_lines(prompt_bytes: bytes, width: int) -> list[str]:
+    """Blank separator, `Prompt (<stats>):` label, and text preview; empty when no prompt."""
+    if not prompt_bytes.strip():
+        return []
+    return [
+        "",
+        _key_text(_section_label("Prompt", prompt_bytes)),
+        *_preview_lines(prompt_bytes.decode("utf-8", errors="replace"), width),
+    ]
+
+
 def _build_end_step_lines(
     out_path: Path,
     err_src: Path,
@@ -1463,9 +1476,7 @@ def _build_end_step_lines(
     has_prompt = bool(prompt_bytes.strip())
     lines.extend(["", _key_text(_section_label("Output", out_bytes, show_stats=has_prompt))])
     lines.extend(_format_output_operation_lines(out_path, op_timings, failed_step, width))
-    if has_prompt:
-        lines.extend(["", _key_text(_section_label("Prompt", prompt_bytes))])
-        lines.extend(_preview_lines(prompt_bytes.decode("utf-8", errors="replace"), width))
+    lines.extend(_prompt_section_lines(prompt_bytes, width))
     return lines
 
 
@@ -1516,6 +1527,13 @@ def build_box_body_lines(
             op_timings=op_timings,
             failed_step=failed_step,
         )
+    prompt_bytes = b""
+    if extra_lines is not None and title_kind is not None and title_kind.strip() in PROMPT_DETAIL_KINDS:
+        prompt_bytes = _read_bytes(step_prompt_path(err_src))
+        if prompt_bytes.strip():
+            stats = _stats_text(_read_bytes(out_path) + prompt_bytes)
+        else:
+            prompt_bytes = b""
     if extra_lines is not None:
         detail_lines = list(extra_lines)
     else:
@@ -1564,6 +1582,9 @@ def build_box_body_lines(
                 out_lines.append("")
             out_lines.extend(b_warnings)
         return out_lines
+    if prompt_bytes:
+        width = max_width if max_width is not None else max(24, card_content_cols())
+        return [*base_lines, *_prompt_section_lines(prompt_bytes, width)]
     return base_lines
 
 

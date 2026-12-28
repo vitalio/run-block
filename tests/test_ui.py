@@ -1389,6 +1389,47 @@ class TestStepCardSections(RunBlockTestCase):
         self.assertEqual(len([ln for ln in with_prompt if ln.startswith("Output (")]), 1)
         self.assertEqual(len([ln for ln in with_prompt if ln.startswith("Prompt (")]), 1)
 
+    def test_not_run_and_syntax_error_cards_render_step_prompt(self):
+        for kind, name in (("NOT RUN", "error"), ("NOT RUN", "out"), ("SYNTAX ERROR", "out")):
+            with self.subTest(kind=kind, name=name):
+                sdir = self.tmp / f"{kind.replace(' ', '_')}_{name}" / "s1"
+                step_dir = sdir / "1"
+                step_dir.mkdir(parents=True)
+                target = step_dir / name
+                target.write_text("[s1/1] START\nboom\n[s1/1] END (exit 2)\n", encoding="utf-8")
+                detail = ["Exit: 2", f"Output: {target}", "Error: boom"]
+
+                def card():
+                    with self._no_color():
+                        return self.mod.build_box_body_lines(
+                            target, rc=2, stats=self.mod.stats_line(target), extra_lines=detail,
+                            label="s1/1", sdir=sdir, title_kind=kind, max_width=98,
+                        )
+
+                baseline = card()
+                self.assertFalse(any(ln.startswith("Prompt") for ln in baseline))
+                prompt_path = step_dir / self.mod.STEP_PROMPT_FILE
+                prompt_path.write_text("  \n", encoding="utf-8")
+                self.assertEqual(card(), baseline)
+
+                prompt_path.write_text("Explain the café failure.\n", encoding="utf-8")
+                with_prompt = card()
+                expected_stats = self.mod._stats_text(target.read_bytes() + prompt_path.read_bytes())
+                stats_rows = [ln for ln in with_prompt if ln.startswith("Stats:")]
+                self.assertEqual(len(stats_rows), 1)
+                self.assertTrue(stats_rows[0].endswith(expected_stats))
+                label_idx = [i for i, ln in enumerate(with_prompt) if ln.startswith("Prompt (")]
+                self.assertEqual(len(label_idx), 1)
+                self.assertEqual(with_prompt[label_idx[0] - 1], "")
+                self.assertEqual(with_prompt[label_idx[0] + 1], "  Explain the café failure.")
+                self.assertGreater(label_idx[0], next(i for i, ln in enumerate(with_prompt) if ln.startswith("Error:")))
+
+                prompt_path.write_text("Updated question.\n", encoding="utf-8")
+                self.assertEqual(card()[label_idx[0] + 1], "  Updated question.")
+                prompt_path.unlink()
+                self.assertEqual(card(), baseline)
+                self.assertNotIn(b"\x1b", target.read_bytes())
+
     def test_end_step_output_without_operations_shows_summary_line(self):
         sdir = self.tmp / "s2"
         step_dir = sdir / "1"

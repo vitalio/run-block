@@ -1070,6 +1070,11 @@ class TestUiPrompt(RunBlockTestCase):
                 self.assertIn("p(rompt)", tty_out)
                 self.assertNotIn("(edited)", tty_out)
                 self.assertEqual(tty_out.count("╭─ " + kind + " "), 3)
+                # Initial card has no prompt; both redraws show the Prompt section with the latest text.
+                self.assertEqual(tty_out.count("│ Prompt ("), 2)
+                self.assertEqual(tty_out.count("why did this fail?"), 1)
+                self.assertEqual(tty_out.count("second question"), 1)
+                self.assertNotIn(b"\x1b", f.read_bytes())
 
     def test_start_session_inline_edit_refreshes_bundle_and_keeps_backup(self):
         b0 = self.tmp / "s1" / "0"

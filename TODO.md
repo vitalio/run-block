@@ -1,4 +1,6 @@
-### 🎯 [NEXT] B63: Render prompt.md on NOT RUN and SYNTAX ERROR inline cards
+### 🔎 [REVIEW] B63: Render prompt.md on NOT RUN and SYNTAX ERROR inline cards
+
+> - **Note:** NOT RUN and SYNTAX ERROR cards show the step prompt section and count it in Stats via a helper shared with END STEP
 
 Problem: only the END STEP inline card body (`_build_end_step_lines` in `src/ui.py`) renders the step Prompt section and counts `prompt.md` in its stats; NOT RUN and SYNTAX ERROR cards (built in `src/runner.py` with `extra_lines`, sourced from `<step>/error` and `<step>/out`) now let `p` edit `<step>/prompt.md` and send it with the copied output, but the card shows neither the prompt text nor its size. Impact: the operator cannot see what will be sent with the output without opening the editor or the fullscreen view.
 
