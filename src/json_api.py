@@ -416,7 +416,7 @@ def reject_doc(ref: str, reason: str | None) -> dict[str, object]:
 
 
 def step_result_doc(label: str) -> dict[str, object]:
-    """Result document of an executed (or not-run / aborted) step, built from <step>/meta.json and out."""
+    """Result document of an executed (or interrupted / not-run / aborted) step, from <step>/meta.json and out."""
     session, step = parse_ref(label, allow_fix_step=True)
     sdir = ensure_base() / session
     step_dir = _step_dir(sdir, step)

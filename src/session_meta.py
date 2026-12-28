@@ -304,7 +304,7 @@ def _session_has_bundle(session_dir: Path | None) -> bool:
 
 _STEP_DIR_RE = re.compile(r"\d+(?:_\d+)?")
 _STEP_ARTIFACTS = ("block.sh", "fix.py", "out", "error", "aborted", "meta.json")
-STEP_OUTCOMES = ("ok", "failed", "syntax-error", "not-run", "aborted", "saved", "proposed")
+STEP_OUTCOMES = ("ok", "failed", "interrupted", "syntax-error", "not-run", "aborted", "saved", "proposed")
 
 
 def _iter_session_steps(sdir: Path) -> list[Path]:
@@ -805,7 +805,7 @@ _SESSION_STATE_KEYS = (
     "stats",
     "usage",
 )
-_STAT_COUNTERS = ("steps", "ok", "failed", "fix", "renumbered", "duration_ms")
+_STAT_COUNTERS = ("steps", "ok", "failed", "interrupted", "fix", "renumbered", "duration_ms")
 
 
 def _utc_iso(moment: datetime) -> str:
@@ -866,6 +866,7 @@ def update_session_stats(
     *,
     ok: bool,
     duration_s: float = 0.0,
+    interrupted: bool = False,
     is_fix: bool = False,
     renumbered: bool = False,
 ) -> None:
@@ -875,7 +876,7 @@ def update_session_stats(
     stats["last_step_at"] = now
     counters = {key: stat_int(stats, key) for key in _STAT_COUNTERS}
     counters["steps"] += 1
-    counters["ok" if ok else "failed"] += 1
+    counters["ok" if ok else ("interrupted" if interrupted else "failed")] += 1
     if is_fix:
         counters["fix"] += 1
     if renumbered:
@@ -892,6 +893,8 @@ def format_step_status(outcome: str, exit_code: int | None, duration_s: float | 
         return f"ok{dur}"
     if outcome == "failed":
         return f"exit {exit_code}{dur}" if exit_code is not None else f"failed{dur}"
+    if outcome == "interrupted":
+        return f"interrupted{dur}"
     if outcome == "syntax-error":
         return f"syntax-error (exit {exit_code})" if exit_code is not None else "syntax-error"
     if outcome == "proposed":

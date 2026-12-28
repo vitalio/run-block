@@ -8,7 +8,9 @@ import io
 import json
 import os
 import re
+import signal
 import sys
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -1707,3 +1709,71 @@ class TestRepeatedMarkersAndFunctionProgress(RunBlockTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestStepInterrupt(RunBlockTestCase):
+    """SIGINT during execution: own process group, signal ladder, interrupted outcome."""
+
+    def _run_step(self, step, script_text, grace_ms):
+        sdir = self.tmp / "s1"
+        if not sdir.is_dir():
+            sdir = self.mod.start_session("s1")
+        step_dir = sdir / step
+        step_dir.mkdir(parents=True)
+        script = step_dir / "block.sh"
+        script.write_text(script_text, encoding="utf-8")
+        env = {"RUN_BLOCK_HEADLESS": "1", "RUN_BLOCK_INTERRUPT_GRACE_MS": str(grace_ms)}
+        handler = signal.getsignal(signal.SIGINT)
+        started = time.monotonic()
+        with unittest.mock.patch.dict(os.environ, env), \
+             unittest.mock.patch.object(self.mod, "confirm_execution", return_value=(True, "")), \
+             contextlib.redirect_stdout(io.StringIO()):
+            rc = self.mod.run_script(f"s1/{step}", script, step_dir / "out", auto_yes=True)
+        elapsed = time.monotonic() - started
+        self.assertIs(signal.getsignal(signal.SIGINT), handler)
+        return rc, elapsed, step_dir
+
+    def test_sigint_to_run_stops_the_step_group_and_keeps_output(self):
+        rc, elapsed, step_dir = self._run_step("1", 'echo before\nkill -INT "$PPID"\nsleep 30\necho after\n', 5000)
+        self.assertEqual(rc, 130)
+        self.assertLess(elapsed, 5.0)
+        meta = self.mod.read_step_meta(step_dir)
+        self.assertEqual((meta["outcome"], meta["exit_code"]), ("interrupted", 130))
+        out = (step_dir / "out").read_text(encoding="utf-8")
+        self.assertEqual(out.count("before"), 1)
+        self.assertEqual(out.count("after"), 0)
+        self.assertEqual(out.count("] END (interrupted, exit 130, "), 1)
+        stats = self.mod.read_session_meta(step_dir.parent)["stats"]
+        self.assertEqual((stats["interrupted"], stats["failed"]), (1, 0))
+
+    def test_signal_ladder_escalates_past_ignored_signals(self):
+        script = 'trap "" INT TERM\nkill -INT "$PPID"\n{second}sleep 30\n'
+        cases = (
+            ("grace elapses", "1", 100, ""),
+            ("grace 0 kills at once", "2", 0, ""),
+            ("second SIGINT skips grace", "3", 60000, 'sleep 0.2\nkill -INT "$PPID"\n'),
+        )
+        for name, step, grace, second in cases:
+            with self.subTest(name):
+                rc, elapsed, step_dir = self._run_step(step, script.format(second=second), grace)
+                self.assertEqual(rc, 130)
+                self.assertLess(elapsed, 5.0)
+                self.assertEqual(self.mod.read_step_meta(step_dir)["outcome"], "interrupted")
+
+    def test_step_ended_by_sigint_is_interrupted(self):
+        rc, _, step_dir = self._run_step("1", "echo self\nkill -INT $$\n", 5000)
+        self.assertEqual(rc, 130)
+        self.assertEqual(self.mod.read_step_meta(step_dir)["outcome"], "interrupted")
+
+    def test_plain_failure_stays_failed(self):
+        rc, _, step_dir = self._run_step("1", "exit 3\n", 5000)
+        self.assertEqual(rc, 3)
+        self.assertEqual(self.mod.read_step_meta(step_dir)["outcome"], "failed")
+
+    def test_step_runs_in_its_own_process_group(self):
+        rc, _, step_dir = self._run_step("1", "ps -o pgid= -p $$\n", 5000)
+        self.assertEqual(rc, 0)
+        out = (step_dir / "out").read_text(encoding="utf-8")
+        pgids = [ln.strip() for ln in out.splitlines() if ln.strip().isdigit()]
+        self.assertEqual(len(pgids), 1)
+        self.assertNotEqual(int(pgids[0]), os.getpgrp())

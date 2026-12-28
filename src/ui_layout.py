@@ -203,7 +203,7 @@ def _paint_card_header(title: str, width: int, *, active: bool) -> str:
         out += theme_paint(" · ", "muted")
         if seg.startswith("ok"):
             out += theme_paint(seg, "ok", bold=True)
-        elif seg.startswith(("exit ", "syntax-error", "not-run", "aborted")):
+        elif seg.startswith(("exit ", "interrupted", "syntax-error", "not-run", "aborted")):
             out += theme_paint(seg, "err", bold=True)
         else:
             out += theme_paint(seg, "text")

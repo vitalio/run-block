@@ -28,7 +28,7 @@ def _session_stats_lines(meta: dict[str, object]) -> list[str]:
     total = stat_int(stats, "steps")
     outcomes = [
         f"{count} {label}"
-        for key, label in (("ok", "ok"), ("failed", "failed"))
+        for key, label in (("ok", "ok"), ("failed", "failed"), ("interrupted", "interrupted"))
         if (count := stat_int(stats, key)) > 0
     ]
     modifiers = [

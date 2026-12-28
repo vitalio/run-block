@@ -594,6 +594,29 @@ class TestUiPrompt(RunBlockTestCase):
                 hold.unlink()
                 self.assertTrue(self.mod.auto_confirm_reopen())
 
+    def test_end_step_interrupted_never_auto_confirms_and_sigint_confirms(self):
+        sd = Path(self.tmp) / "s1" / "1"
+        sd.mkdir(parents=True)
+        out = sd / "out"
+        out.write_text("x\n", encoding="utf-8")
+        with unittest.mock.patch.dict(os.environ, {"RUN_BLOCK_AUTO_CONFIRM_END_BYTES": "1000"}):
+            self.assertTrue(self.mod._end_auto_confirmed(out, out))
+            self.mod.write_step_meta(sd, duration_ms=5, exit_code=130, outcome="interrupted")
+            self.assertFalse(self.mod._end_auto_confirmed(out, out))
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        tty_w = io.StringIO()
+        tty_w.close = lambda: None  # type: ignore[method-assign]
+        with unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
+             unittest.mock.patch.object(self.mod, "clipboard_command", return_value=(["pbcopy"], "pbcopy")), \
+             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO(""))), \
+             unittest.mock.patch.object(self.mod, "read_clipboard_key", side_effect=KeyboardInterrupt), \
+             unittest.mock.patch.object(self.mod, "copy_file_to_clipboard", return_value=True) as mock_copy, \
+             unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 30))), \
+             unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+            self.assertEqual(self.mod.offer_clipboard_copy("s1/1", out, rc=130), "copy")
+        self.assertTrue(mock_copy.called)
+
     def test_end_step_auto_confirm_end_bytes_and_min_rule(self):
         out = Path(self.tmp) / "e" / "out"
         out.parent.mkdir(parents=True)

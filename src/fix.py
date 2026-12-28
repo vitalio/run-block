@@ -444,7 +444,7 @@ def _consecutive_failed_fixes(sdir: Path, base_step: str) -> int:
     for idx in sorted(indices):
         stem = f"{base_step}_{idx}"
         outcome = _step_outcome(sdir, stem)["outcome"]
-        if outcome == "aborted":
+        if outcome in ("aborted", "interrupted"):
             continue
         if outcome == "ok":
             failures = 0

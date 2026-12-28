@@ -108,7 +108,7 @@ HELP_OPTIONS = (
     ("--headless", "Non-interactive headless mode without TUI boxes or prompts (same as RUN_BLOCK_HEADLESS=1)"),
     ("-p, --prompt TEXT", "Embed repeatable prompt text into the started session bundle (===== Prompt =====)"),
     ("--sandbox [MODE]", "Set the sandbox mode for the run or started session (off, strict, nonet); bare flag means strict"),
-    ("--json-out PATH", "Interactive <session>/<step>: on exit atomically write the --json result document to PATH (also for reject, abort, Ctrl+C); with --start: render START SESSION, then write the start document"),
+    ("--json-out PATH", "Interactive <session>/<step>: on exit atomically write the --json result document to PATH (also for reject, abort, Ctrl+C, and outcome interrupted); with --start: render START SESSION, then write the start document"),
     ("--confirm", "With --start: ask at the START SESSION card (Enter/y continue; n, q, Ctrl+C, EOF cancel with exit 130, error code cancelled)"),
     ("--expect-sha256 H", "Abort with sha256_mismatch (exit 2, nothing changed) unless the script about to run has SHA-256 H"),
     ("-V, --version", "Print version and exit 0"),
@@ -123,6 +123,7 @@ HELP_ENV = (
     ("RUN_BLOCK_AUTO_CONFIRM_ALLOW=CATS", "Comma-separated risk categories that no longer need an explicit y (default none)"),
     ("RUN_BLOCK_AUTO_CONFIRM_END_BYTES=N", "Auto-confirm END STEP handoff up to N bytes, capped by large_output_bytes (0 = off)"),
     ("RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE=PATH", "While PATH exists, every auto_confirm_* decision is ignored (default none)"),
+    ("RUN_BLOCK_INTERRUPT_GRACE_MS=N", "SIGINT to {prog} during a step: SIGINT to the step process group, then SIGTERM and SIGKILL N ms apart (default 3000; 0 = SIGKILL at once; a second SIGINT kills at once); outcome interrupted, exit 130, END STEP still shows the output. SIGINT at START STEP or reopen cancels, at END STEP confirms. Processes that call setsid leave the group"),
     ("RUN_BLOCK_HANDOFF=clipboard|tool", "Outbound handoff: clipboard copy (default) or model tool bridge without clipboard"),
     ("RUN_BLOCK_CONFIG=PATH", "User config file (default: XDG_CONFIG_HOME/run-block/config.json)"),
     ("RUN_BLOCK_CWD=auto|cwd|PATH", "Working directory (auto prefers piped/session Workdir, project root, or $PWD)"),
@@ -311,6 +312,7 @@ _SETTING_SPECS: dict[str, tuple] = {
     "auto_confirm_allow": ("RUN_BLOCK_AUTO_CONFIRM_ALLOW", "", _norm_auto_allow, True),
     "auto_confirm_end_bytes": ("RUN_BLOCK_AUTO_CONFIRM_END_BYTES", "0", _norm_nonneg_int, False),
     "auto_confirm_hold_file": ("RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE", "", _norm_path_or_empty, False),
+    "interrupt_grace_ms": ("RUN_BLOCK_INTERRUPT_GRACE_MS", "3000", _norm_nonneg_int, False),
 }
 SETTING_KEYS = tuple(_SETTING_SPECS)
 # Repository-local .run-block.json may only tune non-privileged behavior: no hooks,
@@ -629,6 +631,11 @@ def auto_confirm_end_bytes() -> int:
     if auto_confirm_held():
         return 0
     return min(limit, large_output_bytes()) if limit > 0 else 0
+
+
+def interrupt_grace_s() -> float:
+    """Seconds between SIGINT, SIGTERM and SIGKILL of an interrupted step group; 0 = SIGKILL at once."""
+    return int(get_setting("interrupt_grace_ms")[0]) / 1000.0
 
 
 def clipboard_mode() -> str:
@@ -965,7 +972,7 @@ def _session_has_bundle(session_dir: Path | None) -> bool:
 
 _STEP_DIR_RE = re.compile(r"\d+(?:_\d+)?")
 _STEP_ARTIFACTS = ("block.sh", "fix.py", "out", "error", "aborted", "meta.json")
-STEP_OUTCOMES = ("ok", "failed", "syntax-error", "not-run", "aborted", "saved", "proposed")
+STEP_OUTCOMES = ("ok", "failed", "interrupted", "syntax-error", "not-run", "aborted", "saved", "proposed")
 
 
 def _iter_session_steps(sdir: Path) -> list[Path]:
@@ -1466,7 +1473,7 @@ _SESSION_STATE_KEYS = (
     "stats",
     "usage",
 )
-_STAT_COUNTERS = ("steps", "ok", "failed", "fix", "renumbered", "duration_ms")
+_STAT_COUNTERS = ("steps", "ok", "failed", "interrupted", "fix", "renumbered", "duration_ms")
 
 
 def _utc_iso(moment: datetime) -> str:
@@ -1527,6 +1534,7 @@ def update_session_stats(
     *,
     ok: bool,
     duration_s: float = 0.0,
+    interrupted: bool = False,
     is_fix: bool = False,
     renumbered: bool = False,
 ) -> None:
@@ -1536,7 +1544,7 @@ def update_session_stats(
     stats["last_step_at"] = now
     counters = {key: stat_int(stats, key) for key in _STAT_COUNTERS}
     counters["steps"] += 1
-    counters["ok" if ok else "failed"] += 1
+    counters["ok" if ok else ("interrupted" if interrupted else "failed")] += 1
     if is_fix:
         counters["fix"] += 1
     if renumbered:
@@ -1553,6 +1561,8 @@ def format_step_status(outcome: str, exit_code: int | None, duration_s: float | 
         return f"ok{dur}"
     if outcome == "failed":
         return f"exit {exit_code}{dur}" if exit_code is not None else f"failed{dur}"
+    if outcome == "interrupted":
+        return f"interrupted{dur}"
     if outcome == "syntax-error":
         return f"syntax-error (exit {exit_code})" if exit_code is not None else "syntax-error"
     if outcome == "proposed":
@@ -10162,7 +10172,7 @@ def _paint_card_header(title: str, width: int, *, active: bool) -> str:
         out += theme_paint(" · ", "muted")
         if seg.startswith("ok"):
             out += theme_paint(seg, "ok", bold=True)
-        elif seg.startswith(("exit ", "syntax-error", "not-run", "aborted")):
+        elif seg.startswith(("exit ", "interrupted", "syntax-error", "not-run", "aborted")):
             out += theme_paint(seg, "err", bold=True)
         else:
             out += theme_paint(seg, "text")
@@ -11879,6 +11889,8 @@ def ribbon_card_status(view: InfoViewState, label: str, role: str) -> str:
         return ""
     if label == view.label and view.kind in ("END STEP", "NOT RUN") and view.rc is not None:
         outcome = "not-run" if view.kind == "NOT RUN" else ("ok" if view.rc == 0 else "failed")
+        if outcome == "failed" and _step_outcome(sdir, label.split("/", 1)[1])["outcome"] == "interrupted":
+            outcome = "interrupted"
         return format_step_status(outcome, view.rc, None if outcome == "not-run" else view.duration_s)
     return _step_status(sdir, label.split("/", 1)[1])
 
@@ -12758,13 +12770,16 @@ def prompt_yes_no_box(
             result = False
             first_read = True
             while True:
-                action = read_confirm_key(
-                    tty_r,
-                    default_yes=default_yes,
-                    default_no=False,
-                    extra_keys=extra_keys,
-                    flush=first_read,
-                )
+                try:
+                    action = read_confirm_key(
+                        tty_r,
+                        default_yes=default_yes,
+                        default_no=False,
+                        extra_keys=extra_keys,
+                        flush=first_read,
+                    )
+                except KeyboardInterrupt:
+                    action = "no"
                 first_read = False
                 if action == "info":
                     info_state = _show_info_fullscreen(
@@ -13109,14 +13124,17 @@ def confirm_execution(
                 if auto_go:
                     action, auto_go = "yes", False
                 else:
-                    action = read_confirm_key(
-                        tty_r,
-                        default_yes=(default_yes and conflict is None) or copy_out is not None,
-                        default_no=False,
-                        extra_keys=info_extra_keys,
-                        allow_yes=True,
-                        flush=first_read,
-                    )
+                    try:
+                        action = read_confirm_key(
+                            tty_r,
+                            default_yes=(default_yes and conflict is None) or copy_out is not None,
+                            default_no=False,
+                            extra_keys=info_extra_keys,
+                            allow_yes=True,
+                            flush=first_read,
+                        )
+                    except KeyboardInterrupt:
+                        action = "no"
                 first_read = False
                 if action == "edit":
                     if script_path is not None and script_path.is_file():
@@ -13410,6 +13428,8 @@ def _end_auto_confirmed(copy_target: Path, edit_target: Path) -> bool:
     """True when the END STEP payload fits auto_confirm_end_bytes() (min with large_output_bytes)."""
     limit = auto_confirm_end_bytes()
     if limit <= 0:
+        return False
+    if read_step_meta(edit_target.parent).get("outcome") == "interrupted":
         return False
     try:
         size = sum(p.stat().st_size for p in (copy_target, *_step_prompt_extra(edit_target)))
@@ -13706,10 +13726,15 @@ def offer_clipboard_copy(
                 if auto_end:
                     action, auto_end = "copy", False
                 else:
-                    action = read_clipboard_key(
-                        tty_r, flush=first_read, allow_repair=allow_repair, allow_edit=allow_edit,
-                        confirm=confirm,
-                    )
+                    try:
+                        action = read_clipboard_key(
+                            tty_r, flush=first_read, allow_repair=allow_repair, allow_edit=allow_edit,
+                            confirm=confirm,
+                        )
+                    except KeyboardInterrupt:
+                        if not is_end_box:
+                            raise
+                        action = "copy"
                     first_read = False
                 if action == "info" or action in HISTORY_NAV:
                     info_state = _show_info_fullscreen(
@@ -17319,6 +17344,52 @@ def _persist_step_reply_raw(step_dir: Path, reply_raw: str | None) -> None:
     write_private(step_dir / STEP_REPLY_RAW_FILE, reply_raw, overwrite=True)
 
 
+# Signals sent to an interrupted step group, one per grace period.
+_INTERRUPT_LADDER = (signal.SIGINT, signal.SIGTERM, signal.SIGKILL)
+STEP_INTERRUPTED_EXIT = 130
+
+
+def _set_tty_foreground(fd: int, pgid: int) -> bool:
+    """Make `pgid` the foreground group of terminal `fd`, with SIGTTOU blocked so a background caller is not stopped."""
+    old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTTOU})
+    try:
+        os.tcsetpgrp(fd, pgid)
+        return True
+    except OSError:
+        return False
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+
+
+def _open_foreground_tty() -> int | None:
+    """Descriptor of the controlling terminal when this process group owns its foreground, else None."""
+    try:
+        fd = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
+    except OSError:
+        return None
+    try:
+        if os.tcgetpgrp(fd) == os.getpgrp():
+            return fd
+    except OSError:
+        pass
+    os.close(fd)
+    return None
+
+
+def _step_child_preexec(take_terminal: bool) -> None:
+    """Child side before exec: lead a new process group and, when asked, take the terminal foreground."""
+    os.setpgid(0, 0)
+    if take_terminal:
+        try:
+            fd = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
+        except OSError:
+            fd = None
+        if fd is not None:
+            _set_tty_foreground(fd, os.getpgrp())
+            os.close(fd)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTTOU})
+
+
 class _StepExecution:
     """Child process of one step: spawn it, stream merged output through the progress filter, persist results.
 
@@ -17396,6 +17467,17 @@ class _StepExecution:
         self._tty_in = None
         self._tmp_progress: Path | None = None
         self._bundle_snapshot: bytes | None = None
+        self.interrupt_count = 0
+        self.interrupted = False
+        self._grace_s = interrupt_grace_s()
+        self._kill_stage = 0
+        self._kill_deadline: float | None = None
+        self._wake_r: int | None = None
+        self._wake_w: int | None = None
+        self._prev_sigint: object = None
+        self._sigint_installed = False
+        self._fg_tty: int | None = None
+        self._ttou_mask: set | None = None
 
     def _echo(self, *chunks: str) -> None:
         text = "".join(chunks)
@@ -17482,6 +17564,12 @@ class _StepExecution:
             exec_cmd, work_dir=self.work_dir, base_dir=ensure_base(), sandbox_mode=self.sandbox_mode, mounts=self.mounts
         )
         master_fd, slave_fd = self._open_pty()
+        take_terminal = self._install_interrupt_handling()
+
+        def _preexec() -> None:
+            _step_child_preexec(bool(take_terminal))
+
+        preexec = None if take_terminal is None else _preexec
         self.started = time.monotonic()
         if master_fd is not None and slave_fd is not None:
             child_stdin = self._tty_in if self._tty_in is not None else slave_fd
@@ -17494,6 +17582,7 @@ class _StepExecution:
                     stderr=slave_fd,
                     env=child_env,
                     close_fds=True,
+                    preexec_fn=preexec,
                 )
             except BaseException:
                 os.close(master_fd)
@@ -17501,6 +17590,7 @@ class _StepExecution:
             finally:
                 os.close(slave_fd)
             self.fd = master_fd
+            self._after_spawn()
             return
         out_r, out_w = os.pipe()
         try:
@@ -17511,6 +17601,7 @@ class _StepExecution:
                 stdout=out_w,
                 stderr=out_w,
                 env=child_env,
+                preexec_fn=preexec,
             )
         except BaseException:
             os.close(out_r)
@@ -17518,6 +17609,95 @@ class _StepExecution:
         finally:
             os.close(out_w)
         self.fd = out_r
+        self._after_spawn()
+
+    def _after_spawn(self) -> None:
+        """Apply a SIGINT that arrived while the child was being spawned."""
+        if self.interrupt_count:
+            self._escalate(force=self.interrupt_count > 1)
+
+    def _install_interrupt_handling(self) -> bool | None:
+        """Route SIGINT to the step group while it runs.
+
+        Returns None when no handler can be installed (the child then keeps the legacy shared process group),
+        otherwise whether the child takes the terminal foreground from this process.
+        """
+        try:
+            self._prev_sigint = signal.signal(signal.SIGINT, self._on_sigint)
+        except ValueError:
+            return None
+        self._sigint_installed = True
+        self._wake_r, self._wake_w = os.pipe()
+        os.set_blocking(self._wake_w, False)
+        self._fg_tty = _open_foreground_tty()
+        if self._fg_tty is None:
+            return False
+        self._ttou_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTTOU})
+        return True
+
+    def _release_interrupt_handling(self) -> None:
+        """Hand the terminal foreground back, restore SIGTTOU and the previous SIGINT handler (idempotent)."""
+        if self._fg_tty is not None:
+            _set_tty_foreground(self._fg_tty, os.getpgrp())
+            os.close(self._fg_tty)
+            self._fg_tty = None
+        if self._ttou_mask is not None:
+            signal.pthread_sigmask(signal.SIG_SETMASK, self._ttou_mask)
+            self._ttou_mask = None
+        if self._sigint_installed:
+            prev = self._prev_sigint
+            signal.signal(signal.SIGINT, prev if prev is not None else signal.SIG_DFL)
+            self._sigint_installed = False
+        for fd in (self._wake_r, self._wake_w):
+            if fd is not None:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+        self._wake_r = self._wake_w = None
+
+    def _on_sigint(self, _signum: int, _frame: object) -> None:
+        self.interrupt_count += 1
+        if self.proc is not None:
+            self._escalate(force=self.interrupt_count > 1)
+        if self._wake_w is not None:
+            with contextlib.suppress(OSError):
+                os.write(self._wake_w, b"\0")
+
+    def _signal_group(self, sig: int) -> None:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(self.proc.pid, sig)
+            if sig != signal.SIGKILL:
+                os.killpg(self.proc.pid, signal.SIGCONT)
+
+    def _escalate(self, *, force: bool = False) -> None:
+        """Send the next interrupt signal to the step group (straight to SIGKILL when forced or grace is 0)."""
+        last = len(_INTERRUPT_LADDER) - 1
+        if self._kill_stage > last:
+            return
+        if force or self._grace_s <= 0:
+            self._kill_stage = last
+        sig = _INTERRUPT_LADDER[self._kill_stage]
+        self._kill_stage += 1
+        self._kill_deadline = time.monotonic() + self._grace_s if self._kill_stage <= last else None
+        self._signal_group(sig)
+
+    def _wait_child(self) -> int:
+        """Drain the output and wait for the child, escalating the interrupt when a grace deadline passes."""
+        while True:
+            if self._kill_deadline is not None and time.monotonic() >= self._kill_deadline:
+                self._escalate()
+            timeout = None if self._kill_deadline is None else max(0.0, self._kill_deadline - time.monotonic())
+            if self.eof or self.fd is None:
+                try:
+                    return self.proc.wait(timeout=0.1 if timeout is None else min(timeout, 0.1))
+                except subprocess.TimeoutExpired:
+                    continue
+            rlist = [self.fd] + ([self._wake_r] if self._wake_r is not None else [])
+            ready, _, _ = select.select(rlist, [], [], timeout)
+            if self._wake_r is not None and self._wake_r in ready:
+                with contextlib.suppress(OSError):
+                    os.read(self._wake_r, 64)
+            if self.fd in ready:
+                self.read_chunk()
 
     def fileno(self) -> int | None:
         """Descriptor to wait on for more output, or None once the output is exhausted."""
@@ -17569,10 +17749,12 @@ class _StepExecution:
 
     def finish(self) -> int:
         """Drain the output, wait for the child, persist <step>/out and meta.json; return the exit code."""
-        while self.read_chunk():
-            pass
-        rc = self.proc.wait()
+        rc = self._wait_child()
         self.duration_s = self.elapsed()
+        self._release_interrupt_handling()
+        self.interrupted = self.interrupt_count > 0 or rc == -signal.SIGINT
+        if self.interrupted:
+            rc = STEP_INTERRUPTED_EXIT
         self.close()
         if self.progress is not None:
             rem_out, rem_prog = self.progress.flush(rc=rc)
@@ -17646,7 +17828,10 @@ class _StepExecution:
             post.append(self.pi_warn_line)
         self.failed_step = self.progress.active_step if (rc != 0 and self.progress is not None) else None
         dur_str = format_duration(self.duration_s)
-        end_detail = f"exit {rc}, {dur_str}" if rc != 0 else dur_str
+        if self.interrupted:
+            end_detail = f"interrupted, exit {rc}, {dur_str}"
+        else:
+            end_detail = f"exit {rc}, {dur_str}" if rc != 0 else dur_str
         self.end_line = f"\n[{self.label}] END ({end_detail})\n"
         if rc != 0 and self.footer_on_fail:
             footer = self.footer_on_fail
@@ -17661,6 +17846,8 @@ class _StepExecution:
             self.step_dir,
             duration_ms=int(round(self.duration_s * 1000.0)),
             exit_code=rc,
+            outcome="interrupted" if self.interrupted else None,
+            reason="interrupted by SIGINT" if self.interrupted else None,
             operations=self.op_timings,
             failed_step=self.failed_step,
             renumbered_from=self.renumbered_from,
@@ -17682,6 +17869,7 @@ class _StepExecution:
                 self.sdir,
                 ok=(rc == 0),
                 duration_s=float(self.duration_s or 0.0),
+                interrupted=self.interrupted,
                 is_fix="_" in self.step_dir.name,
                 renumbered=bool(self.renumbered_from),
             )
@@ -17692,6 +17880,7 @@ class _StepExecution:
 
     def close(self) -> None:
         """Release the output descriptor, the terminal stdin handle, and the instrumented script copy."""
+        self._release_interrupt_handling()
         if self.fd is not None:
             try:
                 os.close(self.fd)
@@ -20665,7 +20854,7 @@ def _consecutive_failed_fixes(sdir: Path, base_step: str) -> int:
     for idx in sorted(indices):
         stem = f"{base_step}_{idx}"
         outcome = _step_outcome(sdir, stem)["outcome"]
-        if outcome == "aborted":
+        if outcome in ("aborted", "interrupted"):
             continue
         if outcome == "ok":
             failures = 0
@@ -21105,7 +21294,7 @@ def _session_stats_lines(meta: dict[str, object]) -> list[str]:
     total = stat_int(stats, "steps")
     outcomes = [
         f"{count} {label}"
-        for key, label in (("ok", "ok"), ("failed", "failed"))
+        for key, label in (("ok", "ok"), ("failed", "failed"), ("interrupted", "interrupted"))
         if (count := stat_int(stats, key)) > 0
     ]
     modifiers = [
@@ -22992,7 +23181,7 @@ def reject_doc(ref: str, reason: str | None) -> dict[str, object]:
 
 
 def step_result_doc(label: str) -> dict[str, object]:
-    """Result document of an executed (or not-run / aborted) step, built from <step>/meta.json and out."""
+    """Result document of an executed (or interrupted / not-run / aborted) step, from <step>/meta.json and out."""
     session, step = parse_ref(label, allow_fix_step=True)
     sdir = ensure_base() / session
     step_dir = _step_dir(sdir, step)

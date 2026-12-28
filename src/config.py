@@ -176,6 +176,7 @@ _SETTING_SPECS: dict[str, tuple] = {
     "auto_confirm_allow": ("RUN_BLOCK_AUTO_CONFIRM_ALLOW", "", _norm_auto_allow, True),
     "auto_confirm_end_bytes": ("RUN_BLOCK_AUTO_CONFIRM_END_BYTES", "0", _norm_nonneg_int, False),
     "auto_confirm_hold_file": ("RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE", "", _norm_path_or_empty, False),
+    "interrupt_grace_ms": ("RUN_BLOCK_INTERRUPT_GRACE_MS", "3000", _norm_nonneg_int, False),
 }
 SETTING_KEYS = tuple(_SETTING_SPECS)
 # Repository-local .run-block.json may only tune non-privileged behavior: no hooks,
@@ -494,6 +495,11 @@ def auto_confirm_end_bytes() -> int:
     if auto_confirm_held():
         return 0
     return min(limit, large_output_bytes()) if limit > 0 else 0
+
+
+def interrupt_grace_s() -> float:
+    """Seconds between SIGINT, SIGTERM and SIGKILL of an interrupted step group; 0 = SIGKILL at once."""
+    return int(get_setting("interrupt_grace_ms")[0]) / 1000.0
 
 
 def clipboard_mode() -> str:

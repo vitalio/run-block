@@ -479,6 +479,31 @@ class JsonStepExecutionTests(RunBlockTestCase):
         self.assertEqual(doc["prompt"], "why\n")
         self.assertEqual(doc["tool_result"], "[s1/1] NOT RUN: nope\n\nwhy\n")
 
+    def test_headless_interrupted_step_keeps_output(self):
+        self._start()
+        self._propose('echo before\nkill -INT "$PPID"\nsleep 30\n')
+        with unittest.mock.patch.dict(os.environ, {"RUN_BLOCK_INTERRUPT_GRACE_MS": "100"}):
+            doc, _ = self._step(["--headless", "-y", "--json", "s1/1"], rc=1)
+        self.assertEqual((doc["outcome"], doc["exit_code"]), ("interrupted", 130))
+        self.assertEqual(doc["error"]["code"], "interrupted")
+        self.assertEqual(doc["output"].count("before"), 1)
+        self.assertEqual(doc["output"].count("END (interrupted"), 1)
+
+    def test_json_out_records_interrupted_step(self):
+        self._start()
+        path = self.tmp / "result.json"
+        script = 'echo before\nkill -INT "$PPID"\nsleep 30\n'
+        env = {"RUN_BLOCK_INTERRUPT_GRACE_MS": "100", "RUN_BLOCK_HEADLESS": "1"}
+        with unittest.mock.patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()):
+            rc = self.mod.run_step_json_out(
+                "s1/1", str(path), lambda: self.mod.cmd_normal("s1/1", script, auto_yes=True)
+            )
+        self.assertEqual(rc, 130)
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        self.assertFalse(doc["ok"])
+        self.assertEqual((doc["outcome"], doc["exit_code"]), ("interrupted", 130))
+        self.assertEqual(doc["output"].count("before"), 1)
+
     def test_headless_failure_and_syntax_error(self):
         self._start()
         self._propose("echo boom; exit 3\n")

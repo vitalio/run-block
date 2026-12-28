@@ -544,6 +544,8 @@ def ribbon_card_status(view: InfoViewState, label: str, role: str) -> str:
         return ""
     if label == view.label and view.kind in ("END STEP", "NOT RUN") and view.rc is not None:
         outcome = "not-run" if view.kind == "NOT RUN" else ("ok" if view.rc == 0 else "failed")
+        if outcome == "failed" and _step_outcome(sdir, label.split("/", 1)[1])["outcome"] == "interrupted":
+            outcome = "interrupted"
         return format_step_status(outcome, view.rc, None if outcome == "not-run" else view.duration_s)
     return _step_status(sdir, label.split("/", 1)[1])
 

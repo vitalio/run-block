@@ -927,6 +927,52 @@ def _persist_step_reply_raw(step_dir: Path, reply_raw: str | None) -> None:
     write_private(step_dir / STEP_REPLY_RAW_FILE, reply_raw, overwrite=True)
 
 
+# Signals sent to an interrupted step group, one per grace period.
+_INTERRUPT_LADDER = (signal.SIGINT, signal.SIGTERM, signal.SIGKILL)
+STEP_INTERRUPTED_EXIT = 130
+
+
+def _set_tty_foreground(fd: int, pgid: int) -> bool:
+    """Make `pgid` the foreground group of terminal `fd`, with SIGTTOU blocked so a background caller is not stopped."""
+    old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTTOU})
+    try:
+        os.tcsetpgrp(fd, pgid)
+        return True
+    except OSError:
+        return False
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+
+
+def _open_foreground_tty() -> int | None:
+    """Descriptor of the controlling terminal when this process group owns its foreground, else None."""
+    try:
+        fd = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
+    except OSError:
+        return None
+    try:
+        if os.tcgetpgrp(fd) == os.getpgrp():
+            return fd
+    except OSError:
+        pass
+    os.close(fd)
+    return None
+
+
+def _step_child_preexec(take_terminal: bool) -> None:
+    """Child side before exec: lead a new process group and, when asked, take the terminal foreground."""
+    os.setpgid(0, 0)
+    if take_terminal:
+        try:
+            fd = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
+        except OSError:
+            fd = None
+        if fd is not None:
+            _set_tty_foreground(fd, os.getpgrp())
+            os.close(fd)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTTOU})
+
+
 class _StepExecution:
     """Child process of one step: spawn it, stream merged output through the progress filter, persist results.
 
@@ -1004,6 +1050,17 @@ class _StepExecution:
         self._tty_in = None
         self._tmp_progress: Path | None = None
         self._bundle_snapshot: bytes | None = None
+        self.interrupt_count = 0
+        self.interrupted = False
+        self._grace_s = interrupt_grace_s()
+        self._kill_stage = 0
+        self._kill_deadline: float | None = None
+        self._wake_r: int | None = None
+        self._wake_w: int | None = None
+        self._prev_sigint: object = None
+        self._sigint_installed = False
+        self._fg_tty: int | None = None
+        self._ttou_mask: set | None = None
 
     def _echo(self, *chunks: str) -> None:
         text = "".join(chunks)
@@ -1090,6 +1147,12 @@ class _StepExecution:
             exec_cmd, work_dir=self.work_dir, base_dir=ensure_base(), sandbox_mode=self.sandbox_mode, mounts=self.mounts
         )
         master_fd, slave_fd = self._open_pty()
+        take_terminal = self._install_interrupt_handling()
+
+        def _preexec() -> None:
+            _step_child_preexec(bool(take_terminal))
+
+        preexec = None if take_terminal is None else _preexec
         self.started = time.monotonic()
         if master_fd is not None and slave_fd is not None:
             child_stdin = self._tty_in if self._tty_in is not None else slave_fd
@@ -1102,6 +1165,7 @@ class _StepExecution:
                     stderr=slave_fd,
                     env=child_env,
                     close_fds=True,
+                    preexec_fn=preexec,
                 )
             except BaseException:
                 os.close(master_fd)
@@ -1109,6 +1173,7 @@ class _StepExecution:
             finally:
                 os.close(slave_fd)
             self.fd = master_fd
+            self._after_spawn()
             return
         out_r, out_w = os.pipe()
         try:
@@ -1119,6 +1184,7 @@ class _StepExecution:
                 stdout=out_w,
                 stderr=out_w,
                 env=child_env,
+                preexec_fn=preexec,
             )
         except BaseException:
             os.close(out_r)
@@ -1126,6 +1192,95 @@ class _StepExecution:
         finally:
             os.close(out_w)
         self.fd = out_r
+        self._after_spawn()
+
+    def _after_spawn(self) -> None:
+        """Apply a SIGINT that arrived while the child was being spawned."""
+        if self.interrupt_count:
+            self._escalate(force=self.interrupt_count > 1)
+
+    def _install_interrupt_handling(self) -> bool | None:
+        """Route SIGINT to the step group while it runs.
+
+        Returns None when no handler can be installed (the child then keeps the legacy shared process group),
+        otherwise whether the child takes the terminal foreground from this process.
+        """
+        try:
+            self._prev_sigint = signal.signal(signal.SIGINT, self._on_sigint)
+        except ValueError:
+            return None
+        self._sigint_installed = True
+        self._wake_r, self._wake_w = os.pipe()
+        os.set_blocking(self._wake_w, False)
+        self._fg_tty = _open_foreground_tty()
+        if self._fg_tty is None:
+            return False
+        self._ttou_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTTOU})
+        return True
+
+    def _release_interrupt_handling(self) -> None:
+        """Hand the terminal foreground back, restore SIGTTOU and the previous SIGINT handler (idempotent)."""
+        if self._fg_tty is not None:
+            _set_tty_foreground(self._fg_tty, os.getpgrp())
+            os.close(self._fg_tty)
+            self._fg_tty = None
+        if self._ttou_mask is not None:
+            signal.pthread_sigmask(signal.SIG_SETMASK, self._ttou_mask)
+            self._ttou_mask = None
+        if self._sigint_installed:
+            prev = self._prev_sigint
+            signal.signal(signal.SIGINT, prev if prev is not None else signal.SIG_DFL)
+            self._sigint_installed = False
+        for fd in (self._wake_r, self._wake_w):
+            if fd is not None:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+        self._wake_r = self._wake_w = None
+
+    def _on_sigint(self, _signum: int, _frame: object) -> None:
+        self.interrupt_count += 1
+        if self.proc is not None:
+            self._escalate(force=self.interrupt_count > 1)
+        if self._wake_w is not None:
+            with contextlib.suppress(OSError):
+                os.write(self._wake_w, b"\0")
+
+    def _signal_group(self, sig: int) -> None:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(self.proc.pid, sig)
+            if sig != signal.SIGKILL:
+                os.killpg(self.proc.pid, signal.SIGCONT)
+
+    def _escalate(self, *, force: bool = False) -> None:
+        """Send the next interrupt signal to the step group (straight to SIGKILL when forced or grace is 0)."""
+        last = len(_INTERRUPT_LADDER) - 1
+        if self._kill_stage > last:
+            return
+        if force or self._grace_s <= 0:
+            self._kill_stage = last
+        sig = _INTERRUPT_LADDER[self._kill_stage]
+        self._kill_stage += 1
+        self._kill_deadline = time.monotonic() + self._grace_s if self._kill_stage <= last else None
+        self._signal_group(sig)
+
+    def _wait_child(self) -> int:
+        """Drain the output and wait for the child, escalating the interrupt when a grace deadline passes."""
+        while True:
+            if self._kill_deadline is not None and time.monotonic() >= self._kill_deadline:
+                self._escalate()
+            timeout = None if self._kill_deadline is None else max(0.0, self._kill_deadline - time.monotonic())
+            if self.eof or self.fd is None:
+                try:
+                    return self.proc.wait(timeout=0.1 if timeout is None else min(timeout, 0.1))
+                except subprocess.TimeoutExpired:
+                    continue
+            rlist = [self.fd] + ([self._wake_r] if self._wake_r is not None else [])
+            ready, _, _ = select.select(rlist, [], [], timeout)
+            if self._wake_r is not None and self._wake_r in ready:
+                with contextlib.suppress(OSError):
+                    os.read(self._wake_r, 64)
+            if self.fd in ready:
+                self.read_chunk()
 
     def fileno(self) -> int | None:
         """Descriptor to wait on for more output, or None once the output is exhausted."""
@@ -1177,10 +1332,12 @@ class _StepExecution:
 
     def finish(self) -> int:
         """Drain the output, wait for the child, persist <step>/out and meta.json; return the exit code."""
-        while self.read_chunk():
-            pass
-        rc = self.proc.wait()
+        rc = self._wait_child()
         self.duration_s = self.elapsed()
+        self._release_interrupt_handling()
+        self.interrupted = self.interrupt_count > 0 or rc == -signal.SIGINT
+        if self.interrupted:
+            rc = STEP_INTERRUPTED_EXIT
         self.close()
         if self.progress is not None:
             rem_out, rem_prog = self.progress.flush(rc=rc)
@@ -1254,7 +1411,10 @@ class _StepExecution:
             post.append(self.pi_warn_line)
         self.failed_step = self.progress.active_step if (rc != 0 and self.progress is not None) else None
         dur_str = format_duration(self.duration_s)
-        end_detail = f"exit {rc}, {dur_str}" if rc != 0 else dur_str
+        if self.interrupted:
+            end_detail = f"interrupted, exit {rc}, {dur_str}"
+        else:
+            end_detail = f"exit {rc}, {dur_str}" if rc != 0 else dur_str
         self.end_line = f"\n[{self.label}] END ({end_detail})\n"
         if rc != 0 and self.footer_on_fail:
             footer = self.footer_on_fail
@@ -1269,6 +1429,8 @@ class _StepExecution:
             self.step_dir,
             duration_ms=int(round(self.duration_s * 1000.0)),
             exit_code=rc,
+            outcome="interrupted" if self.interrupted else None,
+            reason="interrupted by SIGINT" if self.interrupted else None,
             operations=self.op_timings,
             failed_step=self.failed_step,
             renumbered_from=self.renumbered_from,
@@ -1290,6 +1452,7 @@ class _StepExecution:
                 self.sdir,
                 ok=(rc == 0),
                 duration_s=float(self.duration_s or 0.0),
+                interrupted=self.interrupted,
                 is_fix="_" in self.step_dir.name,
                 renumbered=bool(self.renumbered_from),
             )
@@ -1300,6 +1463,7 @@ class _StepExecution:
 
     def close(self) -> None:
         """Release the output descriptor, the terminal stdin handle, and the instrumented script copy."""
+        self._release_interrupt_handling()
         if self.fd is not None:
             try:
                 os.close(self.fd)

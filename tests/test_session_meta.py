@@ -503,3 +503,20 @@ class TestSessionMeta(RunBlockTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestStepOutcomes(RunBlockTestCase):
+    def test_interrupted_outcome_counts_and_status(self):
+        sdir = self.mod.start_session("s8")
+        self.mod.update_session_stats(sdir, ok=False, interrupted=True, duration_s=0.5)
+        self.mod.update_session_stats(sdir, ok=False)
+        stats = self.mod.read_session_meta(sdir)["stats"]
+        self.assertEqual(
+            {k: stats[k] for k in ("steps", "ok", "failed", "interrupted")},
+            {"steps": 2, "ok": 0, "failed": 1, "interrupted": 1},
+        )
+        self.assertEqual(self.mod.format_step_status("interrupted", 130, 1.5), "interrupted (1.5s)")
+        step_dir = sdir / "1"
+        step_dir.mkdir()
+        self.mod.write_step_meta(step_dir, duration_ms=10, exit_code=130, outcome="interrupted")
+        self.assertEqual(self.mod.read_step_meta(step_dir)["outcome"], "interrupted")

@@ -291,13 +291,16 @@ def prompt_yes_no_box(
             result = False
             first_read = True
             while True:
-                action = read_confirm_key(
-                    tty_r,
-                    default_yes=default_yes,
-                    default_no=False,
-                    extra_keys=extra_keys,
-                    flush=first_read,
-                )
+                try:
+                    action = read_confirm_key(
+                        tty_r,
+                        default_yes=default_yes,
+                        default_no=False,
+                        extra_keys=extra_keys,
+                        flush=first_read,
+                    )
+                except KeyboardInterrupt:
+                    action = "no"
                 first_read = False
                 if action == "info":
                     info_state = _show_info_fullscreen(
@@ -642,14 +645,17 @@ def confirm_execution(
                 if auto_go:
                     action, auto_go = "yes", False
                 else:
-                    action = read_confirm_key(
-                        tty_r,
-                        default_yes=(default_yes and conflict is None) or copy_out is not None,
-                        default_no=False,
-                        extra_keys=info_extra_keys,
-                        allow_yes=True,
-                        flush=first_read,
-                    )
+                    try:
+                        action = read_confirm_key(
+                            tty_r,
+                            default_yes=(default_yes and conflict is None) or copy_out is not None,
+                            default_no=False,
+                            extra_keys=info_extra_keys,
+                            allow_yes=True,
+                            flush=first_read,
+                        )
+                    except KeyboardInterrupt:
+                        action = "no"
                 first_read = False
                 if action == "edit":
                     if script_path is not None and script_path.is_file():
@@ -943,6 +949,8 @@ def _end_auto_confirmed(copy_target: Path, edit_target: Path) -> bool:
     """True when the END STEP payload fits auto_confirm_end_bytes() (min with large_output_bytes)."""
     limit = auto_confirm_end_bytes()
     if limit <= 0:
+        return False
+    if read_step_meta(edit_target.parent).get("outcome") == "interrupted":
         return False
     try:
         size = sum(p.stat().st_size for p in (copy_target, *_step_prompt_extra(edit_target)))
@@ -1239,10 +1247,15 @@ def offer_clipboard_copy(
                 if auto_end:
                     action, auto_end = "copy", False
                 else:
-                    action = read_clipboard_key(
-                        tty_r, flush=first_read, allow_repair=allow_repair, allow_edit=allow_edit,
-                        confirm=confirm,
-                    )
+                    try:
+                        action = read_clipboard_key(
+                            tty_r, flush=first_read, allow_repair=allow_repair, allow_edit=allow_edit,
+                            confirm=confirm,
+                        )
+                    except KeyboardInterrupt:
+                        if not is_end_box:
+                            raise
+                        action = "copy"
                     first_read = False
                 if action == "info" or action in HISTORY_NAV:
                     info_state = _show_info_fullscreen(

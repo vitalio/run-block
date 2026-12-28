@@ -3,6 +3,7 @@
 
 import os
 import unittest
+import unittest.mock
 
 try:
     from tests.helpers import RunBlockTestCase
@@ -148,6 +149,18 @@ class TestConfigSettings(RunBlockTestCase):
         os.environ["RUN_BLOCK_CARD_FRAME"] = "boxed"
         self.assertEqual(self.mod.get_setting("card_frame"), ("full", "config"))
         os.environ.pop("RUN_BLOCK_CARD_FRAME")
+
+    def test_interrupt_grace_setting(self):
+        self.assertEqual(self.mod.get_setting("interrupt_grace_ms"), ("3000", "default"))
+        self.assertEqual(self.mod.interrupt_grace_s(), 3.0)
+        self.assertNotIn("interrupt_grace_ms", self.mod.PROJECT_SETTING_ALLOWLIST)
+        self._write_json(self.proj / ".run-block.json", {"interrupt_grace_ms": 1})
+        self.assertEqual(self.mod.get_setting("interrupt_grace_ms")[0], "3000")
+        for raw, expect in (("0", "0"), ("250", "250"), ("-5", "3000"), ("soon", "3000")):
+            with self.subTest(raw=raw), \
+                 unittest.mock.patch.dict(os.environ, {"RUN_BLOCK_INTERRUPT_GRACE_MS": raw}):
+                self.assertEqual(self.mod.get_setting("interrupt_grace_ms")[0], expect)
+                self.assertEqual(self.mod.interrupt_grace_s(), int(expect) / 1000.0)
 
     def test_auto_confirm_hold_file_setting(self):
         self.assertEqual(self.mod.get_setting("auto_confirm_hold_file"), ("", "default"))
