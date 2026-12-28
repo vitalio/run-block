@@ -1,3 +1,54 @@
+### 🎯 [NEXT] F193: Interrupt a running step on SIGINT without losing the captured output
+
+Problem: a tool bridge stops a hung step by sending SIGINT only to the `run`
+process of the step, not to the terminal process group. The step child is
+spawned by `subprocess.Popen` in `_StepExecution` (`src/runner.py`) without its
+own process group, so its processes get no signal. With `--json-out` only
+`KeyboardInterrupt` is caught (`src/json_api.py`), and the document records
+`aborted` without the execution result.
+
+Required behavior:
+- The step runs in its own process group. While the step runs, that group is
+  the terminal foreground group (`tcsetpgrp`) when the child inherits the TTY,
+  so steps reading the terminal do not get `SIGTTIN`; the terminal foreground
+  is handed back to `run` after the step.
+- On the first SIGINT during execution `run` sends SIGINT to the step group,
+  then after the grace period SIGTERM, then after the same period SIGKILL. A
+  second SIGINT skips the grace period.
+- Grace period setting `interrupt_grace_ms` / `RUN_BLOCK_INTERRUPT_GRACE_MS`
+  in `_SETTING_SPECS` (`src/config.py`): non-negative integer, one canonical
+  default of 3000; `0` means SIGKILL immediately. It is not added to
+  `PROJECT_SETTING_ALLOWLIST` (a project `.run-block.json` cannot set it).
+- New step outcome `interrupted` (exit code 130) in `STEP_OUTCOMES`
+  (`src/session_meta.py`), distinct from `failed` and `aborted`. It is recorded
+  when `run` received SIGINT during execution or the step ended by SIGINT.
+  Stats, `inspect_cmd.py`, `fix.py`, `ui_layout.py`, and `ui_ribbon.py` show it.
+- `END STEP` shows the output captured so far and is confirmed as usual;
+  `auto_confirm_end_bytes` never auto-confirms an interrupted step.
+- `--json-out` and `--json` carry `outcome: "interrupted"` and the captured
+  output (`step_result_doc` in `src/json_api.py`).
+- SIGINT at `START STEP` or the reopen card cancels as Ctrl+C does today
+  (`not-run`). SIGINT at `END STEP` confirms the handoff like Enter.
+- `--help` (`src/header.py`) and `README.md` (options and settings tables)
+  document the SIGINT behavior, the grace setting, and the process-group
+  limitation (processes that call `setsid` leave the group).
+
+Acceptance criteria:
+- A step `sleep 300` run interactively with `--json-out` stops within the
+  grace period after `kill -INT <run pid>`; no `sleep` process survives,
+  `END STEP` shows, and the JSON has `outcome: "interrupted"` and the output.
+- The same holds with `--headless --json`, without the card.
+- A second SIGINT skips the grace period; `interrupt_grace_ms=0` kills at once.
+- A step reading the inherited terminal still works interactively.
+- Unit tests cover the outcome, the JSON documents, the END STEP auto-confirm
+  exclusion, and the allowlist exclusion, using a small grace value.
+- `python3 build.py && python3 build.py --check` and
+  `python3 -m unittest discover -s tests` pass.
+
+- Bump: MINOR
+
+---
+
 ### 🎯 [NEXT] F188: Remove internal paths and names from the full history
 
 > - **Depends on:** `F187`
@@ -26,6 +77,28 @@ Additional acceptance criteria:
 - Recreating tags and force-pushing happen only after explicit owner approval in the working session; clearing hosting-side caches and forks is out of scope and is listed as a follow-up for the owner.
 
 Agreed scope (names): the owner's list of internal tool names was checked against the full history, ref names, tag messages, and file names with a case-insensitive scan and produced no matches. The worker repeats that scan with the owner-supplied list kept outside the repository and confirms it stays empty after the rewrite.
+
+---
+
+### 🎯 [NEXT] L9: Record the step interruption invariant in AGENTS.md
+
+> - **Depends on:** `F193`
+
+Problem: the JSON runner contract consumed by external frontends (outcome and
+output from `--json-out`) gains an interruption path that must survive
+refactors and is not inferable from code or help output. Evidence: today with
+`--json-out` only `KeyboardInterrupt` is caught (`src/json_api.py`), and the
+document records `aborted` without the execution result.
+
+Proposed invariant (one sentence): interrupting a running step never loses the
+output captured so far, `interrupted` stays a distinct outcome (neither
+`failed` nor `aborted`), and the result of such a step reaches the handoff
+(`END STEP` interactively, the document with `--json`); cancellation before
+the step starts is not covered by it.
+
+Acceptance criteria:
+- `AGENTS.md` states the invariant consistently with F193 as implemented.
+- No other `AGENTS.md` statement contradicts it.
 
 ---
 
