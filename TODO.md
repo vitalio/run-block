@@ -1,6 +1,34 @@
+### 🎯 [NEXT] B64: Move test classes placed after the __main__ guard
+
+tests/test_runner.py (TestStepInterrupt), tests/test_session_meta.py (TestStepOutcomes) and tests/test_inspect_cmd.py (TestInterruptedStats) are defined after the `if __name__ == "__main__"` block, so they are skipped when a file is run directly. Move them above the guard; fold the inspect stats test into the existing suite class.
+
+---
+
+### 🎯 [NEXT] L9: Record the step interruption invariant in AGENTS.md
+
+> - **Depends on:** `F193`, `B64`
+
+Problem: the JSON runner contract consumed by external frontends (outcome and
+output from `--json-out`) gains an interruption path that must survive
+refactors and is not inferable from code or help output. Evidence: today with
+`--json-out` only `KeyboardInterrupt` is caught (`src/json_api.py`), and the
+document records `aborted` without the execution result.
+
+Proposed invariant (one sentence): interrupting a running step never loses the
+output captured so far, `interrupted` stays a distinct outcome (neither
+`failed` nor `aborted`), and the result of such a step reaches the handoff
+(`END STEP` interactively, the document with `--json`); cancellation before
+the step starts is not covered by it.
+
+Acceptance criteria:
+- `AGENTS.md` states the invariant consistently with F193 as implemented.
+- No other `AGENTS.md` statement contradicts it.
+
+---
+
 ### 🎯 [NEXT] F188: Remove internal paths and names from the full history
 
-> - **Depends on:** `F187`
+> - **Depends on:** `F187`, `L9`
 
 Problem: earlier commits (messages, diffs, tags, or author data) contain absolute home-directory paths and names of internal tools or hosts that must not be published.
 
@@ -29,49 +57,30 @@ Agreed scope (names): the owner's list of internal tool names was checked agains
 
 ---
 
-### 🎯 [NEXT] L9: Record the step interruption invariant in AGENTS.md
-
-> - **Depends on:** `F193`
-
-Problem: the JSON runner contract consumed by external frontends (outcome and
-output from `--json-out`) gains an interruption path that must survive
-refactors and is not inferable from code or help output. Evidence: today with
-`--json-out` only `KeyboardInterrupt` is caught (`src/json_api.py`), and the
-document records `aborted` without the execution result.
-
-Proposed invariant (one sentence): interrupting a running step never loses the
-output captured so far, `interrupted` stays a distinct outcome (neither
-`failed` nor `aborted`), and the result of such a step reaches the handoff
-(`END STEP` interactively, the document with `--json`); cancellation before
-the step starts is not covered by it.
-
-Acceptance criteria:
-- `AGENTS.md` states the invariant consistently with F193 as implemented.
-- No other `AGENTS.md` statement contradicts it.
-
----
-
-### ⚪ [NEW] D4: Design workspace state fingerprinting and drift detection across steps
+### ⏸️ [HOLD] D4: Design workspace state fingerprinting and drift detection across steps
 
 > - **Depends on:** `F92`, `F93`, `D9`, `F168`
+> - **Note:** Design tasks parked by owner decision
 
 - Explore computing a lightweight workspace state fingerprint (`state_before` / `state_after`, e.g. Git `HEAD` + status/diff digest or non-Git directory metadata hash) around step execution in `src/runner.py` and persisting it in `<session>/<step>/meta.json`.
 - Define how state drift between consecutive steps (manual edits or external processes modifying files after the previous step's `state_after`) is detected, surfaced in inline cards (`START STEP` / `END STEP`) and in the `D9` `--json` runner responses (`--plan` / proposed step metadata, `--headless --json`, `--show --json`), and classified as mutating vs read-only in `src/safety.py` with test coverage in `tests/test_runner.py` and `tests/test_safety.py`.
 
 ---
 
-### ⚪ [NEW] D5: Design tamper-evident hash chain and parent-step verification for session history
+### ⏸️ [HOLD] D5: Design tamper-evident hash chain and parent-step verification for session history
 
 > - **Depends on:** `D4`
+> - **Note:** Design tasks parked by owner decision
 
 - Evaluate storing a SHA-256 digest per executed step (covering script text, exit code, output, and post-step state fingerprint from `D4`) linked via `prev_hash` in `<session>/<step>/meta.json` (`src/runner.py`) and exposed in `--list --json` and `--show --json` (`D9`).
 - Clarify protocol details for optional parent-hash anchoring in `Next-Block` headers (`agents/run.md` and `agents/run-api.md`, which stays as the tool-mode rule for wrappers that bind an external agent to `run` over the `--json` contract), a `run --verify [--json] <session>` integrity check in `src/cli.py`, and test coverage in `tests/test_runner.py` and `tests/test_cli.py`.
 
 ---
 
-### ⚪ [NEW] D8: Design explicit parent-step DAG lineage for session branches and retries
+### ⏸️ [HOLD] D8: Design explicit parent-step DAG lineage for session branches and retries
 
 > - **Depends on:** `D5`, `F116`, `F126`
+> - **Note:** Design tasks parked by owner decision
 
 - Explore recording explicit `parent_step` / `parent_hash` metadata for every step, `--fix` patch (`s1/1_1`), and `--retry` run in `<session>/<step>/meta.json` (`src/runner.py`) so on-disk session history forms an unambiguous DAG rather than relying solely on lexical step names, while keeping the built-in `run -i` ribbon frozen at its lightweight inspection scope and LLM conversation history decoupled per `D9`:
   - Support two distinct runner-level branching points in `<session>/<step>/meta.json` and candidate step materialization (`D9`): pre-execution branching (`parent_step = k - 1`: replacing, editing, or patching an unexecuted/proposed step against the post-`k-1` workspace state) and post-execution branching (`parent_step = k`: allocating a new branch step from a completed step `k` or after reverting to step `k`'s workspace snapshot).
@@ -79,9 +88,10 @@ Acceptance criteria:
 
 ---
 
-### ⚪ [NEW] D6: Design session execution policies and post-step revert guards
+### ⏸️ [HOLD] D6: Design session execution policies and post-step revert guards
 
 > - **Depends on:** `D8`, `F114`
+> - **Note:** Design tasks parked by owner decision
 
 - Evaluate declarative session-level execution constraints, granular per-step sandbox permissions, and network domain allowlisting on top of `Bundle-Workdir` and `Bundle-Mount` (`F114`) across `<session>/meta.json`, `context-bundle-protocol` preamble headers, inline prompts, and the `D9` `--json` runner contract (`src/bundle.py`, `src/config.py`, `src/runner.py`, `src/sandbox.py`, `src/safety.py`, `src/cli.py`), keeping the built-in `run -i` inspector frozen per `D9`:
   - Role & path write policies: support role-based allowed write globs (e.g. `role=plan` restricted to `TODO*.md`, `role=design` restricted to `docs/adr/**`, `AGENTS.md`, and `TODO*.md`, `role=review` restricted to `TODO*.md`), hard blocks on destructive patterns (`rm -rf /`, `rm -rf ~`, outside-`Workdir` deletes, `.git/hooks` or `~/.ssh` tampering), and pre-step working-tree snapshots (`git stash create`) with explicit CLI/`--json` and inline `END STEP` revert (or automatic rollback on policy violation).
@@ -91,15 +101,10 @@ Acceptance criteria:
 
 ---
 
-### ⚪ [NEW] D7: Design pre-flight sandbox dry-run preview via temporary git worktree
+### ⏸️ [HOLD] D7: Design pre-flight sandbox dry-run preview via temporary git worktree
 
 > - **Depends on:** `D6`
+> - **Note:** Design tasks parked by owner decision
 
 - Explore an optional pre-flight simulation mode (`src/config.py`, `src/runner.py`) that executes a candidate block inside a temporary lightweight `git worktree` (or isolated copy) before touching the main working tree.
 - Define how actual mutated files and diff summaries are presented in inline `START STEP` (`src/ui.py`, `src/safety.py`) and returned in pre-flight / proposed-step `--json` output (`D9`), how cleanup and non-Git fallbacks behave, and how to test safely in `tests/test_runner.py` and `tests/test_safety.py`.
-
----
-
-### ⚪ [NEW] B64: Move test classes placed after the __main__ guard
-
-tests/test_runner.py (TestStepInterrupt), tests/test_session_meta.py (TestStepOutcomes) and tests/test_inspect_cmd.py (TestInterruptedStats) are defined after the `if __name__ == "__main__"` block, so they are skipped when a file is run directly. Move them above the guard; fold the inspect stats test into the existing suite class.
