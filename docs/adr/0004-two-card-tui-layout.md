@@ -1,6 +1,6 @@
 # ADR 0004: Single-Card Inspector Laboratory with Held-Free Alternate Screen
 
-- **Status:** Accepted (revised 2026-12-24 by D13; supersedes the multi-card ribbon, `Actions` dialogue, and held alternate screen of F125/F128/F126/F140)
+- **Status:** Accepted (revised 2026-12-24 by D13; supersedes the multi-card ribbon, `Actions` dialogue, and held alternate screen of F125/F128/F126/F140; inline card frame revised 2026-12-28 by D15)
 - **Date:** 2026-12-03 (revised 2026-12-24)
 - **Task:** D13
 
@@ -45,17 +45,27 @@ The inline card is the short overview; the fullscreen view is the **laboratory**
 
 Inline cards (`START SESSION`, `START STEP`, `END STEP`, `END SESSION`,
 `STEP ALREADY EXISTS`, `SESSION COMPLETED`, `CLEAN SESSIONS`, `NOT RUN`,
-`SYNTAX ERROR`) use a simplified open-right layout, separate from the
-fullscreen two-card view:
+`SYNTAX ERROR`) use a simplified layout, separate from the fullscreen
+two-card view. The default is the open-right layout; an opt-in full-frame
+mode encloses the card on all four sides:
 
 - Body, prompt, and status rows wrap to `term_cols - 2` content columns by
   default (`MAX_CARD_COLS: int | None = None`). Setting `MAX_CARD_COLS` to a
   positive integer `N` restores a `min(term_cols, N) - 2` column cap.
-- Only the top and bottom rules and the left bar are drawn; there is never a
-  right border, right corner, or right padding at any terminal width.
-- Top and bottom rules are `min(term_cols, RULE_COLS)` columns wide
-  (`RULE_COLS = 48`), independent of how wide the terminal is.
-- Inline prompts do not watch `SIGWINCH` and do not redraw on resize. A card
+- Default (open) mode: only the top and bottom rules and the left bar are
+  drawn, with no right border, right corner, or right padding. Top and bottom
+  rules are `min(term_cols, RULE_COLS)` columns wide (`RULE_COLS = 48`),
+  independent of how wide the terminal is.
+- Full-frame mode (opt-in): the card also gets a right border and right
+  corners, and the top and bottom rules span the frame. The frame width is
+  computed once from the terminal width at render time (capped by
+  `MAX_CARD_COLS` when set); every row is padded to that display width, so
+  wide characters, colored rows, clamped bodies, and prompt rows end at the
+  same column. The mode affects only the terminal rendering: `<step>/out`,
+  clipboard copies, and `tool_result` payloads are unchanged.
+- In both modes inline prompts do not watch `SIGWINCH` and do not redraw on
+  resize; an already printed full-frame card keeps the width it was rendered
+  with, even if a later resize makes its right border wrap or float. A card
   is redrawn only after an in-place artifact edit (`edited`). Fullscreen
   views (`src/ui_info.py`, `src/ui_pager.py`, `src/ui_sections.py`,
   `src/ui_editor.py`, `src/ui_viewers.py`) keep handling `"resize"`.
@@ -70,6 +80,12 @@ fullscreen two-card view:
   after an edit.
 
 Rejected: redrawing the inline card in place on every resize. It needs
-cursor math over wrapped rows and a `SIGWINCH` watcher in every prompt; an
-open-right card with fixed `RULE_COLS = 48` rules and optional
-`MAX_CARD_COLS` cap avoids both.
+cursor math over wrapped rows and a `SIGWINCH` watcher in every prompt; the
+default open-right card with fixed `RULE_COLS = 48` rules and optional
+`MAX_CARD_COLS` cap avoids both, and the full-frame mode avoids them by
+measuring the terminal once per render and accepting a stale right border
+after a resize.
+
+Rejected: making full frame the default. The open-right card has no right
+edge to break on resize or on width miscounts of wide characters, and the
+default output stays byte-identical for existing users.

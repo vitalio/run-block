@@ -1,3 +1,15 @@
+### ✅ [DONE] D15: Revise ADR 0004 inline card layout for the opt-in full-frame mode
+
+> - **Depends on:** `L8`
+> - **Note:** 2026-12-28, ADR 0004 inline cards section keeps open-right default, records opt-in full-frame mode, still rejects resize watching
+
+Problem: the "Inline cards" section of `docs/adr/0004-two-card-tui-layout.md` states that inline cards never have a right border, right corner, or right padding at any terminal width, which contradicts the planned opt-in full-frame mode and the updated `AGENTS.md` invariant.
+Outcome: the section keeps the open-right layout as the default, records the opt-in full-frame mode that draws a right border using the terminal width at render time, and keeps the rejection of resize watching and in-place redraw on resize.
+Acceptance criteria:
+- `docs/adr/0004-two-card-tui-layout.md` no longer contradicts a full-frame inline card mode and still rejects resize watching for inline cards.
+
+---
+
 ### ✅ [DONE] L8: Allow a right border on inline cards in full-frame mode
 
 > - **Note:** 2026-12-28, review passed: AGENTS.md allows a right border in opt-in full-frame mode and keeps the no-resize-watching rule; no release (non-shipped file)
@@ -326,26 +338,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] D14: Record rationale of AGENTS.md invariants in one ADR
-
-> - **Note:** 2026-12-27, ADR 0006 records rationale for static risk triage vs sandbox, session lifecycle, and bundle transport headers; gaps marked not recorded
-
-Problem: AGENTS.md carries the rationale of several architectural decisions inside implementation-heavy bullets. The planned slimming of AGENTS.md (`L5`) would drop that rationale unless it is first recorded in `docs/adr/`.
-
-Outcome: one ADR `docs/adr/NNNN-<slug>.md` (next free number) in the format of the existing ADRs (context, decision, rejected alternatives, consequences), covering three topics taken from the current AGENTS.md bullets:
-- Static risk triage versus the OS sandbox: why scanning is advisory best-effort triage and isolation is enforced by the sandbox, why shell analysis stays zero-dependency, and the sandbox mount rules (bullets "Shell lexing & static risk triage vs OS sandbox" and "Sandbox mounts").
-- Session lifecycle: nested-run guard, completion by the `DONE` marker, auto-archive, and cancelled session start (bullets "Nested `IN_RUN_BLOCK=1` guard" and "Cancelled session start").
-- Bundle transport headers: why `Bundle-*` headers live only in `<session>/meta.json`, delivery order of parts, and prompt merging (bullet "Bundle Input Protocol").
-The ADR records the why, not function or field inventories. Where the original reasoning or rejected alternatives cannot be found in AGENTS.md, existing ADRs, README, code, or history, the ADR says "not recorded" instead of inventing them.
-
-Acceptance criteria:
-- The ADR exists with context, decision, rejected alternatives, and consequences, and covers all three topics.
-- It names no internal tools, hosts, home-directory paths, or the owning company.
-- `AGENTS.md` is not modified by this task.
-- `python3 build.py --check` and `todo --check` pass.
-
----
-
+- ✅ [DONE] D14: Record rationale of AGENTS.md invariants in one ADR — *2026-12-27, ADR 0006 records rationale for static risk triage vs sandbox, session lifecycle, and bundle transport headers; gaps marked not recorded*
 - ✅ [DONE] B59: Test suite leaks RUN_BLOCK_* environment when run inside a step — *2026-12-27, Review passed: tests isolate RUN_BLOCK_\* and IN_RUN_BLOCK by prefix, restore after each test; 443 tests pass in a leaky step env and a clean env. No release: tests-only change.*
 - ✅ [DONE] F185: Align interactive card prompts with the unified [Y/n] / [y/n] format — *2026-12-27, Review passed: unified [Y/n] / [y/n] prompts, Enter ignored on dangerous confirmations, tests and README aligned* · depends: `L6`
 - ✅ [DONE] L6: Define the unified interactive prompt format in AGENTS.md — *2026-12-27, review passed: AGENTS.md states the unified prompt line invariant without contradictions; docs-only change, no release*

@@ -29,17 +29,6 @@ Agreed scope (names): the owner's list of internal tool names was checked agains
 
 ---
 
-### 🎯 [NEXT] D15: Revise ADR 0004 inline card layout for the opt-in full-frame mode
-
-> - **Depends on:** `L8`
-
-Problem: the "Inline cards" section of `docs/adr/0004-two-card-tui-layout.md` states that inline cards never have a right border, right corner, or right padding at any terminal width, which contradicts the planned opt-in full-frame mode and the updated `AGENTS.md` invariant.
-Outcome: the section keeps the open-right layout as the default, records the opt-in full-frame mode that draws a right border using the terminal width at render time, and keeps the rejection of resize watching and in-place redraw on resize.
-Acceptance criteria:
-- `docs/adr/0004-two-card-tui-layout.md` no longer contradicts a full-frame inline card mode and still rejects resize watching for inline cards.
-
----
-
 ### 🎯 [NEXT] F192: Add full-frame mode for inline cards via card_frame setting
 
 > - **Depends on:** `L8`, `D15`
