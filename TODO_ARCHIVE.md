@@ -1,3 +1,26 @@
+### ✅ [DONE] L9: Record the step interruption invariant in AGENTS.md
+
+> - **Depends on:** `F193`, `B64`
+> - **Note:** 2026-12-28, Review passed: interruption invariant in AGENTS.md matches F193 (interrupted outcome, output kept, END STEP and JSON handoff); no contradicting statements; build check and 469 tests pass. No release: agent rules only
+
+Problem: the JSON runner contract consumed by external frontends (outcome and
+output from `--json-out`) gains an interruption path that must survive
+refactors and is not inferable from code or help output. Evidence: today with
+`--json-out` only `KeyboardInterrupt` is caught (`src/json_api.py`), and the
+document records `aborted` without the execution result.
+
+Proposed invariant (one sentence): interrupting a running step never loses the
+output captured so far, `interrupted` stays a distinct outcome (neither
+`failed` nor `aborted`), and the result of such a step reaches the handoff
+(`END STEP` interactively, the document with `--json`); cancellation before
+the step starts is not covered by it.
+
+Acceptance criteria:
+- `AGENTS.md` states the invariant consistently with F193 as implemented.
+- No other `AGENTS.md` statement contradicts it.
+
+---
+
 ### ✅ [DONE] B64: Move test classes placed after the __main__ guard
 
 > - **Note:** 2026-12-28, Review passed: trailing test classes now above the __main__ guard, inspect stats test folded into TestInspectCmd; 469 tests pass. No release: test-only change
@@ -341,24 +364,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F177: Bundle laboratory: sys/usr scope badges, summaries, and part details
-
-> - **Depends on:** `F176`
-> - **Note:** 2026-12-27, review passed: scope badges, node summaries, delivery-ordered Order groups, and Part log details verified; build and 435 tests green; plain output unchanged
-
-Implements decision 3 of `docs/adr/0004-two-card-tui-layout.md`. Scope and `chain` are independent, so the tree keeps its shape and Order is a second view; no new data model.
-
-Files and symbols: `src/bundle_view.py` (`_build_bundle_tree`, `_collect_order_rows`, `_make_table_row`, part rows), `src/bundle_plan.py` (`classify_bundle_parts_for_api()` reused as is), `src/ui_ribbon.py` (`bundle_card_panels`), `src/ui_viewers.py` (`bundle_row_part`, part viewer).
-
-Acceptance criteria:
-- Tree rows show a `sys` / `usr` badge per part and each node shows a `<n> sys / <n> usr` summary; a node with both scopes renders correctly.
-- Order (`o`) groups follow delivery order `[system]` -> Session -> `[user]` and each group header shows count and size (for example `system | 4 parts | 12K`).
-- The Part log of a selected part shows scope, `chain`, and `line_start`..`line_end` (1-based, from `bundle_plan`).
-- Plain-text output (`--show`, `--json`) is unchanged; `NO_COLOR` output keeps the badges as text.
-- Tests cover mixed-scope nodes, empty scopes, and legacy plans without `scope`; build and unit tests are green.
-
----
-
+- ✅ [DONE] F177: Bundle laboratory: sys/usr scope badges, summaries, and part details — *2026-12-27, review passed: scope badges, node summaries, delivery-ordered Order groups, and Part log details verified; build and 435 tests green; plain output unchanged* · depends: `F176`
 - ✅ [DONE] F176: Single-card inspector layout with a tab strip and goto — *2026-12-27, review passed: single-card tab strip, goto, expand, config removal verified; build and 432 tests green* · depends: `F175`
 - ✅ [DONE] F175: Remove the Actions dialogue, paste queue, and held alternate screen — *2026-12-27, Review passed: Actions dialogue, paste queue, held alternate screen removed; build, --check and 428 tests green; no stale references. Dead clipboard_reply_error tracked in F190.* · depends: `F174`
 - ❌ [CANCELED] F189: Unused clipboard_reply_error after Actions dialogue removal — *2026-12-27, duplicate of F190*

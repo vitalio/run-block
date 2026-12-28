@@ -1,26 +1,3 @@
-### 🔎 [REVIEW] L9: Record the step interruption invariant in AGENTS.md
-
-> - **Depends on:** `F193`, `B64`
-> - **Note:** Step interruption invariant recorded in AGENTS.md, consistent with F193 as implemented
-
-Problem: the JSON runner contract consumed by external frontends (outcome and
-output from `--json-out`) gains an interruption path that must survive
-refactors and is not inferable from code or help output. Evidence: today with
-`--json-out` only `KeyboardInterrupt` is caught (`src/json_api.py`), and the
-document records `aborted` without the execution result.
-
-Proposed invariant (one sentence): interrupting a running step never loses the
-output captured so far, `interrupted` stays a distinct outcome (neither
-`failed` nor `aborted`), and the result of such a step reaches the handoff
-(`END STEP` interactively, the document with `--json`); cancellation before
-the step starts is not covered by it.
-
-Acceptance criteria:
-- `AGENTS.md` states the invariant consistently with F193 as implemented.
-- No other `AGENTS.md` statement contradicts it.
-
----
-
 ### 🎯 [NEXT] D16: Record the interrupted step outcome in the JSON runner contract ADR
 
 Problem: `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`
