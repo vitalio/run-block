@@ -82,7 +82,7 @@ class TestUiMarkdown(RunBlockTestCase):
 
 class TestRawLineHighlight(RunBlockTestCase):
     def _check(self, lines, styles, *, script):
-        out = self.mod.highlight_raw_lines(lines, script=script)
+        out = self.mod.highlight_raw_lines(lines, script=script, color=True)
         self.assertEqual([self.mod.ANSI_RE.sub("", ln) for ln in out], lines)
         expected = [self.mod._md_style(ln, st) if st else ln for ln, st in zip(lines, styles)]
         self.assertEqual(out, expected)
@@ -97,13 +97,65 @@ class TestRawLineHighlight(RunBlockTestCase):
 
     def test_script_comments_and_diff_hunks(self):
         m = self.mod
-        self._check(["#!/bin/bash", "# note", "echo done ✓", "~~~"], ["", "key", "ok", ""], script=True)
+        self._check(["#!/bin/bash", "# note", "~~~"], ["", "key", ""], script=True)
         self._check(
             ["diff --git a/x b/x", "--- a/x", "@@ -1 +1 @@", "-old", "+new", "- bullet"],
             ["", "", "hunk", "err", "ok", "err"],
             script=False,
         )
-        self.assertEqual(self.mod.highlight_raw_lines(["- bullet"], script=False), ["- bullet"])
+        self.assertEqual(self.mod.highlight_raw_lines(["- bullet"], script=False, color=True), ["- bullet"])
+        self._check(["diff --git a/x b/x", "@@ -1 +1 @@", "-old", "+new"], ["", "hunk", "err", "ok"], script=True)
+
+
+class TestShellLineHighlight(RunBlockTestCase):
+    def styled(self, text, kind):
+        return self.mod._md_style(text, self.mod._SH_TOKEN_STYLES[kind])
+
+    def test_each_token_kind_is_colored(self):
+        cases = [
+            ("ls  # list files", "# list files", "comment"),
+            ("echo 'a b' x", "'a b'", "string"),
+            ('echo "q \\" x" y', '"q \\" x"', "string"),
+            ("printf $'\\n'", "$'\\n'", "string"),
+            ("echo $HOME/x", "$HOME", "var"),
+            ("echo ${name:-d}", "${name:-d}", "var"),
+            ("echo $? $1", "$?", "var"),
+            ("if true; then", "if", "keyword"),
+            ("for f in *; do", "do", "keyword"),
+            ("a && b", "&&", "op"),
+            ("cmd 2>&1 | tee log", "2>&", "op"),
+            ("cat <<'EOF'", "<<", "op"),
+        ]
+        for line, token, kind in cases:
+            with self.subTest(line=line):
+                out = self.mod.highlight_shell_line(line)
+                self.assertEqual(out.count(self.styled(token, kind)), 1)
+                self.assertEqual(self.mod.ANSI_RE.sub("", out), line)
+
+    def test_unterminated_quote_colors_to_line_end(self):
+        self.assertEqual(self.mod.highlight_shell_line("echo 'open x"), "echo " + self.styled("'open x", "string"))
+
+    def test_words_escapes_and_shebang_stay_plain(self):
+        for line in ("#!/usr/bin/env bash", "echo a#b \\'x\\$y", "git commit --in-place done-x", "~~~"):
+            with self.subTest(line=line):
+                self.assertEqual(self.mod.highlight_shell_line(line), line)
+
+    def test_script_lines_keep_text_and_skip_color_when_disabled(self):
+        m = self.mod
+        lines = ["#!/bin/sh", 'for f in "$@"; do', "  rm -f -- \"$f\" > /dev/null 2>&1  # quiet", "done", "echo 'x"]
+        colored = m.highlight_raw_lines(lines, script=True, color=True)
+        self.assertEqual([m.ANSI_RE.sub("", ln) for ln in colored], lines)
+        self.assertEqual(sum("\x1b[" in ln for ln in colored), 4)
+        self.assertEqual(m.highlight_raw_lines(lines, script=True, color=False), lines)
+        self.assertEqual(m.highlight_raw_lines(lines, script=True), lines)
+
+    def test_shell_source_detection(self):
+        for name, first, expected in (("deploy.sh", "x", True), ("a/B.BASH", "", True), ("tool", "#!/bin/bash", True),
+                                      ("tool", "#!/usr/bin/env zsh", True), ("x.py", "#!/usr/bin/env python3", False),
+                                      ("AGENTS.md", "# Rules", False)):
+            with self.subTest(name=name, first=first):
+                self.assertEqual(self.mod.is_shell_source(name, [first]), expected)
+        self.assertFalse(self.mod.is_shell_source("", []))
 
 
 if __name__ == "__main__":

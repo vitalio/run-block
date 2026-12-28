@@ -1,6 +1,6 @@
-### 🎯 [NEXT] F194: Syntax-highlight scripts and bundle parts in the fullscreen log and part viewers
+### 🔎 [REVIEW] F194: Syntax-highlight scripts and bundle parts in the fullscreen log and part viewers
 
-> - **Note:** Agreed: own tokenizer, bundle included, minimal complexity
+> - **Note:** Per-token shell highlighting in Input Log, part viewers, and shell bundle parts
 
 Problem: `highlight_raw_lines` in `src/ui_markdown.py` colors whole lines only (comment lines, status words, diffs); script text in the Input Log (`src/ui_sections.py`) and in bundle part views (`src/ui_viewers.py`) has no token-level highlighting.
 

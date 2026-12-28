@@ -326,6 +326,45 @@ class TestUiViewers(RunBlockTestCase):
         log_lines, _ = self.mod.bundle_log_source(sdir, b0, 4, mode="order")
         self.assertEqual(log_lines[0], "===== Session =====")
 
+    def test_bundle_parts_highlight_shell_and_markdown(self):
+        m = self.mod
+        sdir = self.tmp / "s_hl"
+        sdir.mkdir(parents=True)
+        b0 = sdir / "0"
+        nonce = "hlv"
+        stdin_text = (
+            "Bundle-Protocol: 1\n"
+            f"Bundle-Boundary: {nonce}\n"
+            "Role: work\n\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"file","name":"deploy.sh","scope":"user"}} -->\n'
+            'echo "$HOME" # note\n'
+            f"<!-- bundle:{nonce}:end -->\n"
+            f'<!-- bundle:{nonce}:part {{"kind":"rule","id":"pkg:r1","scope":"system"}} -->\n'
+            "# Rule heading\n"
+            f"<!-- bundle:{nonce}:end -->\n"
+        )
+        res = m.format_start_bundle("s_hl", stdin_body=stdin_text, work_dir=self.tmp, sandbox_mode="off")
+        b0.write_text(str(res["full"]), encoding="utf-8")
+        m.write_session_meta(sdir, list(res["stdin_headers"]), bundle_plan=res["bundle_plan"])
+        total = int(m.bundle_row_part(sdir, b0, 1, mode="order")["total_rows"])
+        with unittest.mock.patch.object(m, "_use_color", return_value=True):
+            parts = {}
+            for row in range(1, total + 1):
+                part = m.bundle_row_part(sdir, b0, row, mode="order")
+                if isinstance(part["entry"], dict):
+                    parts[m._part_label(part["entry"])] = (row, list(part["lines"]))
+            sh_row, sh_lines = parts["deploy.sh"]
+            self.assertEqual(sh_lines.count(m.highlight_shell_line('echo "$HOME" # note')), 1)
+            self.assertEqual(sum("\x1b[" in ln for ln in sh_lines), 1)
+            _, rule_lines = parts["pkg:r1"]
+            self.assertEqual(rule_lines.count(m._md_style("# Rule heading", "heading")), 1)
+            log_lines, log_data = m.bundle_log_source(sdir, b0, sh_row, mode="order")
+        self.assertEqual(log_lines, sh_lines)
+        self.assertEqual(log_data.decode("utf-8").splitlines().count('echo "$HOME" # note'), 1)
+        self.assertNotIn(b"\x1b", log_data)
+        plain = m.bundle_row_part(sdir, b0, sh_row, mode="order")["lines"]
+        self.assertEqual(sum("\x1b[" in ln for ln in plain), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

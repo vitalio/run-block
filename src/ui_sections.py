@@ -614,7 +614,7 @@ def log_view_section(
         )
     else:
         raw_lines = data.decode("utf-8", errors="replace").splitlines()
-        if mode in ("input", "response") and _use_color():
+        if mode in ("input", "response"):
             raw_lines = highlight_raw_lines(raw_lines, script=mode == "input")
     lines = [f"  {ln}" for ln in raw_lines] or [f"  {empty}"]
     section = _section(panel, data, lines, edit)

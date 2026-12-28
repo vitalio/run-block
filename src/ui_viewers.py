@@ -83,7 +83,7 @@ def step_part_lines(
     hits = script_part_findings(steps, list(plan.get("findings") or [])).get(pno, [])
     return (
         f"{caption} · lines {line_no}-{end_no}",
-        script_lines[max(0, line_no - 1) : end_no],
+        highlight_raw_lines(script_lines[max(0, line_no - 1) : end_no], script=True),
         _part_detail_lines(plan, step, pno, hits),
     )
 
@@ -137,7 +137,7 @@ def _build_operation_screen(
         shown_path = out_path
         footer.extend(["e(dit)/o(utput)", "s(cript)"])
     else:
-        body = script_lines[max(0, line_no - 1) : end_no]
+        body = highlight_raw_lines(script_lines[max(0, line_no - 1) : end_no], script=True)
         shown_path = script_path
         footer.append("e(dit)/s(cript)" if can_edit else "")
     if has_meta:
@@ -243,6 +243,13 @@ def _build_part_screen(
     return _compose_pager_frame(header_rows, all_items, cols, rows, scroll_top, tail, search=search)
 
 
+def _bundle_chunk_lines(entry: dict[str, object], chunk: str) -> list[str]:
+    """Display lines of one bundle part: shell parts get token highlighting, others the Markdown/raw path."""
+    lines = chunk.splitlines()
+    name = str(entry.get("name") or entry.get("id") or "")
+    return highlight_raw_lines(lines, script=is_shell_source(name, lines))
+
+
 def bundle_row_part(
     sdir: Path | None, bundle_path: Path | None, row_no: int, *, mode: str = "tree"
 ) -> dict[str, object]:
@@ -269,7 +276,7 @@ def bundle_row_part(
             res["details"] = bundle_part_details(plan, p_indices[0])
             entry, chunk = extract_bundle_part(plan, bundle_txt, p_indices[0])
             res["entry"] = entry
-            body_lines = chunk.splitlines()
+            body_lines = _bundle_chunk_lines(entry, chunk)
         else:
             for idx_pos, p_idx in enumerate(p_indices):
                 p_entry, p_chunk = extract_bundle_part(plan, bundle_txt, p_idx)
@@ -282,7 +289,7 @@ def bundle_row_part(
                 p_le = p_entry.get("line_end")
                 delim = f"===== [part {p_idx}/{total_parts}] [{p_kind}] {p_src} (lines {p_ls}-{p_le}) ====="
                 body_lines.append(f"{_KEY_COLOR}{delim}{_ANSI_RESET}" if _use_color() else delim)
-                body_lines.extend(p_chunk.splitlines())
+                body_lines.extend(_bundle_chunk_lines(p_entry, p_chunk))
     except (ValueError, OSError) as exc:
         res["error"] = str(exc)
     res.update(lines=body_lines, folder_entries=folder_entries)

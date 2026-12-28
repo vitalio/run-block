@@ -148,17 +148,58 @@ _HL_WARN_RE = re.compile(r"⚠|\bWARNING\b")
 _HL_OK_RE = re.compile(r"✓|\bOK\b")
 
 
-def _raw_line_style(line: str, *, script: bool, diff: bool) -> str:
-    stripped = line.lstrip()
-    if diff and stripped.startswith("@@"):
+# Shell tokens in Input Log scripts and shell bundle parts: display-only, per line, never the risk-triage lexer.
+# Token kind -> existing _MD_STYLES kind; unterminated quotes color to the end of the line.
+_SH_TOKEN_STYLES = {"comment": "key", "string": "ok", "var": "warn", "keyword": "heading", "op": "code"}
+_SH_TOKEN_RE = re.compile(
+    r"(?P<esc>\\.)"
+    r"|(?P<comment>(?<![^\s;&|()])#.*)"
+    r"""|(?P<string>\$?'[^']*(?:'|$)|"(?:\\.|[^"\\])*(?:"|$))"""
+    r"|(?P<var>\$\{[^}]*\}?|\$\(\(?|\$[A-Za-z_]\w*|\$[0-9@*#?$!-])"
+    r"|(?P<keyword>(?<![^\s;&|()])(?:if|then|elif|else|fi|for|while|until|do|done|case|esac|in|function|select"
+    r"|time|\[\[|\]\]|!)(?![^\s;&|()]))"
+    r"|(?P<op>&&|\|\||;;|(?:(?<![\w-])\d+)?(?:<<<|<<-?|>>|>&|<&|&>>?|>\||<>|[<>])|[|&;()])"
+)
+_SH_SUFFIXES = (".sh", ".bash", ".zsh", ".ksh")
+_SH_SHEBANG_RE = re.compile(r"^#!\s*(?:\S*/)?(?:env\s+)?(?:ba|z|k|da)?sh\b")
+
+
+def is_shell_source(name: str, lines: list[str]) -> bool:
+    """True for a shell script by file suffix or a shell shebang on its first line."""
+    return name.lower().endswith(_SH_SUFFIXES) or bool(lines and _SH_SHEBANG_RE.match(lines[0]))
+
+
+def highlight_shell_line(line: str) -> str:
+    """Color one shell line per token (comments, strings, expansions, keywords, operators); text stays unchanged."""
+    if line.startswith("#!"):
+        return line
+    out: list[str] = []
+    pos = 0
+    for m in _SH_TOKEN_RE.finditer(line):
+        if m.lastgroup == "esc":
+            continue
+        out.append(line[pos:m.start()])
+        out.append(_md_style(m.group(), _SH_TOKEN_STYLES[str(m.lastgroup)]))
+        pos = m.end()
+    out.append(line[pos:])
+    return "".join(out)
+
+
+def _diff_line_style(line: str) -> str:
+    if line.lstrip().startswith("@@"):
         return "hunk"
-    if diff and line.startswith("+") and not line.startswith("+++"):
+    if line.startswith("+") and not line.startswith("+++"):
         return "ok"
-    if diff and line.startswith("-") and not line.startswith("---"):
+    if line.startswith("-") and not line.startswith("---"):
         return "err"
-    if script and stripped.startswith("#") and not stripped.startswith("#!"):
-        return "key"
-    if not script and _MD_HEADING_RE.match(stripped):
+    return ""
+
+
+def _raw_line_style(line: str, *, diff: bool) -> str:
+    style = _diff_line_style(line) if diff else ""
+    if style:
+        return style
+    if _MD_HEADING_RE.match(line.lstrip()):
         return "heading"
     if _HL_ERR_RE.search(line):
         return "err"
@@ -167,8 +208,11 @@ def _raw_line_style(line: str, *, script: bool, diff: bool) -> str:
     return "ok" if _HL_OK_RE.search(line) else ""
 
 
-def highlight_raw_lines(lines: list[str], *, script: bool) -> list[str]:
-    """Color raw Log lines without changing their text: fences, headings or comments, diffs, and status words."""
+def highlight_raw_lines(lines: list[str], *, script: bool, color: bool | None = None) -> list[str]:
+    """Color raw Log lines without changing their text: shell tokens (script) or fences, headings, and status
+    words (Markdown/raw), plus diff lines in both; returns the lines unchanged when colors are disabled."""
+    if not (_use_color() if color is None else color):
+        return list(lines)
     diff = any(ln.startswith(("diff --git ", "@@ ")) for ln in lines)
     fence = ""
     out: list[str] = []
@@ -178,9 +222,14 @@ def highlight_raw_lines(lines: list[str], *, script: bool) -> list[str]:
             closing = bool(stripped) and set(stripped) == {fence[0]} and len(stripped) >= len(fence)
             style = "key" if closing else "code"
             fence = "" if closing else fence
+        elif script:
+            style = _diff_line_style(line) if diff else ""
+            if not style:
+                out.append(highlight_shell_line(line))
+                continue
         else:
-            m_fence = None if script else _MD_FENCE_RE.match(stripped)
+            m_fence = _MD_FENCE_RE.match(stripped)
             fence = m_fence.group(1) if m_fence else ""
-            style = "key" if m_fence else _raw_line_style(line, script=script, diff=diff)
+            style = "key" if m_fence else _raw_line_style(line, diff=diff)
         out.append(_md_style(line, style) if style else line)
     return out
