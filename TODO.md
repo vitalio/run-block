@@ -1,14 +1,3 @@
-### 🔎 [REVIEW] L8: Allow a right border on inline cards in full-frame mode
-
-> - **Note:** AGENTS.md invariant now allows a right border in the opt-in full-frame mode and keeps no resize watching; ADR sync tracked in D15
-
-Problem: the invariant "Inline cards never draw a right border and never watch window resize" in `AGENTS.md` forbids the opt-in full-frame card mode.
-Outcome: the invariant states that inline cards have no right border in the default open mode and that the full-frame mode draws one using the terminal width at render time; inline cards still never watch window resize.
-Acceptance criteria:
-- `AGENTS.md` no longer contradicts a full-frame inline card mode and keeps the no-resize-watching rule.
-
----
-
 ### 🎯 [NEXT] F188: Remove internal paths and names from the full history
 
 > - **Depends on:** `F187`
