@@ -1,6 +1,7 @@
-### 🎯 [NEXT] B61: Theme roles for runner progress line colors
+### 🔎 [REVIEW] B61: Theme roles for runner progress line colors
 
 > - **Depends on:** `F191`
+> - **Note:** Runner progress lines use muted/err theme roles via theme_paint; role colors covered in tests
 
 Problem: `src/runner.py` hardcodes SGR codes in its step progress lines (`\x1b[90m` for the step banner and for successful done lines, `\x1b[31m` for failed done lines) instead of using the `muted` and `err` roles of `THEME_PALETTE` in `src/ui_layout.py`.
 

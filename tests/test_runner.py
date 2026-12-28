@@ -1265,6 +1265,41 @@ class TestStepOutputColors(RunBlockTestCase):
             self.assertNotEqual(self.mod.cmd_retry("s1/1", auto_yes=True), 0)
         self.assertFalse((self.tmp / "s1/1" / self.mod.STEP_OUT_ANSI_FILE).exists())
 
+    def test_progress_lines_use_muted_and_err_theme_roles(self):
+        step_map = {1: {"step": 1, "line": 1, "end_line": 1, "tag": "exec", "desc": "ls"}}
+        ctrl, reset = "\033[1A\r\033[2K", "\x1b[0m"
+
+        def lines(color: bool, env: dict[str, str]) -> dict[str, str]:
+            with unittest.mock.patch.multiple(
+                self.mod, _use_color=lambda *a, **k: color, _supports_utf8=lambda *a, **k: True
+            ), unittest.mock.patch.dict(os.environ, env):
+                pf = self.mod._ProgressLineFilter(step_map, total_steps=1)
+                return {
+                    "banner": pf._format_step_banner(1),
+                    "ok": pf._format_step_done(1, 0.05, collapsed=True),
+                    "failed": pf._format_step_done(1, 0.05, failed=True, collapsed=True),
+                    "failed_inline": pf._format_step_done(1, 0.05, failed=True),
+                }
+
+        plain = lines(False, {"COLORTERM": "truecolor"})
+        self.assertEqual(plain["banner"], "▸ [1/1] [exec] ls\n")
+        self.assertEqual(plain["banner"].count("\x1b"), 0)
+        self.assertTrue(plain["ok"].startswith(ctrl))
+        self.assertEqual(plain["ok"][len(ctrl):].count("\x1b"), 0)
+        self.assertEqual(plain["failed_inline"].count("\x1b"), 0)
+        cases = (({"COLORTERM": "truecolor", "TERM": "xterm"}, 24), ({"COLORTERM": "", "TERM": "xterm"}, 4))
+        for env, depth in cases:
+            with self.subTest(depth=depth):
+                got = lines(True, env)
+                muted = self.mod._theme_sgr_at("muted", depth, False)
+                err = self.mod._theme_sgr_at("err", depth, False)
+                self.assertEqual(got["banner"], f"{muted}{plain['banner'][:-1]}{reset}\n")
+                self.assertEqual(got["ok"], f"{ctrl}{muted}{plain['ok'][len(ctrl):-1]}{reset}\n")
+                self.assertEqual(got["failed"], f"{ctrl}{err}{plain['failed'][len(ctrl):-1]}{reset}\n")
+                self.assertEqual(got["failed_inline"], f"{err}{plain['failed_inline'][:-1]}{reset}\n")
+        self.assertEqual(self.mod._theme_sgr_at("muted", 24, False), "\x1b[38;2;140;151;173m")
+        self.assertEqual(self.mod._theme_sgr_at("err", 4, False), "\x1b[31m")
+
 
 class TestBundlePreRunAndPostRunStepHooks(RunBlockTestCase):
     def test_bundle_pre_run_persists_env_functions_and_shell_options_across_steps(self):

@@ -475,9 +475,7 @@ class _ProgressLineFilter:
         desc = self._format_op_desc(info, avail)
         line = f"{prefix} {desc}" if desc else prefix
         line = self._truncate_width(line, max_cols)
-        if _use_color():
-            return f"\x1b[90m{line}\x1b[0m\n"
-        return f"{line}\n"
+        return f"{theme_paint(line, 'muted')}\n"
 
     def _format_step_done(
         self,
@@ -506,10 +504,7 @@ class _ProgressLineFilter:
         else:
             line = f"{mark} [{step_num}/{self.total_steps}] ({dur_str})"
             ctrl = ""
-        if _use_color():
-            col = "\x1b[31m" if failed else "\x1b[90m"
-            return f"{ctrl}{col}{line}\x1b[0m\n"
-        return f"{ctrl}{line}\n"
+        return f"{ctrl}{theme_paint(line, 'err' if failed else 'muted')}\n"
 
     def _start_step(self, step_num: int) -> str:
         now = float(self._clock())
