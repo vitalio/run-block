@@ -1,3 +1,35 @@
+### ✅ [DONE] F196: Truncate step output from the inline card with an explicit marker for the model
+
+> - **Note:** 2026-12-29, review passed: t(runcate) delivers head, gap marker, tail, closing notice via out.sent to clipboard, handoff, and JSON; 507 tests and build check pass
+
+Problem: a step can produce output far larger than the operator wants to hand to the model, and today the only options are to send it whole or to edit it by hand. The model also cannot tell deliberate shortening from a failure.
+
+Outcome: on the inline `END STEP` card the operator presses `t`, enters a size in bytes, and the model receives a shortened result that keeps the head and the tail of the output with an explicit marker stating the output was truncated on purpose by the operator.
+
+Agreed behavior:
+- Key `t` on the inline `END STEP` card, followed by a prompt for the size in bytes, in the unified prompt-line style. No modal confirmation (the action is non-destructive); `Esc`, `i`, and EOF never prompt.
+- The byte budget is shared between head and tail (half each); cuts fall on line boundaries and never split a UTF-8 character.
+- The full `<step>/out` stays untouched. The shortened text is stored as a separate step artifact (for example `<step>/out.sent`), and `meta.json` records a `truncated` flag with original, kept, and omitted sizes.
+- The shortened text contains an explicit marker stating that the operator truncated the output intentionally, giving kept and omitted sizes, and telling the model not to treat the gap as a command failure.
+- The same shortened text and marker reach every handoff channel: clipboard copy, `tool_result` payload, and the `--json` / `--json-out` result document. None of them contain ANSI escapes.
+- Interrupted, failed, and aborted outcomes stay distinct and are unaffected.
+
+Affected: `src/runner.py`, `src/ui.py`, `src/ui_prompt.py`, `src/ui_ribbon.py`, `src/json_api.py`, `src/session_meta.py`, `src/reply.py`, `README.md`, `agents/run.md`, `agents/run-api.md` (only if the in-session protocol changes), tests under `tests/`.
+
+Acceptance criteria:
+- Pressing `t` on the inline `END STEP` card prompts for a byte size and produces a shortened artifact; the full `<step>/out` is byte-identical to before.
+- The shortened text keeps head and tail within the budget, splits no UTF-8 character, and includes the intentional-truncation marker.
+- `meta.json` carries the `truncated` flag and the original, kept, and omitted sizes.
+- Clipboard, `tool_result`, and `--json` / `--json-out` deliver the same shortened text; none contain ANSI escapes.
+- Output smaller than the requested size is delivered unchanged with no marker.
+- Unit tests cover the cut logic, the marker, the metadata, and each handoff channel; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Bump: MINOR
+
+- Follow-up (owner request): besides the gap marker, the shortened text ends with a closing line after the tail stating that the output above was truncated on purpose by the operator, with the kept size.
+
+---
+
 ### ✅ [DONE] B65: Stabilize wall-clock bounds in the linear-time scaling tests
 
 > - **Note:** 2026-12-29, review passed: shared best-of-N timing helper replaces all single-shot bounds; helper fails on slow runs and aborts early on far-over-budget runs; tests only, no release
@@ -390,14 +422,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F186: Align README prompt tables with the unified prompt line
-
-> - **Note:** 2026-12-28, Review passed: conflict card and README prompt tables follow the unified prompt line; build and 429 tests pass
-
-README.md prompt table (lines around 197-213) still shows [y/N] for SESSION COMPLETED and CLEAN SESSIONS and puts extra actions inside brackets for START SESSION and END STEP, contradicting the AGENTS.md invariant. Impact: docs and card rendering drift from the invariant until the cards and README are aligned.
-
----
-
+- ✅ [DONE] F186: Align README prompt tables with the unified prompt line — *2026-12-28, Review passed: conflict card and README prompt tables follow the unified prompt line; build and 429 tests pass*
 - ✅ [DONE] F187: Remove absolute home-directory paths from tracked files — *2026-12-28, Review passed: no home paths in tracked files, build check and 429 tests pass*
 - ✅ [DONE] F190: Remove unused clipboard_reply_error from src/reply.py — *2026-12-28, Review passed: clipboard_reply_error removed, parser coverage kept via extract_reply_block; build, --check and 429 tests green. Patch release cut.*
 - ✅ [DONE] F179: Edit every artifact in the external editor and drop the built-in editor — *2026-12-27, Review pass: external-editor-only edits verified, built-in editor and E/Ctrl-E removed, reasoning sync covered by tests; build and 430 tests green* · depends: `F178`

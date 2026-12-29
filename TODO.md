@@ -1,35 +1,3 @@
-### 🔎 [REVIEW] F196: Truncate step output from the inline card with an explicit marker for the model
-
-> - **Note:** Inline END STEP t(runcate) writes out.sent with head, gap marker, tail, and a closing truncation notice; meta.json records sizes; clipboard, tool handoff, and --json/--json-out send the shortened text
-
-Problem: a step can produce output far larger than the operator wants to hand to the model, and today the only options are to send it whole or to edit it by hand. The model also cannot tell deliberate shortening from a failure.
-
-Outcome: on the inline `END STEP` card the operator presses `t`, enters a size in bytes, and the model receives a shortened result that keeps the head and the tail of the output with an explicit marker stating the output was truncated on purpose by the operator.
-
-Agreed behavior:
-- Key `t` on the inline `END STEP` card, followed by a prompt for the size in bytes, in the unified prompt-line style. No modal confirmation (the action is non-destructive); `Esc`, `i`, and EOF never prompt.
-- The byte budget is shared between head and tail (half each); cuts fall on line boundaries and never split a UTF-8 character.
-- The full `<step>/out` stays untouched. The shortened text is stored as a separate step artifact (for example `<step>/out.sent`), and `meta.json` records a `truncated` flag with original, kept, and omitted sizes.
-- The shortened text contains an explicit marker stating that the operator truncated the output intentionally, giving kept and omitted sizes, and telling the model not to treat the gap as a command failure.
-- The same shortened text and marker reach every handoff channel: clipboard copy, `tool_result` payload, and the `--json` / `--json-out` result document. None of them contain ANSI escapes.
-- Interrupted, failed, and aborted outcomes stay distinct and are unaffected.
-
-Affected: `src/runner.py`, `src/ui.py`, `src/ui_prompt.py`, `src/ui_ribbon.py`, `src/json_api.py`, `src/session_meta.py`, `src/reply.py`, `README.md`, `agents/run.md`, `agents/run-api.md` (only if the in-session protocol changes), tests under `tests/`.
-
-Acceptance criteria:
-- Pressing `t` on the inline `END STEP` card prompts for a byte size and produces a shortened artifact; the full `<step>/out` is byte-identical to before.
-- The shortened text keeps head and tail within the budget, splits no UTF-8 character, and includes the intentional-truncation marker.
-- `meta.json` carries the `truncated` flag and the original, kept, and omitted sizes.
-- Clipboard, `tool_result`, and `--json` / `--json-out` deliver the same shortened text; none contain ANSI escapes.
-- Output smaller than the requested size is delivered unchanged with no marker.
-- Unit tests cover the cut logic, the marker, the metadata, and each handoff channel; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
-- Bump: MINOR
-
-- Follow-up (owner request): besides the gap marker, the shortened text ends with a closing line after the tail stating that the output above was truncated on purpose by the operator, with the kept size.
-
----
-
 ### 🎯 [NEXT] F188: Remove internal paths and names from the full history
 
 > - **Depends on:** `F187`, `L9`
