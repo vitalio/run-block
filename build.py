@@ -22,6 +22,7 @@ MODULE_ORDER = [
     "config.py",
     "phase.py",
     "session_meta.py",
+    "step_truncate.py",
     "sandbox.py",
     "shell_lex.py",
     "safety.py",

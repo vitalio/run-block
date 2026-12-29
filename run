@@ -1747,11 +1747,30 @@ def write_step_meta(
         data["edited"] = script_sha256 != proposed_sha256
     if isinstance(prev.get("usage"), dict):
         data["usage"] = dict(prev["usage"])
+    _write_step_meta_file(meta_file, data)
+    return meta_file
+
+
+def _write_step_meta_file(meta_file: Path, data: dict[str, object]) -> None:
     payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     fd = os.open(meta_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(payload)
-    return meta_file
+
+
+def patch_step_meta(step_dir: Path, updates: dict[str, object]) -> bool:
+    """Set top-level keys of an existing <step>/meta.json (None drops a key); False when there is none."""
+    meta_file = step_dir / "meta.json"
+    if not meta_file.is_file():
+        return False
+    data = read_step_meta(step_dir)
+    for key, value in updates.items():
+        if value is None:
+            data.pop(key, None)
+        else:
+            data[key] = value
+    _write_step_meta_file(meta_file, data)
+    return True
 
 
 def _meta_header_items_from_dict(meta: dict[str, object]) -> list[tuple[str, str]]:
@@ -2178,6 +2197,92 @@ def pop_deferred_cards(step_dir: Path | None) -> list[dict[str, object]]:
         cards = []
     deferred_file.unlink(missing_ok=True)
     return cards
+
+
+STEP_SENT_FILE = "out.sent"
+
+
+def split_head_tail(data: bytes, budget: int) -> tuple[bytes, bytes] | None:
+    """Head and tail of ``data`` within ``budget`` bytes (half each), cut after newlines; None when it fits.
+
+    Cuts fall only right after a ``\\n`` byte (or at the end of the data), so no UTF-8 character is
+    split; a line longer than its half of the budget is dropped rather than cut.
+    """
+    if budget <= 0:
+        raise ValueError(f"truncation budget must be a positive byte count: {budget!r}")
+    if len(data) <= budget:
+        return None
+    head_budget = budget // 2
+    tail_budget = budget - head_budget
+    head_end = data.rfind(b"\n", 0, head_budget) + 1
+    tail_start = len(data) - tail_budget
+    if data[tail_start - 1:tail_start] != b"\n":
+        nl = data.find(b"\n", tail_start)
+        tail_start = len(data) if nl < 0 else nl + 1
+    return data[:head_end], data[tail_start:]
+
+
+def truncation_marker(original_bytes: int, kept_bytes: int) -> bytes:
+    """Line placed between head and tail telling the model the operator shortened the output on purpose."""
+    omitted = original_bytes - kept_bytes
+    return (
+        f"[OUTPUT TRUNCATED ON PURPOSE BY THE OPERATOR: kept {kept_bytes} of {original_bytes} bytes "
+        f"(head and tail), omitted {omitted} bytes here. This gap is intentional and is not a command failure.]\n"
+    ).encode("utf-8")
+
+
+def clear_step_truncation(step_dir: Path) -> None:
+    """Drop <step>/out.sent and the truncation fields of <step>/meta.json."""
+    (step_dir / STEP_SENT_FILE).unlink(missing_ok=True)
+    patch_step_meta(step_dir, {"truncated": None, "truncation": None})
+
+
+def truncate_step_output(out_path: Path, source: Path, budget: int) -> dict[str, object] | None:
+    """Write <step>/out.sent (head, marker, tail of ``source``) and record it in meta.json.
+
+    ``<step>/out`` and ``source`` stay untouched. Returns the recorded sizes, or None when
+    ``source`` fits the budget (any earlier truncation is then cleared and the output goes whole).
+    """
+    step_dir = out_path.parent
+    if not (step_dir / "meta.json").is_file():
+        raise ValueError(f"cannot truncate {out_path}: missing {step_dir / 'meta.json'}")
+    data = source.read_bytes()
+    parts = split_head_tail(data, budget)
+    if parts is None:
+        clear_step_truncation(step_dir)
+        return None
+    head, tail = parts
+    kept = len(head) + len(tail)
+    info: dict[str, object] = {
+        "original_bytes": len(data),
+        "kept_bytes": kept,
+        "omitted_bytes": len(data) - kept,
+        "budget_bytes": int(budget),
+        "source_sha256": hashlib.sha256(data).hexdigest(),
+    }
+    fd = os.open(step_dir / STEP_SENT_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(head + truncation_marker(len(data), kept) + tail)
+    patch_step_meta(step_dir, {"truncated": True, "truncation": info})
+    return info
+
+
+def valid_step_truncation(out_path: Path, source: Path) -> dict[str, object] | None:
+    """Recorded truncation of a step when <step>/out.sent still matches ``source``; None otherwise.
+
+    A later edit or re-run of the output changes the source digest, so a stale out.sent is ignored.
+    """
+    if out_path.name != "out" or not out_path.with_name(STEP_SENT_FILE).is_file():
+        return None
+    meta = read_step_meta(out_path.parent)
+    info = meta.get("truncation")
+    if meta.get("truncated") is not True or not isinstance(info, dict):
+        return None
+    try:
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    except OSError:
+        return None
+    return dict(info) if info.get("source_sha256") == digest else None
 
 
 # --- Secret scanning, child environment scrubbing, and OS sandbox builder ---
@@ -6783,19 +6888,14 @@ def build_box_body_lines(
 
 
 def _clipboard_prompt_line(
-    title_kind: str, *, allow_repair: bool = False, allow_edit: bool = False, confirm: bool = False
+    title_kind: str, *, allow_repair: bool = False, allow_edit: bool = False, confirm: bool = False,
+    allow_truncate: bool = False,
 ) -> str:
     edit = "/e(dit)" if allow_edit or title_kind.strip() == "START SESSION" else ""
-    if confirm:
-        question = "Send output to model?" if handoff_tool() else "Copy to clipboard?"
-        return f"-> {question} [Y/n] · p(rompt){edit}/i(nfo):"
-    if handoff_tool():
-        if allow_repair:
-            return f"-> Send output to model? [Y/n] · p(rompt){edit}/r(epair)/i(nfo):"
-        return f"-> Send output to model? [Y/n] · p(rompt){edit}/i(nfo):"
-    if allow_repair:
-        return f"-> Copy to clipboard? [Y/n] · p(rompt){edit}/r(epair)/i(nfo):"
-    return f"-> Copy to clipboard? [Y/n] · p(rompt){edit}/i(nfo):"
+    trunc = "/t(runcate)" if allow_truncate else ""
+    repair = "/r(epair)" if allow_repair and not confirm else ""
+    question = "Send output to model?" if handoff_tool() else "Copy to clipboard?"
+    return f"-> {question} [Y/n] · p(rompt){edit}{trunc}{repair}/i(nfo):"
 
 
 def format_clipboard_box(
@@ -6818,6 +6918,7 @@ def format_clipboard_box(
     allow_repair: bool = False,
     allow_edit: bool = False,
     confirm: bool = False,
+    allow_truncate: bool = False,
 ) -> tuple[str, int, int]:
     if term_cols is None or term_rows is None:
         det_cols, det_rows = _term_size()
@@ -6842,7 +6943,8 @@ def format_clipboard_box(
         max_width=max(24, card_content_cols(term_cols)),
     )
     prompt_line = _clipboard_prompt_line(
-        title_kind, allow_repair=allow_repair, allow_edit=allow_edit, confirm=confirm
+        title_kind, allow_repair=allow_repair, allow_edit=allow_edit, confirm=confirm,
+        allow_truncate=allow_truncate,
     )
     return _render_block(
         title_kind,
@@ -12728,9 +12830,9 @@ class _SigwinchWatcher:
 
 def read_clipboard_key(
     tty_r, *, flush: bool = True, allow_repair: bool = False, allow_edit: bool = False,
-    confirm: bool = False,
+    confirm: bool = False, allow_truncate: bool = False,
 ) -> str:
-    """Wait for a single key: returns 'copy', 'skip', 'prompt', 'repair', 'edit', 'info', or a history key.
+    """Wait for a single key: 'copy', 'skip', 'prompt', 'repair', 'edit', 'truncate', 'info', or a history key.
 
     With `confirm`, n, no, q, Esc, Ctrl+C, Ctrl+D and EOF return 'cancel' instead of 'skip'.
     """
@@ -12749,6 +12851,8 @@ def read_clipboard_key(
             return "prompt"
         if allow_edit and ans in ("e", "edit"):
             return "edit"
+        if allow_truncate and ans in ("t", "truncate"):
+            return "truncate"
         if ans in HISTORY_KEYS:
             return HISTORY_KEYS[ans]
         return "skip" if ans in ("n", "no", "q", "quit", "esc", "\x1b") else "copy"
@@ -12780,6 +12884,8 @@ def read_clipboard_key(
                 return "prompt"
             if allow_edit and ch in (b"e", b"E"):
                 return "edit"
+            if allow_truncate and ch in (b"t", b"T"):
+                return "truncate"
             if ch.decode("latin1").lower() in HISTORY_KEYS:
                 return HISTORY_KEYS[ch.decode("latin1").lower()]
             if ch in (b"\r", b"\n", b"y", b"Y"):
@@ -12795,6 +12901,52 @@ def read_clipboard_key(
                     os.read(fd, 32)
                     continue
                 return quit_action
+    finally:
+        try:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
+        except Exception:
+            pass
+
+
+def _parse_byte_count(raw: str) -> int | None:
+    text = raw.strip()
+    if not (text.isascii() and text.isdigit()):
+        return None
+    value = int(text)
+    return value if value > 0 else None
+
+
+def read_byte_count(tty_r, tty_w) -> int | None:
+    """Read a positive decimal byte count typed after an inline prompt; None on Esc, Ctrl+C, EOF, or bad input."""
+    try:
+        if not HAS_PTY or termios is None or tty is None:
+            return _parse_byte_count(tty_r.readline())
+        try:
+            fd = tty_r.fileno()
+            old_attrs = termios.tcgetattr(fd)
+        except Exception:
+            return _parse_byte_count(tty_r.readline())
+    except KeyboardInterrupt:
+        return None
+    typed = ""
+    try:
+        tty.setraw(fd, termios.TCSANOW)
+        while True:
+            ch = os.read(fd, 1)
+            if not ch or ch in (b"\x03", b"\x04", b"\x1b"):
+                return None
+            if ch in (b"\r", b"\n"):
+                return _parse_byte_count(typed)
+            if ch in (b"\x7f", b"\x08"):
+                if typed:
+                    typed = typed[:-1]
+                    tty_w.write("\b \b")
+                    tty_w.flush()
+                continue
+            if ch.isdigit() and len(typed) < 18:
+                typed += ch.decode("ascii")
+                tty_w.write(ch.decode("ascii"))
+                tty_w.flush()
     finally:
         try:
             termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
@@ -13371,6 +13523,38 @@ def confirm_execution(
 
 
 def resolve_clipboard_target(out_path: Path, full_output: str) -> Path:
+    """Payload file of a step: <step>/out.sent while its truncation is current, else the attachment or out."""
+    source = _attachment_target(out_path, full_output)
+    if valid_step_truncation(out_path, source) is not None:
+        return out_path.with_name(STEP_SENT_FILE)
+    return source
+
+
+def step_truncation_info(out_path: Path) -> dict[str, object] | None:
+    """Current truncation sizes of a step's handoff payload, or None when it goes whole."""
+    try:
+        text = out_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return valid_step_truncation(out_path, _attachment_target(out_path, text))
+
+
+def _truncate_inline(out_path: Path, tty_r, tty_w, border_color: str | None) -> bool:
+    """Ask below the END STEP card for a byte budget and write <step>/out.sent; True when the payload changed."""
+    text = out_path.read_text(encoding="utf-8", errors="replace")
+    source = _attachment_target(out_path, text)
+    question = f"-> Keep how many bytes of {source.stat().st_size}? "
+    tty_w.write("\r\n" + _prefix_block_line(question, border_color=border_color))
+    tty_w.flush()
+    budget = read_byte_count(tty_r, tty_w)
+    if budget is None:
+        return False
+    before = valid_step_truncation(out_path, source)
+    after = truncate_step_output(out_path, source, budget)
+    return before != after
+
+
+def _attachment_target(out_path: Path, full_output: str) -> Path:
     matches = re.findall(
         r"^(?:\[[A-Za-z0-9._-]+\] Attach:|\s*Bundle:)\s*(\S+)\s*$",
         full_output,
@@ -13782,6 +13966,7 @@ def offer_clipboard_copy(
         return None
     auto_end = is_end_box and _end_auto_confirmed(copy_target, edit_target)
     allow_edit = is_start_bundle or edit_target.is_file()
+    allow_truncate = is_end_box and edit_target.is_file() and (edit_target.parent / "meta.json").is_file()
     orig_path = _orig_file_backup_path(edit_target)
     is_edited = _is_file_edited(edit_target, orig_path)
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, edit_target)
@@ -13806,6 +13991,7 @@ def offer_clipboard_copy(
         allow_repair=allow_repair,
         allow_edit=allow_edit,
         confirm=confirm,
+        allow_truncate=allow_truncate,
     )
     _, border_col = _block_colors(title_kind, has_exit=(rc is not None and rc != 0))
     bottom = _format_bottom_rule(rule_width, border_color=border_col)
@@ -13856,6 +14042,7 @@ def offer_clipboard_copy(
                     allow_repair=allow_repair,
                     allow_edit=allow_edit,
                     confirm=confirm,
+                    allow_truncate=allow_truncate,
                 )
                 bottom = _format_bottom_rule(rule_width, border_color=border_col)
                 move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
@@ -13872,7 +14059,7 @@ def offer_clipboard_copy(
                     try:
                         action = read_clipboard_key(
                             tty_r, flush=first_read, allow_repair=allow_repair, allow_edit=allow_edit,
-                            confirm=confirm,
+                            confirm=confirm, allow_truncate=allow_truncate,
                         )
                     except KeyboardInterrupt:
                         if not is_end_box:
@@ -13909,6 +14096,12 @@ def offer_clipboard_copy(
                 if action == "edit":
                     raw_zero = resolved_sdir / "0.raw" if is_start_bundle and resolved_sdir is not None else None
                     if _edit_inline(edit_target, tty_r, tty_w, raw_source=raw_zero):
+                        _on_clip_edit(edit_target)
+                    _redraw_box(extra_up=1)
+                    first_read = True
+                    continue
+                if action == "truncate" and allow_truncate:
+                    if _truncate_inline(edit_target, tty_r, tty_w, border_col):
                         _on_clip_edit(edit_target)
                     _redraw_box(extra_up=1)
                     first_read = True
@@ -23347,6 +23540,11 @@ def step_result_doc(label: str) -> dict[str, object]:
     out_path = step_dir / "out"
     tool_result = step_payload(out_path).decode("utf-8", errors="replace")
     output = step_output_payload(out_path).decode("utf-8", errors="replace")
+    truncation = step_truncation_info(out_path)
+    if truncation is not None:
+        rec.update(truncated=True, truncation=truncation)
+    else:
+        rec["truncated"] = False
     if outcome in ("not-run", "aborted"):
         not_run = f"[{label}] NOT RUN: {reason or 'aborted by user'}"
         tool_result = tool_result or not_run

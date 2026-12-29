@@ -995,11 +995,30 @@ def write_step_meta(
         data["edited"] = script_sha256 != proposed_sha256
     if isinstance(prev.get("usage"), dict):
         data["usage"] = dict(prev["usage"])
+    _write_step_meta_file(meta_file, data)
+    return meta_file
+
+
+def _write_step_meta_file(meta_file: Path, data: dict[str, object]) -> None:
     payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     fd = os.open(meta_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(payload)
-    return meta_file
+
+
+def patch_step_meta(step_dir: Path, updates: dict[str, object]) -> bool:
+    """Set top-level keys of an existing <step>/meta.json (None drops a key); False when there is none."""
+    meta_file = step_dir / "meta.json"
+    if not meta_file.is_file():
+        return False
+    data = read_step_meta(step_dir)
+    for key, value in updates.items():
+        if value is None:
+            data.pop(key, None)
+        else:
+            data[key] = value
+    _write_step_meta_file(meta_file, data)
+    return True
 
 
 def _meta_header_items_from_dict(meta: dict[str, object]) -> list[tuple[str, str]]:

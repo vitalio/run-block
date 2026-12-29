@@ -1403,6 +1403,94 @@ class TestUiPrompt(RunBlockTestCase):
             self.assertNotEqual(self.mod.cmd_normal("s1/5", "if true; then\n", auto_yes=True), 0)
             self.assertEqual(clip_calls, [("s1/5", "SYNTAX ERROR")])
 
+    def _truncate_card(self, out_path, keys):
+        class _KeepOpenStringIO(io.StringIO):
+            def close(self) -> None:
+                pass
+
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        tty_w = _KeepOpenStringIO()
+        with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+             unittest.mock.patch.object(self.mod, "clipboard_mode", return_value="prompt"), \
+             unittest.mock.patch.object(self.mod, "clipboard_command", side_effect=lambda p: (["pbcopy"], f"pbcopy < {p}")), \
+             unittest.mock.patch.object(self.mod, "open_tty", return_value=(tty_w, io.StringIO(keys))), \
+             unittest.mock.patch.object(self.mod, "copy_file_to_clipboard", return_value=True) as mock_copy, \
+             unittest.mock.patch.object(self.mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 30))), \
+             unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+            action = self.mod.offer_clipboard_copy("s1/1", out_path, rc=0)
+        return action, tty_w.getvalue(), mock_copy
+
+    def _truncatable_step(self):
+        out = self.tmp / "s1" / "1" / "out"
+        out.parent.mkdir(parents=True)
+        data = "".join(f"line {i:04d} café\n" for i in range(400)).encode("utf-8")
+        out.write_bytes(data)
+        self.mod.write_step_meta(out.parent, duration_ms=5, exit_code=0)
+        return out, data
+
+    def test_end_step_truncate_key_prompts_for_bytes_and_copies_shortened_output(self):
+        out, data = self._truncatable_step()
+        action, tty_out, mock_copy = self._truncate_card(out, "t\n200\n\n")
+        sent = out.with_name(self.mod.STEP_SENT_FILE)
+        self.assertEqual(action, "copy")
+        self.assertEqual(out.read_bytes(), data)
+        self.assertFalse(out.with_name("out.orig").exists())
+        mock_copy.assert_called_once_with(["pbcopy"], sent)
+        self.assertEqual(tty_out.count("p(rompt)/e(dit)/t(runcate)/i(nfo):"), 2)
+        self.assertEqual(tty_out.count(f"-> Keep how many bytes of {len(data)}? "), 1)
+        self.assertEqual(tty_out.count("╭─ END STEP "), 2)
+        self.assertNotIn("Discard", tty_out)
+        meta = self.mod.read_step_meta(out.parent)
+        self.assertIs(meta["truncated"], True)
+        self.assertEqual(meta["truncation"]["original_bytes"], len(data))
+        self.assertLessEqual(meta["truncation"]["kept_bytes"], 200)
+        payload = sent.read_bytes()
+        self.assertEqual(payload.count(b"TRUNCATED ON PURPOSE BY THE OPERATOR"), 1)
+        self.assertNotIn(b"\x1b", payload)
+        self._assert_inline_status(tty_out, f"✓ Copied {sent} to clipboard.", term_cols=100)
+
+    def test_end_step_truncate_invalid_or_covering_size_keeps_whole_output(self):
+        out, data = self._truncatable_step()
+        for keys in ("t\nabc\n\n", "t\n0\n\n", f"t\n{len(data)}\n\n"):
+            with self.subTest(keys=keys):
+                action, tty_out, mock_copy = self._truncate_card(out, keys)
+                self.assertEqual(action, "copy")
+                mock_copy.assert_called_once_with(["pbcopy"], out)
+                self.assertFalse(out.with_name(self.mod.STEP_SENT_FILE).exists())
+                self.assertNotIn("truncated", self.mod.read_step_meta(out.parent))
+                self.assertEqual(out.read_bytes(), data)
+
+    def test_truncate_key_only_on_end_step_with_meta(self):
+        self.assertEqual(self.mod.read_clipboard_key(io.StringIO("t\n"), flush=False), "copy")
+        self.assertEqual(
+            self.mod.read_clipboard_key(io.StringIO("t\n"), flush=False, allow_truncate=True), "truncate"
+        )
+        f = self.tmp / "NOT_RUN" / "out"
+        f.parent.mkdir()
+        f.write_text("x\n", encoding="utf-8")
+        self.mod.write_step_meta(f.parent, duration_ms=0, exit_code=0, outcome="not-run")
+        self.assertNotIn("t(runcate)", self._offer_with_keys(f, "\n", "NOT RUN", lambda p, _r, _w: None))
+        self.assertNotIn("t(runcate)", self.mod._clipboard_prompt_line("END STEP", allow_edit=True))
+
+    def test_read_byte_count_accepts_only_positive_ascii_integers(self):
+        for raw, want in (("4096\n", 4096), (" 12 \n", 12), ("0\n", None), ("-5\n", None),
+                          ("4k\n", None), ("１２\n", None), ("", None), ("\x1b\n", None)):
+            with self.subTest(raw=raw):
+                self.assertEqual(self.mod.read_byte_count(io.StringIO(raw), io.StringIO()), want)
+
+    def test_truncated_payload_reaches_clipboard_and_tool_handoff(self):
+        out, data = self._truncatable_step()
+        self.mod.truncate_step_output(out, out, 300)
+        sent = out.with_name(self.mod.STEP_SENT_FILE)
+        prompt_path = out.with_name(self.mod.STEP_PROMPT_FILE)
+        prompt_path.write_text("look at the tail\n", encoding="utf-8")
+        self.assertEqual(self.mod.step_output_payload(out), sent.read_bytes())
+        self.assertEqual(self.mod.step_payload(out), self.mod.clipboard_payload(sent, prompt_path))
+        with unittest.mock.patch.object(self.mod, "handoff_tool", return_value=True):
+            self.assertEqual(self.mod.copy_step_result(out), f"✓ Sent {sent} + {self.mod.STEP_PROMPT_FILE} to model.")
+        self.assertNotIn(b"\x1b", self.mod.step_payload(out))
+
 
 class TestHandoffTool(RunBlockTestCase):
     def test_tool_handoff_labels_and_no_clipboard_spawn(self):

@@ -432,6 +432,11 @@ def step_result_doc(label: str) -> dict[str, object]:
     out_path = step_dir / "out"
     tool_result = step_payload(out_path).decode("utf-8", errors="replace")
     output = step_output_payload(out_path).decode("utf-8", errors="replace")
+    truncation = step_truncation_info(out_path)
+    if truncation is not None:
+        rec.update(truncated=True, truncation=truncation)
+    else:
+        rec["truncated"] = False
     if outcome in ("not-run", "aborted"):
         not_run = f"[{label}] NOT RUN: {reason or 'aborted by user'}"
         tool_result = tool_result or not_run

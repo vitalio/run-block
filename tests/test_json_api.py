@@ -797,6 +797,30 @@ class JsonStepExecutionTests(RunBlockTestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("apply only to <session>/<step>", proc.stderr)
 
+    def test_step_result_reports_operator_truncation(self):
+        self._start()
+        self._propose("seq 1 3000\n")
+        doc, _ = self._step(["--headless", "-y", "--json", "s1/1"])
+        self.assertIs(doc["truncated"], False)
+        self.assertNotIn("truncation", doc)
+        out = self.tmp / "s1" / "1" / "out"
+        full = out.read_bytes()
+        info = self.mod.truncate_step_output(out, out, 400)
+        sent = out.with_name(self.mod.STEP_SENT_FILE).read_text(encoding="utf-8")
+        path = self.tmp / "result.json"
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.run_step_json_out("s1/1", str(path), lambda: 0), 0)
+        for doc in (self.mod.step_result_doc("s1/1"), json.loads(path.read_text(encoding="utf-8"))):
+            with self.subTest(source="json-out" if "schema" in doc else "doc"):
+                self.assertIs(doc["truncated"], True)
+                self.assertEqual(doc["truncation"], info)
+                self.assertEqual(doc["output"], sent)
+                self.assertEqual(doc["tool_result"], sent)
+                self.assertEqual(doc["outcome"], "ok")
+                self.assertEqual(doc["tool_result"].count("TRUNCATED ON PURPOSE BY THE OPERATOR"), 1)
+                self.assertNotIn("\x1b", doc["tool_result"])
+        self.assertEqual(out.read_bytes(), full)
+
 
 if __name__ == "__main__":
     unittest.main()

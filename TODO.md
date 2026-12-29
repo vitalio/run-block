@@ -1,4 +1,6 @@
-### 🎯 [NEXT] F196: Truncate step output from the inline card with an explicit marker for the model
+### 🔎 [REVIEW] F196: Truncate step output from the inline card with an explicit marker for the model
+
+> - **Note:** Inline END STEP t(runcate) writes out.sent with head, tail, and an intentional-truncation marker; meta.json records sizes; clipboard, tool handoff, and --json/--json-out send the shortened text
 
 Problem: a step can produce output far larger than the operator wants to hand to the model, and today the only options are to send it whole or to edit it by hand. The model also cannot tell deliberate shortening from a failure.
 

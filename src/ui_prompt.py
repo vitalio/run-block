@@ -109,9 +109,9 @@ class _SigwinchWatcher:
 
 def read_clipboard_key(
     tty_r, *, flush: bool = True, allow_repair: bool = False, allow_edit: bool = False,
-    confirm: bool = False,
+    confirm: bool = False, allow_truncate: bool = False,
 ) -> str:
-    """Wait for a single key: returns 'copy', 'skip', 'prompt', 'repair', 'edit', 'info', or a history key.
+    """Wait for a single key: 'copy', 'skip', 'prompt', 'repair', 'edit', 'truncate', 'info', or a history key.
 
     With `confirm`, n, no, q, Esc, Ctrl+C, Ctrl+D and EOF return 'cancel' instead of 'skip'.
     """
@@ -130,6 +130,8 @@ def read_clipboard_key(
             return "prompt"
         if allow_edit and ans in ("e", "edit"):
             return "edit"
+        if allow_truncate and ans in ("t", "truncate"):
+            return "truncate"
         if ans in HISTORY_KEYS:
             return HISTORY_KEYS[ans]
         return "skip" if ans in ("n", "no", "q", "quit", "esc", "\x1b") else "copy"
@@ -161,6 +163,8 @@ def read_clipboard_key(
                 return "prompt"
             if allow_edit and ch in (b"e", b"E"):
                 return "edit"
+            if allow_truncate and ch in (b"t", b"T"):
+                return "truncate"
             if ch.decode("latin1").lower() in HISTORY_KEYS:
                 return HISTORY_KEYS[ch.decode("latin1").lower()]
             if ch in (b"\r", b"\n", b"y", b"Y"):
@@ -176,6 +180,52 @@ def read_clipboard_key(
                     os.read(fd, 32)
                     continue
                 return quit_action
+    finally:
+        try:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
+        except Exception:
+            pass
+
+
+def _parse_byte_count(raw: str) -> int | None:
+    text = raw.strip()
+    if not (text.isascii() and text.isdigit()):
+        return None
+    value = int(text)
+    return value if value > 0 else None
+
+
+def read_byte_count(tty_r, tty_w) -> int | None:
+    """Read a positive decimal byte count typed after an inline prompt; None on Esc, Ctrl+C, EOF, or bad input."""
+    try:
+        if not HAS_PTY or termios is None or tty is None:
+            return _parse_byte_count(tty_r.readline())
+        try:
+            fd = tty_r.fileno()
+            old_attrs = termios.tcgetattr(fd)
+        except Exception:
+            return _parse_byte_count(tty_r.readline())
+    except KeyboardInterrupt:
+        return None
+    typed = ""
+    try:
+        tty.setraw(fd, termios.TCSANOW)
+        while True:
+            ch = os.read(fd, 1)
+            if not ch or ch in (b"\x03", b"\x04", b"\x1b"):
+                return None
+            if ch in (b"\r", b"\n"):
+                return _parse_byte_count(typed)
+            if ch in (b"\x7f", b"\x08"):
+                if typed:
+                    typed = typed[:-1]
+                    tty_w.write("\b \b")
+                    tty_w.flush()
+                continue
+            if ch.isdigit() and len(typed) < 18:
+                typed += ch.decode("ascii")
+                tty_w.write(ch.decode("ascii"))
+                tty_w.flush()
     finally:
         try:
             termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
@@ -752,6 +802,38 @@ def confirm_execution(
 
 
 def resolve_clipboard_target(out_path: Path, full_output: str) -> Path:
+    """Payload file of a step: <step>/out.sent while its truncation is current, else the attachment or out."""
+    source = _attachment_target(out_path, full_output)
+    if valid_step_truncation(out_path, source) is not None:
+        return out_path.with_name(STEP_SENT_FILE)
+    return source
+
+
+def step_truncation_info(out_path: Path) -> dict[str, object] | None:
+    """Current truncation sizes of a step's handoff payload, or None when it goes whole."""
+    try:
+        text = out_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return valid_step_truncation(out_path, _attachment_target(out_path, text))
+
+
+def _truncate_inline(out_path: Path, tty_r, tty_w, border_color: str | None) -> bool:
+    """Ask below the END STEP card for a byte budget and write <step>/out.sent; True when the payload changed."""
+    text = out_path.read_text(encoding="utf-8", errors="replace")
+    source = _attachment_target(out_path, text)
+    question = f"-> Keep how many bytes of {source.stat().st_size}? "
+    tty_w.write("\r\n" + _prefix_block_line(question, border_color=border_color))
+    tty_w.flush()
+    budget = read_byte_count(tty_r, tty_w)
+    if budget is None:
+        return False
+    before = valid_step_truncation(out_path, source)
+    after = truncate_step_output(out_path, source, budget)
+    return before != after
+
+
+def _attachment_target(out_path: Path, full_output: str) -> Path:
     matches = re.findall(
         r"^(?:\[[A-Za-z0-9._-]+\] Attach:|\s*Bundle:)\s*(\S+)\s*$",
         full_output,
@@ -1163,6 +1245,7 @@ def offer_clipboard_copy(
         return None
     auto_end = is_end_box and _end_auto_confirmed(copy_target, edit_target)
     allow_edit = is_start_bundle or edit_target.is_file()
+    allow_truncate = is_end_box and edit_target.is_file() and (edit_target.parent / "meta.json").is_file()
     orig_path = _orig_file_backup_path(edit_target)
     is_edited = _is_file_edited(edit_target, orig_path)
     resolved_sdir = sdir if sdir is not None else _resolve_session_dir(label, edit_target)
@@ -1187,6 +1270,7 @@ def offer_clipboard_copy(
         allow_repair=allow_repair,
         allow_edit=allow_edit,
         confirm=confirm,
+        allow_truncate=allow_truncate,
     )
     _, border_col = _block_colors(title_kind, has_exit=(rc is not None and rc != 0))
     bottom = _format_bottom_rule(rule_width, border_color=border_col)
@@ -1237,6 +1321,7 @@ def offer_clipboard_copy(
                     allow_repair=allow_repair,
                     allow_edit=allow_edit,
                     confirm=confirm,
+                    allow_truncate=allow_truncate,
                 )
                 bottom = _format_bottom_rule(rule_width, border_color=border_col)
                 move_up = f"\033[{up_rows}A" if up_rows > 0 else ""
@@ -1253,7 +1338,7 @@ def offer_clipboard_copy(
                     try:
                         action = read_clipboard_key(
                             tty_r, flush=first_read, allow_repair=allow_repair, allow_edit=allow_edit,
-                            confirm=confirm,
+                            confirm=confirm, allow_truncate=allow_truncate,
                         )
                     except KeyboardInterrupt:
                         if not is_end_box:
@@ -1290,6 +1375,12 @@ def offer_clipboard_copy(
                 if action == "edit":
                     raw_zero = resolved_sdir / "0.raw" if is_start_bundle and resolved_sdir is not None else None
                     if _edit_inline(edit_target, tty_r, tty_w, raw_source=raw_zero):
+                        _on_clip_edit(edit_target)
+                    _redraw_box(extra_up=1)
+                    first_read = True
+                    continue
+                if action == "truncate" and allow_truncate:
+                    if _truncate_inline(edit_target, tty_r, tty_w, border_col):
                         _on_clip_edit(edit_target)
                     _redraw_box(extra_up=1)
                     first_read = True

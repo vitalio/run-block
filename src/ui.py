@@ -1589,19 +1589,14 @@ def build_box_body_lines(
 
 
 def _clipboard_prompt_line(
-    title_kind: str, *, allow_repair: bool = False, allow_edit: bool = False, confirm: bool = False
+    title_kind: str, *, allow_repair: bool = False, allow_edit: bool = False, confirm: bool = False,
+    allow_truncate: bool = False,
 ) -> str:
     edit = "/e(dit)" if allow_edit or title_kind.strip() == "START SESSION" else ""
-    if confirm:
-        question = "Send output to model?" if handoff_tool() else "Copy to clipboard?"
-        return f"-> {question} [Y/n] · p(rompt){edit}/i(nfo):"
-    if handoff_tool():
-        if allow_repair:
-            return f"-> Send output to model? [Y/n] · p(rompt){edit}/r(epair)/i(nfo):"
-        return f"-> Send output to model? [Y/n] · p(rompt){edit}/i(nfo):"
-    if allow_repair:
-        return f"-> Copy to clipboard? [Y/n] · p(rompt){edit}/r(epair)/i(nfo):"
-    return f"-> Copy to clipboard? [Y/n] · p(rompt){edit}/i(nfo):"
+    trunc = "/t(runcate)" if allow_truncate else ""
+    repair = "/r(epair)" if allow_repair and not confirm else ""
+    question = "Send output to model?" if handoff_tool() else "Copy to clipboard?"
+    return f"-> {question} [Y/n] · p(rompt){edit}{trunc}{repair}/i(nfo):"
 
 
 def format_clipboard_box(
@@ -1624,6 +1619,7 @@ def format_clipboard_box(
     allow_repair: bool = False,
     allow_edit: bool = False,
     confirm: bool = False,
+    allow_truncate: bool = False,
 ) -> tuple[str, int, int]:
     if term_cols is None or term_rows is None:
         det_cols, det_rows = _term_size()
@@ -1648,7 +1644,8 @@ def format_clipboard_box(
         max_width=max(24, card_content_cols(term_cols)),
     )
     prompt_line = _clipboard_prompt_line(
-        title_kind, allow_repair=allow_repair, allow_edit=allow_edit, confirm=confirm
+        title_kind, allow_repair=allow_repair, allow_edit=allow_edit, confirm=confirm,
+        allow_truncate=allow_truncate,
     )
     return _render_block(
         title_kind,
