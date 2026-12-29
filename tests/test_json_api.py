@@ -817,7 +817,10 @@ class JsonStepExecutionTests(RunBlockTestCase):
                 self.assertEqual(doc["output"], sent)
                 self.assertEqual(doc["tool_result"], sent)
                 self.assertEqual(doc["outcome"], "ok")
-                self.assertEqual(doc["tool_result"].count("TRUNCATED ON PURPOSE BY THE OPERATOR"), 1)
+                self.assertEqual(doc["tool_result"].count("[OUTPUT TRUNCATED ON PURPOSE BY THE OPERATOR"), 1)
+                self.assertTrue(doc["tool_result"].rstrip("\n").splitlines()[-1].startswith(
+                    "[OUTPUT ABOVE WAS TRUNCATED ON PURPOSE BY THE OPERATOR"
+                ))
                 self.assertNotIn("\x1b", doc["tool_result"])
         self.assertEqual(out.read_bytes(), full)
 

@@ -59,6 +59,18 @@ class StepTruncateTests(RunBlockTestCase):
         self.assertIn("omitted 3800 bytes", marker)
         self.assertIn("not a command failure", marker)
 
+    def test_trailer_follows_tail_on_its_own_line(self):
+        trailer = self.mod.truncation_trailer(900, 300)
+        self.assertEqual(trailer.decode("utf-8").count("\n"), 1)
+        self.assertIn(b"OUTPUT ABOVE WAS TRUNCATED ON PURPOSE BY THE OPERATOR", trailer)
+        self.assertIn(b"kept 300 of 900 bytes", trailer)
+        for tail in (b"[s1/1] END (exit 0)\n", b"last line without newline", b""):
+            with self.subTest(tail=tail):
+                payload = self.mod.compose_truncated_output(b"first\n", tail, 900)
+                kept = 6 + len(tail)
+                self.assertTrue(payload.endswith(b"\n" + self.mod.truncation_trailer(900, kept)))
+                self.assertEqual(payload.count(self.mod.truncation_marker(900, kept)), 1)
+
     def test_truncate_step_output_writes_sent_artifact_and_meta(self):
         data = _lines(300)
         for outcome, rc in (("ok", 0), ("failed", 1), ("interrupted", 130)):
@@ -69,7 +81,11 @@ class StepTruncateTests(RunBlockTestCase):
                 kept = len(head) + len(tail)
                 self.assertEqual(out.read_bytes(), data)
                 sent = step_dir / self.mod.STEP_SENT_FILE
-                self.assertEqual(sent.read_bytes(), head + self.mod.truncation_marker(len(data), kept) + tail)
+                self.assertEqual(
+                    sent.read_bytes(),
+                    head + self.mod.truncation_marker(len(data), kept) + tail
+                    + self.mod.truncation_trailer(len(data), kept),
+                )
                 self.assertEqual(sent.stat().st_mode & 0o777, 0o600)
                 meta = json.loads((step_dir / "meta.json").read_text(encoding="utf-8"))
                 self.assertIs(meta["truncated"], True)

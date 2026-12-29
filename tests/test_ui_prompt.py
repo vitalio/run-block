@@ -1446,7 +1446,9 @@ class TestUiPrompt(RunBlockTestCase):
         self.assertEqual(meta["truncation"]["original_bytes"], len(data))
         self.assertLessEqual(meta["truncation"]["kept_bytes"], 200)
         payload = sent.read_bytes()
-        self.assertEqual(payload.count(b"TRUNCATED ON PURPOSE BY THE OPERATOR"), 1)
+        self.assertEqual(payload.count(b"[OUTPUT TRUNCATED ON PURPOSE BY THE OPERATOR"), 1)
+        self.assertEqual(payload.count(b"[OUTPUT ABOVE WAS TRUNCATED ON PURPOSE BY THE OPERATOR"), 1)
+        self.assertTrue(payload.endswith(b"see the marker where the gap is.]\n"))
         self.assertNotIn(b"\x1b", payload)
         self._assert_inline_status(tty_out, f"✓ Copied {sent} to clipboard.", term_cols=100)
 

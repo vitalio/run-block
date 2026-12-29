@@ -30,6 +30,24 @@ def truncation_marker(original_bytes: int, kept_bytes: int) -> bytes:
     ).encode("utf-8")
 
 
+def truncation_trailer(original_bytes: int, kept_bytes: int) -> bytes:
+    """Closing line after the tail so the notice also follows the step's END line."""
+    return (
+        f"[OUTPUT ABOVE WAS TRUNCATED ON PURPOSE BY THE OPERATOR: kept {kept_bytes} of {original_bytes} bytes; "
+        f"see the marker where the gap is.]\n"
+    ).encode("utf-8")
+
+
+def compose_truncated_output(head: bytes, tail: bytes, original_bytes: int) -> bytes:
+    """Shortened payload: head, gap marker, tail, and a closing notice on its own line."""
+    kept = len(head) + len(tail)
+    sep = b"\n" if tail and not tail.endswith(b"\n") else b""
+    return (
+        head + truncation_marker(original_bytes, kept) + tail + sep
+        + truncation_trailer(original_bytes, kept)
+    )
+
+
 def clear_step_truncation(step_dir: Path) -> None:
     """Drop <step>/out.sent and the truncation fields of <step>/meta.json."""
     (step_dir / STEP_SENT_FILE).unlink(missing_ok=True)
@@ -61,7 +79,7 @@ def truncate_step_output(out_path: Path, source: Path, budget: int) -> dict[str,
     }
     fd = os.open(step_dir / STEP_SENT_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as f:
-        f.write(head + truncation_marker(len(data), kept) + tail)
+        f.write(compose_truncated_output(head, tail, len(data)))
     patch_step_meta(step_dir, {"truncated": True, "truncation": info})
     return info
 
