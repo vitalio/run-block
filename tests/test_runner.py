@@ -997,8 +997,6 @@ class TestRunner(RunBlockTestCase):
                 os.environ["NO_COLOR"] = saved_nc
 
     def test_clean_out_text_linear_time_on_long_single_line_output(self):
-        import time
-
         long_line = "x" * 600_000
         cases = (
             ("plain_no_cr", long_line + "\n", long_line + "\n"),
@@ -1016,11 +1014,8 @@ class TestRunner(RunBlockTestCase):
         )
         for name, raw, expected in cases:
             with self.subTest(case=name):
-                t0 = time.monotonic()
-                cleaned = self.mod._clean_out_text(raw)
-                elapsed_ms = (time.monotonic() - t0) * 1000.0
+                cleaned = self._assert_fast(name, lambda: self.mod._clean_out_text(raw))
                 self.assertEqual(cleaned, expected)
-                self.assertLess(elapsed_ms, 50.0)
 
     def test_non_interactive_not_run_and_syntax_error_clamp_long_paths(self):
         deep_root = self.tmp

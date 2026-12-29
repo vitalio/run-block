@@ -1,4 +1,6 @@
-### 🎯 [NEXT] B65: Stabilize wall-clock bounds in the linear-time scaling tests
+### 🔎 [REVIEW] B65: Stabilize wall-clock bounds in the linear-time scaling tests
+
+> - **Note:** Best-of-N timing helper with a shared budget replaces single-shot 50 ms bounds; regressions verified to fail locally
 
 Problem: `test_cmdsub_compound_quote_barriers_and_deep_nested_arith_subshell_scaling` in `tests/test_shell_lex.py` asserts that planning finishes in under 50 ms of wall-clock time. On a loaded machine it measured about 56 ms once, and the next full run passed. Impact: the suite fails at random, without any code change, and blocks the guarded commit steps.
 
@@ -19,6 +21,8 @@ Acceptance criteria:
 - The three tests still fail on a deliberately reintroduced super-linear regression (for example, an exponential nesting walk or the quadratic `CR_LINE_RE` from B19), checked locally and not committed.
 - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 - No change to `src/`, `run`, or other shipped deliverables (tests only, no release needed).
+
+- Agreed refinement: the helper exits early in both directions. The first run within budget passes at once. A single run slower than `TIMING_ABORT_FACTOR` budgets fails at once, so a real super-linear regression cannot stall the suite with repeated runs.
 
 ---
 

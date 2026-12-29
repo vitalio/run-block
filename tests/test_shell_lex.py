@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import subprocess
-import time
 import unittest
 from pathlib import Path
 
@@ -658,7 +657,7 @@ class TestShellLex(RunBlockTestCase):
             [("fs-destructive", "shutil.rmtree('/tmp/hd_exact')", 3)],
         )
 
-        # 2. Linear-time scanning (< 50 ms at depth >= 25) without global mutable caching
+        # 2. Linear-time scanning at depth >= 25 without global mutable caching
         scan("echo warmup")
         depth = 30
         nested_arith = "1"
@@ -679,16 +678,14 @@ class TestShellLex(RunBlockTestCase):
             ("deep_alternating_arith_param_dq", f"echo {nested_alt}\nFOO=1 python3 -c 'import os; os.unlink(\"/tmp/d\")'\n", ["fs-destructive"]),
         ):
             with self.subTest(perf=label):
-                t0 = time.perf_counter()
-                res = scan(script)
-                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                res = self._assert_fast(label, lambda: scan(script))
                 self.assertEqual([r["category"] for r in res], exp_cats)
-                self.assertLess(elapsed_ms, 50.0, f"{label} took {elapsed_ms:.2f} ms")
 
-        t0_plan = time.perf_counter()
-        plan = self.mod.analyze_script(f"echo {nested_arith}\n", check_syntax=False)
+        plan = self._assert_fast(
+            "analyze_script",
+            lambda: self.mod.analyze_script(f"echo {nested_arith}\n", check_syntax=False),
+        )
         self.assertEqual(plan["findings"], [])
-        self.assertLess((time.perf_counter() - t0_plan) * 1000.0, 50.0)
 
     def test_unified_compound_parity_across_top_level_cmdsub_and_dq_cmdsub(self):
         d = chr(36)
@@ -763,7 +760,7 @@ class TestShellLex(RunBlockTestCase):
         self.mod._bash_compound_delta("( if true; then { case x in a) echo hi )", stack=st_recover)
         self.assertEqual(st_recover, [])
 
-        # 3. Linear-time scaling (< 50 ms at depth >= 25) on bare (( nested expressions
+        # 3. Linear-time scaling at depth >= 25 on bare (( nested expressions
         bare_ar, bare_head, bare_tail = "1", "echo 1", "echo 1"
         for _ in range(30):
             bare_ar = f"((1 + {bare_ar}))"
@@ -771,11 +768,9 @@ class TestShellLex(RunBlockTestCase):
             bare_tail = f"((true); {bare_tail})"
         for lbl, expr in (("bare_ar", bare_ar), ("bare_head", bare_head), ("bare_tail", bare_tail)):
             with self.subTest(perf_bare=lbl):
-                t0 = time.perf_counter()
-                res = scan(f"{expr}\nFOO=1 python3 -c 'import os; os.remove(\"/tmp/p\")'\n")
-                dt_ms = (time.perf_counter() - t0) * 1000.0
+                bare_script = f"{expr}\nFOO=1 python3 -c 'import os; os.remove(\"/tmp/p\")'\n"
+                res = self._assert_fast(lbl, lambda: scan(bare_script))
                 self.assertEqual([r["category"] for r in res], ["fs-destructive"])
-                self.assertLess(dt_ms, 50.0, f"{lbl} took {dt_ms:.2f} ms")
 
         # 4. instrument_script_for_progress emits depth==0 markers and degrades safely on ambiguous (( / unclosed
         for lbl, sc, exp_marks in (

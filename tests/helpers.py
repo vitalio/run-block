@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.case
 import unittest.mock
@@ -28,6 +29,16 @@ INSTALL_SH = ROOT / "install.sh"
 # Neutral placeholder for a user home directory in path fixtures; built
 # from parts so tracked files never carry a literal machine path.
 USER_HOME = "/".join(("", "home", "alice"))
+# Wall-clock guards for linear-time scaling tests: the fastest of up to
+# TIMING_REPEATS runs must stay under TIMING_BUDGET_MS. Taking the minimum
+# filters scheduler noise on loaded machines, while the budget stays far
+# below what any super-linear regression costs on the scaled inputs. The
+# first run within budget passes at once; a single run slower than
+# TIMING_ABORT_FACTOR budgets fails at once, since load noise never explains
+# it and repeating a super-linear run would stall the suite.
+TIMING_REPEATS = 5
+TIMING_BUDGET_MS = 250.0
+TIMING_ABORT_FACTOR = 10
 
 _CACHED_MOD: ModuleType | None = None
 _CACHED_MTIME_NS: int = -1
@@ -172,6 +183,25 @@ class RunBlockTestCase(unittest.TestCase):
             return self._phase_events(r, w)
 
         return finish
+
+    def _assert_fast(self, label: str, fn):
+        """Time ``fn`` up to TIMING_REPEATS times and return its result once a run fits the budget."""
+        best_ms = float("inf")
+        runs = 0
+        while runs < TIMING_REPEATS:
+            runs += 1
+            t0 = time.perf_counter()
+            result = fn()
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            best_ms = min(best_ms, elapsed_ms)
+            if best_ms < TIMING_BUDGET_MS:
+                return result
+            if elapsed_ms > TIMING_BUDGET_MS * TIMING_ABORT_FACTOR:
+                break
+        self.fail(
+            f"{label}: best of {runs} runs took {best_ms:.2f} ms "
+            f"(budget {TIMING_BUDGET_MS:.0f} ms)"
+        )
 
     def _assert_ok(self, proc: subprocess.CompletedProcess[str], expected_rc: int = 0) -> None:
         self.assertEqual(
