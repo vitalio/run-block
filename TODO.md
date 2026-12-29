@@ -1,3 +1,27 @@
+### 🎯 [NEXT] B65: Stabilize wall-clock bounds in the linear-time scaling tests
+
+Problem: `test_cmdsub_compound_quote_barriers_and_deep_nested_arith_subshell_scaling` in `tests/test_shell_lex.py` asserts that planning finishes in under 50 ms of wall-clock time. On a loaded machine it measured about 56 ms once, and the next full run passed. Impact: the suite fails at random, without any code change, and blocks the guarded commit steps.
+
+The same single-shot 50 ms pattern exists in two more places, and the literal `50.0` is repeated in each:
+- `tests/test_shell_lex.py`: section "2. Linear-time scanning" of the test above (four `scan_script_risks` timings at depth 30 plus one `analyze_script` timing).
+- `tests/test_shell_lex.py`: section "3. Linear-time scaling" on bare `((` nested expressions (three `scan_script_risks` timings).
+- `tests/test_runner.py`: `test_clean_out_text_linear_time_on_long_single_line_output` (four `_clean_out_text` timings on a 600,000-character line, regression guard for B19).
+
+Measured baseline (load average about 4 on 4 cores, 7 runs each): `analyze_script` min 13 ms, median 21 ms; every other timed call min 0.4-5.8 ms, max under 13 ms. Variance between runs reaches 2-4x, so a single sample against a near-baseline bound is inherently flaky.
+
+Agreed approach: best-of-N timing against one generous budget.
+- Add one shared timing helper and one budget constant to `tests/helpers.py`: the helper runs the timed callable 5 times, takes the minimum elapsed wall-clock time, and asserts it stays under a 250 ms budget, reporting the label and measured time on failure.
+- Replace every single-shot timing assertion in the three places above with the shared helper; no timing literal remains in those tests.
+- Keep the existing functional assertions (finding categories, cleaned text, empty findings) on the results.
+
+Acceptance criteria:
+- `grep -n "50.0" tests/test_shell_lex.py tests/test_runner.py` finds no timing bound; the repeat count and budget are defined only in `tests/helpers.py`.
+- The three tests still fail on a deliberately reintroduced super-linear regression (for example, an exponential nesting walk or the quadratic `CR_LINE_RE` from B19), checked locally and not committed.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+- No change to `src/`, `run`, or other shipped deliverables (tests only, no release needed).
+
+---
+
 ### 🎯 [NEXT] F188: Remove internal paths and names from the full history
 
 > - **Depends on:** `F187`, `L9`
@@ -26,12 +50,6 @@ Additional acceptance criteria:
 - Recreating tags and force-pushing happen only after explicit owner approval in the working session; clearing hosting-side caches and forks is out of scope and is listed as a follow-up for the owner.
 
 Agreed scope (names): the owner's list of internal tool names was checked against the full history, ref names, tag messages, and file names with a case-insensitive scan and produced no matches. The worker repeats that scan with the owner-supplied list kept outside the repository and confirms it stays empty after the rewrite.
-
----
-
-### ⚪ [NEW] B65: Stabilize the wall-clock bound in the shell lexer scaling test
-
-Problem: `test_cmdsub_compound_quote_barriers_and_deep_nested_arith_subshell_scaling` in `tests/test_shell_lex.py` asserts that planning finishes in under 50 ms of wall-clock time. On a loaded machine it measured about 56 ms once, and the next full run passed. Impact: the suite fails at random, without any code change, and blocks the guarded commit steps.
 
 ---
 
