@@ -1,3 +1,32 @@
+### 🎯 [NEXT] F195: Report the card phase of a running step to the caller
+
+Problem: a caller that runs `run <ref>` on a terminal and waits for it cannot tell whether `run` is waiting for the operator at a card (START STEP, END STEP, reopen, START SESSION) or is executing the step. A tool bridge that marks its terminal tab as "waiting for you" or "running" therefore shows "waiting" for the whole step, and also briefly for cards that are auto-confirmed. Parsing the terminal output of `run` is fragile, since card rendering belongs to `run`.
+
+Decision: `run` reports phase transitions as NDJSON lines on an inherited file descriptor named by `RUN_BLOCK_PHASE_FD=N`. A state file and a hook command were rejected (polling misses short phases; a hook spawns a process per transition and needs the hook allowlist).
+
+Scope:
+- Commands: `run <session>/<step>` (including `--fix` and `--json-out`), `run --reopen SESSION`, and `run --start --confirm`.
+- Line format: one JSON object per transition, `{"schema": 1, "event": "phase", "phase": "<phase>", "card": "<card>", "ref": "<ref>"}`; `card` is present only for `waiting`.
+- Phases: `waiting` (with `card`: `start`, `end`, `reopen`, or `session`), `running`, and `done` (explicit final event). The caller treats EOF without `done` as completion.
+- `ref`: the step ref `<session>/<step>` for step runs (also at the reopen card of a step run); the session name for session-level cards (`--start --confirm`, `--reopen`).
+- Waiting covers every place the card still needs operator input: modal confirmations, the prompt editor, and the `i(nfo)` view over a card stay inside the current `waiting` and emit no new event.
+- Auto-confirmed cards (`auto_confirm_start`, `auto_confirm_reopen`, `auto_confirm_end_bytes`, `-y`, `--headless`) emit no `waiting`.
+- Interruption: `Ctrl+C` or `SIGINT` while the step runs moves to `waiting` with `card: end`; cancellation at START STEP, the reopen card, or START SESSION emits `done`. No separate interrupted phase (the outcome stays in `--json-out`).
+- Robustness: unset, invalid, closed, or broken descriptors (`EBADF`, `EPIPE`) never affect the step or the exit code; the first write error disables the channel silently. The descriptor is never inherited by the step child or hooks. The setting is read from the environment only (not `.run-block.json`, not `config.json`).
+- Compatibility: no version marker; an older `run` writes nothing and the caller falls back to its current behavior.
+
+Affected: `src/ui_prompt.py` (START STEP and END STEP decisions, modal and `i(nfo)` loops), `src/runner.py` (`decide_session_reopen()`, step spawn and interruption path), `src/cli.py` (`--start --confirm`, `--reopen`), `src/header.py` (`--help` environment table), `README.md` (environment table and `--json-out` handoff), `docs/adr/0005-json-runner-contract-and-api-client-extraction.md` (section 5 amendment), tests in `tests/test_runner.py`, `tests/test_ui_prompt.py`, `tests/test_start_confirm.py`, `tests/test_cli.py`.
+
+Acceptance criteria:
+- Tests cover the event sequence for: interactive START STEP -> running -> END STEP -> done; auto-confirmed START and END (no `waiting`); `Ctrl+C` during execution (`waiting` `end` after `running`); cancel at START STEP and at reopen (`done`); `--reopen` and `--start --confirm` with the session name as `ref`; modal confirmation and `i(nfo)` emitting no extra events.
+- Tests show that an unset, invalid, or closed descriptor and a reader that closes early leave the outcome, exit code, and `<step>/out` unchanged, and that the step child does not inherit the descriptor.
+- `RUN_BLOCK_PHASE_FD` is documented in `--help`, `README.md`, and ADR 0005.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Bump: MINOR
+
+---
+
 ### 🎯 [NEXT] F188: Remove internal paths and names from the full history
 
 > - **Depends on:** `F187`, `L9`
