@@ -1,3 +1,31 @@
+### ✅ [DONE] B65: Stabilize wall-clock bounds in the linear-time scaling tests
+
+> - **Note:** 2026-12-29, review passed: shared best-of-N timing helper replaces all single-shot bounds; helper fails on slow runs and aborts early on far-over-budget runs; tests only, no release
+
+Problem: `test_cmdsub_compound_quote_barriers_and_deep_nested_arith_subshell_scaling` in `tests/test_shell_lex.py` asserts that planning finishes in under 50 ms of wall-clock time. On a loaded machine it measured about 56 ms once, and the next full run passed. Impact: the suite fails at random, without any code change, and blocks the guarded commit steps.
+
+The same single-shot 50 ms pattern exists in two more places, and the literal `50.0` is repeated in each:
+- `tests/test_shell_lex.py`: section "2. Linear-time scanning" of the test above (four `scan_script_risks` timings at depth 30 plus one `analyze_script` timing).
+- `tests/test_shell_lex.py`: section "3. Linear-time scaling" on bare `((` nested expressions (three `scan_script_risks` timings).
+- `tests/test_runner.py`: `test_clean_out_text_linear_time_on_long_single_line_output` (four `_clean_out_text` timings on a 600,000-character line, regression guard for B19).
+
+Measured baseline (load average about 4 on 4 cores, 7 runs each): `analyze_script` min 13 ms, median 21 ms; every other timed call min 0.4-5.8 ms, max under 13 ms. Variance between runs reaches 2-4x, so a single sample against a near-baseline bound is inherently flaky.
+
+Agreed approach: best-of-N timing against one generous budget.
+- Add one shared timing helper and one budget constant to `tests/helpers.py`: the helper runs the timed callable 5 times, takes the minimum elapsed wall-clock time, and asserts it stays under a 250 ms budget, reporting the label and measured time on failure.
+- Replace every single-shot timing assertion in the three places above with the shared helper; no timing literal remains in those tests.
+- Keep the existing functional assertions (finding categories, cleaned text, empty findings) on the results.
+
+Acceptance criteria:
+- `grep -n "50.0" tests/test_shell_lex.py tests/test_runner.py` finds no timing bound; the repeat count and budget are defined only in `tests/helpers.py`.
+- The three tests still fail on a deliberately reintroduced super-linear regression (for example, an exponential nesting walk or the quadratic `CR_LINE_RE` from B19), checked locally and not committed.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+- No change to `src/`, `run`, or other shipped deliverables (tests only, no release needed).
+
+- Agreed refinement: the helper exits early in both directions. The first run within budget passes at once. A single run slower than `TIMING_ABORT_FACTOR` budgets fails at once, so a real super-linear regression cannot stall the suite with repeated runs.
+
+---
+
 ### ✅ [DONE] F195: Report the card phase of a running step to the caller
 
 > - **Note:** 2026-12-29, review passed: phase events verified for step runs, reopen, and start --confirm; docs, help, and robustness tests in place
@@ -370,25 +398,7 @@ README.md prompt table (lines around 197-213) still shows [y/N] for SESSION COMP
 
 ---
 
-### ✅ [DONE] F187: Remove absolute home-directory paths from tracked files
-
-> - **Note:** 2026-12-28, Review passed: no home paths in tracked files, build check and 429 tests pass
-
-Problem: tracked files, including source and tests, contain absolute home-directory paths of a developer machine. The repository must stay free of machine-specific paths.
-
-Outcome: no tracked file contains an absolute path under a user home directory; tests and code that need such paths build them from a temporary directory or a neutral placeholder, and their meaning is preserved.
-
-Acceptance criteria:
-- `git grep -i -E "/home/"` over tracked files prints nothing.
-- The full test suite and the repository's documented verification pass.
-
-- Review (8a12138 — changes requested):
-  - Delivered & verified: no `/home/` hits in src or tests; `USER_HOME` placeholder in `tests/helpers.py` and the `/(?:home|Users)/` alternation in `src/safety.py` preserve meaning; build check and all 429 tests pass.
-  - To fix:
-    1. `tests/test_ui.py` lines ~542-545 (kv-wrap test) still use `/Users/me/Projects/...` and `startswith("Workdir:   /Users/")`. Replace with a neutral placeholder path (for example built from parts like `USER_HOME`, or a neutral non-home path of equal length so wrapping behaviour is preserved). Acceptance: `git grep -n -i -E "/(home|Users)/"` shows no real-username or machine path in tracked files other than this card text, and the tests still pass.
-
----
-
+- ✅ [DONE] F187: Remove absolute home-directory paths from tracked files — *2026-12-28, Review passed: no home paths in tracked files, build check and 429 tests pass*
 - ✅ [DONE] F190: Remove unused clipboard_reply_error from src/reply.py — *2026-12-28, Review passed: clipboard_reply_error removed, parser coverage kept via extract_reply_block; build, --check and 429 tests green. Patch release cut.*
 - ✅ [DONE] F179: Edit every artifact in the external editor and drop the built-in editor — *2026-12-27, Review pass: external-editor-only edits verified, built-in editor and E/Ctrl-E removed, reasoning sync covered by tests; build and 430 tests green* · depends: `F178`
 - ✅ [DONE] F178: Script laboratory: findings in the margin and part details — *2026-12-27, review passed: margin severity markers and Part log details verified; build and 441 tests green; safety.py and shell_lex.py untouched* · depends: `F177`
