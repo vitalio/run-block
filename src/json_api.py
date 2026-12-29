@@ -290,6 +290,7 @@ def reopen_session_doc(session: str, auto_yes: bool, headless: bool) -> dict[str
         raise JsonError("session_cancelled", f"session {session} is cancelled")
     if not is_session_completed(sdir):
         return {"session": session, "reopened": False}
+    phase_bind(session)
     label = f"{session}/{next_free_step(sdir)}"
     if decide_session_reopen(label, sdir, auto_yes, headless):
         return {"session": session, "reopened": True}

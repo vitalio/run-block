@@ -1507,6 +1507,7 @@ def run_script(
     reply_transport: str | None = None,
     protocol_violations: dict[str, object] | None = None,
 ) -> int:
+    phase_bind(label)
     headless = os.environ.get("RUN_BLOCK_HEADLESS") == "1"
     step_dir = script_path.parent
     sdir = step_dir.parent
@@ -1625,6 +1626,7 @@ def run_script(
                 summary_obj["reasoning"] = clean_reasoning
 
     exe = _new_execution()
+    phase_running()
     try:
         exe.start()
         rc = exe.finish()
@@ -1695,6 +1697,7 @@ def decide_session_reopen(label: str, sdir: Path, auto_yes: bool, headless: bool
             comp_lines.append(f"Note: {meta['completed_note']}")
         return [*hdr, "", *comp_lines]
 
+    phase_waiting("reopen")
     choice = prompt_yes_no_box(
         "SESSION COMPLETED",
         _completed_lines(),
@@ -1721,6 +1724,7 @@ def _guard_completed_session(
     fix_target: str | None = None,
     auto_yes: bool = False,
 ) -> int | None:
+    phase_bind(label)
     if is_session_cancelled(sdir):
         step_dir = _step_dir(sdir, step_name)
         existed = step_dir.exists()

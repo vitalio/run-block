@@ -125,6 +125,7 @@ HELP_ENV = (
     ("RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE=PATH", "While PATH exists, every auto_confirm_* decision is ignored (default none)"),
     ("RUN_BLOCK_INTERRUPT_GRACE_MS=N", "SIGINT to {prog} during a step: SIGINT to the step process group, then SIGTERM and SIGKILL N ms apart (default 3000; 0 = SIGKILL at once; a second SIGINT sends SIGKILL at once, skipping SIGTERM); SIGCONT follows SIGINT and SIGTERM, so a stopped (Ctrl+Z) step handles them; outcome interrupted, exit 130, END STEP still shows the output. SIGINT at START STEP or reopen cancels, at END STEP confirms. Processes that call setsid leave the group"),
     ("RUN_BLOCK_HANDOFF=clipboard|tool", "Outbound handoff: clipboard copy (default) or model tool bridge without clipboard"),
+    ("RUN_BLOCK_PHASE_FD=N", "Inherited descriptor (N >= 3) that receives NDJSON phase events of a step run, --reopen, and --start --confirm: waiting (card start|end|reopen|session), running, done; read from the environment only, never passed to children (default none)"),
     ("RUN_BLOCK_CONFIG=PATH", "User config file (default: XDG_CONFIG_HOME/run-block/config.json)"),
     ("RUN_BLOCK_CWD=auto|cwd|PATH", "Working directory (auto prefers piped/session Workdir, project root, or $PWD)"),
     ("RUN_BLOCK_CARD_FRAME=open|full", "Inline cards: open-right layout (default open) or a full four-side frame"),

@@ -125,6 +125,7 @@ HELP_ENV = (
     ("RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE=PATH", "While PATH exists, every auto_confirm_* decision is ignored (default none)"),
     ("RUN_BLOCK_INTERRUPT_GRACE_MS=N", "SIGINT to {prog} during a step: SIGINT to the step process group, then SIGTERM and SIGKILL N ms apart (default 3000; 0 = SIGKILL at once; a second SIGINT sends SIGKILL at once, skipping SIGTERM); SIGCONT follows SIGINT and SIGTERM, so a stopped (Ctrl+Z) step handles them; outcome interrupted, exit 130, END STEP still shows the output. SIGINT at START STEP or reopen cancels, at END STEP confirms. Processes that call setsid leave the group"),
     ("RUN_BLOCK_HANDOFF=clipboard|tool", "Outbound handoff: clipboard copy (default) or model tool bridge without clipboard"),
+    ("RUN_BLOCK_PHASE_FD=N", "Inherited descriptor (N >= 3) that receives NDJSON phase events of a step run, --reopen, and --start --confirm: waiting (card start|end|reopen|session), running, done; read from the environment only, never passed to children (default none)"),
     ("RUN_BLOCK_CONFIG=PATH", "User config file (default: XDG_CONFIG_HOME/run-block/config.json)"),
     ("RUN_BLOCK_CWD=auto|cwd|PATH", "Working directory (auto prefers piped/session Workdir, project root, or $PWD)"),
     ("RUN_BLOCK_CARD_FRAME=open|full", "Inline cards: open-right layout (default open) or a full four-side frame"),
@@ -664,6 +665,89 @@ def auto_archive_enabled() -> bool:
 def auto_append_enabled() -> bool:
     """Whether a block whose step label already exists is appended as the next free step without asking."""
     return get_setting("auto_append")[0] == "true"
+
+
+# Phase channel: NDJSON card and run phase transitions on RUN_BLOCK_PHASE_FD.
+#
+# A caller that waits for `run` on a terminal passes an inherited descriptor
+# number and reads one JSON object per transition: `waiting` (with `card`),
+# `running`, and a final `done`. The channel is best effort: an unset,
+# invalid, or closed descriptor and any write error leave the step untouched,
+# and the first write error disables the channel for the rest of the process.
+
+PHASE_FD_ENV = "RUN_BLOCK_PHASE_FD"
+PHASE_SCHEMA = 1
+PHASE_CARDS = ("start", "end", "reopen", "session")
+
+_PHASE_STATE: dict[str, object] = {"fd": None, "ref": None, "last": None}
+
+
+def phase_init() -> None:
+    """Take RUN_BLOCK_PHASE_FD out of the environment and open the channel on a usable descriptor >= 3.
+
+    Removing the variable keeps it away from every child (step, hooks, editor,
+    clipboard); the descriptor itself is marked non-inheritable.
+    """
+    raw = os.environ.pop(PHASE_FD_ENV, None)
+    _PHASE_STATE.update(fd=None, ref=None, last=None)
+    if raw is None:
+        return
+    try:
+        fd = int(raw.strip())
+    except ValueError:
+        return
+    if fd < 3:
+        return
+    try:
+        os.fstat(fd)
+        os.set_inheritable(fd, False)
+    except OSError:
+        return
+    _PHASE_STATE["fd"] = fd
+
+
+def phase_bind(ref: str) -> None:
+    """Name the step ref or session the following phase events describe."""
+    if _PHASE_STATE["fd"] is not None:
+        _PHASE_STATE["ref"] = ref
+
+
+def _phase_emit(phase: str, card: str | None = None) -> None:
+    fd, ref = _PHASE_STATE["fd"], _PHASE_STATE["ref"]
+    if fd is None or ref is None:
+        return
+    key = (phase, card, ref)
+    if _PHASE_STATE["last"] == key:
+        return
+    _PHASE_STATE["last"] = key
+    event: dict[str, object] = {"schema": PHASE_SCHEMA, "event": "phase", "phase": phase}
+    if card is not None:
+        event["card"] = card
+    event["ref"] = ref
+    data = (json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8")
+    try:
+        while data:
+            data = data[os.write(int(fd), data):]
+    except OSError:
+        _PHASE_STATE["fd"] = None
+
+
+def phase_waiting(card: str) -> None:
+    """Report that a card waits for operator input; repeated reads on the same card emit nothing."""
+    if card not in PHASE_CARDS:
+        raise ValueError(f"unknown phase card: {card}")
+    _phase_emit("waiting", card)
+
+
+def phase_running() -> None:
+    """Report that the step process is about to start."""
+    _phase_emit("running")
+
+
+def phase_done() -> None:
+    """Emit the final `done` event (only after a ref was bound) and close the channel."""
+    _phase_emit("done")
+    _PHASE_STATE.update(fd=None, ref=None, last=None)
 
 
 def _step_dir(sdir: Path, step: str) -> Path:
@@ -13180,6 +13264,7 @@ def confirm_execution(
                 if auto_go:
                     action, auto_go = "yes", False
                 else:
+                    phase_waiting("start")
                     try:
                         action = read_confirm_key(
                             tty_r,
@@ -13634,6 +13719,7 @@ def confirm_start_continue() -> bool:
     with tty_w, tty_r:
         tty_w.write("Continue? [Y/n] ")
         tty_w.flush()
+        phase_waiting("session")
         while True:
             action = read_clipboard_key(tty_r, confirm=True)
             if action == "cancel":
@@ -13782,6 +13868,7 @@ def offer_clipboard_copy(
                 if auto_end:
                     action, auto_end = "copy", False
                 else:
+                    phase_waiting("session" if is_start_bundle else "end")
                     try:
                         action = read_clipboard_key(
                             tty_r, flush=first_read, allow_repair=allow_repair, allow_edit=allow_edit,
@@ -17980,6 +18067,7 @@ def run_script(
     reply_transport: str | None = None,
     protocol_violations: dict[str, object] | None = None,
 ) -> int:
+    phase_bind(label)
     headless = os.environ.get("RUN_BLOCK_HEADLESS") == "1"
     step_dir = script_path.parent
     sdir = step_dir.parent
@@ -18098,6 +18186,7 @@ def run_script(
                 summary_obj["reasoning"] = clean_reasoning
 
     exe = _new_execution()
+    phase_running()
     try:
         exe.start()
         rc = exe.finish()
@@ -18168,6 +18257,7 @@ def decide_session_reopen(label: str, sdir: Path, auto_yes: bool, headless: bool
             comp_lines.append(f"Note: {meta['completed_note']}")
         return [*hdr, "", *comp_lines]
 
+    phase_waiting("reopen")
     choice = prompt_yes_no_box(
         "SESSION COMPLETED",
         _completed_lines(),
@@ -18194,6 +18284,7 @@ def _guard_completed_session(
     fix_target: str | None = None,
     auto_yes: bool = False,
 ) -> int | None:
+    phase_bind(label)
     if is_session_cancelled(sdir):
         step_dir = _step_dir(sdir, step_name)
         existed = step_dir.exists()
@@ -22748,6 +22839,8 @@ def cmd_start(
 def render_start_session_card(sdir: Path, *, offer_copy: bool = True, confirm: bool = False) -> None:
     """Render the START SESSION card; with `confirm` on a terminal, n/q/Ctrl+C/EOF raise StartCancelled."""
     confirm = confirm and offer_copy and not in_run_block() and sys.stdout.isatty()
+    if confirm:
+        phase_bind(sdir.name)
     try:
         proceed = _render_start_card(sdir, offer_copy=offer_copy, confirm=confirm)
     except KeyboardInterrupt:
@@ -23112,6 +23205,7 @@ def reopen_session_doc(session: str, auto_yes: bool, headless: bool) -> dict[str
         raise JsonError("session_cancelled", f"session {session} is cancelled")
     if not is_session_completed(sdir):
         return {"session": session, "reopened": False}
+    phase_bind(session)
     label = f"{session}/{next_free_step(sdir)}"
     if decide_session_reopen(label, sdir, auto_yes, headless):
         return {"session": session, "reopened": True}
@@ -23936,6 +24030,15 @@ _INSPECTION_COMMANDS = ("--show", "--list", "-l", "--info", "-i")
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entry: own the phase channel for the whole invocation and end it with `done`."""
+    phase_init()
+    try:
+        return _main(argv)
+    finally:
+        phase_done()
+
+
+def _main(argv: list[str] | None = None) -> int:
     raw_args = list(sys.argv[1:] if argv is None else argv)
     prog = prog_name()
     if "-h" in raw_args or "--help" in raw_args:

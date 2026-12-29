@@ -7,6 +7,7 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -102,6 +103,7 @@ class RunBlockTestCase(unittest.TestCase):
         )
         tty_guard.start()
         self.addCleanup(tty_guard.stop)
+        self.mod._PHASE_STATE.update(fd=None, ref=None, last=None)
         if hasattr(self.mod, "_STATE_WARNED_DIRS"):
             self.mod._STATE_WARNED_DIRS.clear()
         for cache_name in ("_CONFIG_JSON_CACHE", "_PROJECT_ROOT_CACHE"):
@@ -131,6 +133,45 @@ class RunBlockTestCase(unittest.TestCase):
         root = Path(tempfile.mkdtemp(prefix="rb_short_", dir=str(short_parent))).resolve()
         self.addCleanup(shutil.rmtree, root, True)
         return root
+
+    def _phase_pipe(self) -> tuple[int, int]:
+        """Pipe whose write end is named by RUN_BLOCK_PHASE_FD; both ends are closed on cleanup."""
+        r, w = os.pipe()
+        self._phase_fds = {r, w}
+
+        def _close() -> None:
+            for fd in self._phase_fds:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+            self._phase_fds.clear()
+
+        self.addCleanup(_close)
+        os.environ["RUN_BLOCK_PHASE_FD"] = str(w)
+        return r, w
+
+    def _phase_events(self, r: int, w: int) -> list[tuple[str, str | None, str]]:
+        """Close the write end, read every NDJSON line, and return (phase, card, ref) tuples."""
+        if w in self._phase_fds:
+            os.close(w)
+            self._phase_fds.discard(w)
+        self._phase_fds.discard(r)
+        with os.fdopen(r, "rb") as fh:
+            lines = fh.read().decode("utf-8").splitlines()
+        events = [json.loads(line) for line in lines]
+        return [(e["phase"], e.get("card"), e["ref"]) for e in events]
+
+    def _phase_open(self, ref: str | None = None):
+        """Open the in-process phase channel; the returned callable emits done and returns the events."""
+        r, w = self._phase_pipe()
+        self.mod.phase_init()
+        if ref is not None:
+            self.mod.phase_bind(ref)
+
+        def finish() -> list[tuple[str, str | None, str]]:
+            self.mod.phase_done()
+            return self._phase_events(r, w)
+
+        return finish
 
     def _assert_ok(self, proc: subprocess.CompletedProcess[str], expected_rc: int = 0) -> None:
         self.assertEqual(

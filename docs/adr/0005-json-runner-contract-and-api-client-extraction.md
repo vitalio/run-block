@@ -49,6 +49,25 @@ ADR 0001 put an LLM transport, profile routing, cache control, `chat.json` compa
 
 An external broker runs `run [--expect-sha256 H] --json-out PATH <session>/<step>` on a TTY (for example in the `1:run` `tmux` window), so `START STEP` / `END STEP` cards, `src/safety.py` warnings, `e(dit)`, `i(nfo)`, and scrollback behave as usual. On exit `run` atomically writes the same result document as headless `--json` to `PATH`; reject, abort, and `Ctrl+C` or `SIGINT` at the `START STEP` or reopen card produce `outcome: "not-run"` or `"aborted"` with a `NOT RUN` `tool_result`. A step stopped by `SIGINT` while running produces the `interrupted` document from section 4 with the captured `output`, and `run` exits `130`. No screen scraping is required, and `stdout` stays the human card stream.
 
+Phase reporting (amendment): a broker that marks its terminal as waiting
+for the operator or running also needs the current card phase, which the
+result document only gives on exit. With `RUN_BLOCK_PHASE_FD=N` in the
+environment, `run` writes one NDJSON line per transition to the inherited
+descriptor `N`:
+`{"schema": 1, "event": "phase", "phase": "<phase>", "card": "<card>", "ref": "<ref>"}`.
+Phases are `waiting` (`card`: `start`, `end`, `reopen`, `session`; `card`
+appears only here), `running`, and an explicit final `done`; EOF without
+`done` also means completion. `ref` is the step ref for step runs (also at
+their reopen card) and the session name for `--reopen` and
+`--start --confirm`. Only cards that really wait emit `waiting`: modals, the
+prompt editor, and `i(nfo)` stay inside it, and auto-confirmed cards emit
+none. `SIGINT` while running leads to `waiting` `end`, and a cancelled card to
+`done`; the interrupted outcome stays in the result document. The channel is
+best effort: an invalid, closed, or broken descriptor never changes the step
+or exit code, and the first write error disables it. The variable is read from
+the environment only, removed before any child starts, and the descriptor is
+not inherited. There is no version marker; an older `run` writes nothing.
+
 ### 6. Tool protocol rule
 
 `agents/run-api.md` (`EMBEDDED_RULE_API`) stays embedded as the single tool-protocol template. `run --show [<session>[/0]] --system --transport api_tool` returns the `[system]` scope with the Bash rule swapped for it via `split_bundle_by_scope()` (already parameterized), so external clients do not duplicate the text. `agents/run.md` remains the default.
@@ -66,6 +85,7 @@ An external broker runs `run [--expect-sha256 H] --json-out PATH <session>/<step
 - **Extending `--plan` with state:** it would break the stateless stdin-only analysis; `--propose` makes materialization explicit.
 - **JSON result on `stdout` for interactive steps:** `stdout` carries the card stream; a separate `--json-out` file avoids interleaving.
 - **Reading `chat.json` in `i(nfo)`:** ties the frozen inspector to a transcript format that `run` no longer writes.
+- **A phase state file or a phase hook command:** polling a file misses short phases, and a hook spawns a process per transition and would need the hook allowlist; the inherited descriptor needs neither.
 
 ## Consequences
 

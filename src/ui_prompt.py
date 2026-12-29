@@ -645,6 +645,7 @@ def confirm_execution(
                 if auto_go:
                     action, auto_go = "yes", False
                 else:
+                    phase_waiting("start")
                     try:
                         action = read_confirm_key(
                             tty_r,
@@ -1099,6 +1100,7 @@ def confirm_start_continue() -> bool:
     with tty_w, tty_r:
         tty_w.write("Continue? [Y/n] ")
         tty_w.flush()
+        phase_waiting("session")
         while True:
             action = read_clipboard_key(tty_r, confirm=True)
             if action == "cancel":
@@ -1247,6 +1249,7 @@ def offer_clipboard_copy(
                 if auto_end:
                     action, auto_end = "copy", False
                 else:
+                    phase_waiting("session" if is_start_bundle else "end")
                     try:
                         action = read_clipboard_key(
                             tty_r, flush=first_read, allow_repair=allow_repair, allow_edit=allow_edit,

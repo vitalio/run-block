@@ -1370,5 +1370,20 @@ class TestCli(RunBlockTestCase):
         self.assertNotIn("read-only", r.stderr)
 
 
+class ReopenPhaseTests(RunBlockTestCase):
+    def test_reopen_waits_at_the_reopen_card_with_the_session_ref(self):
+        sdir = self.mod.start_session("s1")
+        self.mod.set_session_completed(sdir)
+        r, w = self._phase_pipe()
+        tty = io.StringIO()
+        tty.isatty = lambda: True  # type: ignore[method-assign]
+        with unittest.mock.patch.object(self.mod, "prompt_yes_no_box", return_value=True), \
+             unittest.mock.patch.object(self.mod.sys, "stdout", tty):
+            rc = self.mod.main(["--reopen", "s1"])
+        self.assertEqual(rc, 0)
+        self.assertFalse(self.mod.is_session_completed(sdir))
+        self.assertEqual(self._phase_events(r, w), [("waiting", "reopen", "s1"), ("done", None, "s1")])
+
+
 if __name__ == "__main__":
     unittest.main()

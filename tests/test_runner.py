@@ -1787,5 +1787,123 @@ class TestStepInterrupt(RunBlockTestCase):
         self.assertNotEqual(int(pgids[0]), os.getpgrp())
 
 
+class _KeepOpenTty(io.StringIO):
+    def close(self):
+        self.flush()
+
+
+class TestStepPhaseChannel(RunBlockTestCase):
+    """Phase events of step runs: card waits, execution, interruption, and channel robustness."""
+
+    def _interactive_step(self, step, script_text, tty_input, env=None):
+        sdir = self.tmp / "s1"
+        if not sdir.is_dir():
+            sdir = self.mod.start_session("s1")
+        step_dir = sdir / step
+        step_dir.mkdir(parents=True)
+        script = step_dir / "block.sh"
+        script.write_text(script_text, encoding="utf-8")
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        mod = self.mod
+        with unittest.mock.patch.dict(os.environ, env or {}), \
+             unittest.mock.patch.object(mod, "no_clipboard", return_value=False), \
+             unittest.mock.patch.object(mod, "clipboard_mode", return_value="prompt"), \
+             unittest.mock.patch.object(mod, "clipboard_command", side_effect=lambda p: (["cat"], f"cat {p}")), \
+             unittest.mock.patch.object(mod, "open_tty", side_effect=lambda: (_KeepOpenTty(), io.StringIO(tty_input))), \
+             unittest.mock.patch.object(mod, "copy_file_to_clipboard", return_value=True), \
+             unittest.mock.patch.object(mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 30))), \
+             unittest.mock.patch.object(mod.sys, "stdout", fake_stdout):
+            rc = mod.run_script(f"s1/{step}", script, step_dir / "out")
+        return rc, step_dir
+
+    def test_interactive_start_running_end_done(self):
+        finish = self._phase_open()
+        rc, _ = self._interactive_step("1", "echo hi\n", "y\n")
+        self.assertEqual(rc, 0)
+        self.assertEqual(finish(), [
+            ("waiting", "start", "s1/1"), ("running", None, "s1/1"), ("waiting", "end", "s1/1"), ("done", None, "s1/1"),
+        ])
+
+    def test_auto_confirmed_cards_emit_no_waiting(self):
+        finish = self._phase_open()
+        env = {"RUN_BLOCK_AUTO_CONFIRM_START": "clean", "RUN_BLOCK_AUTO_CONFIRM_END_BYTES": "100000"}
+        rc, _ = self._interactive_step("1", "echo hi\n", "", env=env)
+        self.assertEqual(rc, 0)
+        self.assertEqual(finish(), [("running", None, "s1/1"), ("done", None, "s1/1")])
+
+    def test_sigint_while_running_waits_at_end_card(self):
+        finish = self._phase_open()
+        env = {"RUN_BLOCK_INTERRUPT_GRACE_MS": "200"}
+        rc, step_dir = self._interactive_step("1", 'kill -INT "$PPID"\nsleep 30\n', "y\ny\n", env=env)
+        self.assertEqual(rc, 130)
+        self.assertEqual(self.mod.read_step_meta(step_dir)["outcome"], "interrupted")
+        self.assertEqual(finish(), [
+            ("waiting", "start", "s1/1"), ("running", None, "s1/1"), ("waiting", "end", "s1/1"), ("done", None, "s1/1"),
+        ])
+
+    def test_cancel_at_start_step_ends_with_done(self):
+        finish = self._phase_open()
+        rc, step_dir = self._interactive_step("1", "echo hi\n", "n\n")
+        self.assertEqual(rc, 130)
+        self.assertEqual(self.mod.read_step_meta(step_dir)["outcome"], "aborted")
+        self.assertEqual(finish(), [("waiting", "start", "s1/1"), ("done", None, "s1/1")])
+
+    def test_cancel_at_reopen_card_uses_the_step_ref(self):
+        sdir = self.mod.start_session("s1")
+        self.mod.set_session_completed(sdir)
+        finish = self._phase_open()
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        with unittest.mock.patch.object(self.mod, "prompt_yes_no_box", return_value=False), \
+             unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
+            rc = self.mod._guard_completed_session("s1/1", sdir, "1", sdir / "1" / "out", False)
+        self.assertEqual(rc, 130)
+        self.assertEqual(finish(), [("waiting", "reopen", "s1/1"), ("done", None, "s1/1")])
+
+    def _step_record(self, session, script_text):
+        self.mod.start_session(session)
+        proc = self._run(["-y", f"{session}/1"], input=script_text)
+        step_dir = self.tmp / session / "1"
+        lines = (step_dir / "out").read_text(encoding="utf-8").splitlines()
+        body = [re.sub(rf"\b{session}/", "S/", line) for line in lines if "] END (" not in line]
+        return proc.returncode, self.mod.read_step_meta(step_dir)["outcome"], body
+
+    def test_unusable_or_broken_channel_leaves_the_step_unchanged(self):
+        script_text = "echo hi\nexit 3\n"
+        baseline = self._step_record("base", script_text)
+        self.assertEqual(baseline[:2], (3, "failed"))
+        closed_r, closed_w = os.pipe()
+        os.close(closed_r)
+        os.close(closed_w)
+        for i, variant in enumerate(("invalid", "closed", "reader-closed", "valid")):
+            with self.subTest(variant=variant):
+                if variant == "invalid":
+                    os.environ["RUN_BLOCK_PHASE_FD"] = "abc"
+                elif variant == "closed":
+                    os.environ["RUN_BLOCK_PHASE_FD"] = str(closed_w)
+                else:
+                    r, w = self._phase_pipe()
+                    if variant == "reader-closed":
+                        os.close(r)
+                        self._phase_fds.discard(r)
+                self.assertEqual(self._step_record(f"v{i}", script_text), baseline)
+                if variant == "valid":
+                    self.assertEqual(self._phase_events(r, w), [("running", None, "v3/1"), ("done", None, "v3/1")])
+
+    def test_step_child_and_headless_run_do_not_see_the_channel(self):
+        r, w = self._phase_pipe()
+        self.mod.start_session("s1")
+        script_text = (
+            f"if {{ : >&{w}; }} 2>/dev/null; then echo fd-open; else echo fd-closed; fi\n"
+            'echo "env=${RUN_BLOCK_PHASE_FD-unset}"\n'
+        )
+        proc = self._run(["--headless", "-y", "s1/1"], input=script_text)
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        lines = (self.tmp / "s1" / "1" / "out").read_text(encoding="utf-8").splitlines()
+        self.assertEqual((lines.count("fd-closed"), lines.count("env=unset")), (1, 1))
+        self.assertEqual(self._phase_events(r, w), [("running", None, "s1/1"), ("done", None, "s1/1")])
+
+
 if __name__ == "__main__":
     unittest.main()

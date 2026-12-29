@@ -1,4 +1,6 @@
-### 🎯 [NEXT] F195: Report the card phase of a running step to the caller
+### 🔎 [REVIEW] F195: Report the card phase of a running step to the caller
+
+> - **Note:** Phase channel on RUN_BLOCK_PHASE_FD: waiting/running/done NDJSON events for step runs, --reopen, and --start --confirm; docs and tests added
 
 Problem: a caller that runs `run <ref>` on a terminal and waits for it cannot tell whether `run` is waiting for the operator at a card (START STEP, END STEP, reopen, START SESSION) or is executing the step. A tool bridge that marks its terminal tab as "waiting for you" or "running" therefore shows "waiting" for the whole step, and also briefly for cards that are auto-confirmed. Parsing the terminal output of `run` is fragile, since card rendering belongs to `run`.
 
@@ -55,6 +57,12 @@ Additional acceptance criteria:
 - Recreating tags and force-pushing happen only after explicit owner approval in the working session; clearing hosting-side caches and forks is out of scope and is listed as a follow-up for the owner.
 
 Agreed scope (names): the owner's list of internal tool names was checked against the full history, ref names, tag messages, and file names with a case-insensitive scan and produced no matches. The worker repeats that scan with the owner-supplied list kept outside the repository and confirms it stays empty after the rewrite.
+
+---
+
+### ⚪ [NEW] B65: Stabilize the wall-clock bound in the shell lexer scaling test
+
+Problem: `test_cmdsub_compound_quote_barriers_and_deep_nested_arith_subshell_scaling` in `tests/test_shell_lex.py` asserts that planning finishes in under 50 ms of wall-clock time. On a loaded machine it measured about 56 ms once, and the next full run passed. Impact: the suite fails at random, without any code change, and blocks the guarded commit steps.
 
 ---
 

@@ -152,5 +152,27 @@ class StartConfirmTests(RunBlockTestCase):
                 self.assertEqual(plain, f"-> {question} [Y/n] · p(rompt)/e(dit)/i(nfo):")
 
 
+class StartConfirmPhaseTests(RunBlockTestCase):
+    def _start(self, argv, action, name):
+        mod = self.mod
+        with unittest.mock.patch.object(mod.sys, "stdout", _Tty()), \
+                unittest.mock.patch.object(mod, "clipboard_mode", return_value="never"), \
+                unittest.mock.patch.object(mod, "open_tty", return_value=(_KeepOpen(), io.StringIO())), \
+                unittest.mock.patch.object(mod, "read_clipboard_key", return_value=action):
+            return mod.cmd_start(["--session", name, *argv], stdin_text="body\n")
+
+    def test_confirm_waits_at_the_session_card_with_the_session_ref(self):
+        for name, action, expected_rc in (("p1", "skip", 0), ("p2", "cancel", 130)):
+            with self.subTest(action=action):
+                finish = self._phase_open()
+                self.assertEqual(self._start(["--confirm"], action, name), expected_rc)
+                self.assertEqual(finish(), [("waiting", "session", name), ("done", None, name)])
+
+    def test_plain_start_reports_no_phase(self):
+        finish = self._phase_open()
+        self.assertEqual(self._start([], "skip", "p3"), 0)
+        self.assertEqual(finish(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

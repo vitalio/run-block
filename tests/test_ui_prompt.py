@@ -1423,5 +1423,54 @@ class TestHandoffTool(RunBlockTestCase):
         self.assertFalse(self.mod.copy_file_to_clipboard(clip[0], self.tmp / "missing"))
 
 
+class CardPhaseWaitingTests(RunBlockTestCase):
+    """Modal confirmations, the prompt editor, and i(nfo) stay inside one waiting event per card."""
+
+    def _tty_patches(self, tty_input):
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        tty_w = io.StringIO()
+        tty_w.close = lambda: None  # type: ignore[method-assign]
+        mod = self.mod
+        return (
+            unittest.mock.patch.object(mod, "no_clipboard", return_value=False),
+            unittest.mock.patch.object(mod, "open_tty", return_value=(tty_w, io.StringIO(tty_input))),
+            unittest.mock.patch.object(mod, "_show_info_fullscreen", return_value={}),
+            unittest.mock.patch.object(mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 30))),
+            unittest.mock.patch.object(mod.sys, "stdout", fake_stdout),
+        )
+
+    def test_start_step_info_edit_and_explicit_confirmation_emit_one_waiting(self):
+        sdir = self.mod.start_session("s1")
+        block = sdir / "1" / "block.sh"
+        block.parent.mkdir(parents=True)
+        script_text = "git push origin main\n"
+        block.write_text(script_text, encoding="utf-8")
+        finish = self._phase_open("s1/1")
+        p1, p2, p3, p4, p5 = self._tty_patches("i\ne\ny\n")
+        with p1, p2, p3, p4, p5, unittest.mock.patch.object(self.mod, "_edit_inline", return_value=False):
+            approved, _ = self.mod.confirm_execution("s1/1", script_text, script_path=block)
+        self.assertTrue(approved)
+        self.assertEqual(finish(), [("waiting", "start", "s1/1"), ("done", None, "s1/1")])
+
+    def test_end_step_info_and_prompt_editor_emit_one_waiting(self):
+        sdir = self.mod.start_session("s1")
+        out = sdir / "1" / "out"
+        out.parent.mkdir(parents=True)
+        out.write_text("hi\n", encoding="utf-8")
+        finish = self._phase_open("s1/1")
+        mod = self.mod
+        p1, p2, p3, p4, p5 = self._tty_patches("i\np\ny\n")
+        with p1, p2, p3, p4, p5, \
+             unittest.mock.patch.object(mod, "clipboard_mode", return_value="prompt"), \
+             unittest.mock.patch.object(mod, "clipboard_command", side_effect=lambda p: (["cat"], f"cat {p}")), \
+             unittest.mock.patch.object(mod, "copy_file_to_clipboard", return_value=True), \
+             unittest.mock.patch.object(mod, "edit_step_prompt", return_value=False) as edit_prompt:
+            action = mod.offer_clipboard_copy("s1/1", out, rc=0)
+        self.assertEqual(action, "copy")
+        edit_prompt.assert_called_once()
+        self.assertEqual(finish(), [("waiting", "end", "s1/1"), ("done", None, "s1/1")])
+
+
 if __name__ == "__main__":
     unittest.main()

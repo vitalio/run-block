@@ -525,6 +525,15 @@ _INSPECTION_COMMANDS = ("--show", "--list", "-l", "--info", "-i")
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entry: own the phase channel for the whole invocation and end it with `done`."""
+    phase_init()
+    try:
+        return _main(argv)
+    finally:
+        phase_done()
+
+
+def _main(argv: list[str] | None = None) -> int:
     raw_args = list(sys.argv[1:] if argv is None else argv)
     prog = prog_name()
     if "-h" in raw_args or "--help" in raw_args:

@@ -20,6 +20,7 @@ OUT_FILE = ROOT / "run"
 MODULE_ORDER = [
     "header.py",
     "config.py",
+    "phase.py",
     "session_meta.py",
     "sandbox.py",
     "shell_lex.py",
