@@ -1,7 +1,7 @@
-### 🔎 [REVIEW] F188: Remove internal paths and names from the full history
+### 🎯 [NEXT] F188: Remove internal paths and names from the full history
 
 > - **Depends on:** `F187`, `L9`
-> - **Note:** History rewritten and force-pushed with owner approval; home paths and the SSH host alias replaced, tags verified, origin uses github.com
+> - **Note:** changes requested: truncated generic home-path forms remain in 26 commits of the rewritten history
 
 Problem: earlier commits (messages, diffs, tags, or author data) contain absolute home-directory paths and names of internal tools or hosts that must not be published.
 
@@ -29,6 +29,27 @@ Additional acceptance criteria:
 Agreed scope (names): the owner's list of internal tool names was checked against the full history, ref names, tag messages, and file names with a case-insensitive scan and produced no matches. The worker repeats that scan with the owner-supplied list kept outside the repository and confirms it stays empty after the rewrite.
 
 Owner answer: no separate list of internal tool names exists, so the name scan is not repeated; the earlier scan of the full history found no matches.
+
+- Review (917f7d4 — changes requested):
+  - Delivered & verified:
+    - The real developer username no longer appears in any commit message, diff, identity field, or tag message.
+    - The personal SSH host alias is gone: the only SSH remote form in history is `git@github.com:`, and `origin` uses `git@github.com:vitalio/run-block.git`.
+    - All 221 `v*` tags are annotated, match `VERSION` at their commits, and match the remote tag set. No `refs/original` or stash refs remain.
+    - The current tree has no home-directory paths. `python3 build.py && python3 build.py --check` passes, and `python3 -m unittest discover -s tests` passes all 507 tests.
+  - To fix:
+    1. Some home-path forms were not replaced. Scanning `git log --all -p --format="%an %ae %cn %ce%n%B"` with `grep -oE '/(home|Users|root)/[A-Za-z0-9._-]+'` finds 85 hits for the generic `me` user under the Linux home root and 30 hits under the macOS home root. They are spread over 26 commits on `main` (`git log --all -G` with the same pattern), mainly in the following places:
+       - `tests/test_safety.py` env-prefix fixtures (B45, F137, removed later in F187 work).
+       - The kv-wrap `Workdir:` fixture in `tests/test_ui.py` (B28 and v0.22.9 era).
+       - The F187 and B65 review cards in `TODO.md` and `TODO_ARCHIVE.md`.
+       - The earlier scope text of this card.
+       Replace every such form with a neutral placeholder across all commits, in the same way as the real username. Acceptance: the scan above prints nothing for every ref and tag.
+    2. Do not quote these literal forms again in this card, in task notes, or in commit messages. Otherwise each new commit brings them back.
+    3. Check the other acceptance criteria again on the new rewrite:
+       - Tags are annotated, point to the rewritten commits, and match `VERSION`.
+       - Tree-diff parity for HEAD and a sample of tags.
+       - The build check and the full test suite pass.
+       - `origin` uses the neutral URL.
+       The second force-push needs explicit owner approval again.
 
 ---
 
