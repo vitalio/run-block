@@ -1,6 +1,7 @@
-### 🎯 [NEXT] L10: Allow Esc to ask before leaving the fullscreen view
+### 🔎 [REVIEW] L10: Allow Esc to ask before leaving the fullscreen view
 
 > - **Depends on:** `F188`
+> - **Note:** Confirmation rule now lets Esc ask the fullscreen leave confirmation once nothing is left to close; i and EOF stay prompt-free
 
 Role: law.
 

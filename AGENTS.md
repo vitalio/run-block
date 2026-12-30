@@ -81,8 +81,10 @@ rules are loaded via `.context.bundle`.
   step itself and never leaves the TUI on `i`.
 - Confirmation rules: `START STEP` has no skip choice. Dangerous actions
   (execute with safety findings, quit, large copies, conflict overwrite or
-  append) need an explicit modal confirmation; `Esc`, `i`, and EOF never
-  prompt.
+  append) need an explicit modal confirmation; `i` and EOF never prompt. In
+  the fullscreen view `Esc` first closes the innermost open layer and, only
+  when nothing is left to close, asks the same leave confirmation as `q` /
+  `Ctrl+C`; elsewhere `Esc` never prompts.
 - Unified prompt line: every interactive card ends in
   `-> <Question>? [Y/n] · <action>/<action>:`. Only the yes/no decision sits
   in brackets: `[Y/n]` for safe actions, `[y/n]` with no default for
