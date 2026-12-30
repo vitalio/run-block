@@ -191,10 +191,11 @@ class TestUiSections(RunBlockTestCase):
             return res, frames
 
         # the parts table of the head card holds focus; l focuses its Log, f / h expand it, Esc returns; [ moves to
-        # the Input card, r focuses r(easoning), Enter expands it, Esc closes and never leaves, Tab / Shift-Tab cycle
-        # panels, ] goes back to the Output card; there is no a(ctions) panel
-        keys = ["log", "expand", "esc", "headers", "esc", "hist_prev", "reasoning", "enter", "esc", "esc", "tab",
-                "tab", "shift_tab", "hist_next", "copy", "back"]
+        # the Input card, r focuses r(easoning), Enter expands it, Esc closes it, Tab / Shift-Tab cycle
+        # panels, ] goes back to the Output card; there is no a(ctions) panel; Esc at the top level asks to leave
+        # and Esc inside that confirmation stays
+        keys = ["log", "expand", "esc", "headers", "esc", "hist_prev", "reasoning", "enter", "esc", "esc", "esc",
+                "tab", "tab", "shift_tab", "hist_next", "copy", "back"]
         res, frames = run(keys)
         self.assertEqual(res["action"], "back")
         self.assertEqual(len(frames), len(keys))
@@ -217,11 +218,13 @@ class TestUiSections(RunBlockTestCase):
         self.assertGreaterEqual(frames[8].count("Say hi."), 1)
         self.assertEqual((frames[8].count("Esc: back"), frames[8].count("├─ s(cript)")), (1, 0))
         self.assertEqual(frames[9].count("├─ s(cript)"), 1)
-        # Esc never leaves the view or drops the focus
-        self.assertEqual((frames[10].count("f/Enter: expand"), frames[10].count("[1] Step 1: Input")), (1, 1))
+        # Esc at the top level asks to leave; Esc inside the confirmation stays and keeps the focus
+        self.assertEqual([fr.count(self.mod.LEAVE_CONFIRM) for fr in frames[8:12]], [0, 0, 1, 0])
+        self.assertEqual(frames[10].count("[1] Step 1: Input"), 1)
+        self.assertEqual((frames[11].count("f/Enter: expand"), frames[11].count("[1] Step 1: Input")), (1, 1))
         # Tab: Reasoning -> Script -> Log, Shift-Tab back to Script (only a focused Log shows its tab hint)
-        self.assertEqual([frames[i].count(self.mod.LOG_VIEW_HINT) for i in (10, 11, 12, 13)], [0, 0, 1, 0])
-        self.assertEqual(frames[14].count("[1] Step 1: Output [LATEST]"), 1)
+        self.assertEqual([frames[i].count(self.mod.LOG_VIEW_HINT) for i in (11, 12, 13, 14)], [0, 0, 1, 0])
+        self.assertEqual(frames[15].count("[1] Step 1: Output [LATEST]"), 1)
 
         # focus_section opens that panel fullscreen; back returns to its card, then leaves
         res_focus, frames_focus = run(["back", "back"], focus_section="Reasoning")
@@ -365,7 +368,8 @@ class TestUiSections(RunBlockTestCase):
 
     def test_log_panel_tabs_part_enter_and_history_cards(self):
         sdir, out2 = self._log_session()
-        keys = ["hist_prev", "log", "right", "right", "esc", "script", "enter", "back", "hist_first", "hist_next", "back"]
+        keys = ["hist_prev", "log", "right", "right", "esc", "esc", "script", "enter", "back", "hist_first", "hist_next",
+                "back"]
         it = iter(keys)
         buf = io.StringIO()
         with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(it)), \
@@ -384,7 +388,8 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual([frames[i].count(self.mod.LOG_VIEW_HINT) for i in (1, 2, 3)], [0, 1, 1])
         self.assertEqual(frames[4].count("l(og) · Script Part [Raw]"), 1)
         self.assertEqual(frames[4].count("RAW-REPLY-2"), 1)
-        self.assertEqual(frames[6].count("Enter: open part"), 1)
+        self.assertEqual([frames[i].count(self.mod.LEAVE_CONFIRM) for i in (5, 6)], [1, 0])
+        self.assertEqual(frames[7].count("Enter: open part"), 1)
         self.assertEqual(frames[-2].count("[1] Step 0"), 1)
         self.assertEqual(frames[-1].count("[1] Step 1: Input"), 1)
         self.assertGreaterEqual(frames[-1].count("echo hi"), 1)
@@ -397,7 +402,7 @@ class TestUiSections(RunBlockTestCase):
             (step_dir / "block.sh").write_text(f"echo {step}\n", encoding="utf-8")
             (step_dir / "out").write_text(f"[s1/{step}] START\n{step}\n[s1/{step}] END (1ms)\n", encoding="utf-8")
         out = sdir / "2" / "out"
-        keys = iter(["goto", "goto", "goto", "goto", "esc", "back"])
+        keys = iter(["goto", "goto", "goto", "goto", "esc", "enter"])
         buf = io.StringIO()
         with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys)), \
              unittest.mock.patch.object(self.mod, "_supports_utf8", return_value=True), \
@@ -415,6 +420,7 @@ class TestUiSections(RunBlockTestCase):
         self.assertEqual([frames[i].count("[1] Step 1: Output") for i in (1, 2, 3)], [1, 1, 1])
         self.assertEqual([frames[i].count("Unknown card: 9") for i in (1, 2)], [0, 1])
         self.assertEqual([frames[i].count("[1] Step 1: Input") for i in (4, 5)], [1, 1])
+        self.assertEqual(frames[5].count(self.mod.LEAVE_CONFIRM), 1)
 
     def test_pager_keys_split_enter_copy_and_section_hotkeys(self):
         parse = self.mod._parse_pager_line
@@ -805,6 +811,25 @@ class TestReadOnlyFullscreenView(RunBlockTestCase):
         self.assertEqual(copied, [self.out])
         leave = [fr.count(self.mod.LEAVE_CONFIRM) for fr in frames]
         self.assertEqual(leave[4:], [0, 1, 0, 1][: len(leave) - 4])
+
+    def test_esc_closes_one_layer_then_confirms_leave(self):
+        self.assertEqual(self.mod.LEAVE_CONFIRM, "Leave fullscreen view?")
+        leave = self.mod.LEAVE_CONFIRM
+        # an expanded panel: Esc closes it, then asks to leave, Esc stays, Enter leaves
+        res, _, frames = self._run(["expand", "esc", "esc", "esc", "esc", "enter"])
+        self.assertEqual(res["action"], "back")
+        self.assertEqual([fr.count(leave) for fr in frames], [0, 0, 0, 1, 0, 1])
+        self.assertEqual([fr.count("Esc: back") for fr in frames[:3]], [0, 1, 0])
+        # an open search: Esc clears the query, then closes the panel, then asks; y leaves
+        with unittest.mock.patch.object(self.mod, "_prompt_footer_input", return_value="hi"):
+            res, _, frames = self._run(["search", "esc", "esc", "esc", "copy"])
+        self.assertEqual(res["action"], "back")
+        self.assertEqual([fr.count(leave) for fr in frames], [0, 0, 0, 0, 1])
+        self.assertEqual([fr.count("Esc: back") for fr in frames[1:4]], [1, 1, 0])
+        # q and Ctrl+C (both read as quit) show the same confirmation; any other key stays
+        res, _, frames = self._run(["quit", "quit", "esc", "enter"])
+        self.assertEqual(res["action"], "back")
+        self.assertEqual([fr.count(leave) for fr in frames], [0, 1, 0, 1])
 
     def test_small_copy_needs_no_confirmation(self):
         copied = []

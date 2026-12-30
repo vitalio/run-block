@@ -160,8 +160,8 @@ class TestUiLayout(RunBlockTestCase):
         t_row = self.mod.footer_line(["q: quit"], 60, toast=("✓ Copied", "ok"))
         self.assertIn("q: quit", t_row)
         self.assertIn("✓ Copied", t_row)
-        m_row = self.mod.footer_line(["q: quit"], 60, modal=("Leave fullscreen TUI?", "warn"))
-        self.assertIn("Leave fullscreen TUI?", m_row)
+        m_row = self.mod.footer_line(["q: quit"], 60, modal=("Leave fullscreen view?", "warn"))
+        self.assertIn("Leave fullscreen view?", m_row)
         self.assertIn("[ Yes (y/Enter) ]", m_row)
         self.assertNotIn("q: quit", m_row)
 

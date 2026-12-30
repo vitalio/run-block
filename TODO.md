@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F198: Leave the fullscreen view with Esc after a confirmation
+### 🔎 [REVIEW] F198: Leave the fullscreen view with Esc after a confirmation
 
 > - **Depends on:** `L10`
+> - **Note:** Esc at the top level of the fullscreen view asks the shared Leave fullscreen view? confirmation; Esc inside it stays
 
 Outcome: in the fullscreen view `Esc` closes one layer at a time (expanded panel, cursor or part subview, search, `g` prompt, modal confirmation) and, at the top level with nothing left to close, asks the leave confirmation; confirming leaves exactly like `q` / `Ctrl+C` (back to the live inline card of the session head).
 

@@ -9555,7 +9555,7 @@ def _show_info_view(
                 _open_meta(view, _info_meta_path(kind, resolved_sdir, resolved_script, out_path))
             elif key == "copy" and allow_copy:
                 return {"action": "copy", "edited": view.any_edited}
-            elif key == "quit":
+            elif key in ("quit", "esc"):
                 leave_pending = True
             elif key == "back":
                 return {"action": "back", "edited": view.any_edited}
@@ -11559,7 +11559,7 @@ def _build_view_sections(
     ]
 
 
-LEAVE_CONFIRM = "Leave fullscreen TUI?"
+LEAVE_CONFIRM = "Leave fullscreen view?"
 DELETE_CONFIRM = "Delete prompt?"
 TOAST_TTL_S = 3.0
 _PAYLOAD_STATS: dict[Path, tuple[tuple[int, int, int, int], int, int]] = {}
@@ -12524,7 +12524,10 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             if key == "expand" and state.focus in FULLSCREEN_PANELS:
                 state.fullscreen = state.focus
                 continue
-            if key in ("esc", "expand"):
+            if key == "esc":
+                view.confirm = ("leave", LEAVE_CONFIRM)
+                continue
+            if key == "expand":
                 continue
             if key in RIBBON_PANEL_HOTKEYS and ribbon_select_panel(state, act_role, RIBBON_PANEL_HOTKEYS[key]):
                 continue

@@ -88,7 +88,7 @@ class TestUiViewers(RunBlockTestCase):
 
         buf_edit = io.StringIO()
         keys_edit = iter(
-            ["reasoning", "edit", "esc", "hist_prev", "script", "edit", "down", "enter", "enter", "meta", "back", "back", "back"]
+            ["reasoning", "edit", "hist_prev", "script", "edit", "down", "enter", "enter", "meta", "back", "back", "back"]
         )
         with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=stub_edit_step),              unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys_edit)),              unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
             res_edit = self.mod._show_info_fullscreen(

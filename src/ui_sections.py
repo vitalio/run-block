@@ -879,7 +879,7 @@ def _build_view_sections(
     ]
 
 
-LEAVE_CONFIRM = "Leave fullscreen TUI?"
+LEAVE_CONFIRM = "Leave fullscreen view?"
 DELETE_CONFIRM = "Delete prompt?"
 TOAST_TTL_S = 3.0
 _PAYLOAD_STATS: dict[Path, tuple[tuple[int, int, int, int], int, int]] = {}

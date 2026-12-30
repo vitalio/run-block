@@ -585,6 +585,22 @@ class TestUiInfo(RunBlockTestCase):
         orig_idx = plain_body.index("Original Plan (block.orig.sh):")
         self.assertEqual(plain_body[orig_idx + 2 :], op_lines)
 
+    def test_plain_view_esc_and_quit_share_the_leave_confirmation(self):
+        kind = "END SESSION"
+        self.assertNotIn(kind, self.mod._RIBBON_INFO_KINDS)
+        sdir = self.mod.start_session("s_leave")
+        out = sdir / "0"
+        keys = iter(["esc", "esc", "quit", "x", "esc", "enter"])
+        buf = io.StringIO()
+        with unittest.mock.patch.object(self.mod, "_read_pager_key", side_effect=lambda *a, **k: next(keys)), \
+             unittest.mock.patch.object(self.mod, "_term_size", return_value=(100, 30)):
+            res = self.mod._show_info_view(
+                title_kind=kind, label="s_leave/0", tty_r=io.StringIO(), tty_w=buf, sdir=sdir, out_path=out,
+            )
+        self.assertEqual(res["action"], "back")
+        frames = [self.mod.ANSI_RE.sub("", fr) for fr in buf.getvalue().split("\x1b[H")[1:]]
+        self.assertEqual([fr.count("Leave fullscreen view?") for fr in frames], [0, 1, 0, 1, 0, 1])
+
 
 if __name__ == "__main__":
     unittest.main()

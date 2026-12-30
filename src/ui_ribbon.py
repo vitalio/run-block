@@ -919,7 +919,10 @@ def _run_sections(view: InfoViewState, focus: str | None) -> dict[str, object]:
             if key == "expand" and state.focus in FULLSCREEN_PANELS:
                 state.fullscreen = state.focus
                 continue
-            if key in ("esc", "expand"):
+            if key == "esc":
+                view.confirm = ("leave", LEAVE_CONFIRM)
+                continue
+            if key == "expand":
                 continue
             if key in RIBBON_PANEL_HOTKEYS and ribbon_select_panel(state, act_role, RIBBON_PANEL_HOTKEYS[key]):
                 continue

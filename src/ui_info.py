@@ -996,7 +996,7 @@ def _show_info_view(
                 _open_meta(view, _info_meta_path(kind, resolved_sdir, resolved_script, out_path))
             elif key == "copy" and allow_copy:
                 return {"action": "copy", "edited": view.any_edited}
-            elif key == "quit":
+            elif key in ("quit", "esc"):
                 leave_pending = True
             elif key == "back":
                 return {"action": "back", "edited": view.any_edited}
