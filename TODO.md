@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F188: Remove internal paths and names from the full history
+### 🔎 [REVIEW] F188: Remove internal paths and names from the full history
 
 > - **Depends on:** `F187`, `L9`
+> - **Note:** History rewritten and force-pushed with owner approval; home paths and the SSH host alias replaced, tags verified, origin uses github.com
 
 Problem: earlier commits (messages, diffs, tags, or author data) contain absolute home-directory paths and names of internal tools or hosts that must not be published.
 
@@ -10,7 +11,7 @@ Acceptance criteria:
 - `git log --all -p --format="%an %ae %cn %ce%n%B"` and `git for-each-ref --format="%(contents)"` show no absolute home-directory paths and no internal tool or host names.
 - Tags match the rewritten commits and the build still verifies.
 
-Agreed scope (paths): every absolute home-directory path form found in history is replaced with a neutral placeholder, including the real developer username, the generic example users, and the truncated `/Users/me` forms, across all commit messages, diffs, and tag messages. The current tree must stay clean as well, including archived task cards that quote such paths.
+Agreed scope (paths): every absolute home-directory path form found in history is replaced with a neutral placeholder, including the real developer username, the generic example users, and the truncated macOS home-directory forms, across all commit messages, diffs, and tag messages. The current tree must stay clean as well, including archived task cards that quote such paths.
 Author and committer identity stay unchanged.
 Open: the list of internal tool and host names is not yet provided; it is kept outside the repository and the task stays unscoped until it is supplied.
 
@@ -26,6 +27,8 @@ Additional acceptance criteria:
 - Recreating tags and force-pushing happen only after explicit owner approval in the working session; clearing hosting-side caches and forks is out of scope and is listed as a follow-up for the owner.
 
 Agreed scope (names): the owner's list of internal tool names was checked against the full history, ref names, tag messages, and file names with a case-insensitive scan and produced no matches. The worker repeats that scan with the owner-supplied list kept outside the repository and confirms it stays empty after the rewrite.
+
+Owner answer: no separate list of internal tool names exists, so the name scan is not repeated; the earlier scan of the full history found no matches.
 
 ---
 
