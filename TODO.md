@@ -1,3 +1,41 @@
+### 🎯 [NEXT] L11: Refine the tool-call rule for clients that allocate steps themselves
+
+Observations from a tool-call client that delivers `agents/run-api.md` through `run --show --system --transport api_tool` and proposes steps via `run --propose --json`.
+
+- Step numbering: in the tool transport the client never passes a step number (`--propose` allocates it), yet the rule teaches the model to track and increment numbers from `Next-Block`; possibly only the result ref and its use in `fix_target` matter.
+- Leftovers from the manual mode, such as the mention of calling `--done`, may not fit the tool transport.
+- The rule does not say what the tool result looks like when the operator rejects or cancels a step, so the model may not know how to proceed after it.
+
+- Bump: PATCH
+
+Agreed (step numbering): in `agents/run-api.md` the model no longer counts steps from `Next-Block`; it takes the step ref from the `[<session>/<step>]` header of each tool result and uses it only in `fix_target` (targeting the latest fix slot when chaining), normal steps leave `fix_target` unset because `--propose` allocates the number, and the fix-slot rules and the 2-attempt limit stay. `agents/run.md` keeps its numbering text because manual mode writes the ref into the block header; this is an accepted exception to updating both files together, since only how the model learns the number changes, not the numbering scheme.
+
+Agreed (completion): in the "Session completion" item of `agents/run-api.md` the words "or call `--done`" are removed; the item keeps only "do not invoke the tool and end the final reply with the standalone `[<session>] DONE` line". `agents/run.md` is unchanged.
+
+Agreed (declined steps): `agents/run-api.md` gains one item: a `[<session>/<step>] NOT RUN: <reason>` tool result means the operator did not run the step (default reasons `rejected` or `aborted by user`); it is neither an execution failure nor a reason for `fix_target`; the model never resends the declined script unchanged, takes a clear reason into account in the next step, and when the reason is unclear replies without a tool call and asks why the step was declined. `agents/run.md` is unchanged.
+
+Acceptance criteria:
+- `agents/run-api.md` reflects the three agreed items above; `git diff -- agents/run.md` is empty.
+- Tests that assert the embedded rule text are updated to the new wording.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🎯 [NEXT] L10: Allow Esc to ask before leaving the fullscreen view
+
+Role: law.
+
+Problem: the owner agreed that `Esc` at the top level of the fullscreen view asks for confirmation to leave it, but `AGENTS.md` (Confirmation rules) states that `Esc`, `i`, and EOF never prompt.
+
+Evidence: `AGENTS.md` "Confirmation rules"; `docs/adr/0004-two-card-tui-layout.md` items 2 and 6 say `Esc` never leaves the view.
+
+Proposed invariant (one sentence): in the fullscreen view `Esc` first closes the innermost open layer and, only when nothing is left to close, asks the same leave confirmation as `q` / `Ctrl+C`, while `i` and EOF still never prompt.
+
+Acceptance criteria:
+- The `AGENTS.md` confirmation rule no longer contradicts the agreed `Esc` behavior and keeps `i` and EOF prompt-free.
+
+---
+
 ### 🎯 [NEXT] F188: Remove internal paths and names from the full history
 
 > - **Depends on:** `F187`, `L9`
@@ -26,6 +64,28 @@ Additional acceptance criteria:
 - Recreating tags and force-pushing happen only after explicit owner approval in the working session; clearing hosting-side caches and forks is out of scope and is listed as a follow-up for the owner.
 
 Agreed scope (names): the owner's list of internal tool names was checked against the full history, ref names, tag messages, and file names with a case-insensitive scan and produced no matches. The worker repeats that scan with the owner-supplied list kept outside the repository and confirms it stays empty after the rewrite.
+
+---
+
+### 🎯 [NEXT] F198: Leave the fullscreen view with Esc after a confirmation
+
+> - **Depends on:** `L10`
+
+Outcome: in the fullscreen view `Esc` closes one layer at a time (expanded panel, cursor or part subview, search, `g` prompt, modal confirmation) and, at the top level with nothing left to close, asks the leave confirmation; confirming leaves exactly like `q` / `Ctrl+C` (back to the live inline card of the session head).
+
+Agreed behavior:
+- The leave confirmation text becomes `Leave fullscreen view?` and is shared by `Esc`, `q`, and `Ctrl+C`; no confirmation text contains the word `TUI`.
+- Inside the leave confirmation `y` / `Enter` leave and `Esc` (and any other key) stays, so a double `Esc` never exits.
+- `i` and EOF behavior is unchanged.
+
+Affected: `LEAVE_CONFIRM` in `src/ui_sections.py`, the key loop in `src/ui_ribbon.py`, `tests/test_ui_layout.py`, `tests/test_ui_ribbon.py` (or the test module covering the loop), the `Esc` rows of the key table in `README.md`, and a revision note in `docs/adr/0004-two-card-tui-layout.md` (items 2 and 6).
+
+Acceptance criteria:
+- Tests cover: `Esc` with an expanded panel or open search only closes it; `Esc` at the top level shows `Leave fullscreen view?`; `Esc` inside that confirmation stays; `y` / `Enter` leave; `q` / `Ctrl+C` show the same text.
+- `grep -rn "TUI?" src` finds no confirmation text.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Bump: PATCH
 
 ---
 
