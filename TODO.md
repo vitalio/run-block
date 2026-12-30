@@ -88,6 +88,7 @@ Agreed (declined steps): `agents/run-api.md` gains one item: a `[<session>/<step
 
 Acceptance criteria:
 - `agents/run-api.md` reflects the three agreed items above; `git diff -- agents/run.md` is empty.
+- The "Embedded execution rules" statement in `AGENTS.md` no longer contradicts the transport-specific differences above: the shared numbering scheme, `--fix` constraints, and the `[<session>] DONE` marker stay aligned in both files, while how the model learns the step ref, the `--done` wording, and the declined-step item may differ per transport.
 - Tests that assert the embedded rule text are updated to the new wording.
 - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
