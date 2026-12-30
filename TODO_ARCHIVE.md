@@ -1,3 +1,26 @@
+### ✅ [DONE] F198: Leave the fullscreen view with Esc after a confirmation
+
+> - **Depends on:** `L10`
+> - **Note:** 2026-12-31, Review passed: top-level Esc in ribbon and plain views asks the shared Leave fullscreen view? confirmation, inner layers close first, Esc inside it stays, y/Enter leave; README, ADR 0004 items 2 and 6 updated; no TUI? text in src; build check and 509 tests pass
+
+Outcome: in the fullscreen view `Esc` closes one layer at a time (expanded panel, cursor or part subview, search, `g` prompt, modal confirmation) and, at the top level with nothing left to close, asks the leave confirmation; confirming leaves exactly like `q` / `Ctrl+C` (back to the live inline card of the session head).
+
+Agreed behavior:
+- The leave confirmation text becomes `Leave fullscreen view?` and is shared by `Esc`, `q`, and `Ctrl+C`; no confirmation text contains the word `TUI`.
+- Inside the leave confirmation `y` / `Enter` leave and `Esc` (and any other key) stays, so a double `Esc` never exits.
+- `i` and EOF behavior is unchanged.
+
+Affected: `LEAVE_CONFIRM` in `src/ui_sections.py`, the key loop in `src/ui_ribbon.py`, `tests/test_ui_layout.py`, `tests/test_ui_ribbon.py` (or the test module covering the loop), the `Esc` rows of the key table in `README.md`, and a revision note in `docs/adr/0004-two-card-tui-layout.md` (items 2 and 6).
+
+Acceptance criteria:
+- Tests cover: `Esc` with an expanded panel or open search only closes it; `Esc` at the top level shows `Leave fullscreen view?`; `Esc` inside that confirmation stays; `y` / `Enter` leave; `q` / `Ctrl+C` show the same text.
+- `grep -rn "TUI?" src` finds no confirmation text.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Bump: PATCH
+
+---
+
 ### ✅ [DONE] L10: Allow Esc to ask before leaving the fullscreen view
 
 > - **Depends on:** `F188`
@@ -438,23 +461,7 @@ Acceptance criteria: `THEME_PALETTE` holds the new hex values; no "gruvbox" or "
 
 ---
 
-### ✅ [DONE] F182: Update documentation and embedded execution rules for the inspector laboratory
-
-> - **Depends on:** `F181`, `F186`
-> - **Note:** 2026-12-28, Review pass: README, ADR 0004, embedded rules, and --help tables contain no stale current-behavior mentions; build check and 445 tests pass. No release: no shipped files changed.
-
-Final consistency pass after the layout, editing, mouse, and theme tasks.
-
-Files: `README.md` (`i(nfo)` section, hotkeys, `mouse` option, removed `card_min_cols`), `docs/adr/0004-two-card-tui-layout.md` (status and filename reference check), `agents/run.md` and `agents/run-api.md` (embedded into the `run` build) only if they mention removed behavior, `--help` tables in `src/header.py`. `AGENTS.md` is out of scope.
-
-- Bump: PATCH
-
-Acceptance criteria:
-- No document describes as current behavior the `Actions` panel or dialogue, `Execute script` or `Paste from clipboard` in the fullscreen view, `card_min_cols`, the multi-card ribbon window, or the built-in editor; historical mentions in ADR status, context, and rejected-alternative sections, and the `src/ui_ribbon.py` module name, remain allowed.
-- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] F182: Update documentation and embedded execution rules for the inspector laboratory — *2026-12-28, Review pass: README, ADR 0004, embedded rules, and --help tables contain no stale current-behavior mentions; build check and 445 tests pass. No release: no shipped files changed.* · depends: `F181`, `F186`
 - ✅ [DONE] F181: Muted gruvbox-style green theme — *2026-12-28, review passed: ui.py colors resolve through theme roles; findings and sys/usr badges consistent; tests pin 16-color and TrueColor output; build and 445 tests green* · depends: `F180`
 - ✅ [DONE] F180: Input: coalesce queued keys and add tmux-style mouse with a hit map — *2026-12-28, review passed: build, check and 441 tests green; hit map, coalescing, mouse setting, pointer-mode restore verified* · depends: `F179`
 - ✅ [DONE] F186: Align README prompt tables with the unified prompt line — *2026-12-28, Review passed: conflict card and README prompt tables follow the unified prompt line; build and 429 tests pass*

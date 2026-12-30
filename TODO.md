@@ -1,26 +1,3 @@
-### 🔎 [REVIEW] F198: Leave the fullscreen view with Esc after a confirmation
-
-> - **Depends on:** `L10`
-> - **Note:** Esc at the top level of the fullscreen view asks the shared Leave fullscreen view? confirmation; Esc inside it stays
-
-Outcome: in the fullscreen view `Esc` closes one layer at a time (expanded panel, cursor or part subview, search, `g` prompt, modal confirmation) and, at the top level with nothing left to close, asks the leave confirmation; confirming leaves exactly like `q` / `Ctrl+C` (back to the live inline card of the session head).
-
-Agreed behavior:
-- The leave confirmation text becomes `Leave fullscreen view?` and is shared by `Esc`, `q`, and `Ctrl+C`; no confirmation text contains the word `TUI`.
-- Inside the leave confirmation `y` / `Enter` leave and `Esc` (and any other key) stays, so a double `Esc` never exits.
-- `i` and EOF behavior is unchanged.
-
-Affected: `LEAVE_CONFIRM` in `src/ui_sections.py`, the key loop in `src/ui_ribbon.py`, `tests/test_ui_layout.py`, `tests/test_ui_ribbon.py` (or the test module covering the loop), the `Esc` rows of the key table in `README.md`, and a revision note in `docs/adr/0004-two-card-tui-layout.md` (items 2 and 6).
-
-Acceptance criteria:
-- Tests cover: `Esc` with an expanded panel or open search only closes it; `Esc` at the top level shows `Leave fullscreen view?`; `Esc` inside that confirmation stays; `y` / `Enter` leave; `q` / `Ctrl+C` show the same text.
-- `grep -rn "TUI?" src` finds no confirmation text.
-- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
-- Bump: PATCH
-
----
-
 ### 🎯 [NEXT] L11: Refine the tool-call rule for clients that allocate steps themselves
 
 > - **Depends on:** `F198`
