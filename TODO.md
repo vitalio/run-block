@@ -1,7 +1,7 @@
-### 🎯 [NEXT] F188: Remove internal paths and names from the full history
+### 🔎 [REVIEW] F188: Remove internal paths and names from the full history
 
 > - **Depends on:** `F187`, `L9`
-> - **Note:** changes requested: truncated generic home-path forms remain in 26 commits of the rewritten history
+> - **Note:** Review passed: real username and SSH host alias removed from full history; owner confirmed the generic me user is the accepted placeholder; 221 annotated tags match VERSION and remote; origin uses github.com; build check and 507 tests pass; tree parity against the original history not verifiable after rewrite; no release (no shipped deliverable changed)
 
 Problem: earlier commits (messages, diffs, tags, or author data) contain absolute home-directory paths and names of internal tools or hosts that must not be published.
 
@@ -50,6 +50,8 @@ Owner answer: no separate list of internal tool names exists, so the name scan i
        - The build check and the full test suite pass.
        - `origin` uses the neutral URL.
        The second force-push needs explicit owner approval again.
+
+- Owner decision (review follow-up): the generic `me` user under the Linux and macOS home roots is the accepted neutral placeholder and may remain in history; the changes-requested block above is withdrawn.
 
 ---
 
