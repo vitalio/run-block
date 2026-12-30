@@ -1,21 +1,3 @@
-### 🔎 [REVIEW] L10: Allow Esc to ask before leaving the fullscreen view
-
-> - **Depends on:** `F188`
-> - **Note:** Confirmation rule now lets Esc ask the fullscreen leave confirmation once nothing is left to close; i and EOF stay prompt-free
-
-Role: law.
-
-Problem: the owner agreed that `Esc` at the top level of the fullscreen view asks for confirmation to leave it, but `AGENTS.md` (Confirmation rules) states that `Esc`, `i`, and EOF never prompt.
-
-Evidence: `AGENTS.md` "Confirmation rules"; `docs/adr/0004-two-card-tui-layout.md` items 2 and 6 say `Esc` never leaves the view.
-
-Proposed invariant (one sentence): in the fullscreen view `Esc` first closes the innermost open layer and, only when nothing is left to close, asks the same leave confirmation as `q` / `Ctrl+C`, while `i` and EOF still never prompt.
-
-Acceptance criteria:
-- The `AGENTS.md` confirmation rule no longer contradicts the agreed `Esc` behavior and keeps `i` and EOF prompt-free.
-
----
-
 ### 🎯 [NEXT] F198: Leave the fullscreen view with Esc after a confirmation
 
 > - **Depends on:** `L10`

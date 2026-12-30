@@ -1,3 +1,21 @@
+### ✅ [DONE] L10: Allow Esc to ask before leaving the fullscreen view
+
+> - **Depends on:** `F188`
+> - **Note:** 2026-12-31, Review passed: AGENTS.md confirmation rule matches the agreed Esc behavior (close innermost layer, then the shared leave confirmation) and keeps i and EOF prompt-free; build check and 507 tests pass; README, ADR 0004, and code still describe the old Esc behavior until F198, which already covers them; no release (AGENTS.md is not a shipped deliverable)
+
+Role: law.
+
+Problem: the owner agreed that `Esc` at the top level of the fullscreen view asks for confirmation to leave it, but `AGENTS.md` (Confirmation rules) states that `Esc`, `i`, and EOF never prompt.
+
+Evidence: `AGENTS.md` "Confirmation rules"; `docs/adr/0004-two-card-tui-layout.md` items 2 and 6 say `Esc` never leaves the view.
+
+Proposed invariant (one sentence): in the fullscreen view `Esc` first closes the innermost open layer and, only when nothing is left to close, asks the same leave confirmation as `q` / `Ctrl+C`, while `i` and EOF still never prompt.
+
+Acceptance criteria:
+- The `AGENTS.md` confirmation rule no longer contradicts the agreed `Esc` behavior and keeps `i` and EOF prompt-free.
+
+---
+
 ### ✅ [DONE] F188: Remove internal paths and names from the full history
 
 > - **Depends on:** `F187`, `L9`
@@ -437,31 +455,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F181: Muted gruvbox-style green theme
-
-> - **Depends on:** `F180`
-> - **Note:** 2026-12-28, review passed: ui.py colors resolve through theme roles; findings and sys/usr badges consistent; tests pin 16-color and TrueColor output; build and 445 tests green
-
-Implements decision 9 of `docs/adr/0004-two-card-tui-layout.md`.
-
-Files and symbols: `src/ui_layout.py` (`THEME_PALETTE`, `theme_sgr`, `theme_paint`, `theme_row_highlight`, `_paint_card_header`, `render_card`, pills, footer, tab strip), `src/ui_sections.py` and `src/ui_markdown.py` color uses.
-
-Acceptance criteria:
-- Roles (TrueColor, with the existing 256 / 16-color fallbacks): `text #d5c4a1`, `muted #928374`, `accent #8ec07c`, `ok #a9b665`, `warn #d8a657`, `err #ea6962`, `sys #7daea3`, `usr #a9b665`, `pill #3c3836`, `row #32302f`, `footer #1d2021`, `border #504945`, `dark #282828`.
-- The terminal background is never painted; surfaces use backgrounds only for pills, selected rows, and the footer; 16-color selection stays inverse video; `NO_COLOR` and non-TTY output stay plain.
-- Focus, status, `sys` / `usr` badges, and findings use consistent roles; no saturated pure colors remain in `src/ui_*.py`.
-- Tests assert palette roles and fallbacks; build and unit tests are green.
-
-- Review (f218ec6 — changes requested):
-  - Delivered & verified: `THEME_PALETTE` roles and fallbacks, role-resolved `src/ui_markdown.py`, `src/ui_pager.py` search styles, `src/ui_sections.py` rules, `border` frame role; build, `build.py --check`, and 444 unit tests pass; keep all of it.
-  - To fix:
-    1. `src/ui.py` `_TITLE_COLORS`, `_BORDER_COLOR`, `_ERROR_COLOR`, `_WARN_COLOR`, `_HIGHLIGHT_COLOR`, `_PROMPT_WARN_COLOR`, `_TAG_COLORS`, `_STATS_TOK_*_COLOR`, and `_block_colors` still use saturated SGR codes (`1;91`, `1;93`, `1;96`, `1;31`, ...); resolve them through theme roles (`accent`, `ok`, `warn`, `err`, `muted`) so no saturated pure colors remain in the TUI color code.
-    2. Findings are inconsistent: `src/ui_info.py` `_format_safety_warning_lines` uses role `warn`, but `src/ui.py` safety/bundle warning headers (about lines 1296 and 2149, `_colorize_warning_lines`) use `_WARN_COLOR` (`1;31`, red); use the same role for all findings.
-    3. `sys` / `usr` badges are inconsistent: `_color_scope_badge` uses roles `sys` / `usr`, while `_colorize_bundle_lines` tags (about lines 508 and 524) use `_BUNDLE_TAG_COLORS["system"]` (`1;36`) and `["user"]` (`1;34`); map them to the `sys` / `usr` roles.
-    4. Add tests asserting that `src/ui.py` title, tag, finding, and badge colors follow the theme roles (including 16-color fallbacks) and that no saturated SGR literals remain.
-
----
-
+- ✅ [DONE] F181: Muted gruvbox-style green theme — *2026-12-28, review passed: ui.py colors resolve through theme roles; findings and sys/usr badges consistent; tests pin 16-color and TrueColor output; build and 445 tests green* · depends: `F180`
 - ✅ [DONE] F180: Input: coalesce queued keys and add tmux-style mouse with a hit map — *2026-12-28, review passed: build, check and 441 tests green; hit map, coalescing, mouse setting, pointer-mode restore verified* · depends: `F179`
 - ✅ [DONE] F186: Align README prompt tables with the unified prompt line — *2026-12-28, Review passed: conflict card and README prompt tables follow the unified prompt line; build and 429 tests pass*
 - ✅ [DONE] F187: Remove absolute home-directory paths from tracked files — *2026-12-28, Review passed: no home paths in tracked files, build check and 429 tests pass*
