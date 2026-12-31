@@ -64,6 +64,23 @@ Refined (declined steps, agreed): the item covers only `NOT RUN` results whose r
   `rejected` / `aborted by user` reason prefix, which F199 guarantees.
 - Moved (review item 3): the `EMBEDDED_RULE_API` wording test is F200.
 
+Agreed (cleanup, from a tool-call client review):
+- Leftovers: in `agents/run-api.md` the numbering section heading becomes
+  "Step refs & `fix_target`", the raw-script item forbids Markdown fences
+  and heredoc wrappers without naming `RUN_BLOCK` / `RUN_FIX`, and the
+  sentence about invoking `run <session>/<step>` or passing `-y` / `--yes`
+  is dropped.
+- `text` contents: in both rule files the `--fix` / `fix_target` item states
+  that `text` holds the script of the targeted step or fix slot.
+- Attempt counting: in both rule files the 2-attempt limit counts
+  consecutive failed fix slots of the same base step; a successful slot
+  resets the count, and aborted or interrupted slots do not count.
+- The "Embedded execution rules" statement in `AGENTS.md` also lists the
+  invocation syntax as a transport mechanic that may differ.
+- Acceptance (replaces "`git diff -- agents/run.md` is empty"): in
+  `agents/run.md` only the `text` and attempt-counting clarifications
+  change; its numbering and session completion items stay unchanged.
+
 ---
 
 ### 🎯 [NEXT] F200: Guard the tool-call rule wording with a test
@@ -79,6 +96,21 @@ Acceptance criteria:
   keeps every line within 80 columns.
 - `python3 build.py && python3 build.py --check` and
   `python3 -m unittest discover -s tests` pass.
+
+---
+
+### ⚪ [NEW] L12: Simplify the wording of the embedded execution rules
+
+Problem: `agents/run.md` and `agents/run-api.md` use all-caps headings and
+emphasis and long sentences with nested parentheses (for example, the
+batching item mixes the script line limit, output tokens, step splitting,
+and the parallel-call ban in one sentence); a tool-call client reported the
+rules as hard to read.
+
+Draft scope: short separate items without all-caps emphasis, keeping every
+requirement; tests that assert the rule wording need a matching update.
+
+- Bump: PATCH
 
 ---
 
