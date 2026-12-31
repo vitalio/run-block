@@ -1,3 +1,64 @@
+### ✅ [DONE] L11: Refine the tool-call rule for clients that allocate steps themselves
+
+> - **Depends on:** `F198`, `F199`
+> - **Note:** 2026-12-31, Review passed: API rule takes step refs from tool results, no step counting or --done, declined steps keyed on the F199 reason prefix, leftovers dropped; both rules state text contents and fix-slot counting matching _consecutive_failed_fixes; AGENTS.md lists invocation syntax; build and 511 tests pass
+
+Observations from a tool-call client that delivers `agents/run-api.md` through `run --show --system --transport api_tool` and proposes steps via `run --propose --json`.
+
+- Step numbering: in the tool transport the client never passes a step number (`--propose` allocates it), yet the rule teaches the model to track and increment numbers from `Next-Block`; possibly only the result ref and its use in `fix_target` matter.
+- Leftovers from the manual mode, such as the mention of calling `--done`, may not fit the tool transport.
+- The rule does not say what the tool result looks like when the operator rejects or cancels a step, so the model may not know how to proceed after it.
+
+- Bump: PATCH
+
+Agreed (step numbering): in `agents/run-api.md` the model no longer counts steps from `Next-Block`; it takes the step ref from the `[<session>/<step>]` header of each tool result and uses it only in `fix_target` (targeting the latest fix slot when chaining), normal steps leave `fix_target` unset because `--propose` allocates the number, and the fix-slot rules and the 2-attempt limit stay. `agents/run.md` keeps its numbering text because manual mode writes the ref into the block header; this is an accepted exception to updating both files together, since only how the model learns the number changes, not the numbering scheme.
+
+Agreed (completion): in the "Session completion" item of `agents/run-api.md` the words "or call `--done`" are removed; the item keeps only "do not invoke the tool and end the final reply with the standalone `[<session>] DONE` line". `agents/run.md` is unchanged.
+
+Agreed (declined steps): `agents/run-api.md` gains one item: a `[<session>/<step>] NOT RUN: <reason>` tool result means the operator did not run the step (default reasons `rejected` or `aborted by user`); it is neither an execution failure nor a reason for `fix_target`; the model never resends the declined script unchanged, takes a clear reason into account in the next step, and when the reason is unclear replies without a tool call and asks why the step was declined. `agents/run.md` is unchanged.
+
+Acceptance criteria:
+- `agents/run-api.md` reflects the three agreed items above; `git diff -- agents/run.md` is empty.
+- The "Embedded execution rules" statement in `AGENTS.md` no longer contradicts the transport-specific differences above: the shared numbering scheme, `--fix` constraints, and the `[<session>] DONE` marker stay aligned in both files, while how the model learns the step ref, the `--done` wording, and the declined-step item may differ per transport.
+- Tests that assert the embedded rule text are updated to the new wording.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+Refined (declined steps, agreed): the item covers only `NOT RUN` results whose reason starts with `rejected` or `aborted by user`; other `NOT RUN` results (such as a failed patch or `STOP --fix`) keep following the `fix_target` rules.
+
+- Review (a5ba917 — changes requested):
+  - Delivered & verified:
+    - `agents/run-api.md` "Step refs" item replaces Next-Block counting; fix-slot chaining and the 2-attempt limit are kept.
+    - "Session completion" no longer mentions `--done`; `git diff -- agents/run.md` is empty.
+    - The `AGENTS.md` "Embedded execution rules" statement lists the allowed per-transport differences.
+    - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass (509 tests).
+  - To fix:
+    1. `agents/run-api.md` "Declined steps": operator reasons passed through `--reject -m` reach the model as-is (`src/json_api.py` sets `note = reason or "rejected"`; `tests/test_json_api.py` `test_reject_proposed_then_not_proposed` expects `[s1/1] NOT RUN: too risky`), and `RUN_BLOCK_APPROVE_CMD` / `confirm_execution` notes in `src/ui_prompt.py` / `src/runner.py` can be custom too. These declined steps do not start with `rejected` or `aborted by user`, so the rule sends them to the `fix_target` rules, and the agreed "take a clear reason into account" case never applies. Acceptance: every operator-declined `NOT RUN` result the tool transport can produce (default reasons and custom reject notes) is identified as declined, and the failed-patch / `STOP --fix` exclusion still holds.
+    2. `agents/run-api.md` "Session completion" still says "continuing sequentially from `<session>/<last_step + 1>`", which contradicts "never count steps yourself" in "Step refs". Acceptance: the API rule nowhere tells the model to compute a step number (`agents/run.md` stays unchanged).
+    3. Tests: no test checks `EMBEDDED_RULE_API` wording (`tests/test_bundle_parse.py` checks only `EMBEDDED_RULE_BASH`). Acceptance: a domain test checks that the API rule has the step-refs and declined-steps items, does not mention `--done` or `last_step + 1`, and keeps lines within 80 columns.
+
+- Decided (review item 1): an operator-declined step is identified by the
+  `rejected` / `aborted by user` reason prefix, which F199 guarantees.
+- Moved (review item 3): the `EMBEDDED_RULE_API` wording test is F200.
+
+Agreed (cleanup, from a tool-call client review):
+- Leftovers: in `agents/run-api.md` the numbering section heading becomes
+  "Step refs & `fix_target`", the raw-script item forbids Markdown fences
+  and heredoc wrappers without naming `RUN_BLOCK` / `RUN_FIX`, and the
+  sentence about invoking `run <session>/<step>` or passing `-y` / `--yes`
+  is dropped.
+- `text` contents: in both rule files the `--fix` / `fix_target` item states
+  that `text` holds the script of the targeted step or fix slot.
+- Attempt counting: in both rule files the 2-attempt limit counts
+  consecutive failed fix slots of the same base step; a successful slot
+  resets the count, and aborted or interrupted slots do not count.
+- The "Embedded execution rules" statement in `AGENTS.md` also lists the
+  invocation syntax as a transport mechanic that may differ.
+- Acceptance (replaces "`git diff -- agents/run.md` is empty"): in
+  `agents/run.md` only the `text` and attempt-counting clarifications
+  change; its numbering and session completion items stay unchanged.
+
+---
+
 ### ✅ [DONE] F199: Mark operator-declined steps with a fixed reason prefix
 
 > - **Note:** 2026-12-31, Review passed: rejected_reason() prefixes --reject -m and approve-command notes as 'rejected: <note>'; defaults and system NOT RUN reasons unchanged; tests and README synced; build and 511 tests pass
@@ -462,18 +523,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] L7: Remove the stale dialogue-choices statement from the fullscreen TUI invariant
-
-> - **Note:** 2026-12-28, Review pass: AGENTS.md has no dialogue mention; remaining Fullscreen TUI invariant unchanged; build check and 446 tests OK. No release: AGENTS.md is not a shipped deliverable
-
-The `AGENTS.md` Fullscreen TUI invariant still says "Dialogue choices come only from an explicit dialogue argument, never from history views", but `src/ui_dialogue.py` is deleted and `src/*.py` has no dialogue references (`docs/adr/0004-two-card-tui-layout.md` decisions 6 and 10), so the sentence should be dropped, leaving the invariant limited to the single alternate-screen switch point, no step spawning, and staying in the TUI on `i`.
-
-Acceptance criteria:
-- `AGENTS.md` contains no mention of dialogue.
-- The remaining Fullscreen TUI invariant statements are unchanged.
-
----
-
+- ✅ [DONE] L7: Remove the stale dialogue-choices statement from the fullscreen TUI invariant — *2026-12-28, Review pass: AGENTS.md has no dialogue mention; remaining Fullscreen TUI invariant unchanged; build check and 446 tests OK. No release: AGENTS.md is not a shipped deliverable*
 - ✅ [DONE] F191: Switch the TUI theme palette from gruvbox-style green to a cool Nord-style palette — *2026-12-28, review passed: Nord palette values, docs and legibility test verified; 446 tests pass*
 - ✅ [DONE] F182: Update documentation and embedded execution rules for the inspector laboratory — *2026-12-28, Review pass: README, ADR 0004, embedded rules, and --help tables contain no stale current-behavior mentions; build check and 445 tests pass. No release: no shipped files changed.* · depends: `F181`, `F186`
 - ✅ [DONE] F181: Muted gruvbox-style green theme — *2026-12-28, review passed: ui.py colors resolve through theme roles; findings and sys/usr badges consistent; tests pin 16-color and TrueColor output; build and 445 tests green* · depends: `F180`
