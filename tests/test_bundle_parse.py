@@ -348,6 +348,17 @@ class TestBundleParse(RunBlockTestCase):
                 self.assertEqual(flat.count("`START STEP`"), 1)
                 self.assertEqual(flat.count("`<step>/plan.md`"), 1)
 
+    def test_embedded_tool_rule_step_refs_and_declined_steps(self):
+        rule = self.mod.EMBEDDED_RULE_API
+        self.assertNotEqual(rule, "__EMBEDDED_RULE_API__")
+        self.assertEqual(rule.count("\n- Step refs: "), 1)
+        self.assertEqual(rule.count("\n- Declined steps: "), 1)
+        self.assertEqual(rule.count("--done"), 0)
+        self.assertEqual(rule.count("last_step + 1"), 0)
+        for ln in rule.splitlines():
+            with self.subTest(line=ln):
+                self.assertLessEqual(len(ln), 80)
+
     def test_embedded_block_rules_injection_dedup_and_tty_bare_start(self):
         # 1. Built ./run embeds run.md without '# Description:' lines
         built_text = SCRIPT.read_text(encoding="utf-8")

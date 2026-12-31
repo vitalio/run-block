@@ -1,6 +1,7 @@
-### 🎯 [NEXT] F200: Guard the tool-call rule wording with a test
+### 🔎 [REVIEW] F200: Guard the tool-call rule wording with a test
 
 > - **Depends on:** `L11`
+> - **Note:** Domain test guards EMBEDDED_RULE_API step-ref, declined-step, and line-width wording
 
 Problem: no test checks the `EMBEDDED_RULE_API` wording; only
 `EMBEDDED_RULE_BASH` is guarded in `tests/test_bundle_parse.py`.
