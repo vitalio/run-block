@@ -355,8 +355,6 @@ class TestBundleParse(RunBlockTestCase):
         self.assertEqual(rule.count("\n- Declined steps: "), 1)
         self.assertEqual(rule.count("--done"), 0)
         self.assertEqual(rule.count("last_step + 1"), 0)
-        self.assertNotIn("CRITICAL", rule)
-        self.assertEqual(rule.count("\n- One call: "), 1)
         for ln in rule.splitlines():
             with self.subTest(line=ln):
                 self.assertLessEqual(len(ln), 80)
@@ -371,7 +369,7 @@ class TestBundleParse(RunBlockTestCase):
         flat_rule = " ".join(self.mod.EMBEDDED_RULE_BASH.split())
         self.assertEqual(
             flat_rule.count(
-                "Prose glued to a closing fence line or emitted after the block causes trailing blocks to be discarded."
+                "(prose glued to a closing fence line or emitted after the block causes trailing blocks to be discarded)"
             ),
             1,
         )
@@ -379,10 +377,9 @@ class TestBundleParse(RunBlockTestCase):
         self.assertNotIn("ingest a full reply", flat_rule)
         self.assertNotIn("Session completion & handoff", flat_rule)
         self.assertNotIn("to initialize a new session", flat_rule)
-        self.assertNotIn("CRITICAL", flat_rule)
         self.assertIn("- Session completion (`[<session>] DONE`):", self.mod.EMBEDDED_RULE_BASH)
-        self.assertIn("has a limited output token budget", flat_rule)
-        self.assertIn("roughly 150-200 script lines", flat_rule)
+        self.assertIn("bounded by single-turn output budget", flat_rule)
+        self.assertIn("roughly `> 150-200` script lines", flat_rule)
         self.assertIn("mid-block output token truncation", flat_rule)
         self.assertIn("concludes the current autonomous step chain", flat_rule)
         self.assertIn("continuing sequentially from `<session>/<last_step + 1>`", flat_rule)

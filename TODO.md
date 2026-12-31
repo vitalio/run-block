@@ -1,7 +1,6 @@
-### 🔎 [REVIEW] L12: Simplify the wording of the embedded execution rules
+### 🎯 [NEXT] L12: Simplify the wording of the embedded execution rules
 
 > - **Depends on:** `B66`
-> - **Note:** Embedded execution rules reworded into short items without all-caps headings; wording tests updated
 
 Problem: `agents/run.md` and `agents/run-api.md` use all-caps headings and
 emphasis and long sentences with nested parentheses (for example, the
