@@ -525,16 +525,23 @@ class TestUiPrompt(RunBlockTestCase):
             result = self.mod.confirm_execution("s1/1", script_text, script_path=block, **kw)
         return result, tty_w.getvalue()
 
-    def test_start_step_approve_cmd_reject_after_edit(self):
-        env = {"RUN_BLOCK_APPROVE_CMD": 'grep -q bad "$RUN_BLOCK_SCRIPT" && { echo nope; exit 1; }; exit 2'}
-
+    def test_start_step_approve_cmd_reject_reason(self):
         def fake_editor(p: Path, _r, _w) -> None:
             p.write_text("echo bad\n", encoding="utf-8")
 
-        with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=fake_editor):
-            result, tty_out = self._auto_confirm_start("echo hi\n", env, tty_input="e\n")
-        self.assertEqual(result, (False, "rejected: nope"))
-        self.assertEqual(tty_out.count("✗ rejected: nope"), 1)
+        cases = [
+            ("initial note", "echo nope; exit 1", "", "rejected: nope"),
+            ("initial exit code", "exit 3", "", "rejected by approve command (exit 3)"),
+            ("edit note", 'grep -q bad "$RUN_BLOCK_SCRIPT" && { echo nope; exit 1; }; exit 2', "e\n", "rejected: nope"),
+            ("edit exit code", 'grep -q bad "$RUN_BLOCK_SCRIPT" && exit 3; exit 2', "e\n",
+             "rejected by approve command (exit 3)"),
+        ]
+        for name, cmd, keys, reason in cases:
+            with self.subTest(name), \
+                 unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=fake_editor):
+                result, tty_out = self._auto_confirm_start("echo hi\n", {"RUN_BLOCK_APPROVE_CMD": cmd}, tty_input=keys)
+                self.assertEqual(result, (False, reason))
+                self.assertEqual(tty_out.count("✗ " + reason), 1 if keys else 0)
 
     def test_start_step_auto_confirm_start_and_allow(self):
         clean, push = "echo hi\n", "git push origin main\n"

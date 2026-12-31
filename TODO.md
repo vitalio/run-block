@@ -1,4 +1,6 @@
-### 🎯 [NEXT] B66: Drop unreachable approve-command reject fallbacks in confirm_execution
+### 🔎 [REVIEW] B66: Drop unreachable approve-command reject fallbacks in confirm_execution
+
+> - **Note:** Approve-command reject reason now passed unchanged in both confirm_execution paths; tests cover initial and post-edit rejects
 
 Problem: `run_approve_cmd()` in `src/safety.py` always returns a non-empty note for `reject` (`rejected: <note>` or `rejected by approve command (exit <rc>)`), so the `note or "rejected by RUN_BLOCK_APPROVE_CMD"` fallbacks in `confirm_execution()` (`src/ui_prompt.py`, initial check and post-edit callback) are dead code. Impact: two reason strings documented nowhere suggest a third default reason that never reaches the model.
 

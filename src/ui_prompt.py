@@ -586,7 +586,7 @@ def confirm_execution(
         plan_obj = analyze_script(script_text, work_dir=wdir, label=label, check_syntax=False, mounts=mounts)
         approve_decision, note = run_approve_cmd(approve_cmd, label, script_text, plan_obj, script_path=script_path)
         if approve_decision == "reject":
-            return False, (note or "rejected by RUN_BLOCK_APPROVE_CMD")
+            return False, note
         if approve_decision == "approve":
             if findings and (auto_yes or not sys.stdout.isatty() or no_clipboard()):
                 for f in findings:
@@ -657,7 +657,7 @@ def confirm_execution(
                         approve_cmd, label, script_text, plan_obj, script_path=script_path
                     )
                     if approve_decision == "reject":
-                        return {"reject_msg": note or "rejected by RUN_BLOCK_APPROVE_CMD"}
+                        return {"reject_msg": note}
                 default_yes = (
                     all(f["category"] in allowed for f in findings) and approve_decision != "prompt"
                 )
