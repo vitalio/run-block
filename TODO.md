@@ -1,7 +1,7 @@
-### 🔎 [REVIEW] L11: Refine the tool-call rule for clients that allocate steps themselves
+### 🎯 [NEXT] L11: Refine the tool-call rule for clients that allocate steps themselves
 
 > - **Depends on:** `F198`
-> - **Note:** Tool rule takes step refs from tool results, drops the --done mention, and explains operator-declined NOT RUN results; AGENTS.md lists the allowed per-transport differences
+> - **Note:** changes requested: declined-step item misses operator-supplied reject reasons; completion item still tells the model to count steps; no test guards the new API rule wording
 
 Observations from a tool-call client that delivers `agents/run-api.md` through `run --show --system --transport api_tool` and proposes steps via `run --propose --json`.
 
@@ -24,6 +24,17 @@ Acceptance criteria:
 - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
 Refined (declined steps, agreed): the item covers only `NOT RUN` results whose reason starts with `rejected` or `aborted by user`; other `NOT RUN` results (such as a failed patch or `STOP --fix`) keep following the `fix_target` rules.
+
+- Review (a5ba917 — changes requested):
+  - Delivered & verified:
+    - `agents/run-api.md` "Step refs" item replaces Next-Block counting; fix-slot chaining and the 2-attempt limit are kept.
+    - "Session completion" no longer mentions `--done`; `git diff -- agents/run.md` is empty.
+    - The `AGENTS.md` "Embedded execution rules" statement lists the allowed per-transport differences.
+    - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass (509 tests).
+  - To fix:
+    1. `agents/run-api.md` "Declined steps": operator reasons passed through `--reject -m` reach the model as-is (`src/json_api.py` sets `note = reason or "rejected"`; `tests/test_json_api.py` `test_reject_proposed_then_not_proposed` expects `[s1/1] NOT RUN: too risky`), and `RUN_BLOCK_APPROVE_CMD` / `confirm_execution` notes in `src/ui_prompt.py` / `src/runner.py` can be custom too. These declined steps do not start with `rejected` or `aborted by user`, so the rule sends them to the `fix_target` rules, and the agreed "take a clear reason into account" case never applies. Acceptance: every operator-declined `NOT RUN` result the tool transport can produce (default reasons and custom reject notes) is identified as declined, and the failed-patch / `STOP --fix` exclusion still holds.
+    2. `agents/run-api.md` "Session completion" still says "continuing sequentially from `<session>/<last_step + 1>`", which contradicts "never count steps yourself" in "Step refs". Acceptance: the API rule nowhere tells the model to compute a step number (`agents/run.md` stays unchanged).
+    3. Tests: no test checks `EMBEDDED_RULE_API` wording (`tests/test_bundle_parse.py` checks only `EMBEDDED_RULE_BASH`). Acceptance: a domain test checks that the API rule has the step-refs and declined-steps items, does not mention `--done` or `last_step + 1`, and keeps lines within 80 columns.
 
 ---
 
