@@ -68,8 +68,9 @@ shows this text as the step reasoning in `START STEP` and saves it to
   a block fails and prior commands were idempotent (read-only checks,
   `bash -n`, or atomic in-memory checks before `.write_text()`), use
   `{{cmd:run}} --fix <session>/<target>` to apply a small, targeted patch to
-  `text` in Python (`text` and `re` are preloaded; `import`, `_` attributes,
-  and file I/O are forbidden). If the fix is
+  `text` in Python (`text` holds the script of the targeted step or fix slot;
+  `text` and `re` are preloaded; `import`, `_` attributes, and file I/O are
+  forbidden). If the fix is
   comparable in size to the original block or requires rewriting multiple
   sections, emit a fresh `<session>/<step+1>` block directly instead:
 
@@ -85,9 +86,10 @@ RUN_FIX
   targets `s1/1_1`, while targeting a fix slot (`--fix s1/1_1`) allocates the
   next slot (`s1/1_2`, ...). When chaining fixes, always target the latest fix
   slot (`--fix s1/1_1` -> `s1/1_2`) rather than repeating `--fix s1/1`. After
-  at most 2 consecutive failed `--fix` attempts on a step (or when `STOP --fix`
-  is printed), stop calling `--fix` on that step and emit a fresh
-  `<session>/<step+1>` block instead.
+  at most 2 consecutive failed `--fix` slots of the same base step (or when
+  `STOP --fix` is printed), stop calling `--fix` on that step and emit a fresh
+  `<session>/<step+1>` block instead. A successful slot resets the count;
+  aborted or interrupted slots do not count.
 - Session completion (`[<session>] DONE`): Once all changes, verification
   checks, and any required commits/pushes have succeeded in earlier steps and
   no further actions are planned unless requested by the user, do NOT emit a

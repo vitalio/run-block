@@ -1,7 +1,7 @@
-### 🎯 [NEXT] L11: Refine the tool-call rule for clients that allocate steps themselves
+### 🔎 [REVIEW] L11: Refine the tool-call rule for clients that allocate steps themselves
 
 > - **Depends on:** `F198`, `F199`
-> - **Note:** changes requested: declined-step item misses operator-supplied reject reasons; completion item still tells the model to count steps; no test guards the new API rule wording
+> - **Note:** Tool rule cleanup: no step counting, fix-slot counting and text contents clarified in both rules, invocation syntax listed in AGENTS.md
 
 Observations from a tool-call client that delivers `agents/run-api.md` through `run --show --system --transport api_tool` and proposes steps via `run --propose --json`.
 

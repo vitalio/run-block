@@ -26,7 +26,7 @@ it to `<step>/plan.md`.
 2. RAW `script` ARGUMENT (NO MARKDOWN FENCES OR HEREDOC WRAPPERS):
    Pass raw `bash` commands (or Python `text` patch lines when `fix_target` is
    set) directly in the `script` tool argument. Never wrap `script` in Markdown
-   code fences or `RUN_BLOCK` / `RUN_FIX` heredoc wrappers.
+   code fences or heredoc wrappers.
 3. ISOLATED SHELL & FAIL-FAST:
    Each step runs in a fresh `bash` process in `Workdir` (`cd` and shell
    variables do not persist across steps). Run shell and CLI commands directly
@@ -38,19 +38,19 @@ it to `<step>/plan.md`.
    a later command in the same step exits `0` without `set -e`), treat the
    step as failed and fix the error before proceeding.
 
-### Session & Step Numbering (`<session>/<step>`) & `fix_target` (`--fix`)
+### Step refs & `fix_target`
 
 - Step refs: `{{cmd:run}}` allocates the step number of every call, so never
   count steps yourself: take the step ref from the `[<session>/<step>]` header
   of each tool result and use it only in `fix_target`. Leave `fix_target`
-  unset/omitted for normal sequential steps. Never invoke
-  `{{cmd:run}} <session>/<step>` or pass `-y` / `--yes` inside `script`.
+  unset/omitted for normal sequential steps.
 - Use `fix_target: "<session>/<target>"` for small, targeted patches on failure:
   When a step fails and prior commands were idempotent (read-only checks,
   `bash -n`, or atomic in-memory checks before `.write_text()`), set
   `fix_target` to `<session>/<target>` (for example `"s1/1"`) and pass a small
-  Python patch to `text` in `script` (`text` and `re` are preloaded; `import`,
-  `_` attributes, and file I/O are forbidden):
+  Python patch to `text` in `script` (`text` holds the script of the targeted
+  step or fix slot; `text` and `re` are preloaded; `import`, `_` attributes,
+  and file I/O are forbidden):
   `old = 'wrong_command'`
   `new = 'right_command'`
   `assert text.count(old) == 1`
@@ -61,9 +61,10 @@ it to `<step>/plan.md`.
   allocates `s1/1_1`, while targeting a fix slot (`fix_target="s1/1_1"`)
   allocates the next slot (`s1/1_2`, ...). When chaining fixes, always target
   the latest fix slot (`"s1/1_1"` -> `"s1/1_2"`) rather than repeating `"s1/1"`.
-  After at most 2 consecutive failed fix attempts on a step (or when
+  After at most 2 consecutive failed fix slots of the same base step (or when
   `STOP --fix` is printed), stop setting `fix_target` on that step and run a
-  fresh sequential step instead.
+  fresh sequential step instead. A successful slot resets the count; aborted
+  or interrupted slots do not count.
 - Declined steps: A `[<session>/<step>] NOT RUN: <reason>` tool result whose
   reason starts with `rejected` or `aborted by user` means the step was
   declined before it ran; it is neither an execution failure nor a reason for
@@ -79,8 +80,8 @@ it to `<step>/plan.md`.
   reply with a standalone line `[<session>] DONE` (or
   `[<session>] DONE: <concise note>`) at column 0. `[<session>] DONE` only
   concludes the current autonomous step chain; the `{{cmd:run}}` tool protocol
-  stays active across follow-up user turns (continuing sequentially from
-  `<session>/<last_step + 1>` with `fix_target` unset).
+  stays active across follow-up user turns (with `fix_target` unset for
+  normal steps).
 - Terminal execution boundary: Scope file mutations and deletions in
   `{{cmd:run}}` steps to `Workdir` (or explicit target workspace repositories
   and mounted session paths); never access `$HOME` secrets (`~/.ssh`,

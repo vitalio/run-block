@@ -21,8 +21,9 @@ rules are loaded via `.context.bundle`.
   boundaries, the untrusted output boundary), without host operator flags or
   general workflow rules. Keep the step-numbering scheme, `--fix`
   constraints, and the `[<session>] DONE` marker aligned in both; only
-  transport mechanics may differ: how the model learns the step ref, the
-  `--done` wording, and the declined-step item of the tool rule.
+  transport mechanics may differ: the invocation syntax, how the model learns
+  the step ref, the `--done` wording, and the declined-step item of the tool
+  rule.
 - Version line: the project stays on `0.x` during active development.
   Breaking changes ship as `MINOR` releases; never plan or cut a `MAJOR`
   release unless the owner explicitly requests it.
