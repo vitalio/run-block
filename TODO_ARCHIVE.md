@@ -1,3 +1,11 @@
+### ❌ [CANCELED] L13: Wrap the over-long fence rule line in the block rule
+
+> - **Note:** 2026-12-31, Line 35 of agents/run.md is 80 characters; the 82 count was bytes (the em dash takes three bytes), so there is no wrapping defect
+
+Problem: `agents/run.md` line 35 (CRITICAL item 2, the RUN_BLOCK/RUN_FIX glue sentence) is 82 columns, while the rule files are otherwise wrapped at 80. Impact: inconsistent wrapping in the embedded block rule; F200 guards only the tool rule. Found while reviewing L11; this line came before L11.
+
+---
+
 ### ✅ [DONE] F200: Guard the tool-call rule wording with a test
 
 > - **Depends on:** `L11`
@@ -499,30 +507,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] B61: Theme roles for runner progress line colors
-
-> - **Depends on:** `F191`
-> - **Note:** 2026-12-28, Review passed: progress lines use muted/err theme roles, plain without color, tests and build green
-
-Problem: `src/runner.py` hardcodes SGR codes in its step progress lines (`\x1b[90m` for the step banner and for successful done lines, `\x1b[31m` for failed done lines) instead of using the `muted` and `err` roles of `THEME_PALETTE` in `src/ui_layout.py`.
-
-Context: found while moving `src/ui.py` card colors to theme roles; `src/runner.py` was outside the `src/ui_*.py` modules covered by that palette work.
-
-Impact: on TrueColor and 256-color terminals the step progress lines keep basic 16-color codes and can drift from the `muted` / `err` roles.
-
-Files and symbols: `src/runner.py` (`_format_step_banner`, `_format_step_done`), `THEME_PALETTE`, `theme_paint` and `theme_style` in `src/ui_layout.py` (listed before `src/runner.py` in `MODULE_ORDER` of `build.py`), `tests/test_runner.py`.
-
-Acceptance criteria:
-- The step banner and successful done lines use the `muted` role, and failed done lines use the `err` role; `src/runner.py` contains neither `\x1b[90m` nor `\x1b[31m`.
-- When `_use_color()` in `src/ui.py` is false (`NO_COLOR` set, `TERM=dumb`, or the stream is not a TTY), the lines stay plain exactly as before; at TrueColor depth they carry the TrueColor SGR of the role.
-- The reset sequence and the cursor-control prefix of collapsed done lines are unchanged.
-- A test in `tests/test_runner.py` covers the role colors for banner, successful done, and failed done lines.
-- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` are green.
-
-- Bump: PATCH
-
----
-
+- ✅ [DONE] B61: Theme roles for runner progress line colors — *2026-12-28, Review passed: progress lines use muted/err theme roles, plain without color, tests and build green* · depends: `F191`
 - ✅ [DONE] B60: Restore the previous SIGTSTP handler across nested alt_screen_enter calls — *2026-12-28, review passed: nested enters keep the first saved handler, outermost release restores it, tests cover nesting and unmatched release*
 - ✅ [DONE] L7: Remove the stale dialogue-choices statement from the fullscreen TUI invariant — *2026-12-28, Review pass: AGENTS.md has no dialogue mention; remaining Fullscreen TUI invariant unchanged; build check and 446 tests OK. No release: AGENTS.md is not a shipped deliverable*
 - ✅ [DONE] F191: Switch the TUI theme palette from gruvbox-style green to a cool Nord-style palette — *2026-12-28, review passed: Nord palette values, docs and legibility test verified; 446 tests pass*

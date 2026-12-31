@@ -1,4 +1,21 @@
-### ⚪ [NEW] L12: Simplify the wording of the embedded execution rules
+### 🎯 [NEXT] B66: Drop unreachable approve-command reject fallbacks in confirm_execution
+
+Problem: `run_approve_cmd()` in `src/safety.py` always returns a non-empty note for `reject` (`rejected: <note>` or `rejected by approve command (exit <rc>)`), so the `note or "rejected by RUN_BLOCK_APPROVE_CMD"` fallbacks in `confirm_execution()` (`src/ui_prompt.py`, initial check and post-edit callback) are dead code. Impact: two reason strings documented nowhere suggest a third default reason that never reaches the model.
+
+Change: in `confirm_execution()` (`src/ui_prompt.py`), pass the reason returned by `run_approve_cmd()` unchanged on reject in both the initial check and the post-edit callback, without the `"rejected by RUN_BLOCK_APPROVE_CMD"` fallback.
+
+Acceptance criteria:
+- The string `rejected by RUN_BLOCK_APPROVE_CMD` no longer appears in `src/` or the built `run`.
+- `tests/test_ui_prompt.py` covers both reject paths (initial check and post-edit) and asserts the model receives the approve-command reason (`rejected: <note>` or `rejected by approve command (exit <rc>)`).
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Bump: PATCH
+
+---
+
+### 🎯 [NEXT] L12: Simplify the wording of the embedded execution rules
+
+> - **Depends on:** `B66`
 
 Problem: `agents/run.md` and `agents/run-api.md` use all-caps headings and
 emphasis and long sentences with nested parentheses (for example, the
@@ -6,22 +23,28 @@ batching item mixes the script line limit, output tokens, step splitting,
 and the parallel-call ban in one sentence); a tool-call client reported the
 rules as hard to read.
 
-Draft scope: short separate items without all-caps emphasis, keeping every
-requirement; tests that assert the rule wording need a matching update.
+Change: drop all-caps headings and emphasis in `agents/run.md` and
+`agents/run-api.md`, and split long sentences and nested parentheses into
+short separate items (for example, split the batching item into the script
+line limit, the output token budget, step splitting, and the parallel-call
+ban).
+
+Invariants: every existing requirement is kept; the step-numbering scheme,
+`--fix` / `fix_target` constraints, and the `[<session>] DONE` marker stay
+aligned in both files, with only transport mechanics differing.
+
+Acceptance criteria:
+- No line in either rule file exceeds 80 characters (counted in characters,
+  not bytes).
+- Rule wording tests are updated to the new wording and pass:
+  `tests/test_bundle_parse.py` (`test_embedded_rules_require_intent_in_reasoning`,
+  `test_embedded_tool_rule_step_refs_and_declined_steps`,
+  `test_embedded_block_rules_injection_dedup_and_tty_bare_start`) and
+  `tests/test_cli.py` (`test_embedded_rules_files_exist`).
+- `python3 build.py && python3 build.py --check` and
+  `python3 -m unittest discover -s tests` pass.
 
 - Bump: PATCH
-
----
-
-### ⚪ [NEW] B66: Drop unreachable approve-command reject fallbacks in confirm_execution
-
-Problem: `run_approve_cmd()` in `src/safety.py` always returns a non-empty note for `reject` (`rejected: <note>` or `rejected by approve command (exit <rc>)`), so the `note or "rejected by RUN_BLOCK_APPROVE_CMD"` fallbacks in `confirm_execution()` (`src/ui_prompt.py`, initial check and post-edit callback) are dead code. Impact: two reason strings documented nowhere suggest a third default reason that never reaches the model.
-
----
-
-### ⚪ [NEW] L13: Wrap the over-long fence rule line in the block rule
-
-Problem: `agents/run.md` line 35 (CRITICAL item 2, the RUN_BLOCK/RUN_FIX glue sentence) is 82 columns, while the rule files are otherwise wrapped at 80. Impact: inconsistent wrapping in the embedded block rule; F200 guards only the tool rule. Found while reviewing L11; this line came before L11.
 
 ---
 
