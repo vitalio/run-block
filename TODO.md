@@ -1,6 +1,7 @@
-### 🎯 [NEXT] L11: Refine the tool-call rule for clients that allocate steps themselves
+### 🔎 [REVIEW] L11: Refine the tool-call rule for clients that allocate steps themselves
 
 > - **Depends on:** `F198`
+> - **Note:** Tool rule takes step refs from tool results, drops the --done mention, and explains operator-declined NOT RUN results; AGENTS.md lists the allowed per-transport differences
 
 Observations from a tool-call client that delivers `agents/run-api.md` through `run --show --system --transport api_tool` and proposes steps via `run --propose --json`.
 
@@ -21,6 +22,8 @@ Acceptance criteria:
 - The "Embedded execution rules" statement in `AGENTS.md` no longer contradicts the transport-specific differences above: the shared numbering scheme, `--fix` constraints, and the `[<session>] DONE` marker stay aligned in both files, while how the model learns the step ref, the `--done` wording, and the declined-step item may differ per transport.
 - Tests that assert the embedded rule text are updated to the new wording.
 - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+Refined (declined steps, agreed): the item covers only `NOT RUN` results whose reason starts with `rejected` or `aborted by user`; other `NOT RUN` results (such as a failed patch or `STOP --fix`) keep following the `fix_target` rules.
 
 ---
 

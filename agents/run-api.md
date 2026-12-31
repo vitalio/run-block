@@ -40,12 +40,11 @@ it to `<step>/plan.md`.
 
 ### Session & Step Numbering (`<session>/<step>`) & `fix_target` (`--fix`)
 
-- Sequential steps: Steps start from `Next-Block: <session>/<step>` in the
-  header (`s1/1`) and increment after each `[<session>/<step>]` result (`s1/2`,
-  `s1/3`, ...). Leave `fix_target` unset/omitted for normal sequential steps.
-  Every executed step consumes its step number; never re-emit an unexecuted step
-  if `script` did not change. Never invoke `{{cmd:run}} <session>/<step>` or
-  pass `-y` / `--yes` inside `script`.
+- Step refs: `{{cmd:run}}` allocates the step number of every call, so never
+  count steps yourself: take the step ref from the `[<session>/<step>]` header
+  of each tool result and use it only in `fix_target`. Leave `fix_target`
+  unset/omitted for normal sequential steps. Never invoke
+  `{{cmd:run}} <session>/<step>` or pass `-y` / `--yes` inside `script`.
 - Use `fix_target: "<session>/<target>"` for small, targeted patches on failure:
   When a step fails and prior commands were idempotent (read-only checks,
   `bash -n`, or atomic in-memory checks before `.write_text()`), set
@@ -65,10 +64,18 @@ it to `<step>/plan.md`.
   After at most 2 consecutive failed fix attempts on a step (or when
   `STOP --fix` is printed), stop setting `fix_target` on that step and run a
   fresh sequential step instead.
+- Declined steps: A `[<session>/<step>] NOT RUN: <reason>` tool result whose
+  reason starts with `rejected` or `aborted by user` means the step was
+  declined before it ran; it is neither an execution failure nor a reason for
+  `fix_target`. Never re-send the declined `script` unchanged; take a clear
+  reason into account in the next step, and when the reason is unclear, reply
+  without a tool call and ask why the step was declined. Other `NOT RUN`
+  results (such as a failed patch or `STOP --fix`) follow the `fix_target`
+  rules above.
 - Session completion (`[<session>] DONE`): Once all changes, verification
   checks, and any required commits/pushes have succeeded in earlier steps and
   no further actions are planned unless requested by the user, do NOT invoke
-  the `{{cmd:run}}` tool or call `--done`. Instead, end your final summary
+  the `{{cmd:run}}` tool. Instead, end your final summary
   reply with a standalone line `[<session>] DONE` (or
   `[<session>] DONE: <concise note>`) at column 0. `[<session>] DONE` only
   concludes the current autonomous step chain; the `{{cmd:run}}` tool protocol
