@@ -396,7 +396,7 @@ def reject_doc(ref: str, reason: str | None) -> dict[str, object]:
             f"step {label} is not proposed (current outcome: {shown})",
             extra={"outcome": current},
         )
-    note = (reason or "").strip() or "rejected"
+    note = rejected_reason(reason or "")
     tool_result = f"[{label}] NOT RUN: {note}"
     write_private(step_dir / "out", tool_result + "\n", overwrite=True)
     write_step_meta(

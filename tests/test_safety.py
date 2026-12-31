@@ -633,6 +633,21 @@ class TestSafety(RunBlockTestCase):
         self.assertEqual((clean_ok, clean_reason), (True, ""))
         self.assertIn("-> Execute this block? [Y/n] · e(dit)/i(nfo):", tw_clean.getvalue())
 
+    def test_operator_decline_reason_prefix(self):
+        for note, expected in (("", "rejected"), ("  \n", "rejected"), (" too risky ", "rejected: too risky")):
+            with self.subTest(note=note):
+                self.assertEqual(self.mod.rejected_reason(note), expected)
+        plan = {"work_dir": str(self.tmp)}
+        cases = (
+            ("echo nope; exit 1", ("reject", "rejected: nope")),
+            ("exit 3", ("reject", "rejected by approve command (exit 3)")),
+            ("echo check; exit 2", ("prompt", "check")),
+            ("echo fine", ("approve", "fine")),
+        )
+        for cmd, expected in cases:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.mod.run_approve_cmd(cmd, "s1/1", "echo hi\n", plan), expected)
+
     def test_plan_cli_and_headless_and_approve_cmd(self):
         r_plan = self._run(
             [str(SCRIPT), "--plan"],
@@ -693,7 +708,7 @@ class TestSafety(RunBlockTestCase):
             check=False,
         )
         self.assertEqual(r_rej.returncode, 130)
-        self.assertIn("NOT RUN: Blocked by LLM policy", r_rej.stdout)
+        self.assertIn("NOT RUN: rejected: Blocked by LLM policy", r_rej.stdout)
 
         box, _, _ = self.mod.format_safety_box(
             "s1/3", [], default_yes=True, summary=self.mod.summarize_script_actions("ls -la\n"), note="LLM review: read-only ls"

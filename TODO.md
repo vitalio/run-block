@@ -1,4 +1,6 @@
-### 🎯 [NEXT] F199: Mark operator-declined steps with a fixed reason prefix
+### 🔎 [REVIEW] F199: Mark operator-declined steps with a fixed reason prefix
+
+> - **Note:** Operator-declined reasons now carry a fixed rejected prefix; custom notes follow as rejected: <note>
 
 Problem: custom operator notes (`--reject -m`, a `RUN_BLOCK_APPROVE_CMD`
 reject note, and an interactive `reject_msg`) reach the model verbatim in the

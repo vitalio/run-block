@@ -1265,6 +1265,12 @@ def analyze_script(
     }
 
 
+def rejected_reason(note: str) -> str:
+    """Reason of an operator-declined step: ``rejected``, or ``rejected: <note>`` for a custom note."""
+    note = note.strip()
+    return f"rejected: {note}" if note else "rejected"
+
+
 def run_approve_cmd(
     approve_cmd: str,
     label: str,
@@ -1305,7 +1311,7 @@ def run_approve_cmd(
         return "approve", note
     if proc.returncode == 2:
         return "prompt", note
-    return "reject", (note or f"rejected by approve command (exit {proc.returncode})")
+    return "reject", (rejected_reason(note) if note else f"rejected by approve command (exit {proc.returncode})")
 
 
 def cmd_plan(stdin_text: str) -> int:

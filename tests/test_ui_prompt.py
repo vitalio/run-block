@@ -525,6 +525,17 @@ class TestUiPrompt(RunBlockTestCase):
             result = self.mod.confirm_execution("s1/1", script_text, script_path=block, **kw)
         return result, tty_w.getvalue()
 
+    def test_start_step_approve_cmd_reject_after_edit(self):
+        env = {"RUN_BLOCK_APPROVE_CMD": 'grep -q bad "$RUN_BLOCK_SCRIPT" && { echo nope; exit 1; }; exit 2'}
+
+        def fake_editor(p: Path, _r, _w) -> None:
+            p.write_text("echo bad\n", encoding="utf-8")
+
+        with unittest.mock.patch.object(self.mod, "open_script_in_editor", side_effect=fake_editor):
+            result, tty_out = self._auto_confirm_start("echo hi\n", env, tty_input="e\n")
+        self.assertEqual(result, (False, "rejected: nope"))
+        self.assertEqual(tty_out.count("✗ rejected: nope"), 1)
+
     def test_start_step_auto_confirm_start_and_allow(self):
         clean, push = "echo hi\n", "git push origin main\n"
         on = {"RUN_BLOCK_AUTO_CONFIRM_START": "clean"}

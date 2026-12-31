@@ -251,10 +251,10 @@ class JsonApiTests(RunBlockTestCase):
         self._json(["--propose", "--json", "--session", "s1", "--reasoning", "r"], input="echo hi\n")
         doc, _ = self._json(["--reject", "s1/1", "-m", "too risky", "--json"])
         self.assertEqual(doc["outcome"], "not-run")
-        self.assertEqual(doc["tool_result"], "[s1/1] NOT RUN: too risky")
+        self.assertEqual(doc["tool_result"], "[s1/1] NOT RUN: rejected: too risky")
         meta = self._meta("s1", "1")
         self.assertEqual(meta["outcome"], "not-run")
-        self.assertEqual(meta["reason"], "too risky")
+        self.assertEqual(meta["reason"], "rejected: too risky")
         self.assertEqual(meta["reasoning"], "r")
         self.assertIn("proposed_sha256", meta)
         before = (self.tmp / "s1" / "1" / "meta.json").read_text(encoding="utf-8")
@@ -475,9 +475,9 @@ class JsonStepExecutionTests(RunBlockTestCase):
         self._step(["--reject", "s1/1", "-m", "nope", "--json"])
         (self.tmp / "s1" / "1" / "prompt.md").write_text("why\n", encoding="utf-8")
         doc = self.mod.step_result_doc("s1/1")
-        self.assertEqual(doc["output"], "[s1/1] NOT RUN: nope\n")
+        self.assertEqual(doc["output"], "[s1/1] NOT RUN: rejected: nope\n")
         self.assertEqual(doc["prompt"], "why\n")
-        self.assertEqual(doc["tool_result"], "[s1/1] NOT RUN: nope\n\nwhy\n")
+        self.assertEqual(doc["tool_result"], "[s1/1] NOT RUN: rejected: nope\n\nwhy\n")
 
     def test_headless_interrupted_step_keeps_output(self):
         self._start()
@@ -635,7 +635,7 @@ class JsonStepExecutionTests(RunBlockTestCase):
         )
         self.assertIn(doc["outcome"], ("not-run", "aborted"))
         self.assertIn("NOT RUN", doc["tool_result"])
-        self.assertIn("nope", doc["tool_result"])
+        self.assertIn("[s1/1] NOT RUN: rejected: nope", doc["tool_result"])
 
     def test_pre_and_post_run_failures(self):
         self._start("s1", "Bundle-Pre-Run: exit 3\n\n===== Prompt =====\nTest\n")
