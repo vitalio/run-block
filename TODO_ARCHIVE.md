@@ -1,3 +1,20 @@
+### ✅ [DONE] F200: Guard the tool-call rule wording with a test
+
+> - **Depends on:** `L11`
+> - **Note:** 2026-12-31, Review pass: domain test guards EMBEDDED_RULE_API Step refs and Declined steps items, absence of --done and last_step + 1, and the 80-column limit on the built rule; build check and 512 tests pass; tests-only change, no release
+
+Problem: no test checks the `EMBEDDED_RULE_API` wording; only
+`EMBEDDED_RULE_BASH` is guarded in `tests/test_bundle_parse.py`.
+
+Acceptance criteria:
+- A domain test checks that `EMBEDDED_RULE_API` has the "Step refs" and
+  "Declined steps" items, does not mention `--done` or `last_step + 1`, and
+  keeps every line within 80 columns.
+- `python3 build.py && python3 build.py --check` and
+  `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] L11: Refine the tool-call rule for clients that allocate steps themselves
 
 > - **Depends on:** `F198`, `F199`
@@ -506,23 +523,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] B60: Restore the previous SIGTSTP handler across nested alt_screen_enter calls
-
-> - **Note:** 2026-12-28, review passed: nested enters keep the first saved handler, outermost release restores it, tests cover nesting and unmatched release
-
-`src/ui_pager.py`: `alt_screen_enter()` installs the suspend handler via `_install_suspend_handler()` and overwrites `_SCREEN_STATE["prev_tstp"]` without checking for an earlier save. A second enter without a matching `alt_screen_release()` would lose the original handler, so `_restore_suspend_handler()` would put back the view handler instead of the original. The only current caller is in `src/ui_info.py` and does not nest, so the impact is latent; a future nested fullscreen view would leave a stale handler after exit.
-
-Files and symbols: `src/ui_pager.py` (`alt_screen_enter`, `alt_screen_release`, `_install_suspend_handler`, `_restore_suspend_handler`, `_SCREEN_STATE`), `tests/test_ui_pager.py`.
-
-Acceptance criteria:
-- A nested `alt_screen_enter` keeps the first saved SIGTSTP handler, and the original handler is restored only by the outermost `alt_screen_release`.
-- A test covers two enters followed by two releases and asserts the original handler is back after the second release.
-- Non-nested behavior is unchanged; build and unit tests are green.
-
-- Bump: PATCH
-
----
-
+- ✅ [DONE] B60: Restore the previous SIGTSTP handler across nested alt_screen_enter calls — *2026-12-28, review passed: nested enters keep the first saved handler, outermost release restores it, tests cover nesting and unmatched release*
 - ✅ [DONE] L7: Remove the stale dialogue-choices statement from the fullscreen TUI invariant — *2026-12-28, Review pass: AGENTS.md has no dialogue mention; remaining Fullscreen TUI invariant unchanged; build check and 446 tests OK. No release: AGENTS.md is not a shipped deliverable*
 - ✅ [DONE] F191: Switch the TUI theme palette from gruvbox-style green to a cool Nord-style palette — *2026-12-28, review passed: Nord palette values, docs and legibility test verified; 446 tests pass*
 - ✅ [DONE] F182: Update documentation and embedded execution rules for the inspector laboratory — *2026-12-28, Review pass: README, ADR 0004, embedded rules, and --help tables contain no stale current-behavior mentions; build check and 445 tests pass. No release: no shipped files changed.* · depends: `F181`, `F186`

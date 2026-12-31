@@ -1,20 +1,3 @@
-### 🔎 [REVIEW] F200: Guard the tool-call rule wording with a test
-
-> - **Depends on:** `L11`
-> - **Note:** Domain test guards EMBEDDED_RULE_API step-ref, declined-step, and line-width wording
-
-Problem: no test checks the `EMBEDDED_RULE_API` wording; only
-`EMBEDDED_RULE_BASH` is guarded in `tests/test_bundle_parse.py`.
-
-Acceptance criteria:
-- A domain test checks that `EMBEDDED_RULE_API` has the "Step refs" and
-  "Declined steps" items, does not mention `--done` or `last_step + 1`, and
-  keeps every line within 80 columns.
-- `python3 build.py && python3 build.py --check` and
-  `python3 -m unittest discover -s tests` pass.
-
----
-
 ### ⚪ [NEW] L12: Simplify the wording of the embedded execution rules
 
 Problem: `agents/run.md` and `agents/run-api.md` use all-caps headings and
