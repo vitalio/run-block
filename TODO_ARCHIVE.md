@@ -1,3 +1,29 @@
+### ✅ [DONE] F199: Mark operator-declined steps with a fixed reason prefix
+
+> - **Note:** 2026-12-31, Review passed: rejected_reason() prefixes --reject -m and approve-command notes as 'rejected: <note>'; defaults and system NOT RUN reasons unchanged; tests and README synced; build and 511 tests pass
+
+Problem: custom operator notes (`--reject -m`, a `RUN_BLOCK_APPROVE_CMD`
+reject note, and an interactive `reject_msg`) reach the model verbatim in the
+`[<session>/<step>] NOT RUN: <reason>` tool result, so the tool-call rule
+cannot tell an operator-declined step from a system `NOT RUN` reason.
+
+Acceptance criteria:
+- The reason of every operator-declined step starts with `rejected` or
+  `aborted by user`; a custom note follows the prefix as `rejected: <note>`.
+- Default reasons (`rejected`, `aborted by user...`,
+  `rejected by RUN_BLOCK_APPROVE_CMD`) stay unchanged.
+- System `NOT RUN` reasons (parse errors, conflicts, empty script, session
+  state, every `--fix` failure including `STOP --fix`) stay unchanged.
+- Tests cover `--reject -m`, an approve-command reject note, and an
+  interactive reject; `test_reject_proposed_then_not_proposed` is updated.
+- `README.md` is synced where it describes these reasons.
+- `python3 build.py && python3 build.py --check` and
+  `python3 -m unittest discover -s tests` pass.
+
+- Bump: PATCH
+
+---
+
 ### ✅ [DONE] F198: Leave the fullscreen view with Esc after a confirmation
 
 > - **Depends on:** `L10`
@@ -448,19 +474,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F191: Switch the TUI theme palette from gruvbox-style green to a cool Nord-style palette
-
-> - **Note:** 2026-12-28, review passed: Nord palette values, docs and legibility test verified; 446 tests pass
-
-Problem: the muted gruvbox-style green palette in `THEME_PALETTE` (`src/ui_layout.py`) is not liked by the owner; a cool Nord-style palette replaces it.
-Scope: change only color values; role names, 16-color SGR fallbacks, inverse-video selection, `NO_COLOR` behavior, and the "no screen-wide background paint" rule stay unchanged.
-Palette: `accent #88c0d0`, `ok #a3be8c`, `warn #ebcb8b`, `err #bf616a` (agreed); remaining roles take Nord-derived values (text `#d8dee9`, muted a dimmed blue-grey, sys `#81a1c1`, usr, and surfaces pill/row/footer/border/dark from the `#2e3440`..`#4c566a` range).
-Files: `src/ui_layout.py` (`THEME_PALETTE` and its comment), `tests/test_ui_layout.py` (hex expectations), `docs/adr/0004-two-card-tui-layout.md` (Theme item 9), `README.md` (palette description in the card chain row).
-Acceptance criteria: `THEME_PALETTE` holds the new hex values; no "gruvbox" or "green palette" wording remains in code, README, or ADR 0004; text/muted/err remain legible against the pill and row surfaces; `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-- Bump: MINOR
-
----
-
+- ✅ [DONE] F191: Switch the TUI theme palette from gruvbox-style green to a cool Nord-style palette — *2026-12-28, review passed: Nord palette values, docs and legibility test verified; 446 tests pass*
 - ✅ [DONE] F182: Update documentation and embedded execution rules for the inspector laboratory — *2026-12-28, Review pass: README, ADR 0004, embedded rules, and --help tables contain no stale current-behavior mentions; build check and 445 tests pass. No release: no shipped files changed.* · depends: `F181`, `F186`
 - ✅ [DONE] F181: Muted gruvbox-style green theme — *2026-12-28, review passed: ui.py colors resolve through theme roles; findings and sys/usr badges consistent; tests pin 16-color and TrueColor output; build and 445 tests green* · depends: `F180`
 - ✅ [DONE] F180: Input: coalesce queued keys and add tmux-style mouse with a hit map — *2026-12-28, review passed: build, check and 441 tests green; hit map, coalescing, mouse setting, pointer-mode restore verified* · depends: `F179`

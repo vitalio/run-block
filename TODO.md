@@ -1,29 +1,3 @@
-### 🔎 [REVIEW] F199: Mark operator-declined steps with a fixed reason prefix
-
-> - **Note:** Operator-declined reasons now carry a fixed rejected prefix; custom notes follow as rejected: <note>
-
-Problem: custom operator notes (`--reject -m`, a `RUN_BLOCK_APPROVE_CMD`
-reject note, and an interactive `reject_msg`) reach the model verbatim in the
-`[<session>/<step>] NOT RUN: <reason>` tool result, so the tool-call rule
-cannot tell an operator-declined step from a system `NOT RUN` reason.
-
-Acceptance criteria:
-- The reason of every operator-declined step starts with `rejected` or
-  `aborted by user`; a custom note follows the prefix as `rejected: <note>`.
-- Default reasons (`rejected`, `aborted by user...`,
-  `rejected by RUN_BLOCK_APPROVE_CMD`) stay unchanged.
-- System `NOT RUN` reasons (parse errors, conflicts, empty script, session
-  state, every `--fix` failure including `STOP --fix`) stay unchanged.
-- Tests cover `--reject -m`, an approve-command reject note, and an
-  interactive reject; `test_reject_proposed_then_not_proposed` is updated.
-- `README.md` is synced where it describes these reasons.
-- `python3 build.py && python3 build.py --check` and
-  `python3 -m unittest discover -s tests` pass.
-
-- Bump: PATCH
-
----
-
 ### 🎯 [NEXT] L11: Refine the tool-call rule for clients that allocate steps themselves
 
 > - **Depends on:** `F198`, `F199`
@@ -113,6 +87,12 @@ Draft scope: short separate items without all-caps emphasis, keeping every
 requirement; tests that assert the rule wording need a matching update.
 
 - Bump: PATCH
+
+---
+
+### ⚪ [NEW] B66: Drop unreachable approve-command reject fallbacks in confirm_execution
+
+Problem: `run_approve_cmd()` in `src/safety.py` always returns a non-empty note for `reject` (`rejected: <note>` or `rejected by approve command (exit <rc>)`), so the `note or "rejected by RUN_BLOCK_APPROVE_CMD"` fallbacks in `confirm_execution()` (`src/ui_prompt.py`, initial check and post-edit callback) are dead code. Impact: two reason strings documented nowhere suggest a third default reason that never reaches the model.
 
 ---
 
