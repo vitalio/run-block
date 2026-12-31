@@ -1,20 +1,3 @@
-### 🔎 [REVIEW] B66: Drop unreachable approve-command reject fallbacks in confirm_execution
-
-> - **Note:** Approve-command reject reason now passed unchanged in both confirm_execution paths; tests cover initial and post-edit rejects
-
-Problem: `run_approve_cmd()` in `src/safety.py` always returns a non-empty note for `reject` (`rejected: <note>` or `rejected by approve command (exit <rc>)`), so the `note or "rejected by RUN_BLOCK_APPROVE_CMD"` fallbacks in `confirm_execution()` (`src/ui_prompt.py`, initial check and post-edit callback) are dead code. Impact: two reason strings documented nowhere suggest a third default reason that never reaches the model.
-
-Change: in `confirm_execution()` (`src/ui_prompt.py`), pass the reason returned by `run_approve_cmd()` unchanged on reject in both the initial check and the post-edit callback, without the `"rejected by RUN_BLOCK_APPROVE_CMD"` fallback.
-
-Acceptance criteria:
-- The string `rejected by RUN_BLOCK_APPROVE_CMD` no longer appears in `src/` or the built `run`.
-- `tests/test_ui_prompt.py` covers both reject paths (initial check and post-edit) and asserts the model receives the approve-command reason (`rejected: <note>` or `rejected by approve command (exit <rc>)`).
-- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
-- Bump: PATCH
-
----
-
 ### 🎯 [NEXT] L12: Simplify the wording of the embedded execution rules
 
 > - **Depends on:** `B66`

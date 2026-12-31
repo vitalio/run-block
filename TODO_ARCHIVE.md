@@ -1,3 +1,20 @@
+### ✅ [DONE] B66: Drop unreachable approve-command reject fallbacks in confirm_execution
+
+> - **Note:** 2026-12-31, Review passed: both reject paths pass the run_approve_cmd reason unchanged; fallback string gone from src/ and run; subTest covers note and exit-code reasons for initial and post-edit rejects; build check and 512 tests pass; released as PATCH
+
+Problem: `run_approve_cmd()` in `src/safety.py` always returns a non-empty note for `reject` (`rejected: <note>` or `rejected by approve command (exit <rc>)`), so the `note or "rejected by RUN_BLOCK_APPROVE_CMD"` fallbacks in `confirm_execution()` (`src/ui_prompt.py`, initial check and post-edit callback) are dead code. Impact: two reason strings documented nowhere suggest a third default reason that never reaches the model.
+
+Change: in `confirm_execution()` (`src/ui_prompt.py`), pass the reason returned by `run_approve_cmd()` unchanged on reject in both the initial check and the post-edit callback, without the `"rejected by RUN_BLOCK_APPROVE_CMD"` fallback.
+
+Acceptance criteria:
+- The string `rejected by RUN_BLOCK_APPROVE_CMD` no longer appears in `src/` or the built `run`.
+- `tests/test_ui_prompt.py` covers both reject paths (initial check and post-edit) and asserts the model receives the approve-command reason (`rejected: <note>` or `rejected by approve command (exit <rc>)`).
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Bump: PATCH
+
+---
+
 ### ❌ [CANCELED] L13: Wrap the over-long fence rule line in the block rule
 
 > - **Note:** 2026-12-31, Line 35 of agents/run.md is 80 characters; the 82 count was bytes (the em dash takes three bytes), so there is no wrapping defect
@@ -496,17 +513,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] L8: Allow a right border on inline cards in full-frame mode
-
-> - **Note:** 2026-12-28, review passed: AGENTS.md allows a right border in opt-in full-frame mode and keeps the no-resize-watching rule; no release (non-shipped file)
-
-Problem: the invariant "Inline cards never draw a right border and never watch window resize" in `AGENTS.md` forbids the opt-in full-frame card mode.
-Outcome: the invariant states that inline cards have no right border in the default open mode and that the full-frame mode draws one using the terminal width at render time; inline cards still never watch window resize.
-Acceptance criteria:
-- `AGENTS.md` no longer contradicts a full-frame inline card mode and keeps the no-resize-watching rule.
-
----
-
+- ✅ [DONE] L8: Allow a right border on inline cards in full-frame mode — *2026-12-28, review passed: AGENTS.md allows a right border in opt-in full-frame mode and keeps the no-resize-watching rule; no release (non-shipped file)*
 - ✅ [DONE] B61: Theme roles for runner progress line colors — *2026-12-28, Review passed: progress lines use muted/err theme roles, plain without color, tests and build green* · depends: `F191`
 - ✅ [DONE] B60: Restore the previous SIGTSTP handler across nested alt_screen_enter calls — *2026-12-28, review passed: nested enters keep the first saved handler, outermost release restores it, tests cover nesting and unmatched release*
 - ✅ [DONE] L7: Remove the stale dialogue-choices statement from the fullscreen TUI invariant — *2026-12-28, Review pass: AGENTS.md has no dialogue mention; remaining Fullscreen TUI invariant unchanged; build check and 446 tests OK. No release: AGENTS.md is not a shipped deliverable*
