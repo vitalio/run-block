@@ -1,3 +1,26 @@
+### ✅ [DONE] F204: Default auto_append to false so existing steps show conflict card
+
+> - **Note:** 2027-01-02, Verified default auto_append=false across src/config.py, src/header.py, README.md, and tests; build check and 517 tests pass. Releasing MINOR bump.
+
+- Bump: MINOR
+
+Change the default value of the `auto_append` (`RUN_BLOCK_AUTO_APPEND`) setting in `src/config.py` from `"true"` to `"false"`. When a submitted block targets a step label that already exists, `src/runner.py` should show the interactive conflict card (`Copy existing output? [Y/n] · a(ppend)/o(verwrite)/...`) by default so users can copy existing output without re-running the step, while keeping opt-in auto-append available via `RUN_BLOCK_AUTO_APPEND=1` or `"auto_append": true`.
+
+Affected files/symbols:
+- `src/config.py` (`auto_append` setting default in the settings table)
+- `src/runner.py` (uses `auto_append_enabled()` at the conflict check)
+- `README.md` (`RUN_BLOCK_AUTO_APPEND` default documentation)
+- `tests/test_runner.py` (update/verify auto-append default and opt-in/opt-out tests)
+
+Acceptance criteria:
+- `auto_append` defaults to `"false"` (`auto_append_enabled()` returns `False` when unset).
+- Re-running an existing step label with an interactive TTY opens the conflict card instead of silently appending as the next free step.
+- Explicitly setting `RUN_BLOCK_AUTO_APPEND=1` / `true` or `"auto_append": true` in config preserves automatic appending without prompting.
+- `README.md` documents `false` as the default for `RUN_BLOCK_AUTO_APPEND`.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] B68: TestStepInterrupt SIGINT tests exceed 5s elapsed limit
 
 > - **Note:** 2027-01-02, Pass: full grace preserved on SIGINT/SIGTERM, SIGKILL retries every 0.1s until EOF without early wait/poll, stabilized tests and regression test verified (517/517 OK)
@@ -482,28 +505,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F194: Syntax-highlight scripts and bundle parts in the fullscreen log and part viewers
-
-> - **Note:** 2026-12-29, Review passed: per-token shell highlighting verified (tests, build, README); display-only, no ANSI in artifacts
-
-Problem: `highlight_raw_lines` in `src/ui_markdown.py` colors whole lines only (comment lines, status words, diffs); script text in the Input Log (`src/ui_sections.py`) and in bundle part views (`src/ui_viewers.py`) has no token-level highlighting.
-
-Outcome: shell script lines are colored per token (comments, quoted strings, `$var` / `${var}` expansions, control keywords, operators and redirects) in the Input Log and the part viewer; bundle parts get the same treatment (script parts as shell, Markdown parts through the existing Markdown/raw path).
-
-Design constraints (keep it simple):
-- One small stdlib-only, regex-based, per-line highlighter next to `highlight_raw_lines` in `src/ui_markdown.py`; colors come from `_md_style` / theme roles, no new color tables or settings.
-- No pygmentize or other external tool, no emulation of full Bash grammar; an unterminated quote simply colors to the end of the line. It is display-only and must not touch the risk-triage lexer in `src/shell_lex.py`.
-- Displayed text is unchanged: stripping ANSI from the result yields the input lines exactly; search highlighting and wrapping in `src/ui_pager.py` keep working on the colored lines.
-- No ANSI escapes reach `<step>/out`, clipboard copies, or `tool_result` payloads; no color when colors are disabled.
-
-Acceptance criteria:
-- Unit tests in `tests/test_ui_markdown.py` cover each token kind, ANSI-stripped identity, and the no-color path; a test in `tests/test_ui_viewers.py` or `tests/test_ui_sections.py` covers a bundle script part.
-- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-- `README.md` mentions the highlighting where the log views are described.
-- Bump: MINOR
-
----
-
+- ✅ [DONE] F194: Syntax-highlight scripts and bundle parts in the fullscreen log and part viewers — *2026-12-29, Review passed: per-token shell highlighting verified (tests, build, README); display-only, no ANSI in artifacts*
 - ✅ [DONE] D16: Record the interrupted step outcome in the JSON runner contract ADR — *2026-12-28, ADR 0005 records the interrupted outcome for headless --json and --json-out; card cancellation stays not-run / aborted*
 - ✅ [DONE] L9: Record the step interruption invariant in AGENTS.md — *2026-12-28, Review passed: interruption invariant in AGENTS.md matches F193 (interrupted outcome, output kept, END STEP and JSON handoff); no contradicting statements; build check and 469 tests pass. No release: agent rules only* · depends: `F193`, `B64`
 - ✅ [DONE] B64: Move test classes placed after the __main__ guard — *2026-12-28, Review passed: trailing test classes now above the __main__ guard, inspect stats test folded into TestInspectCmd; 469 tests pass. No release: test-only change*
