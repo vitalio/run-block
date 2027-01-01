@@ -1,3 +1,51 @@
+### ✅ [DONE] F203: Export non-interactive editor and prompt defaults to step environments
+
+> - **Depends on:** `F202`
+> - **Note:** 2027-01-01, review pass: defaults injected before scrub_child_env in all modes; opt-out and operator values covered by tests
+
+Inject the child environment defaults from `docs/adr/0007-non-interactive-step-execution.md` before `scrub_child_env`: `GIT_EDITOR`/`GIT_SEQUENCE_EDITOR=true`, `EDITOR`/`VISUAL=false` (setting `RUN_BLOCK_STEP_EDITOR`), and `GIT_TERMINAL_PROMPT=0`, `DEBIAN_FRONTEND=noninteractive`, `PIP_NO_INPUT=1`, `GIT_SSH_COMMAND="ssh -o BatchMode=yes"` (setting `RUN_BLOCK_STEP_PROMPTS`; operator-exported values win; SSH default only when `GIT_SSH_COMMAND` and `GIT_SSH` are unset).
+
+Acceptance criteria:
+- A step sees the defaults in every sandbox mode, including `off`, and in TUI, `--headless`, and `--json` runs (tests).
+- `inherit`/`off` leaves the parent environment untouched (tests).
+- An operator-exported value is not overwritten for the prompt variables (tests).
+- Verification commands from `AGENTS.md` pass.
+
+- Bump: MINOR
+
+---
+
+### ✅ [DONE] F202: Add RUN_BLOCK_STEP_EDITOR and RUN_BLOCK_STEP_PROMPTS settings
+
+> - **Note:** 2027-01-01, review pass: settings resolved via table, documented in help and README, not in project allowlist
+
+Add the two settings from `docs/adr/0007-non-interactive-step-execution.md` (points 2-4): values `on` (default) and `off`/`inherit`, normal `env > user config > default` precedence, not in the project allowlist.
+
+Acceptance criteria:
+- Both settings are resolved through the settings table, listed in the `--help` tables and in the `README.md` Environment reference.
+- Project `.run-block.json` cannot set either one (test).
+- Verification commands from `AGENTS.md` pass.
+
+- Bump: MINOR
+
+---
+
+### ✅ [DONE] F201: Give every step /dev/null as stdin in all modes
+
+> - **Note:** 2027-01-01, review pass: stdin is /dev/null on PTY, headless and json paths; no /dev/tty opened by executor
+
+Implement point 1 of `docs/adr/0007-non-interactive-step-execution.md`: the child always gets `subprocess.DEVNULL` as `stdin`; the PTY stays for output only and the runner stops opening `/dev/tty` for the child.
+
+Acceptance criteria:
+- A step on a TTY, with `--headless`, and with `--json` reads EOF from `stdin` (tests cover each path).
+- No `/dev/tty` handle is opened or leaked by the step executor.
+- Interrupt handling and terminal foreground behavior are unchanged.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Bump: MINOR
+
+---
+
 ### ✅ [DONE] D17: Design non-interactive step execution (F201)
 
 > - **Note:** 2027-01-01, Decision recorded in docs/adr/0007-non-interactive-step-execution.md; implementation split into F201, F202, F203, L14
@@ -457,89 +505,9 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] B64: Move test classes placed after the __main__ guard
-
-> - **Note:** 2026-12-28, Review passed: trailing test classes now above the __main__ guard, inspect stats test folded into TestInspectCmd; 469 tests pass. No release: test-only change
-
-tests/test_runner.py (TestStepInterrupt), tests/test_session_meta.py (TestStepOutcomes) and tests/test_inspect_cmd.py (TestInterruptedStats) are defined after the `if __name__ == "__main__"` block, so they are skipped when a file is run directly. Move them above the guard; fold the inspect stats test into the existing suite class.
-
----
-
-### ✅ [DONE] F193: Interrupt a running step on SIGINT without losing the captured output
-
-> - **Note:** 2026-12-28, review passed: SIGINT ladder, interrupted outcome, JSON and END STEP behavior verified; build and 469 tests pass
-
-Problem: a tool bridge stops a hung step by sending SIGINT only to the `run`
-process of the step, not to the terminal process group. The step child is
-spawned by `subprocess.Popen` in `_StepExecution` (`src/runner.py`) without its
-own process group, so its processes get no signal. With `--json-out` only
-`KeyboardInterrupt` is caught (`src/json_api.py`), and the document records
-`aborted` without the execution result.
-
-Required behavior:
-- The step runs in its own process group. While the step runs, that group is
-  the terminal foreground group (`tcsetpgrp`) when the child inherits the TTY,
-  so steps reading the terminal do not get `SIGTTIN`; the terminal foreground
-  is handed back to `run` after the step.
-- On the first SIGINT during execution `run` sends SIGINT to the step group,
-  then after the grace period SIGTERM, then after the same period SIGKILL. A
-  second SIGINT skips the grace period.
-- Grace period setting `interrupt_grace_ms` / `RUN_BLOCK_INTERRUPT_GRACE_MS`
-  in `_SETTING_SPECS` (`src/config.py`): non-negative integer, one canonical
-  default of 3000; `0` means SIGKILL immediately. It is not added to
-  `PROJECT_SETTING_ALLOWLIST` (a project `.run-block.json` cannot set it).
-- New step outcome `interrupted` (exit code 130) in `STEP_OUTCOMES`
-  (`src/session_meta.py`), distinct from `failed` and `aborted`. It is recorded
-  when `run` received SIGINT during execution or the step ended by SIGINT.
-  Stats, `inspect_cmd.py`, `fix.py`, `ui_layout.py`, and `ui_ribbon.py` show it.
-- `END STEP` shows the output captured so far and is confirmed as usual;
-  `auto_confirm_end_bytes` never auto-confirms an interrupted step.
-- `--json-out` and `--json` carry `outcome: "interrupted"` and the captured
-  output (`step_result_doc` in `src/json_api.py`).
-- SIGINT at `START STEP` or the reopen card cancels as Ctrl+C does today
-  (`not-run`). SIGINT at `END STEP` confirms the handoff like Enter.
-- `--help` (`src/header.py`) and `README.md` (options and settings tables)
-  document the SIGINT behavior, the grace setting, and the process-group
-  limitation (processes that call `setsid` leave the group).
-
-Acceptance criteria:
-- A step `sleep 300` run interactively with `--json-out` stops within the
-  grace period after `kill -INT <run pid>`; no `sleep` process survives,
-  `END STEP` shows, and the JSON has `outcome: "interrupted"` and the output.
-- The same holds with `--headless --json`, without the card.
-- A second SIGINT skips the grace period; `interrupt_grace_ms=0` kills at once.
-- A step reading the inherited terminal still works interactively.
-- Unit tests cover the outcome, the JSON documents, the END STEP auto-confirm
-  exclusion, and the allowlist exclusion, using a small grace value.
-- `python3 build.py && python3 build.py --check` and
-  `python3 -m unittest discover -s tests` pass.
-
-- Bump: MINOR
-
----
-
-### ✅ [DONE] B63: Render prompt.md on NOT RUN and SYNTAX ERROR inline cards
-
-> - **Note:** 2026-12-28, review passed: prompt section and stats shared via helper on NOT RUN/SYNTAX ERROR cards; tests and build check pass
-
-Problem: only the END STEP inline card body (`_build_end_step_lines` in `src/ui.py`) renders the step Prompt section and counts `prompt.md` in its stats; NOT RUN and SYNTAX ERROR cards (built in `src/runner.py` with `extra_lines`, sourced from `<step>/error` and `<step>/out`) now let `p` edit `<step>/prompt.md` and send it with the copied output, but the card shows neither the prompt text nor its size. Impact: the operator cannot see what will be sent with the output without opening the editor or the fullscreen view.
-
-Outcome: when `<step>/prompt.md` is non-empty, NOT RUN and SYNTAX ERROR inline cards include the prompt size in their `Stats:` line and show a `Prompt (<stats>):` section with a text preview after the detail lines, matching END STEP.
-
-Affected: `build_box_body_lines` in `src/ui.py` (reuse a shared helper with `_build_end_step_lines` instead of duplicating the prompt rendering; `step_prompt_path` already resolves both `out` and `error`).
-
-Acceptance criteria:
-- NOT RUN and SYNTAX ERROR cards with a non-empty `prompt.md` show the Prompt section and count the prompt in `Stats:`.
-- With an empty or missing `prompt.md`, both cards render exactly as before.
-- After editing the prompt via `p`, the redrawn card shows the updated prompt text.
-- `<step>/out` and clipboard copies stay free of ANSI escapes.
-- Tests in `tests/test_ui.py` and `tests/test_ui_prompt.py` cover the cases above.
-- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
-- Bump: PATCH
-
----
-
+- ✅ [DONE] B64: Move test classes placed after the __main__ guard — *2026-12-28, Review passed: trailing test classes now above the __main__ guard, inspect stats test folded into TestInspectCmd; 469 tests pass. No release: test-only change*
+- ✅ [DONE] F193: Interrupt a running step on SIGINT without losing the captured output — *2026-12-28, review passed: SIGINT ladder, interrupted outcome, JSON and END STEP behavior verified; build and 469 tests pass*
+- ✅ [DONE] B63: Render prompt.md on NOT RUN and SYNTAX ERROR inline cards — *2026-12-28, review passed: prompt section and stats shared via helper on NOT RUN/SYNTAX ERROR cards; tests and build check pass*
 - ✅ [DONE] B62: Make p edit the existing prompt on START SESSION and step cards instead of appending — *2026-12-28, review passed: p edits the root user Prompt part in place and step result cards edit prompt.md; build, check and 455 tests pass*
 - ✅ [DONE] F192: Add full-frame mode for inline cards via card_frame setting — *2026-12-28, review passed: card_frame full/open verified, tests and build check pass* · depends: `L8`, `D15`
 - ✅ [DONE] D15: Revise ADR 0004 inline card layout for the opt-in full-frame mode — *2026-12-28, ADR 0004 inline cards section keeps open-right default, records opt-in full-frame mode, still rejects resize watching* · depends: `L8`
