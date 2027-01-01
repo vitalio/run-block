@@ -1047,7 +1047,6 @@ class _StepExecution:
         self.pi_warn_line = ""
         self.pre_run_cmd = get_session_pre_run(self.sdir)
         self.post_run_cmd = get_session_post_run(self.sdir)
-        self._tty_in = None
         self._tmp_progress: Path | None = None
         self._bundle_snapshot: bytes | None = None
         self.interrupt_count = 0
@@ -1068,11 +1067,6 @@ class _StepExecution:
             sys.stdout.write(text)
             sys.stdout.flush()
 
-    def _close_tty_in(self) -> None:
-        if self._tty_in is not None:
-            self._tty_in.close()
-            self._tty_in = None
-
     def _open_pty(self) -> tuple[int | None, int | None]:
         if not HAS_PTY:
             return None, None
@@ -1081,7 +1075,6 @@ class _StepExecution:
         master_fd: int | None = None
         slave_fd: int | None = None
         try:
-            self._tty_in = open("/dev/tty", "rb", buffering=0)
             master_fd, slave_fd = pty.openpty()
             attrs = termios.tcgetattr(slave_fd)
             attrs[1] &= ~termios.ONLCR
@@ -1091,7 +1084,6 @@ class _StepExecution:
             for fd in (master_fd, slave_fd):
                 if fd is not None:
                     os.close(fd)
-            self._close_tty_in()
             return None, None
 
     def start(self) -> None:
@@ -1156,12 +1148,11 @@ class _StepExecution:
         preexec = None if take_terminal is None else _preexec
         self.started = time.monotonic()
         if master_fd is not None and slave_fd is not None:
-            child_stdin = self._tty_in if self._tty_in is not None else slave_fd
             try:
                 self.proc = subprocess.Popen(
                     exec_cmd,
                     cwd=self.work_dir,
-                    stdin=child_stdin,
+                    stdin=subprocess.DEVNULL,
                     stdout=slave_fd,
                     stderr=slave_fd,
                     env=child_env,
@@ -1464,7 +1455,7 @@ class _StepExecution:
         return rc
 
     def close(self) -> None:
-        """Release the output descriptor, the terminal stdin handle, and the instrumented script copy."""
+        """Release the output descriptor and the instrumented script copy."""
         self._release_interrupt_handling()
         if self.fd is not None:
             try:
@@ -1473,7 +1464,6 @@ class _StepExecution:
                 pass
             self.fd = None
         self.eof = True
-        self._close_tty_in()
         if self._tmp_progress is not None:
             self._tmp_progress.unlink(missing_ok=True)
             self._tmp_progress = None

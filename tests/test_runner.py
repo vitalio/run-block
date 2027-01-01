@@ -1848,6 +1848,58 @@ class TestStepInterrupt(RunBlockTestCase):
         self.assertNotEqual(int(pgids[0]), os.getpgrp())
 
 
+class TestStepStdin(RunBlockTestCase):
+    """Every step reads EOF from stdin and the executor never opens /dev/tty for the child."""
+
+    PROBE = 'if read -r line; then echo "STDIN=data"; else echo "STDIN=eof"; fi\n'
+
+    def _run_probe(self, *, tty, env=None):
+        sdir = self.mod.start_session("s1")
+        step_dir = sdir / "1"
+        step_dir.mkdir()
+        script = step_dir / "block.sh"
+        script.write_text(self.PROBE, encoding="utf-8")
+        opened: list[str] = []
+        real_open = open
+
+        def spy_open(file, *a, **k):
+            opened.append(str(file))
+            return real_open(file, *a, **k)
+
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: tty  # type: ignore[method-assign]
+        mod = self.mod
+        patches = [
+            unittest.mock.patch.dict(os.environ, env or {}),
+            unittest.mock.patch("builtins.open", spy_open),
+            unittest.mock.patch.object(mod.sys, "stdout", fake_stdout),
+        ]
+        if tty:
+            patches += [
+                unittest.mock.patch.object(mod, "no_clipboard", return_value=False),
+                unittest.mock.patch.object(mod, "confirm_execution", return_value=(True, "")),
+                unittest.mock.patch.object(mod.shutil, "get_terminal_size", return_value=os.terminal_size((100, 30))),
+            ]
+        with contextlib.ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
+            rc = mod.run_script("s1/1", script, step_dir / "out", auto_yes=True)
+        self.assertEqual(rc, 0)
+        with real_open(step_dir / "out", encoding="utf-8") as fh:
+            return fh.read(), opened
+
+    def test_pty_step_reads_eof_without_opening_dev_tty(self):
+        out, opened = self._run_probe(tty=True)
+        self.assertIn("STDIN=eof", out)
+        self.assertNotIn("/dev/tty", opened)
+
+    def test_headless_step_reads_eof(self):
+        # --json steps share the headless execution path.
+        out, opened = self._run_probe(tty=False, env={"RUN_BLOCK_HEADLESS": "1"})
+        self.assertIn("STDIN=eof", out)
+        self.assertNotIn("/dev/tty", opened)
+
+
 class _KeepOpenTty(io.StringIO):
     def close(self):
         self.flush()

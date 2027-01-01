@@ -13,6 +13,22 @@ Acceptance criteria:
 
 ---
 
+### 🔎 [REVIEW] F201: Give every step /dev/null as stdin in all modes
+
+> - **Note:** Steps always get /dev/null as stdin; executor no longer opens /dev/tty for the child
+
+Implement point 1 of `docs/adr/0007-non-interactive-step-execution.md`: the child always gets `subprocess.DEVNULL` as `stdin`; the PTY stays for output only and the runner stops opening `/dev/tty` for the child.
+
+Acceptance criteria:
+- A step on a TTY, with `--headless`, and with `--json` reads EOF from `stdin` (tests cover each path).
+- No `/dev/tty` handle is opened or leaked by the step executor.
+- Interrupt handling and terminal foreground behavior are unchanged.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Bump: MINOR
+
+---
+
 ### 🔎 [REVIEW] F203: Export non-interactive editor and prompt defaults to step environments
 
 > - **Depends on:** `F202`
@@ -25,20 +41,6 @@ Acceptance criteria:
 - `inherit`/`off` leaves the parent environment untouched (tests).
 - An operator-exported value is not overwritten for the prompt variables (tests).
 - Verification commands from `AGENTS.md` pass.
-
-- Bump: MINOR
-
----
-
-### 🎯 [NEXT] F201: Give every step /dev/null as stdin in all modes
-
-Implement point 1 of `docs/adr/0007-non-interactive-step-execution.md`: the child always gets `subprocess.DEVNULL` as `stdin`; the PTY stays for output only and the runner stops opening `/dev/tty` for the child.
-
-Acceptance criteria:
-- A step on a TTY, with `--headless`, and with `--json` reads EOF from `stdin` (tests cover each path).
-- No `/dev/tty` handle is opened or leaked by the step executor.
-- Interrupt handling and terminal foreground behavior are unchanged.
-- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
 - Bump: MINOR
 
