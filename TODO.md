@@ -1,50 +1,53 @@
-### 🎯 [NEXT] D17: Design non-interactive step execution (F201)
+### 🎯 [NEXT] F201: Give every step /dev/null as stdin in all modes
 
-Goal: decide which measures of F201 to adopt so that a step never waits for user input, and record the decision in `docs/adr/`.
-
-Questions to settle, one at a time:
-- `/dev/null` as `stdin` for every step in all modes, and its effect on commands that read from the terminal.
-- Non-interactive `EDITOR`, `VISUAL`, `GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`, following the `RUN_BLOCK_PAGER` pattern, including an opt-out.
-- `GIT_TERMINAL_PROMPT=0`, SSH batch mode for Git, `DEBIAN_FRONTEND=noninteractive`, `PIP_NO_INPUT=1`.
-- Interaction with the nested-run guard, the sandbox environment scrubbing, and `--headless` / `--json` behavior.
+Implement point 1 of `docs/adr/0007-non-interactive-step-execution.md`: the child always gets `subprocess.DEVNULL` as `stdin`; the PTY stays for output only and the runner stops opening `/dev/tty` for the child.
 
 Acceptance criteria:
-- An ADR `docs/adr/NNNN-<slug>.md` records context, decision, rejected alternatives, and consequences.
-- F201 is broken down into `F` tasks for the code changes and a dependent `L` task for the `agents/run.md` and `agents/run-api.md` item.
+- A step on a TTY, with `--headless`, and with `--json` reads EOF from `stdin` (tests cover each path).
+- No `/dev/tty` handle is opened or leaked by the step executor.
+- Interrupt handling and terminal foreground behavior are unchanged.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+- Bump: MINOR
 
 ---
 
-### ⚪ [NEW] F201: Make step execution non-interactive so steps never wait for user input
+### 🎯 [NEXT] F202: Add RUN_BLOCK_STEP_EDITOR and RUN_BLOCK_STEP_PROMPTS settings
 
-> - **Depends on:** `D17`
+Add the two settings from `docs/adr/0007-non-interactive-step-execution.md` (points 2-4): values `on` (default) and `off`/`inherit`, normal `env > user config > default` precedence, not in the project allowlist.
 
-Problem: on a TTY a step inherits the operator terminal as `stdin`, while
-`--headless` and `--json` steps get `/dev/null`. Interactive commands (an
-observed case: a model started `sqlite3` as an interactive REPL; also
-editors and credential or confirmation prompts) hang on a TTY until the
-operator interrupts them, and exit silently on EOF without a TTY. Steps
-have no timeout, and the model never sees the prompt it is waiting on.
-
-Principle: a step never receives user input and always runs autonomously.
-
-Candidate measures (the planner confirms or rejects each one):
-- Give every step `/dev/null` as `stdin` in all modes.
-- Export non-interactive `EDITOR`, `VISUAL`, `GIT_EDITOR`, and
-  `GIT_SEQUENCE_EDITOR` to child steps, following the `RUN_BLOCK_PAGER`
-  pattern (including an opt-out).
-- Export `GIT_TERMINAL_PROMPT=0`, an SSH batch mode for Git, and
-  `DEBIAN_FRONTEND=noninteractive` and `PIP_NO_INPUT=1` to child steps.
-
-Rejected alternatives: a safety scanner finding for bare REPL invocations
-(a growing heuristic list), a step timeout or idle watchdog (cannot tell
-waiting for input from long computation on a PTY), and `CI=1` (changes
-tool and test behavior beyond input handling).
-
-Outcome: a breakdown into `F` tasks for the code changes and a dependent
-`L` task for a short item in `agents/run.md` and `agents/run-api.md` that
-matches the implemented behavior.
+Acceptance criteria:
+- Both settings are resolved through the settings table, listed in the `--help` tables and in the `README.md` Environment reference.
+- Project `.run-block.json` cannot set either one (test).
+- Verification commands from `AGENTS.md` pass.
 
 - Bump: MINOR
+
+---
+
+### 🎯 [NEXT] F203: Export non-interactive editor and prompt defaults to step environments
+
+> - **Depends on:** `F202`
+
+Inject the child environment defaults from `docs/adr/0007-non-interactive-step-execution.md` before `scrub_child_env`: `GIT_EDITOR`/`GIT_SEQUENCE_EDITOR=true`, `EDITOR`/`VISUAL=false` (setting `RUN_BLOCK_STEP_EDITOR`), and `GIT_TERMINAL_PROMPT=0`, `DEBIAN_FRONTEND=noninteractive`, `PIP_NO_INPUT=1`, `GIT_SSH_COMMAND="ssh -o BatchMode=yes"` (setting `RUN_BLOCK_STEP_PROMPTS`; operator-exported values win; SSH default only when `GIT_SSH_COMMAND` and `GIT_SSH` are unset).
+
+Acceptance criteria:
+- A step sees the defaults in every sandbox mode, including `off`, and in TUI, `--headless`, and `--json` runs (tests).
+- `inherit`/`off` leaves the parent environment untouched (tests).
+- An operator-exported value is not overwritten for the prompt variables (tests).
+- Verification commands from `AGENTS.md` pass.
+
+- Bump: MINOR
+
+---
+
+### 🎯 [NEXT] L14: Document non-interactive steps in embedded run rules
+
+> - **Depends on:** `F201`, `F203`
+
+Add one short item to `agents/run.md` and `agents/run-api.md` matching `docs/adr/0007-non-interactive-step-execution.md`: a step has no input (`stdin` is empty), interactive programs get EOF and usually exit silently with status `0`, so call them in a non-interactive form (`sqlite3 db "SQL"`, `python3 -c`, `python3 file.py`); editors and credential prompts fail or are skipped. Keep both files aligned per `AGENTS.md`.
+
+- Bump: PATCH
 
 ---
 

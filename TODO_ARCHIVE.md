@@ -1,3 +1,21 @@
+### ✅ [DONE] D17: Design non-interactive step execution (F201)
+
+> - **Note:** 2027-01-01, Decision recorded in docs/adr/0007-non-interactive-step-execution.md; implementation split into F201, F202, F203, L14
+
+Goal: decide which measures of F201 to adopt so that a step never waits for user input, and record the decision in `docs/adr/`.
+
+Questions to settle, one at a time:
+- `/dev/null` as `stdin` for every step in all modes, and its effect on commands that read from the terminal.
+- Non-interactive `EDITOR`, `VISUAL`, `GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`, following the `RUN_BLOCK_PAGER` pattern, including an opt-out.
+- `GIT_TERMINAL_PROMPT=0`, SSH batch mode for Git, `DEBIAN_FRONTEND=noninteractive`, `PIP_NO_INPUT=1`.
+- Interaction with the nested-run guard, the sandbox environment scrubbing, and `--headless` / `--json` behavior.
+
+Acceptance criteria:
+- An ADR `docs/adr/NNNN-<slug>.md` records context, decision, rejected alternatives, and consequences.
+- F201 is broken down into `F` tasks for the code changes and a dependent `L` task for the `agents/run.md` and `agents/run-api.md` item.
+
+---
+
 ### ✅ [DONE] B67: Align the renumbered-step note with the continue-from rule
 
 > - **Note:** 2027-01-01, review passed: note wording aligned in src and tests, build and 512 tests pass
@@ -522,26 +540,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] B62: Make p edit the existing prompt on START SESSION and step cards instead of appending
-
-> - **Note:** 2026-12-28, review passed: p edits the root user Prompt part in place and step result cards edit prompt.md; build, check and 455 tests pass
-
-- Problem: on `START SESSION`, `NOT RUN`, and `SYNTAX ERROR` (inline cards and the fullscreen view) `p` opens an empty temporary file and appends the saved text — into the root `Prompt` part of `<session>/0` for `START SESSION`, into `<step>/out` for step cards — so the current prompt can never be edited and each press stacks more text.
-- `START SESSION` (inline card and fullscreen `Step 0`): `p` opens the editor prefilled with the current text of the trailing root user `Prompt` part; the saved text replaces that part's content in `<session>/0` and `0.raw`; an empty save removes the part; an unchanged save writes nothing; the `0.orig` backup is still written once. Upstream (non-user) `Prompt` parts are neither edited nor shown in the editor.
-- `END STEP`, `NOT RUN`, `SYNTAX ERROR` (inline, fullscreen, and the head card reopened after `run -i`): `p` always edits `<step>/prompt.md` (create, edit, remove on empty save); `<step>/out` is never modified; clipboard copy and model handoff on all these cards send `out` plus `prompt.md`.
-- Keep the create/edit/remove-on-empty `prompt.md` logic in one function (currently duplicated in `edit_step_prompt` and `_edit_step_prompt_file`).
-- Affected: `src/ui_prompt.py` (`_prompt_append_text`, `append_note_to_file`, `edit_step_prompt`, `offer_clipboard_copy`, `is_end_box` checks), `src/ui_artifacts.py` (`_prompt_artifact`), `src/ui_sections.py` (`_edit_step_prompt_file`), `src/bundle_parse.py` (read/replace of the root user `Prompt` part next to `inject_embedded_prompt`), `README.md` (`p` rows in Prompt Action Keys and the card table).
-- Bump: PATCH
-
-Acceptance criteria:
-- After saving a prompt on `START SESSION`, pressing `p` again shows the same text; the edited text replaces the previous one instead of being appended (tests for boundary-framed and plain bundles).
-- An empty save removes the user `Prompt` part; upstream parts stay unchanged.
-- On `NOT RUN` and `SYNTAX ERROR`, `p` edits `prompt.md`, `out` stays byte-identical, and the copied payload includes `prompt.md`.
-- `README.md` describes the new behavior.
-- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
+- ✅ [DONE] B62: Make p edit the existing prompt on START SESSION and step cards instead of appending — *2026-12-28, review passed: p edits the root user Prompt part in place and step result cards edit prompt.md; build, check and 455 tests pass*
 - ✅ [DONE] F192: Add full-frame mode for inline cards via card_frame setting — *2026-12-28, review passed: card_frame full/open verified, tests and build check pass* · depends: `L8`, `D15`
 - ✅ [DONE] D15: Revise ADR 0004 inline card layout for the opt-in full-frame mode — *2026-12-28, ADR 0004 inline cards section keeps open-right default, records opt-in full-frame mode, still rejects resize watching* · depends: `L8`
 - ✅ [DONE] L8: Allow a right border on inline cards in full-frame mode — *2026-12-28, review passed: AGENTS.md allows a right border in opt-in full-frame mode and keeps the no-resize-watching rule; no release (non-shipped file)*
