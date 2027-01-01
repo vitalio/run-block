@@ -100,7 +100,6 @@ class RunBlockTestCase(unittest.TestCase):
         if sys.argv:
             sys.argv[0] = str(SCRIPT)
         os.environ["RUN_BLOCK_NO_CLIPBOARD"] = "1"
-        os.environ["RUN_BLOCK_AUTO_APPEND"] = "0"  # keep the Append / Overwrite dialogue unless a test opts in
         os.environ["NO_COLOR"] = "1"
         os.environ.pop("COLORTERM", None)  # theme colors resolve to the deterministic 16-color fallback
         os.environ["TERM"] = "xterm"

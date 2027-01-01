@@ -1,26 +1,3 @@
-### 🔵 [WIP] F204: Default auto_append to false so existing steps show conflict card
-
-> - **Note:** Implemented default auto_append=false across src/config.py, src/header.py, README.md, tests/helpers.py, tests/test_config.py, and tests/test_runner.py; rebuilt and checked run. Awaiting decision on unrelated TestStepInterrupt failures (reproduced with RUN_BLOCK_AUTO_APPEND=0) before install/commit/REVIEW handoff.
-
-- Bump: MINOR
-
-Change the default value of the `auto_append` (`RUN_BLOCK_AUTO_APPEND`) setting in `src/config.py` from `"true"` to `"false"`. When a submitted block targets a step label that already exists, `src/runner.py` should show the interactive conflict card (`Copy existing output? [Y/n] · a(ppend)/o(verwrite)/...`) by default so users can copy existing output without re-running the step, while keeping opt-in auto-append available via `RUN_BLOCK_AUTO_APPEND=1` or `"auto_append": true`.
-
-Affected files/symbols:
-- `src/config.py` (`auto_append` setting default in the settings table)
-- `src/runner.py` (uses `auto_append_enabled()` at the conflict check)
-- `README.md` (`RUN_BLOCK_AUTO_APPEND` default documentation)
-- `tests/test_runner.py` (update/verify auto-append default and opt-in/opt-out tests)
-
-Acceptance criteria:
-- `auto_append` defaults to `"false"` (`auto_append_enabled()` returns `False` when unset).
-- Re-running an existing step label with an interactive TTY opens the conflict card instead of silently appending as the next free step.
-- Explicitly setting `RUN_BLOCK_AUTO_APPEND=1` / `true` or `"auto_append": true` in config preserves automatic appending without prompting.
-- `README.md` documents `false` as the default for `RUN_BLOCK_AUTO_APPEND`.
-- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🔎 [REVIEW] B68: TestStepInterrupt SIGINT tests exceed 5s elapsed limit
 
 > - **Note:** Keep full grace on SIGINT/SIGTERM, retry SIGKILL every 0.1s until EOF without early wait, and stabilize TestStepInterrupt SIGINT tests with regression test
@@ -49,6 +26,29 @@ Acceptance criteria:
 - `self.proc` is not reaped (`wait()` / `poll()`) while `killpg` retries may still be sent for `self.proc.pid`.
 - `test_sigint_to_run_stops_the_step_group_and_keeps_output` and `test_signal_ladder_escalates_past_ignored_signals` trigger `SIGINT` after the target child is running and pass consistently within their elapsed bounds.
 - A unit test covers a descendant surviving the initial `SIGKILL` (or simulated re-signal path) and confirms the step finishes as `interrupted` with exit code `130` promptly.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
+### 🔎 [REVIEW] F204: Default auto_append to false so existing steps show conflict card
+
+> - **Note:** Default auto_append to false in config, help, README, and tests; rebuilt and verified after B68 fix.
+
+- Bump: MINOR
+
+Change the default value of the `auto_append` (`RUN_BLOCK_AUTO_APPEND`) setting in `src/config.py` from `"true"` to `"false"`. When a submitted block targets a step label that already exists, `src/runner.py` should show the interactive conflict card (`Copy existing output? [Y/n] · a(ppend)/o(verwrite)/...`) by default so users can copy existing output without re-running the step, while keeping opt-in auto-append available via `RUN_BLOCK_AUTO_APPEND=1` or `"auto_append": true`.
+
+Affected files/symbols:
+- `src/config.py` (`auto_append` setting default in the settings table)
+- `src/runner.py` (uses `auto_append_enabled()` at the conflict check)
+- `README.md` (`RUN_BLOCK_AUTO_APPEND` default documentation)
+- `tests/test_runner.py` (update/verify auto-append default and opt-in/opt-out tests)
+
+Acceptance criteria:
+- `auto_append` defaults to `"false"` (`auto_append_enabled()` returns `False` when unset).
+- Re-running an existing step label with an interactive TTY opens the conflict card instead of silently appending as the next free step.
+- Explicitly setting `RUN_BLOCK_AUTO_APPEND=1` / `true` or `"auto_append": true` in config preserves automatic appending without prompting.
+- `README.md` documents `false` as the default for `RUN_BLOCK_AUTO_APPEND`.
 - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
 
 ---

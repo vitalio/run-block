@@ -45,6 +45,17 @@ class TestConfigSettings(RunBlockTestCase):
         os.environ["RUN_BLOCK_AUTO_ARCHIVE"] = "1"
         self.assertEqual(self.mod.get_setting("auto_archive"), ("true", "env"))
         self.assertTrue(self.mod.auto_archive_enabled())
+        self.assertEqual(self.mod.get_setting("auto_append"), ("false", "default"))
+        self.assertFalse(self.mod.auto_append_enabled())
+        self._write_json(self.proj / ".run-block.json", {"pager": "more", "auto_archive": False, "auto_append": True})
+        self.assertEqual(self.mod.get_setting("auto_append"), ("true", "project"))
+        self.assertTrue(self.mod.auto_append_enabled())
+        os.environ["RUN_BLOCK_AUTO_APPEND"] = "0"
+        self.assertEqual(self.mod.get_setting("auto_append"), ("false", "env"))
+        self.assertFalse(self.mod.auto_append_enabled())
+        os.environ["RUN_BLOCK_AUTO_APPEND"] = "1"
+        self.assertEqual(self.mod.get_setting("auto_append"), ("true", "env"))
+        self.assertTrue(self.mod.auto_append_enabled())
         os.environ["RUN_BLOCK_PAGER"] = "most"
         self.assertEqual(self.mod.get_setting("pager"), ("most", "env"))
         os.environ["RUN_BLOCK_MAX_FIX_ATTEMPTS"] = "bogus"

@@ -158,7 +158,7 @@ variables override `.run-block.json` and `config.json` values:
 | `RUN_BLOCK_MAX_FIX_ATTEMPTS` | `2` | Max consecutive failed `--fix` attempts per base step before requiring `<session>/<step+1>` |
 | `RUN_BLOCK_MAX_STATE_MB` | `100` | Warn on `stderr` when total session state size exceeds this threshold in MB (`0` disables) |
 | `RUN_BLOCK_AUTO_ARCHIVE` | `true` | Automatically pack completed sessions into `<base_dir>/archive/<session>.tar.gz` upon `run --done`, `[<session>] DONE` replies, or exiting the fullscreen TUI after completion (`0`/`false` disables; also `auto_archive` in `config.json` / `.run-block.json`) |
-| `RUN_BLOCK_AUTO_APPEND` | `true` | When a block targets a step label that already exists (reopened session), append it as the next free step without asking; `0`/`false` restores the Append / Overwrite dialogue and the `NOT RUN` result without a TTY (also `auto_append` in `config.json` / `.run-block.json`) |
+| `RUN_BLOCK_AUTO_APPEND` | `false` | By default, when a block targets a step label that already exists, open the interactive conflict card (copy existing output, append, overwrite, or cancel) and return `NOT RUN` without a TTY; set to `1`/`true` to append as the next free step without asking (also `auto_append` in `config.json` / `.run-block.json`) |
 | `RUN_BLOCK_SHELL` | `bash` | Shell binary (`bash` or POSIX `sh`) |
 | `RUN_BLOCK_EDITOR` | `auto` | Override the external editor command for `e(dit)`, `p(rompt)`, and `m(eta)` inside `i(nfo)` (`auto` uses `VISUAL` / `EDITOR`); `+<line>` is passed to `vi`, `vim`, `nvim`, `view`, `nano`, and `emacs` |
 | `VISUAL` / `EDITOR` | `vim`/`less`/`nano` | Terminal editor/viewer for `e(dit)`, `p(rompt)`, and `m(eta)` inside `i(nfo)` |

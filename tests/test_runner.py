@@ -1238,24 +1238,36 @@ class TestStepExecution(RunBlockTestCase):
         return script, step_dir / "out"
 
     def test_auto_append_moves_conflicting_step_to_next_label_without_prompt(self):
-        sdir = self.mod.start_session("s1")
-        (sdir / "1").mkdir()
-        (sdir / "1" / "block.sh").write_text("echo old\n", encoding="utf-8")
-        for setting, expect_prompt in (("1", False), ("0", True)):
-            with self.subTest(auto_append=setting), \
-                 unittest.mock.patch.dict(os.environ, {"RUN_BLOCK_AUTO_APPEND": setting}):
+        cases: list[tuple[str | None, bool, bool]] = [
+            (None, False, True),
+            ("0", False, True),
+            ("1", False, False),
+            ("true", False, False),
+            (None, True, False),
+        ]
+        for idx, (env_val, cfg_on, expect_prompt) in enumerate(cases, 1):
+            session = f"s{idx}"
+            with self.subTest(env=env_val, config=cfg_on):
+                sdir = self.mod.start_session(session)
+                (sdir / "1").mkdir()
+                (sdir / "1" / "block.sh").write_text("echo old\n", encoding="utf-8")
+                self.mod.set_config_value("auto_append", "true" if cfg_on else "")
+                env_patch = {} if env_val is None else {"RUN_BLOCK_AUTO_APPEND": env_val}
                 fake_stdout = io.StringIO()
                 fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
                 calls: list[tuple[tuple, dict]] = []
-                with unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
+                with unittest.mock.patch.dict(os.environ, env_patch), \
+                     unittest.mock.patch.object(self.mod, "no_clipboard", return_value=False), \
                      unittest.mock.patch.object(self.mod, "_resolve_step_conflict", return_value=("cancel", "")) as resolve, \
                      unittest.mock.patch.object(self.mod, "run_script", side_effect=lambda *a, **k: calls.append((a, k)) or 0), \
                      unittest.mock.patch.object(self.mod.sys, "stdout", fake_stdout):
-                    rc = self.mod.cmd_normal("s1/1", "echo new\n")
+                    if env_val is None:
+                        os.environ.pop("RUN_BLOCK_AUTO_APPEND", None)
+                    rc = self.mod.cmd_normal(f"{session}/1", "echo new\n")
                 self.assertEqual(resolve.called, expect_prompt)
                 self.assertEqual(rc, 2 if expect_prompt else 0)
                 if not expect_prompt:
-                    self.assertEqual(calls[-1][0][0], "s1/2")
+                    self.assertEqual(calls[-1][0][0], f"{session}/2")
 
     def test_auto_append_leaves_correct_next_step_untouched(self):
         sdir = self.mod.start_session("s1")
