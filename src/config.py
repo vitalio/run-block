@@ -298,6 +298,39 @@ def _config_scalar(value: object) -> str | None:
     return None
 
 
+CHILD_EDITOR_ENV_DEFAULTS = (
+    ("GIT_EDITOR", "true"),
+    ("GIT_SEQUENCE_EDITOR", "true"),
+    ("EDITOR", "false"),
+    ("VISUAL", "false"),
+)
+CHILD_PROMPT_ENV_DEFAULTS = (
+    ("GIT_TERMINAL_PROMPT", "0"),
+    ("DEBIAN_FRONTEND", "noninteractive"),
+    ("PIP_NO_INPUT", "1"),
+)
+CHILD_SSH_COMMAND_DEFAULT = "ssh -o BatchMode=yes"
+
+
+def step_env_defaults(env: dict[str, str]) -> dict[str, str]:
+    """Non-interactive editor and prompt defaults for a child step (ADR 0007).
+
+    Editor variables override the parent; prompt variables apply only when the
+    operator has not exported them, and the SSH default only when neither
+    GIT_SSH_COMMAND nor GIT_SSH is set.
+    """
+    out: dict[str, str] = {}
+    if get_setting("step_editor")[0] != "off":
+        out.update(CHILD_EDITOR_ENV_DEFAULTS)
+    if get_setting("step_prompts")[0] != "off":
+        for key, val in CHILD_PROMPT_ENV_DEFAULTS:
+            if key not in env:
+                out[key] = val
+        if "GIT_SSH_COMMAND" not in env and "GIT_SSH" not in env:
+            out["GIT_SSH_COMMAND"] = CHILD_SSH_COMMAND_DEFAULT
+    return out
+
+
 def get_setting(key: str, prog: str | None = None) -> tuple[str, str]:
     """Returns (value, source) resolved as env > project (.run-block.json) > config (config.json) > default."""
     spec = _SETTING_SPECS.get(key)

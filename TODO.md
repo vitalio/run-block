@@ -13,6 +13,23 @@ Acceptance criteria:
 
 ---
 
+### 🔎 [REVIEW] F203: Export non-interactive editor and prompt defaults to step environments
+
+> - **Depends on:** `F202`
+> - **Note:** Defaults injected before scrub_child_env for all modes; tests added
+
+Inject the child environment defaults from `docs/adr/0007-non-interactive-step-execution.md` before `scrub_child_env`: `GIT_EDITOR`/`GIT_SEQUENCE_EDITOR=true`, `EDITOR`/`VISUAL=false` (setting `RUN_BLOCK_STEP_EDITOR`), and `GIT_TERMINAL_PROMPT=0`, `DEBIAN_FRONTEND=noninteractive`, `PIP_NO_INPUT=1`, `GIT_SSH_COMMAND="ssh -o BatchMode=yes"` (setting `RUN_BLOCK_STEP_PROMPTS`; operator-exported values win; SSH default only when `GIT_SSH_COMMAND` and `GIT_SSH` are unset).
+
+Acceptance criteria:
+- A step sees the defaults in every sandbox mode, including `off`, and in TUI, `--headless`, and `--json` runs (tests).
+- `inherit`/`off` leaves the parent environment untouched (tests).
+- An operator-exported value is not overwritten for the prompt variables (tests).
+- Verification commands from `AGENTS.md` pass.
+
+- Bump: MINOR
+
+---
+
 ### 🎯 [NEXT] F201: Give every step /dev/null as stdin in all modes
 
 Implement point 1 of `docs/adr/0007-non-interactive-step-execution.md`: the child always gets `subprocess.DEVNULL` as `stdin`; the PTY stays for output only and the runner stops opening `/dev/tty` for the child.
@@ -22,22 +39,6 @@ Acceptance criteria:
 - No `/dev/tty` handle is opened or leaked by the step executor.
 - Interrupt handling and terminal foreground behavior are unchanged.
 - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
-- Bump: MINOR
-
----
-
-### 🎯 [NEXT] F203: Export non-interactive editor and prompt defaults to step environments
-
-> - **Depends on:** `F202`
-
-Inject the child environment defaults from `docs/adr/0007-non-interactive-step-execution.md` before `scrub_child_env`: `GIT_EDITOR`/`GIT_SEQUENCE_EDITOR=true`, `EDITOR`/`VISUAL=false` (setting `RUN_BLOCK_STEP_EDITOR`), and `GIT_TERMINAL_PROMPT=0`, `DEBIAN_FRONTEND=noninteractive`, `PIP_NO_INPUT=1`, `GIT_SSH_COMMAND="ssh -o BatchMode=yes"` (setting `RUN_BLOCK_STEP_PROMPTS`; operator-exported values win; SSH default only when `GIT_SSH_COMMAND` and `GIT_SSH` are unset).
-
-Acceptance criteria:
-- A step sees the defaults in every sandbox mode, including `off`, and in TUI, `--headless`, and `--json` runs (tests).
-- `inherit`/`off` leaves the parent environment untouched (tests).
-- An operator-exported value is not overwritten for the prompt variables (tests).
-- Verification commands from `AGENTS.md` pass.
 
 - Bump: MINOR
 

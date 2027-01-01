@@ -1137,6 +1137,7 @@ class _StepExecution:
             {
                 **os.environ,
                 **pager_env,
+                **step_env_defaults(os.environ),
                 "IN_RUN_BLOCK": "1",
                 "RUN_BLOCK_PARENT_SESSION": self.sdir.name,
                 "RUN_BLOCK_PARENT_STEP": self.step_dir.name,

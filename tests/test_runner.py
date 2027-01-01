@@ -830,6 +830,72 @@ class TestRunner(RunBlockTestCase):
             self.assertEqual(self.mod.cmd_normal("spager/4", dump_script, auto_yes=True), 0)
         self.assertEqual(_extract_pagers(4), expected_passthrough)
 
+    def test_child_step_env_defaults_modes_and_overrides(self):
+        keys = (
+            "GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "EDITOR", "VISUAL",
+            "GIT_TERMINAL_PROMPT", "DEBIAN_FRONTEND", "PIP_NO_INPUT",
+            "GIT_SSH_COMMAND", "GIT_SSH",
+        )
+        dump_script = (
+            "python3 - <<'PY'\n"
+            "import json, os\n"
+            f"keys = {keys!r}\n"
+            "print('ENV_JSON=' + json.dumps({k: os.environ.get(k) for k in keys}, sort_keys=True))\n"
+            "PY\n"
+        )
+        counter = [0]
+
+        def _run(**env):
+            for k in keys + ("RUN_BLOCK_STEP_EDITOR", "RUN_BLOCK_STEP_PROMPTS", "RUN_BLOCK_SANDBOX"):
+                os.environ.pop(k, None)
+            os.environ.update(env)
+            counter[0] += 1
+            n = counter[0]
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.mod.cmd_normal(f"senv/{n}", dump_script, auto_yes=True), 0)
+            out_text = (self.tmp / "senv" / str(n) / "out").read_text(encoding="utf-8")
+            for ln in out_text.splitlines():
+                if ln.startswith("ENV_JSON="):
+                    return json.loads(ln[len("ENV_JSON="):])
+            self.fail(f"missing ENV_JSON in step {n} output:\n{out_text}")
+
+        defaults = {
+            "GIT_EDITOR": "true", "GIT_SEQUENCE_EDITOR": "true",
+            "EDITOR": "false", "VISUAL": "false",
+            "GIT_TERMINAL_PROMPT": "0", "DEBIAN_FRONTEND": "noninteractive",
+            "PIP_NO_INPUT": "1", "GIT_SSH_COMMAND": "ssh -o BatchMode=yes", "GIT_SSH": None,
+        }
+        empty = {k: None for k in keys}
+        for mode in ("off", "strict", "nonet"):
+            with self.subTest(mode=mode):
+                if mode != "off" and self.mod.detect_sandbox_backend() == "env-only":
+                    continue
+                self.assertEqual(_run(RUN_BLOCK_SANDBOX=mode, EDITOR="vim"), defaults)
+        # Operator-exported prompt values win; editor values are overridden.
+        got = _run(EDITOR="vim", GIT_TERMINAL_PROMPT="1", PIP_NO_INPUT="0",
+                   DEBIAN_FRONTEND="dialog", GIT_SSH_COMMAND="ssh -v")
+        self.assertEqual(got["EDITOR"], "false")
+        self.assertEqual(got["GIT_TERMINAL_PROMPT"], "1")
+        self.assertEqual(got["PIP_NO_INPUT"], "0")
+        self.assertEqual(got["DEBIAN_FRONTEND"], "dialog")
+        self.assertEqual(got["GIT_SSH_COMMAND"], "ssh -v")
+        # GIT_SSH set: no SSH command default.
+        got = _run(GIT_SSH="/bin/myssh")
+        self.assertIsNone(got["GIT_SSH_COMMAND"])
+        self.assertEqual(got["GIT_SSH"], "/bin/myssh")
+        # Opt-outs leave the parent environment untouched.
+        for token in ("off", "inherit"):
+            with self.subTest(token=token):
+                got = _run(RUN_BLOCK_STEP_EDITOR=token, EDITOR="vim", GIT_EDITOR="nano")
+                self.assertEqual((got["EDITOR"], got["GIT_EDITOR"]), ("vim", "nano"))
+                self.assertIsNone(got["VISUAL"])
+                self.assertEqual(got["GIT_TERMINAL_PROMPT"], "0")
+                got = _run(RUN_BLOCK_STEP_PROMPTS=token)
+                for k in ("GIT_TERMINAL_PROMPT", "DEBIAN_FRONTEND", "PIP_NO_INPUT", "GIT_SSH_COMMAND"):
+                    self.assertIsNone(got[k])
+                self.assertEqual(got["EDITOR"], "false")
+        self.assertEqual(_run(RUN_BLOCK_STEP_EDITOR="off", RUN_BLOCK_STEP_PROMPTS="off"), empty)
+
     def test_progress_command_whitespace_width_and_multiline_span_suffix(self):
         script = (
             "node -e '\n"
