@@ -1,24 +1,3 @@
-### 🔎 [REVIEW] B67: Align the renumbered-step note with the continue-from rule
-
-> - **Note:** Note tail changed to 'continue sequentially after <new>' in both places; tests updated
-
-Problem: `src/runner.py` (lines 848 and 1026) prints `Note: renumbered from <old> to <new>; continue from <new>.` while `agents/run.md` tells the model to continue sequentially from `<new+1>`. Impact: a model reading both gets contradictory guidance on the next step number after a renumbering.
-
-Decision: the note is wrong, the rule is right (`<new>` is already consumed by the executed block). Embedded rules stay unchanged.
-
-Scope:
-- Change the note tail in both places in `src/runner.py` to `continue sequentially after <new>.` (no step arithmetic, so fix labels such as `s1/1_2` and gaps such as `s154/14` -> `s154/10` stay unambiguous).
-- Update the expected note text in `tests/test_runner.py` and `tests/test_fix.py`.
-
-Acceptance criteria:
-- No `continue from <new>` wording remains in `src/` or `tests/`.
-- `python3 build.py && python3 build.py --check` passes.
-- `python3 -m unittest discover -s tests` passes.
-
-- Bump: PATCH
-
----
-
 ### 🎯 [NEXT] D17: Design non-interactive step execution (F201)
 
 Goal: decide which measures of F201 to adopt so that a step never waits for user input, and record the decision in `docs/adr/`.

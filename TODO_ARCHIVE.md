@@ -1,3 +1,24 @@
+### ✅ [DONE] B67: Align the renumbered-step note with the continue-from rule
+
+> - **Note:** 2027-01-01, review passed: note wording aligned in src and tests, build and 512 tests pass
+
+Problem: `src/runner.py` (lines 848 and 1026) prints `Note: renumbered from <old> to <new>; continue from <new>.` while `agents/run.md` tells the model to continue sequentially from `<new+1>`. Impact: a model reading both gets contradictory guidance on the next step number after a renumbering.
+
+Decision: the note is wrong, the rule is right (`<new>` is already consumed by the executed block). Embedded rules stay unchanged.
+
+Scope:
+- Change the note tail in both places in `src/runner.py` to `continue sequentially after <new>.` (no step arithmetic, so fix labels such as `s1/1_2` and gaps such as `s154/14` -> `s154/10` stay unambiguous).
+- Update the expected note text in `tests/test_runner.py` and `tests/test_fix.py`.
+
+Acceptance criteria:
+- No `continue from <new>` wording remains in `src/` or `tests/`.
+- `python3 build.py && python3 build.py --check` passes.
+- `python3 -m unittest discover -s tests` passes.
+
+- Bump: PATCH
+
+---
+
 ### ✅ [DONE] L12: Simplify the wording of the embedded execution rules
 
 > - **Depends on:** `B66`
@@ -521,22 +542,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] F192: Add full-frame mode for inline cards via card_frame setting
-
-> - **Depends on:** `L8`, `D15`
-> - **Note:** 2026-12-28, review passed: card_frame full/open verified, tests and build check pass
-
-Problem: inline cards draw only top, left and bottom rules; some frontends need a fully enclosed card.
-Outcome: a new setting `card_frame` (env `RUN_BLOCK_CARD_FRAME`, values `open` and `full`, default `open`) is registered in the settings table in `src/config.py` with env > user config > default precedence and is not accepted from the project `.run-block.json`. In `full` mode inline cards drawn in `src/ui.py` (and the matching info card in `src/ui_info.py`) get a complete frame on all four sides, with the right border placed using the terminal width at render time; no resize handling is added, and already printed cards are not redrawn. Plain `<step>/out`, clipboard copies and `tool_result` payloads stay unchanged and free of ANSI escapes. Invalid values fail explicitly like other enum settings.
-Acceptance criteria:
-- Default output of inline cards is byte-identical to the current output.
-- With `RUN_BLOCK_CARD_FRAME=full`, every row of a card has equal display width and ends with the right border, including wide characters, colored rows, clamped bodies and prompt rows.
-- The setting is listed in `README.md` configuration reference and covered by tests in `tests/test_config.py` and `tests/test_ui.py`.
-- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-- Bump: MINOR
-
----
-
+- ✅ [DONE] F192: Add full-frame mode for inline cards via card_frame setting — *2026-12-28, review passed: card_frame full/open verified, tests and build check pass* · depends: `L8`, `D15`
 - ✅ [DONE] D15: Revise ADR 0004 inline card layout for the opt-in full-frame mode — *2026-12-28, ADR 0004 inline cards section keeps open-right default, records opt-in full-frame mode, still rejects resize watching* · depends: `L8`
 - ✅ [DONE] L8: Allow a right border on inline cards in full-frame mode — *2026-12-28, review passed: AGENTS.md allows a right border in opt-in full-frame mode and keeps the no-resize-watching rule; no release (non-shipped file)*
 - ✅ [DONE] B61: Theme roles for runner progress line colors — *2026-12-28, Review passed: progress lines use muted/err theme roles, plain without color, tests and build green* · depends: `F191`
