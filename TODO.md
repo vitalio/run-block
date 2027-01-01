@@ -1,14 +1,3 @@
-### 🔎 [REVIEW] L14: Document non-interactive steps in embedded run rules
-
-> - **Depends on:** `F201`, `F203`
-> - **Note:** Added non-interactive step item to both embedded run rules
-
-Add one short item to `agents/run.md` and `agents/run-api.md` matching `docs/adr/0007-non-interactive-step-execution.md`: a step has no input (`stdin` is empty), interactive programs get EOF and usually exit silently with status `0`, so call them in a non-interactive form (`sqlite3 db "SQL"`, `python3 -c`, `python3 file.py`); editors and credential prompts fail or are skipped. Keep both files aligned per `AGENTS.md`.
-
-- Bump: PATCH
-
----
-
 ### ⚪ [NEW] D18: Design handling of deletions under /tmp in the fs-destructive risk rule
 
 Goal: decide whether the `fs-destructive` risk rule should stop asking for confirmation on deletions whose target is a temporary directory, and record the decision in `docs/adr/`.

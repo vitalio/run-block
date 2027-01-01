@@ -1,3 +1,14 @@
+### ✅ [DONE] L14: Document non-interactive steps in embedded run rules
+
+> - **Depends on:** `F201`, `F203`
+> - **Note:** 2027-01-01, Review passed: both embedded run rules carry the aligned non-interactive step item matching ADR 0007; build check and 516 tests pass
+
+Add one short item to `agents/run.md` and `agents/run-api.md` matching `docs/adr/0007-non-interactive-step-execution.md`: a step has no input (`stdin` is empty), interactive programs get EOF and usually exit silently with status `0`, so call them in a non-interactive form (`sqlite3 db "SQL"`, `python3 -c`, `python3 file.py`); editors and credential prompts fail or are skipped. Keep both files aligned per `AGENTS.md`.
+
+- Bump: PATCH
+
+---
+
 ### ✅ [DONE] F203: Export non-interactive editor and prompt defaults to step environments
 
 > - **Depends on:** `F202`
@@ -482,29 +493,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] L9: Record the step interruption invariant in AGENTS.md
-
-> - **Depends on:** `F193`, `B64`
-> - **Note:** 2026-12-28, Review passed: interruption invariant in AGENTS.md matches F193 (interrupted outcome, output kept, END STEP and JSON handoff); no contradicting statements; build check and 469 tests pass. No release: agent rules only
-
-Problem: the JSON runner contract consumed by external frontends (outcome and
-output from `--json-out`) gains an interruption path that must survive
-refactors and is not inferable from code or help output. Evidence: today with
-`--json-out` only `KeyboardInterrupt` is caught (`src/json_api.py`), and the
-document records `aborted` without the execution result.
-
-Proposed invariant (one sentence): interrupting a running step never loses the
-output captured so far, `interrupted` stays a distinct outcome (neither
-`failed` nor `aborted`), and the result of such a step reaches the handoff
-(`END STEP` interactively, the document with `--json`); cancellation before
-the step starts is not covered by it.
-
-Acceptance criteria:
-- `AGENTS.md` states the invariant consistently with F193 as implemented.
-- No other `AGENTS.md` statement contradicts it.
-
----
-
+- ✅ [DONE] L9: Record the step interruption invariant in AGENTS.md — *2026-12-28, Review passed: interruption invariant in AGENTS.md matches F193 (interrupted outcome, output kept, END STEP and JSON handoff); no contradicting statements; build check and 469 tests pass. No release: agent rules only* · depends: `F193`, `B64`
 - ✅ [DONE] B64: Move test classes placed after the __main__ guard — *2026-12-28, Review passed: trailing test classes now above the __main__ guard, inspect stats test folded into TestInspectCmd; 469 tests pass. No release: test-only change*
 - ✅ [DONE] F193: Interrupt a running step on SIGINT without losing the captured output — *2026-12-28, review passed: SIGINT ladder, interrupted outcome, JSON and END STEP behavior verified; build and 469 tests pass*
 - ✅ [DONE] B63: Render prompt.md on NOT RUN and SYNTAX ERROR inline cards — *2026-12-28, review passed: prompt section and stats shared via helper on NOT RUN/SYNTAX ERROR cards; tests and build check pass*
