@@ -34,6 +34,38 @@ Acceptance criteria:
 
 ---
 
+### ⚪ [NEW] F201: Make step execution non-interactive so steps never wait for user input
+
+Problem: on a TTY a step inherits the operator terminal as `stdin`, while
+`--headless` and `--json` steps get `/dev/null`. Interactive commands (an
+observed case: a model started `sqlite3` as an interactive REPL; also
+editors and credential or confirmation prompts) hang on a TTY until the
+operator interrupts them, and exit silently on EOF without a TTY. Steps
+have no timeout, and the model never sees the prompt it is waiting on.
+
+Principle: a step never receives user input and always runs autonomously.
+
+Candidate measures (the planner confirms or rejects each one):
+- Give every step `/dev/null` as `stdin` in all modes.
+- Export non-interactive `EDITOR`, `VISUAL`, `GIT_EDITOR`, and
+  `GIT_SEQUENCE_EDITOR` to child steps, following the `RUN_BLOCK_PAGER`
+  pattern (including an opt-out).
+- Export `GIT_TERMINAL_PROMPT=0`, an SSH batch mode for Git, and
+  `DEBIAN_FRONTEND=noninteractive` and `PIP_NO_INPUT=1` to child steps.
+
+Rejected alternatives: a safety scanner finding for bare REPL invocations
+(a growing heuristic list), a step timeout or idle watchdog (cannot tell
+waiting for input from long computation on a PTY), and `CI=1` (changes
+tool and test behavior beyond input handling).
+
+Outcome: a breakdown into `F` tasks for the code changes and a dependent
+`L` task for a short item in `agents/run.md` and `agents/run-api.md` that
+matches the implemented behavior.
+
+- Bump: MINOR
+
+---
+
 ### ⏸️ [HOLD] D4: Design workspace state fingerprinting and drift detection across steps
 
 > - **Depends on:** `F92`, `F93`, `D9`, `F168`
