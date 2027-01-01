@@ -1,3 +1,24 @@
+### 🎯 [NEXT] F204: Default auto_append to false so existing steps show conflict card
+
+- Bump: MINOR
+
+Change the default value of the `auto_append` (`RUN_BLOCK_AUTO_APPEND`) setting in `src/config.py` from `"true"` to `"false"`. When a submitted block targets a step label that already exists, `src/runner.py` should show the interactive conflict card (`Copy existing output? [Y/n] · a(ppend)/o(verwrite)/...`) by default so users can copy existing output without re-running the step, while keeping opt-in auto-append available via `RUN_BLOCK_AUTO_APPEND=1` or `"auto_append": true`.
+
+Affected files/symbols:
+- `src/config.py` (`auto_append` setting default in the settings table)
+- `src/runner.py` (uses `auto_append_enabled()` at the conflict check)
+- `README.md` (`RUN_BLOCK_AUTO_APPEND` default documentation)
+- `tests/test_runner.py` (update/verify auto-append default and opt-in/opt-out tests)
+
+Acceptance criteria:
+- `auto_append` defaults to `"false"` (`auto_append_enabled()` returns `False` when unset).
+- Re-running an existing step label with an interactive TTY opens the conflict card instead of silently appending as the next free step.
+- Explicitly setting `RUN_BLOCK_AUTO_APPEND=1` / `true` or `"auto_append": true` in config preserves automatic appending without prompting.
+- `README.md` documents `false` as the default for `RUN_BLOCK_AUTO_APPEND`.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ⚪ [NEW] D18: Design handling of deletions under /tmp in the fs-destructive risk rule
 
 Goal: decide whether the `fs-destructive` risk rule should stop asking for confirmation on deletions whose target is a temporary directory, and record the decision in `docs/adr/`.
