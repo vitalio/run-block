@@ -1791,7 +1791,8 @@ class TestStepInterrupt(RunBlockTestCase):
         return rc, elapsed, step_dir
 
     def test_sigint_to_run_stops_the_step_group_and_keeps_output(self):
-        rc, elapsed, step_dir = self._run_step("1", 'echo before\nkill -INT "$PPID"\nsleep 30\necho after\n', 5000)
+        script = 'echo before\np=$PPID\n( sleep 0.2; kill -INT "$p" ) &\nsleep 30\necho after\n'
+        rc, elapsed, step_dir = self._run_step("1", script, 5000)
         self.assertEqual(rc, 130)
         self.assertLess(elapsed, 5.0)
         meta = self.mod.read_step_meta(step_dir)
@@ -1804,11 +1805,11 @@ class TestStepInterrupt(RunBlockTestCase):
         self.assertEqual((stats["interrupted"], stats["failed"]), (1, 0))
 
     def test_signal_ladder_escalates_past_ignored_signals(self):
-        script = 'trap "" INT TERM\nkill -INT "$PPID"\n{second}sleep 30\n'
+        script = 'trap "" INT TERM\np=$PPID\n( sleep 0.2; kill -INT "$p"{second} ) &\nsleep 30\n'
         cases = (
             ("grace elapses", "1", 100, ""),
             ("grace 0 kills at once", "2", 0, ""),
-            ("second SIGINT skips grace", "3", 60000, 'sleep 0.2\nkill -INT "$PPID"\n'),
+            ("second SIGINT skips grace", "3", 60000, '; sleep 0.2; kill -INT "$p"'),
         )
         for name, step, grace, second in cases:
             with self.subTest(name):
@@ -1816,6 +1817,33 @@ class TestStepInterrupt(RunBlockTestCase):
                 self.assertEqual(rc, 130)
                 self.assertLess(elapsed, 5.0)
                 self.assertEqual(self.mod.read_step_meta(step_dir)["outcome"], "interrupted")
+
+    def test_sigkill_retries_until_surviving_descendant_exits(self):
+        script = 'trap "" INT TERM\np=$PPID\n( sleep 0.2; kill -INT "$p"{second} ) &\nsleep 30\n'
+        cases = (
+            ("grace 0", "1", 0, ""),
+            ("large grace forced", "2", 60000, '; sleep 0.2; kill -INT "$p"'),
+        )
+        real_killpg = os.killpg
+        for name, step, grace, second in cases:
+            with self.subTest(name):
+                sent: list[int] = []
+                dropped = False
+
+                def fake_killpg(pgid, sig):
+                    nonlocal dropped
+                    sent.append(sig)
+                    if sig == signal.SIGKILL and not dropped:
+                        dropped = True
+                        return
+                    real_killpg(pgid, sig)
+
+                with unittest.mock.patch.object(os, "killpg", side_effect=fake_killpg):
+                    rc, elapsed, step_dir = self._run_step(step, script.format(second=second), grace)
+                meta = self.mod.read_step_meta(step_dir)
+                self.assertEqual((rc, meta["outcome"], meta["exit_code"]), (130, "interrupted", 130))
+                self.assertLess(elapsed, 5.0)
+                self.assertGreaterEqual(sent.count(signal.SIGKILL), 2)
 
     def test_stopped_step_is_continued_and_stops_within_grace(self):
         script = (

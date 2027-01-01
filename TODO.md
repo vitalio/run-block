@@ -1,4 +1,6 @@
-### 🎯 [NEXT] F204: Default auto_append to false so existing steps show conflict card
+### 🔵 [WIP] F204: Default auto_append to false so existing steps show conflict card
+
+> - **Note:** Implemented default auto_append=false across src/config.py, src/header.py, README.md, tests/helpers.py, tests/test_config.py, and tests/test_runner.py; rebuilt and checked run. Awaiting decision on unrelated TestStepInterrupt failures (reproduced with RUN_BLOCK_AUTO_APPEND=0) before install/commit/REVIEW handoff.
 
 - Bump: MINOR
 
@@ -19,9 +21,9 @@ Acceptance criteria:
 
 ---
 
-### 🎯 [NEXT] B68: TestStepInterrupt SIGINT tests exceed 5s elapsed limit
+### 🔎 [REVIEW] B68: TestStepInterrupt SIGINT tests exceed 5s elapsed limit
 
-> - **Note:** Option A and variant 1 agreed: keep full grace on SIGINT/SIGTERM after leader exit; retry SIGKILL at a short fixed interval until EOF without early wait()/poll()
+> - **Note:** Keep full grace on SIGINT/SIGTERM, retry SIGKILL every 0.1s until EOF without early wait, and stabilize TestStepInterrupt SIGINT tests with regression test
 
 - Bump: PATCH
 

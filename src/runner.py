@@ -929,6 +929,7 @@ def _persist_step_reply_raw(step_dir: Path, reply_raw: str | None) -> None:
 
 # Signals sent to an interrupted step group, one per grace period.
 _INTERRUPT_LADDER = (signal.SIGINT, signal.SIGTERM, signal.SIGKILL)
+_KILL_RETRY_INTERVAL_S = 0.1
 STEP_INTERRUPTED_EXIT = 130
 
 
@@ -1245,15 +1246,16 @@ class _StepExecution:
                 os.killpg(self.proc.pid, signal.SIGCONT)
 
     def _escalate(self, *, force: bool = False) -> None:
-        """Send the next interrupt signal to the step group (straight to SIGKILL when forced or grace is 0)."""
+        """Send the next interrupt signal to the step group, retrying SIGKILL until output EOF."""
         last = len(_INTERRUPT_LADDER) - 1
-        if self._kill_stage > last:
+        if force or self._grace_s <= 0 or self._kill_stage >= last:
+            self._kill_stage = last + 1
+            self._kill_deadline = time.monotonic() + _KILL_RETRY_INTERVAL_S
+            self._signal_group(_INTERRUPT_LADDER[last])
             return
-        if force or self._grace_s <= 0:
-            self._kill_stage = last
         sig = _INTERRUPT_LADDER[self._kill_stage]
         self._kill_stage += 1
-        self._kill_deadline = time.monotonic() + self._grace_s if self._kill_stage <= last else None
+        self._kill_deadline = time.monotonic() + self._grace_s
         self._signal_group(sig)
 
     def _wait_child(self) -> int:
