@@ -347,12 +347,18 @@ class TestBundleParse(RunBlockTestCase):
                 self.assertEqual(flat.count("what is being corrected"), 1)
                 self.assertEqual(flat.count("`START STEP`"), 1)
                 self.assertEqual(flat.count("`<step>/plan.md`"), 1)
+                self.assertNotIn("CRITICAL", rule)
+                self.assertNotIn("do NOT", rule)
+                for ln in rule.splitlines():
+                    self.assertLessEqual(len(ln), 80, msg=ln)
 
     def test_embedded_tool_rule_step_refs_and_declined_steps(self):
         rule = self.mod.EMBEDDED_RULE_API
         self.assertNotEqual(rule, "__EMBEDDED_RULE_API__")
         self.assertEqual(rule.count("\n- Step refs: "), 1)
         self.assertEqual(rule.count("\n- Declined steps: "), 1)
+        self.assertEqual(rule.count("\n- One call per turn: "), 1)
+        self.assertIn("Never emit parallel tool calls.", " ".join(rule.split()))
         self.assertEqual(rule.count("--done"), 0)
         self.assertEqual(rule.count("last_step + 1"), 0)
         for ln in rule.splitlines():
@@ -369,7 +375,8 @@ class TestBundleParse(RunBlockTestCase):
         flat_rule = " ".join(self.mod.EMBEDDED_RULE_BASH.split())
         self.assertEqual(
             flat_rule.count(
-                "(prose glued to a closing fence line or emitted after the block causes trailing blocks to be discarded)"
+                "Never glue prose to a closing fence line or emit prose after the block. "
+                "Either causes trailing blocks to be discarded."
             ),
             1,
         )
