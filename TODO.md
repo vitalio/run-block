@@ -1,39 +1,3 @@
-### 🔎 [REVIEW] L12: Simplify the wording of the embedded execution rules
-
-> - **Depends on:** `B66`
-> - **Note:** Embedded rules reworded into short topic items without all-caps; tests updated
-
-Problem: `agents/run.md` and `agents/run-api.md` use all-caps headings and
-emphasis and long sentences with nested parentheses (for example, the
-batching item mixes the script line limit, output tokens, step splitting,
-and the parallel-call ban in one sentence); a tool-call client reported the
-rules as hard to read.
-
-Change: drop all-caps headings and emphasis in `agents/run.md` and
-`agents/run-api.md`, and split long sentences and nested parentheses into
-short separate items (for example, split the batching item into the script
-line limit, the output token budget, step splitting, and the parallel-call
-ban).
-
-Invariants: every existing requirement is kept; the step-numbering scheme,
-`--fix` / `fix_target` constraints, and the `[<session>] DONE` marker stay
-aligned in both files, with only transport mechanics differing.
-
-Acceptance criteria:
-- No line in either rule file exceeds 80 characters (counted in characters,
-  not bytes).
-- Rule wording tests are updated to the new wording and pass:
-  `tests/test_bundle_parse.py` (`test_embedded_rules_require_intent_in_reasoning`,
-  `test_embedded_tool_rule_step_refs_and_declined_steps`,
-  `test_embedded_block_rules_injection_dedup_and_tty_bare_start`) and
-  `tests/test_cli.py` (`test_embedded_rules_files_exist`).
-- `python3 build.py && python3 build.py --check` and
-  `python3 -m unittest discover -s tests` pass.
-
-- Bump: PATCH
-
----
-
 ### ⚪ [NEW] F201: Make step execution non-interactive so steps never wait for user input
 
 Problem: on a TTY a step inherits the operator terminal as `stdin`, while
@@ -63,6 +27,12 @@ Outcome: a breakdown into `F` tasks for the code changes and a dependent
 matches the implemented behavior.
 
 - Bump: MINOR
+
+---
+
+### ⚪ [NEW] B67: Align the renumbered-step note with the continue-from rule
+
+Problem: `src/runner.py` (lines 848 and 1026) prints `Note: renumbered from <old> to <new>; continue from <new>.` while `agents/run.md` tells the model to continue sequentially from `<new+1>`. Impact: a model reading both gets contradictory guidance on the next step number after a renumbering.
 
 ---
 

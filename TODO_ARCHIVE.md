@@ -1,3 +1,39 @@
+### ✅ [DONE] L12: Simplify the wording of the embedded execution rules
+
+> - **Depends on:** `B66`
+> - **Note:** 2027-01-01, Review passed: all-caps headings removed, long items split into short topic items, requirements and transport alignment kept, lines <= 80 chars, build/check/tests green; nit: 80-char line assertion now repeated in three rule tests
+
+Problem: `agents/run.md` and `agents/run-api.md` use all-caps headings and
+emphasis and long sentences with nested parentheses (for example, the
+batching item mixes the script line limit, output tokens, step splitting,
+and the parallel-call ban in one sentence); a tool-call client reported the
+rules as hard to read.
+
+Change: drop all-caps headings and emphasis in `agents/run.md` and
+`agents/run-api.md`, and split long sentences and nested parentheses into
+short separate items (for example, split the batching item into the script
+line limit, the output token budget, step splitting, and the parallel-call
+ban).
+
+Invariants: every existing requirement is kept; the step-numbering scheme,
+`--fix` / `fix_target` constraints, and the `[<session>] DONE` marker stay
+aligned in both files, with only transport mechanics differing.
+
+Acceptance criteria:
+- No line in either rule file exceeds 80 characters (counted in characters,
+  not bytes).
+- Rule wording tests are updated to the new wording and pass:
+  `tests/test_bundle_parse.py` (`test_embedded_rules_require_intent_in_reasoning`,
+  `test_embedded_tool_rule_step_refs_and_declined_steps`,
+  `test_embedded_block_rules_injection_dedup_and_tty_bare_start`) and
+  `tests/test_cli.py` (`test_embedded_rules_files_exist`).
+- `python3 build.py && python3 build.py --check` and
+  `python3 -m unittest discover -s tests` pass.
+
+- Bump: PATCH
+
+---
+
 ### ✅ [DONE] B66: Drop unreachable approve-command reject fallbacks in confirm_execution
 
 > - **Note:** 2026-12-31, Review passed: both reject paths pass the run_approve_cmd reason unchanged; fallback string gone from src/ and run; subTest covers note and exit-code reasons for initial and post-edit rejects; build check and 512 tests pass; released as PATCH
@@ -501,18 +537,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] D15: Revise ADR 0004 inline card layout for the opt-in full-frame mode
-
-> - **Depends on:** `L8`
-> - **Note:** 2026-12-28, ADR 0004 inline cards section keeps open-right default, records opt-in full-frame mode, still rejects resize watching
-
-Problem: the "Inline cards" section of `docs/adr/0004-two-card-tui-layout.md` states that inline cards never have a right border, right corner, or right padding at any terminal width, which contradicts the planned opt-in full-frame mode and the updated `AGENTS.md` invariant.
-Outcome: the section keeps the open-right layout as the default, records the opt-in full-frame mode that draws a right border using the terminal width at render time, and keeps the rejection of resize watching and in-place redraw on resize.
-Acceptance criteria:
-- `docs/adr/0004-two-card-tui-layout.md` no longer contradicts a full-frame inline card mode and still rejects resize watching for inline cards.
-
----
-
+- ✅ [DONE] D15: Revise ADR 0004 inline card layout for the opt-in full-frame mode — *2026-12-28, ADR 0004 inline cards section keeps open-right default, records opt-in full-frame mode, still rejects resize watching* · depends: `L8`
 - ✅ [DONE] L8: Allow a right border on inline cards in full-frame mode — *2026-12-28, review passed: AGENTS.md allows a right border in opt-in full-frame mode and keeps the no-resize-watching rule; no release (non-shipped file)*
 - ✅ [DONE] B61: Theme roles for runner progress line colors — *2026-12-28, Review passed: progress lines use muted/err theme roles, plain without color, tests and build green* · depends: `F191`
 - ✅ [DONE] B60: Restore the previous SIGTSTP handler across nested alt_screen_enter calls — *2026-12-28, review passed: nested enters keep the first saved handler, outermost release restores it, tests cover nesting and unmatched release*
