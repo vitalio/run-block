@@ -67,6 +67,10 @@ shows this text as the step reasoning in `START STEP` and saves it to
 - Errors: If any command in a block prints a traceback or error, treat the
   step as failed and fix the error before proceeding. This holds even when a
   later command in the same block exits `0` without `set -e`.
+- Non-interactive steps: A step has no input (`stdin` is empty), so an
+  interactive program gets EOF and usually exits silently with status `0`. Call
+  programs in a non-interactive form (`sqlite3 db "SQL"`, `python3 -c`,
+  `python3 file.py`); editors and credential prompts fail or are skipped.
 
 ### Step numbering and `--fix`
 
