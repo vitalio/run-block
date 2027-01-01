@@ -51,6 +51,25 @@ Add one short item to `agents/run.md` and `agents/run-api.md` matching `docs/adr
 
 ---
 
+### ⚪ [NEW] D18: Design handling of deletions under /tmp in the fs-destructive risk rule
+
+Goal: decide whether the `fs-destructive` risk rule should stop asking for confirmation on deletions whose target is a temporary directory, and record the decision in `docs/adr/`.
+
+Context: the rule in `src/safety.py` matches `rm -r`/`rm -f`, `shutil.rmtree(`, `os.remove(`, `os.unlink(`, `os.rmdir(`, `dd of=`, `mkfs`, `shred`, and `fdisk` regardless of the target path, so cleaning up a temporary file created by the same step still requires explicit confirmation. `docs/adr/0006-risk-triage-session-lifecycle-and-bundle-transport.md` prefers coarse fail-closed rules over path-aware heuristics; real isolation comes from the OS sandbox.
+
+Questions to settle, one at a time:
+- Keep the rule as is (the cost of a coarse rule).
+- Narrow exemption: literal targets under `/tmp/` only, with no variables, substitutions, or `..` components, and how it stays consistent with ADR 0006.
+- Rely on the existing `safety_disable` / `safety_rules` operator settings instead.
+- Guidance in `agents/run.md` and `agents/run-api.md` asking models to clean up only their own temporary files and only when needed.
+- Confirm from a concrete session which deletions trigger the prompt most often before choosing.
+
+Acceptance criteria:
+- An ADR `docs/adr/NNNN-<slug>.md` records context, decision, rejected alternatives, and consequences (or the decision is appended to ADR 0006 when it only refines the scanner rule).
+- The decision is broken down into `F` tasks for code changes and a dependent `L` task for any rule text change, or recorded as no change.
+
+---
+
 ### ⏸️ [HOLD] D4: Design workspace state fingerprinting and drift detection across steps
 
 > - **Depends on:** `F92`, `F93`, `D9`, `F168`
