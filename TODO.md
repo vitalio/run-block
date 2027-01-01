@@ -1,20 +1,6 @@
-### 🎯 [NEXT] D17: Design non-interactive step execution (F201)
+### 🔎 [REVIEW] B67: Align the renumbered-step note with the continue-from rule
 
-Goal: decide which measures of F201 to adopt so that a step never waits for user input, and record the decision in `docs/adr/`.
-
-Questions to settle, one at a time:
-- `/dev/null` as `stdin` for every step in all modes, and its effect on commands that read from the terminal.
-- Non-interactive `EDITOR`, `VISUAL`, `GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`, following the `RUN_BLOCK_PAGER` pattern, including an opt-out.
-- `GIT_TERMINAL_PROMPT=0`, SSH batch mode for Git, `DEBIAN_FRONTEND=noninteractive`, `PIP_NO_INPUT=1`.
-- Interaction with the nested-run guard, the sandbox environment scrubbing, and `--headless` / `--json` behavior.
-
-Acceptance criteria:
-- An ADR `docs/adr/NNNN-<slug>.md` records context, decision, rejected alternatives, and consequences.
-- F201 is broken down into `F` tasks for the code changes and a dependent `L` task for the `agents/run.md` and `agents/run-api.md` item.
-
----
-
-### 🎯 [NEXT] B67: Align the renumbered-step note with the continue-from rule
+> - **Note:** Note tail changed to 'continue sequentially after <new>' in both places; tests updated
 
 Problem: `src/runner.py` (lines 848 and 1026) prints `Note: renumbered from <old> to <new>; continue from <new>.` while `agents/run.md` tells the model to continue sequentially from `<new+1>`. Impact: a model reading both gets contradictory guidance on the next step number after a renumbering.
 
@@ -30,6 +16,22 @@ Acceptance criteria:
 - `python3 -m unittest discover -s tests` passes.
 
 - Bump: PATCH
+
+---
+
+### 🎯 [NEXT] D17: Design non-interactive step execution (F201)
+
+Goal: decide which measures of F201 to adopt so that a step never waits for user input, and record the decision in `docs/adr/`.
+
+Questions to settle, one at a time:
+- `/dev/null` as `stdin` for every step in all modes, and its effect on commands that read from the terminal.
+- Non-interactive `EDITOR`, `VISUAL`, `GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`, following the `RUN_BLOCK_PAGER` pattern, including an opt-out.
+- `GIT_TERMINAL_PROMPT=0`, SSH batch mode for Git, `DEBIAN_FRONTEND=noninteractive`, `PIP_NO_INPUT=1`.
+- Interaction with the nested-run guard, the sandbox environment scrubbing, and `--headless` / `--json` behavior.
+
+Acceptance criteria:
+- An ADR `docs/adr/NNNN-<slug>.md` records context, decision, rejected alternatives, and consequences.
+- F201 is broken down into `F` tasks for the code changes and a dependent `L` task for the `agents/run.md` and `agents/run-api.md` item.
 
 ---
 

@@ -17625,7 +17625,7 @@ def _validate_step_script_syntax(
     if chk.returncode == 0:
         return 0
     renum_note = (
-        f"[{label}] Note: renumbered from {renumbered_from} to {label}; continue from {label}.\n"
+        f"[{label}] Note: renumbered from {renumbered_from} to {label}; continue sequentially after {label}.\n"
         if renumbered_from else ""
     )
     extra_notes = "".join(n if n.endswith("\n") else n + "\n" for n in (protocol_notes or []))
@@ -17803,7 +17803,7 @@ class _StepExecution:
         self.log_chunks: list[str] = [f"[{label}] START\n"]
         if renumbered_from:
             self.log_chunks.append(
-                f"[{label}] Note: renumbered from {renumbered_from} to {label}; continue from {label}.\n"
+                f"[{label}] Note: renumbered from {renumbered_from} to {label}; continue sequentially after {label}.\n"
             )
         for note_ln in protocol_notes or []:
             self.log_chunks.append(note_ln if note_ln.endswith("\n") else note_ln + "\n")

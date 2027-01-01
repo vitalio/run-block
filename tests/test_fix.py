@@ -458,7 +458,7 @@ class TestFix(RunBlockTestCase):
         self.assertIn("✓ Appending as sfix/1_2 ...", tty_rn)
         self.assertTrue((sdir / "1_2" / "block.sh").is_file())
         out_1_2 = (sdir / "1_2" / "out").read_text(encoding="utf-8")
-        self.assertIn("[sfix/1_2] Note: renumbered from sfix/1_1 to sfix/1_2; continue from sfix/1_2.", out_1_2)
+        self.assertIn("[sfix/1_2] Note: renumbered from sfix/1_1 to sfix/1_2; continue sequentially after sfix/1_2.", out_1_2)
         self.assertIn("fixed_v3", out_1_2)
         self.assertEqual(self.mod.read_step_meta(sdir / "1_2").get("renumbered_from"), "sfix/1_1")
         self.assertEqual([p.name for p in sdir.iterdir() if p.name.startswith(".pending-")], [])
