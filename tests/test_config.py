@@ -162,6 +162,20 @@ class TestConfigSettings(RunBlockTestCase):
                 self.assertEqual(self.mod.get_setting("interrupt_grace_ms")[0], expect)
                 self.assertEqual(self.mod.interrupt_grace_s(), int(expect) / 1000.0)
 
+    def test_step_editor_and_prompts_settings(self):
+        for key, var in (("step_editor", "RUN_BLOCK_STEP_EDITOR"),
+                         ("step_prompts", "RUN_BLOCK_STEP_PROMPTS")):
+            with self.subTest(key=key):
+                self.assertEqual(self.mod.get_setting(key), ("on", "default"))
+                self.assertNotIn(key, self.mod.PROJECT_SETTING_ALLOWLIST)
+                self._write_json(self.proj / ".run-block.json", {key: "off"})
+                self.assertEqual(self.mod.get_setting(key), ("on", "default"))
+                for raw, expect in (("off", "off"), ("inherit", "off"), (" ON ", "on"), ("maybe", "on")):
+                    with unittest.mock.patch.dict(os.environ, {var: raw}):
+                        self.assertEqual(self.mod.get_setting(key)[0], expect)
+                with self.assertRaises(ValueError):
+                    self.mod.set_config_value(key, "maybe")
+
     def test_auto_confirm_hold_file_setting(self):
         self.assertEqual(self.mod.get_setting("auto_confirm_hold_file"), ("", "default"))
         self.assertFalse(self.mod.auto_confirm_held())

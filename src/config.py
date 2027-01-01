@@ -127,6 +127,13 @@ def _norm_on_off(raw: str) -> str | None:
     return val if val in ("off", "on") else None
 
 
+def _norm_step_toggle(raw: str) -> str | None:
+    val = raw.strip().lower()
+    if val == "inherit":
+        return "off"
+    return val if val in ("off", "on") else None
+
+
 def _norm_card_frame(raw: str) -> str | None:
     val = raw.strip().lower()
     return val if val in ("open", "full") else None
@@ -177,6 +184,8 @@ _SETTING_SPECS: dict[str, tuple] = {
     "auto_confirm_end_bytes": ("RUN_BLOCK_AUTO_CONFIRM_END_BYTES", "0", _norm_nonneg_int, False),
     "auto_confirm_hold_file": ("RUN_BLOCK_AUTO_CONFIRM_HOLD_FILE", "", _norm_path_or_empty, False),
     "interrupt_grace_ms": ("RUN_BLOCK_INTERRUPT_GRACE_MS", "3000", _norm_nonneg_int, False),
+    "step_editor": ("RUN_BLOCK_STEP_EDITOR", "on", _norm_step_toggle, False),
+    "step_prompts": ("RUN_BLOCK_STEP_PROMPTS", "on", _norm_step_toggle, False),
 }
 SETTING_KEYS = tuple(_SETTING_SPECS)
 # Repository-local .run-block.json may only tune non-privileged behavior: no hooks,

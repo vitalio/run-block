@@ -1,3 +1,18 @@
+### 🔎 [REVIEW] F202: Add RUN_BLOCK_STEP_EDITOR and RUN_BLOCK_STEP_PROMPTS settings
+
+> - **Note:** Settings step_editor and step_prompts added; consumption is F203
+
+Add the two settings from `docs/adr/0007-non-interactive-step-execution.md` (points 2-4): values `on` (default) and `off`/`inherit`, normal `env > user config > default` precedence, not in the project allowlist.
+
+Acceptance criteria:
+- Both settings are resolved through the settings table, listed in the `--help` tables and in the `README.md` Environment reference.
+- Project `.run-block.json` cannot set either one (test).
+- Verification commands from `AGENTS.md` pass.
+
+- Bump: MINOR
+
+---
+
 ### 🎯 [NEXT] F201: Give every step /dev/null as stdin in all modes
 
 Implement point 1 of `docs/adr/0007-non-interactive-step-execution.md`: the child always gets `subprocess.DEVNULL` as `stdin`; the PTY stays for output only and the runner stops opening `/dev/tty` for the child.
@@ -7,19 +22,6 @@ Acceptance criteria:
 - No `/dev/tty` handle is opened or leaked by the step executor.
 - Interrupt handling and terminal foreground behavior are unchanged.
 - `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
-- Bump: MINOR
-
----
-
-### 🎯 [NEXT] F202: Add RUN_BLOCK_STEP_EDITOR and RUN_BLOCK_STEP_PROMPTS settings
-
-Add the two settings from `docs/adr/0007-non-interactive-step-execution.md` (points 2-4): values `on` (default) and `off`/`inherit`, normal `env > user config > default` precedence, not in the project allowlist.
-
-Acceptance criteria:
-- Both settings are resolved through the settings table, listed in the `--help` tables and in the `README.md` Environment reference.
-- Project `.run-block.json` cannot set either one (test).
-- Verification commands from `AGENTS.md` pass.
 
 - Bump: MINOR
 
