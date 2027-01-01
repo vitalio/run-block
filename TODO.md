@@ -1,35 +1,3 @@
-### 🔎 [REVIEW] B68: TestStepInterrupt SIGINT tests exceed 5s elapsed limit
-
-> - **Note:** Keep full grace on SIGINT/SIGTERM, retry SIGKILL every 0.1s until EOF without early wait, and stabilize TestStepInterrupt SIGINT tests with regression test
-
-- Bump: PATCH
-
-Problem:
-- In `tests/test_runner.py` (`TestStepInterrupt`), `test_sigint_to_run_stops_the_step_group_and_keeps_output` fails consistently (~5.02-5.06s vs `< 5.0s` with `RUN_BLOCK_INTERRUPT_GRACE_MS=5000`) and `test_signal_ladder_escalates_past_ignored_signals` (`grace 0 kills at once`) fails intermittently waiting out `sleep` (~30.03s on `sleep 30`, reproduced at ~2.04-2.06s on `sleep 2`) because `kill -INT "$PPID"` runs immediately before `sleep 30`.
-- Under `GNU bash 3.2.57` on macOS, the shell leader exits on `SIGINT` or `SIGKILL` (`Z` / `<defunct>`), while the concurrently forked `sleep` child can survive in the same process group (`PPID=1`, state `S`/`S+`) and keep the stdout/stderr pipe open.
-- In `src/runner.py` (`_StepExecution._escalate` and `_StepExecution._wait_child`), once the final `SIGKILL` stage runs, `_kill_deadline` is set to `None` and `select.select` waits indefinitely for pipe EOF before calling `self.proc.wait(...)`. A surviving descendant therefore keeps `run` waiting until that child exits on its own.
-- Unrelated to `F204` (`auto_append`): `TestStepInterrupt` calls `run_script` directly, and both behaviors reproduce in a standalone `bash` script outside `run-block`.
-
-Affected files/symbols:
-- `src/runner.py` (`_StepExecution._escalate`, `_StepExecution._signal_group`, `_StepExecution._wait_child`)
-- `tests/test_runner.py` (`TestStepInterrupt`: `test_sigint_to_run_stops_the_step_group_and_keeps_output`, `test_signal_ladder_escalates_past_ignored_signals`, plus a regression test for a descendant surviving the initial `SIGKILL`)
-
-Changes:
-- In `src/runner.py`, keep the full `interrupt_grace_ms` delay between `SIGINT`, `SIGTERM`, and `SIGKILL` even if the process-group leader (`self.proc`) has already exited (preserving the documented contract and descendant cleanup window).
-- In `src/runner.py`, after reaching the final `SIGKILL` stage, keep re-sending `SIGKILL` to the step process group on a short fixed interval (~50-100 ms, matching the existing `0.1` wait timeout in `_wait_child`, rather than `_grace_s`) until the output pipe reaches EOF, so neither `grace=0` nor large `grace` values block indefinitely.
-- In `src/runner.py`, keep calling `self.proc.wait()` / `poll()` only after output EOF (do not reap the zombie leader before the `killpg` loop ends), so its PID cannot be reused while `os.killpg(self.proc.pid, signal.SIGKILL)` may still run.
-- In `tests/test_runner.py`, send `SIGINT` from a background subshell after a short pause (matching `test_stopped_step_is_continued_and_stops_within_grace`) so the existing tests verify stopping an already-running `sleep 30` rather than racing `fork()` against `killpg()`, and add a targeted test confirming that a descendant surviving the initial `SIGKILL` is still stopped promptly.
-
-Acceptance criteria:
-- On `SIGINT` and `SIGTERM` stages, the full `interrupt_grace_ms` delay is preserved even after the step leader exits while descendants still hold the output pipe open.
-- Reaching the final `SIGKILL` stage in `_StepExecution` keeps re-sending `SIGKILL` to the step process group at a short fixed interval (independent of `_grace_s`) until output EOF instead of clearing `_kill_deadline` to `None` and blocking indefinitely in `select.select`.
-- `self.proc` is not reaped (`wait()` / `poll()`) while `killpg` retries may still be sent for `self.proc.pid`.
-- `test_sigint_to_run_stops_the_step_group_and_keeps_output` and `test_signal_ladder_escalates_past_ignored_signals` trigger `SIGINT` after the target child is running and pass consistently within their elapsed bounds.
-- A unit test covers a descendant surviving the initial `SIGKILL` (or simulated re-signal path) and confirms the step finishes as `interrupted` with exit code `130` promptly.
-- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
-
----
-
 ### 🔎 [REVIEW] F204: Default auto_append to false so existing steps show conflict card
 
 > - **Note:** Default auto_append to false in config, help, README, and tests; rebuilt and verified after B68 fix.

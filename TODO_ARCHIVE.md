@@ -1,3 +1,35 @@
+### ✅ [DONE] B68: TestStepInterrupt SIGINT tests exceed 5s elapsed limit
+
+> - **Note:** 2027-01-02, Pass: full grace preserved on SIGINT/SIGTERM, SIGKILL retries every 0.1s until EOF without early wait/poll, stabilized tests and regression test verified (517/517 OK)
+
+- Bump: PATCH
+
+Problem:
+- In `tests/test_runner.py` (`TestStepInterrupt`), `test_sigint_to_run_stops_the_step_group_and_keeps_output` fails consistently (~5.02-5.06s vs `< 5.0s` with `RUN_BLOCK_INTERRUPT_GRACE_MS=5000`) and `test_signal_ladder_escalates_past_ignored_signals` (`grace 0 kills at once`) fails intermittently waiting out `sleep` (~30.03s on `sleep 30`, reproduced at ~2.04-2.06s on `sleep 2`) because `kill -INT "$PPID"` runs immediately before `sleep 30`.
+- Under `GNU bash 3.2.57` on macOS, the shell leader exits on `SIGINT` or `SIGKILL` (`Z` / `<defunct>`), while the concurrently forked `sleep` child can survive in the same process group (`PPID=1`, state `S`/`S+`) and keep the stdout/stderr pipe open.
+- In `src/runner.py` (`_StepExecution._escalate` and `_StepExecution._wait_child`), once the final `SIGKILL` stage runs, `_kill_deadline` is set to `None` and `select.select` waits indefinitely for pipe EOF before calling `self.proc.wait(...)`. A surviving descendant therefore keeps `run` waiting until that child exits on its own.
+- Unrelated to `F204` (`auto_append`): `TestStepInterrupt` calls `run_script` directly, and both behaviors reproduce in a standalone `bash` script outside `run-block`.
+
+Affected files/symbols:
+- `src/runner.py` (`_StepExecution._escalate`, `_StepExecution._signal_group`, `_StepExecution._wait_child`)
+- `tests/test_runner.py` (`TestStepInterrupt`: `test_sigint_to_run_stops_the_step_group_and_keeps_output`, `test_signal_ladder_escalates_past_ignored_signals`, plus a regression test for a descendant surviving the initial `SIGKILL`)
+
+Changes:
+- In `src/runner.py`, keep the full `interrupt_grace_ms` delay between `SIGINT`, `SIGTERM`, and `SIGKILL` even if the process-group leader (`self.proc`) has already exited (preserving the documented contract and descendant cleanup window).
+- In `src/runner.py`, after reaching the final `SIGKILL` stage, keep re-sending `SIGKILL` to the step process group on a short fixed interval (~50-100 ms, matching the existing `0.1` wait timeout in `_wait_child`, rather than `_grace_s`) until the output pipe reaches EOF, so neither `grace=0` nor large `grace` values block indefinitely.
+- In `src/runner.py`, keep calling `self.proc.wait()` / `poll()` only after output EOF (do not reap the zombie leader before the `killpg` loop ends), so its PID cannot be reused while `os.killpg(self.proc.pid, signal.SIGKILL)` may still run.
+- In `tests/test_runner.py`, send `SIGINT` from a background subshell after a short pause (matching `test_stopped_step_is_continued_and_stops_within_grace`) so the existing tests verify stopping an already-running `sleep 30` rather than racing `fork()` against `killpg()`, and add a targeted test confirming that a descendant surviving the initial `SIGKILL` is still stopped promptly.
+
+Acceptance criteria:
+- On `SIGINT` and `SIGTERM` stages, the full `interrupt_grace_ms` delay is preserved even after the step leader exits while descendants still hold the output pipe open.
+- Reaching the final `SIGKILL` stage in `_StepExecution` keeps re-sending `SIGKILL` to the step process group at a short fixed interval (independent of `_grace_s`) until output EOF instead of clearing `_kill_deadline` to `None` and blocking indefinitely in `select.select`.
+- `self.proc` is not reaped (`wait()` / `poll()`) while `killpg` retries may still be sent for `self.proc.pid`.
+- `test_sigint_to_run_stops_the_step_group_and_keeps_output` and `test_signal_ladder_escalates_past_ignored_signals` trigger `SIGINT` after the target child is running and pass consistently within their elapsed bounds.
+- A unit test covers a descendant surviving the initial `SIGKILL` (or simulated re-signal path) and confirms the step finishes as `interrupted` with exit code `130` promptly.
+- `python3 build.py && python3 build.py --check` and `python3 -m unittest discover -s tests` pass.
+
+---
+
 ### ✅ [DONE] L14: Document non-interactive steps in embedded run rules
 
 > - **Depends on:** `F201`, `F203`
@@ -472,27 +504,7 @@ Acceptance criteria:
 
 ---
 
-### ✅ [DONE] D16: Record the interrupted step outcome in the JSON runner contract ADR
-
-> - **Note:** 2026-12-28, ADR 0005 records the interrupted outcome for headless --json and --json-out; card cancellation stays not-run / aborted
-
-Problem: `docs/adr/0005-json-runner-contract-and-api-client-extraction.md`
-describes the `--json-out` and headless `--json` result documents, but lists
-only `not-run` / `aborted` for reject, abort, and `Ctrl+C` at the cards. Since
-F193 a running step stopped by `SIGINT` yields the distinct outcome
-`interrupted` (exit `130`) with the output captured so far, and this path of
-the contract is missing from the ADR.
-
-Acceptance criteria:
-- ADR 0005 states that a running step stopped by `SIGINT` yields
-  `outcome: "interrupted"` with the captured `output` in both the headless
-  `--json` and the `--json-out` documents, distinct from `failed` and
-  `aborted`.
-- The ADR keeps card cancellation (`START STEP` or reopen) as `not-run` /
-  `aborted` and does not contradict `AGENTS.md`, `README.md`, or `--help`.
-
----
-
+- ✅ [DONE] D16: Record the interrupted step outcome in the JSON runner contract ADR — *2026-12-28, ADR 0005 records the interrupted outcome for headless --json and --json-out; card cancellation stays not-run / aborted*
 - ✅ [DONE] L9: Record the step interruption invariant in AGENTS.md — *2026-12-28, Review passed: interruption invariant in AGENTS.md matches F193 (interrupted outcome, output kept, END STEP and JSON handoff); no contradicting statements; build check and 469 tests pass. No release: agent rules only* · depends: `F193`, `B64`
 - ✅ [DONE] B64: Move test classes placed after the __main__ guard — *2026-12-28, Review passed: trailing test classes now above the __main__ guard, inspect stats test folded into TestInspectCmd; 469 tests pass. No release: test-only change*
 - ✅ [DONE] F193: Interrupt a running step on SIGINT without losing the captured output — *2026-12-28, review passed: SIGINT ladder, interrupted outcome, JSON and END STEP behavior verified; build and 469 tests pass*
